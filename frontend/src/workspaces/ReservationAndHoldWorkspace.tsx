@@ -41,17 +41,23 @@ interface ReservationRecord {
   blocked_quantity: string;
 }
 
+interface RfPins {
+  expected_rf_version: number;
+  expected_rf_material_version: number;
+  expected_rf_progress_version: number;
+}
+
 interface Preparation {
   id: string;
   rf_id: string;
   rf_line_id: string;
   version: number;
-  status: string;
   prepared_by: { user_id: string };
-  expected_rf_version: number;
-  expected_rf_material_version: number;
-  expected_rf_progress_version: number;
 }
+
+type PreparationWire = Preparation & (
+  { state: string; selection: RfPins } | ({ status: string } & RfPins)
+);
 
 interface FreeStockRange {
   basis_segment_id: string;
@@ -171,6 +177,7 @@ export function ReservationAndHoldWorkspace({
       ranges?: StockRangeInput[]; signatories?: SignatoryInput[];
     } : {};
   });
+  const [dirty, setDirty] = useState(() => Boolean(memoryDraftStore.getDraft(userId, chapterId, formKey)));
   const [rfId, setRfId] = useState(initialDraft.rfId ?? '');
   const [rfLineId, setRfLineId] = useState(initialDraft.rfLineId ?? '');
   const [prepId, setPrepId] = useState(initialDraft.prepId ?? '');
@@ -189,7 +196,7 @@ export function ReservationAndHoldWorkspace({
   const [expectedRfVersion, setExpectedRfVersion] = useState('1');
   const [expectedRfMaterialVersion, setExpectedRfMaterialVersion] = useState('1');
   const [expectedRfProgressVersion, setExpectedRfProgressVersion] = useState('1');
-  const [preparation, setPreparation] = useState<Preparation>();
+  const [preparation, setPreparation] = useState<PreparationWire>();
   const { capture, invalidate } = useSelectionGuard();
   const [expectedVersion, setExpectedVersion] = useState('1');
   const [expectedMaterialVersion, setExpectedMaterialVersion] = useState('1');
@@ -235,7 +242,9 @@ export function ReservationAndHoldWorkspace({
   useEffect(() => {
     let active = true;
     const current = capture();
-    void loadHolds(() => active && current());
+    void Promise.resolve().then(() => {
+      if (active) return loadHolds(() => active && current());
+    });
     return () => { active = false; };
   }, [capture, loadHolds, refreshSignal]);
 
@@ -243,9 +252,7 @@ export function ReservationAndHoldWorkspace({
 
   const revalidateRf = useEffectEvent((entries: AllocationQueueEntry[]) => {
     if (opKind !== 'prepare' || !rfLineId || entries.some((entry) => entry.rf_id === rfId && entry.rf_line_id === rfLineId)) return;
-    setRfId('');
-    setRfLineId('');
-    setTargets((rows) => rows.map(({ quantity }) => ({ ...emptyStockTarget(), quantity })));
+    changeRf('');
     setStatusMessage('The previous RF line is no longer available. Choose another RF line.');
   });
 
@@ -279,9 +286,9 @@ export function ReservationAndHoldWorkspace({
     if (opKind !== 'commit' || opBlockReason || !rfId || !prepId) return;
     let active = true;
     const path = '/api/v1/chapters/' + chapterId + '/internal-rfs/' + rfId + '/reservation-preparations/' + prepId;
-    void apiGet<Preparation>(path).then(({ data }) => {
+    void apiGet<PreparationWire>(path).then(({ data }) => {
       if (!active) return;
-      if (data.status !== 'prepared' || data.rf_id !== rfId || data.rf_line_id !== rfLineId
+      if (('state' in data ? data.state : data.status) !== 'prepared' || data.rf_id !== rfId || data.rf_line_id !== rfLineId
         || data.prepared_by.user_id !== userId) {
         throw new Error('The saved preparation is no longer available. Prepare the reservation again.');
       }
@@ -355,10 +362,15 @@ export function ReservationAndHoldWorkspace({
     setRfLineId('');
     setPrepId('');
     setPreparation(undefined);
-    setReservationId('');
+    clearReservationRanges('');
     setReservations([]);
     setReviewData(null);
     setReviewGeneration('');
+  }
+
+  function clearReservationRanges(id: string) {
+    setReservationId(id);
+    setRanges((rows) => rows.map(({ quantity }) => ({ ...emptyStockRange(), quantity })));
     setTargets((rows) => rows.map(({ quantity }) => ({ ...emptyStockTarget(), quantity })));
   }
 
@@ -394,6 +406,10 @@ export function ReservationAndHoldWorkspace({
   }
 
   useEffect(() => {
+    if (!dirty) {
+      memoryDraftStore.clearDraft(userId, chapterId, formKey);
+      return;
+    }
     const payloadJson = JSON.stringify({
       rfId, rfLineId, prepId, reservationId, holdId, opKind, reasonCode, reason, resolution,
       overridePolicyId, treatmentSourceId, targets, ranges, signatories,
@@ -401,7 +417,7 @@ export function ReservationAndHoldWorkspace({
     memoryDraftStore.saveDraft({
       userId, chapterId, formKey, label: 'Reservation and hold', baseVersion: null, pendingActionKey: null, payloadJson,
     });
-  }, [userId, chapterId, formKey, rfId, rfLineId, prepId, reservationId, holdId, opKind, reasonCode,
+  }, [dirty, userId, chapterId, formKey, rfId, rfLineId, prepId, reservationId, holdId, opKind, reasonCode,
     reason, resolution, overridePolicyId, treatmentSourceId, targets, ranges, signatories]);
 
   const loadRfAllocations = useCallback(async () => {
@@ -487,13 +503,15 @@ export function ReservationAndHoldWorkspace({
           override_policy_id: overridePolicyId.trim() || null,
           reason: reason.trim(),
         };
-      case 'commit':
+      case 'commit': {
+        const pins = preparation && ('selection' in preparation ? preparation.selection : preparation);
         return {
-          expected_rf_version: preparation?.expected_rf_version,
-          expected_rf_material_version: preparation?.expected_rf_material_version,
-          expected_rf_progress_version: preparation?.expected_rf_progress_version,
+          expected_rf_version: pins?.expected_rf_version,
+          expected_rf_material_version: pins?.expected_rf_material_version,
+          expected_rf_progress_version: pins?.expected_rf_progress_version,
           expected_preparation_version: preparation?.version,
         };
+      }
       case 'release':
         return { ...entVers, ...rfVers, ranges: toWireRanges(ranges), reason: reason.trim(), release_kind: releaseKind };
       case 'reallocate':
@@ -572,15 +590,18 @@ export function ReservationAndHoldWorkspace({
             : undefined;
       if (opKind === 'prepare' && returnedId) {
         setPrepId(returnedId);
-        setPreparation(record as unknown as Preparation);
         setOpKind('commit');
       } else if (opKind === 'commit' && returnedId) {
         setReservationId(returnedId);
+        setDirty(false);
         setPrepId('');
         setPreparation(undefined);
         setOpKind('prepare');
         reloadPicker();
-      } else if (opKind === 'placeHold' && returnedId) {
+      } else if (opKind !== 'prepare') {
+        setDirty(false);
+      }
+      if (opKind === 'placeHold' && returnedId) {
         setHoldId(returnedId);
       }
       if (typeof record.version === 'number') {
@@ -619,7 +640,7 @@ export function ReservationAndHoldWorkspace({
     } catch (err) {
       if (!current()) return;
       setError(err);
-      if ((opKind === 'prepare' || opKind === 'commit') && err instanceof ContractApiError && [403, 404, 409].includes(err.status)) {
+      if ((opKind === 'prepare' || opKind === 'commit') && err instanceof ContractApiError && [403, 404, 409, 422].includes(err.status)) {
         setPrepId('');
         setPreparation(undefined);
         setOpKind('prepare');
@@ -672,7 +693,7 @@ export function ReservationAndHoldWorkspace({
   }
 
   return (
-    <main className="p03-workspace-shell">
+    <main className="p03-workspace-shell" onChange={(event) => { if (!(event.target instanceof HTMLInputElement) || event.target.type !== 'search') setDirty(true); }}>
       <div className="p03-workspace-inner">
         <header className="p03-top-header surface-card">
           {opKind === 'prepare' || opKind === 'commit' ? (
@@ -827,7 +848,7 @@ export function ReservationAndHoldWorkspace({
                       Preparation Reference
                     </label>
                     {opKind === 'prepare' || opKind === 'commit' ? (
-                      <p id="res-prep">{prepId ? 'Ready to commit' : 'No reservation prepared'}</p>
+                      <p id="res-prep">{preparation ? 'Ready to commit' : prepId ? 'Checking preparation' : 'No reservation prepared'}</p>
                     ) : (
                       <input
                         id="res-prep"
@@ -845,7 +866,7 @@ export function ReservationAndHoldWorkspace({
                       id="res-id"
                       className="form-control"
                       value={reservationId}
-                      onChange={(e) => { selectionChanged(); setReservationId(e.target.value); }}
+                      onChange={(e) => { selectionChanged(); clearReservationRanges(e.target.value); }}
                     />
                   </div>
                 </div>
@@ -1081,6 +1102,7 @@ export function ReservationAndHoldWorkspace({
                                     className="form-control"
                                     inputMode="decimal"
                                     required
+                                    disabled={busy}
                                     value={target.quantity}
                                     onChange={(event) => updateTarget({ ...target, quantity: event.target.value })}
                                   />
@@ -1144,6 +1166,7 @@ export function ReservationAndHoldWorkspace({
                       <label className="form-label" htmlFor="reservation-reason">Reason</label>
                       <input
                         id="reservation-reason"
+                        disabled={busy}
                         className="form-control"
                         required
                         value={reason}
@@ -1316,7 +1339,7 @@ export function ReservationAndHoldWorkspace({
                     <button
                       className="btn-batcave-secondary"
                       type="button"
-                      onClick={() => setStatusMessage('Draft saved for this chapter.')}
+                      onClick={() => { setDirty(true); setStatusMessage('Draft saved for this chapter.'); }}
                     >
                       Save Temporary Draft
                     </button>

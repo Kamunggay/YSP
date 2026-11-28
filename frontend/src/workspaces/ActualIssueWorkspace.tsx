@@ -58,13 +58,32 @@ interface Issue extends Versions {
   created_by: string;
   snapshot: { target: { purpose: 'actual_issue'; record_id: string }; material_version: number; sha256: string };
   acknowledgment: { acknowledgment_id: string } | null;
-  lines: (Omit<StockRangeInput, 'quantity'> & { reservation_id: string; issued_quantity: string })[];
+  lines: (StockRangeInput & { reservation_id: string })[];
 }
 
-interface IssueRelated {
-  issue: Issue;
-  rf: Rf;
-  lots: { id: string; material_version: number; stock_version: number }[];
+interface IssueWire extends Omit<Issue, 'created_by' | 'recipient_id' | 'recipient_name' | 'lines'> {
+  chapter_id: string;
+  created_by: string | { user_id: string };
+  recipient_id?: string;
+  recipient_name?: string;
+  lines?: (Omit<StockRangeInput, 'quantity'> & { reservation_id: string; issued_quantity: string })[];
+  material?: {
+    recipient: { user_id?: string; display_name?: string };
+    lines: { reservation_id: string; ranges?: StockRangeInput[] }[];
+  };
+}
+
+function readIssue(data: IssueWire): Issue {
+  const material = data.material;
+  return {
+    ...data,
+    created_by: typeof data.created_by === 'string' ? data.created_by : data.created_by.user_id,
+    recipient_id: material?.recipient?.user_id ?? data.recipient_id ?? '',
+    recipient_name: material?.recipient?.display_name ?? data.recipient_name ?? '',
+    lines: typeof data.created_by === 'string'
+      ? (data.lines ?? []).map(({ issued_quantity, ...range }) => ({ ...range, quantity: issued_quantity }))
+      : (material?.lines ?? []).flatMap((line) => (line.ranges ?? []).map((range) => ({ ...range, reservation_id: line.reservation_id }))),
+  };
 }
 
 interface Officer {
@@ -107,6 +126,43 @@ interface IssueDraft {
   finding?: 'no_handover' | 'handed_over_unposted' | 'committed' | 'disputed';
 }
 
+interface StockHold {
+  id: string;
+  ranges: StockRangeInput[];
+}
+
+function units(value: string): bigint {
+  const [whole, fraction = ''] = value.split('.');
+  return BigInt(whole + fraction.padEnd(6, '0'));
+}
+
+function quantity(value: bigint): string {
+  const fraction = String(value % 1000000n).padStart(6, '0').replace(/0+$/, '');
+  return String(value / 1000000n) + (fraction ? '.' + fraction : '');
+}
+
+function unheldRanges(range: StockRangeInput, holds: StockRangeInput[]): StockRangeInput[] {
+  const start = units(range.offset_quantity);
+  const end = start + units(range.quantity);
+  const blocked = holds.filter((hold) => hold.stock_lot_id === range.stock_lot_id).map((hold) => {
+    const from = units(hold.offset_quantity);
+    return { from, to: from + units(hold.quantity) };
+  }).filter(({ from, to }) => from < end && to > start)
+    .sort((left, right) => left.from < right.from ? -1 : Number(left.from > right.from));
+  if (!blocked.length) return [range];
+  const available: StockRangeInput[] = [];
+  let cursor = start;
+  const add = (to: bigint) => available.push({
+    ...range, offset_quantity: quantity(cursor), quantity: quantity(to - cursor),
+  });
+  for (const hold of blocked) {
+    if (hold.from > cursor) add(hold.from);
+    if (hold.to > cursor) cursor = hold.to;
+  }
+  if (cursor < end) add(end);
+  return available;
+}
+
 type IssueOpKind = 'prepare' | 'revise' | 'ack' | 'post' | 'reconcile';
 
 interface ActualIssueWorkspaceProps {
@@ -128,6 +184,11 @@ const ISSUE_REQUIRED_ACTIONS: Record<IssueOpKind, string[]> = {
 function isBatchEvidence(record: UploadedEvidence, chapterId: string, issueId: string) {
   return record.technical_state === 'ready' && record.chapter_id === chapterId
     && record.target.purpose === 'actual_issue' && record.target.record_id === issueId;
+}
+
+function matchesLotPins(lot: StockLot, target: StockTargetInput) {
+  return lot.id === target.stock_lot_id && String(lot.material_version) === target.expected_lot_material_version
+    && String(lot.stock_version) === target.expected_stock_version;
 }
 
 function sameRange(left: StockRangeInput, right: StockRangeInput) {
@@ -162,6 +223,7 @@ export function ActualIssueWorkspace({
     const saved = memoryDraftStore.getDraft(userId, chapterId, formKey);
     return saved ? JSON.parse(saved.payloadJson) as IssueDraft : {};
   });
+  const [dirty, setDirty] = useState(() => Boolean(memoryDraftStore.getDraft(userId, chapterId, formKey)));
   const [rfId, setRfId] = useState(initialDraft.rfId ?? '');
   const [issueId, setIssueId] = useState(initialDraft.issueId ?? '');
   const [opKind, setOpKind] = useState<IssueOpKind>(initialDraft.opKind ?? 'prepare');
@@ -175,10 +237,10 @@ export function ActualIssueWorkspace({
   const [matchesPaper, setMatchesPaper] = useState(false);
   const [rfs, setRfs] = useState<Rf[]>([]);
   const [workflow, setWorkflow] = useState<{ rf: Rf; issues: Issue[]; reservations: Reservation[] }>();
-  const [related, setRelated] = useState<IssueRelated>();
+  const [selectedIssue, setSelectedIssue] = useState<Issue>();
   const [lots, setLots] = useState<StockLot[]>([]);
   const [evidenceChoices, setEvidenceChoices] = useState<UploadedEvidence[]>([]);
-  const [officers, setOfficers] = useState<Officer[]>([]);
+  const [candidateResult, setCandidateResult] = useState<{ rfId: string; unitId: string; rows: Officer[] }>();
   const [signedEvidence, setSignedEvidence] = useState<SignedEvidence>();
   const [reload, setReload] = useState(0);
   const { capture, invalidate } = useSelectionGuard();
@@ -206,10 +268,15 @@ export function ActualIssueWorkspace({
   const rf = workflow?.rf.id === rfId ? workflow.rf : undefined;
   const issues = rf ? workflow?.issues ?? [] : [];
   const reservations = rf ? workflow?.reservations ?? [] : [];
-  const selectedIssue = related?.issue.id === issueId && related.rf.id === rfId ? related.issue : undefined;
-  const recipientOptions = officers.filter((officer) => officer.user_id !== selectedIssue?.created_by);
+  const officers = rf && candidateResult?.rfId === rf.id && candidateResult.unitId === rf.requesting_unit_id
+    ? candidateResult.rows : [];
+  const recipientOptions = officers.filter((officer) => opKind === 'prepare' || officer.user_id !== selectedIssue?.created_by);
 
   useEffect(() => {
+    if (!dirty) {
+      memoryDraftStore.clearDraft(userId, chapterId, formKey);
+      return;
+    }
     const payloadJson = JSON.stringify({
       rfId, issueId, opKind, recipientId, handedOverAt, acknowledgedAt, acceptsPartial, issueLines,
       reviseReason, reconcileReason, finding,
@@ -217,7 +284,7 @@ export function ActualIssueWorkspace({
     memoryDraftStore.saveDraft({
       userId, chapterId, formKey, label: 'Actual issue', baseVersion: null, pendingActionKey: null, payloadJson,
     });
-  }, [userId, chapterId, formKey, rfId, issueId, opKind, recipientId, handedOverAt, acknowledgedAt,
+  }, [dirty, userId, chapterId, formKey, rfId, issueId, opKind, recipientId, handedOverAt, acknowledgedAt,
     acceptsPartial, issueLines, reviseReason, reconcileReason, finding]);
 
   useEffect(() => {
@@ -245,18 +312,37 @@ export function ActualIssueWorkspace({
     const record = base + '/internal-rfs/' + rfId;
     void Promise.all([
       apiGet<Rf>(record),
-      readAuthorizedPages<Issue>(record + '/actual-issues', current),
+      readAuthorizedPages<IssueWire>(record + '/actual-issues', current),
       readAuthorizedPages<Reservation>(record + '/reservations', current),
-    ]).then(([{ data }, batches, stock]) => {
+    ]).then(async ([{ data }, batches, stock]) => {
       if (!active) return;
       if (data.id !== rfId || !['approved', 'closed'].includes(data.status)) {
         throw new Error('The selected RF is no longer available.');
       }
       const scopedStock = stock.filter((row) => row.rf_id === rfId);
-      setWorkflow({ rf: data, issues: batches.filter((issue) => issue.rf_id === rfId), reservations: scopedStock });
-      setIssueId((id) => batches.some((issue) => issue.id === id && issue.rf_id === rfId) ? id : '');
+      try {
+        if (scopedStock.some((row) => row.active_hold_ids.length > 0)) {
+          const holds = await readAuthorizedPages<StockHold>(base + '/stock-holds', current, { status: 'active' });
+          if (!active) return;
+          const byId = new Map(holds.map((hold) => [hold.id, hold.ranges]));
+          for (const reservation of scopedStock) {
+            if (!reservation.active_hold_ids.length) continue;
+            const ranges = reservation.active_hold_ids.flatMap((id) => byId.get(id) ?? []);
+            reservation.allocations = reservation.active_hold_ids.every((id) => byId.has(id))
+              ? reservation.allocations.flatMap((range) => unheldRanges(range, ranges)) : [];
+          }
+        }
+      } catch (failure) {
+        if (!active) return;
+        setError(failure);
+        for (const reservation of scopedStock) {
+          if (reservation.active_hold_ids.length) reservation.allocations = [];
+        }
+      }
+      setWorkflow({ rf: data, issues: batches.filter((issue) => issue.rf_id === rfId && issue.chapter_id === chapterId).map(readIssue), reservations: scopedStock });
+      setIssueId((id) => batches.some((issue) => issue.id === id && issue.rf_id === rfId && issue.chapter_id === chapterId) ? id : '');
       setIssueLines((rows) => rows.map((row) => {
-        const reservation = scopedStock.find((candidate) => candidate.id === row.reservation_id && candidate.active_hold_ids.length === 0);
+        const reservation = scopedStock.find((candidate) => candidate.id === row.reservation_id && candidate.allocations.length > 0);
         return reservation && String(reservation.material_version) === row.expected_reservation_material_version
           ? { ...row, targets: row.targets.map((target) => reservation.allocations.some((range) => sameRange(range, target))
             ? target : { ...emptyStockTarget(), quantity: target.quantity }) }
@@ -271,30 +357,35 @@ export function ActualIssueWorkspace({
       setError(failure);
     });
     return () => { active = false; };
-  }, [base, rfId, refreshSignal, reload]);
+  }, [base, chapterId, rfId, refreshSignal, reload]);
 
+  const selectedReservations = issueLines.map((line) => line.reservation_id).join(',');
   useEffect(() => {
     if (!workflow) return;
     let active = true;
-    const lotIds = new Set(workflow.reservations.flatMap((reservation) => reservation.allocations.map((range) => range.stock_lot_id)));
-    void Promise.all([...lotIds].map(async (id) => {
+    const selection = new Set(selectedReservations.split(','));
+    const lotIds = new Set([
+      ...workflow.reservations.filter((reservation) => selection.has(reservation.id)).flatMap((reservation) =>
+        reservation.allocations.map((range) => range.stock_lot_id)),
+      ...(selectedIssue?.lines ?? []).map((line) => line.stock_lot_id),
+    ]);
+    void Promise.allSettled([...lotIds].map(async (id) => {
       const { data } = await apiGet<StockLot>(base + '/stock/lots/' + id);
       return data;
-    })).then((rows) => {
+    })).then((results) => {
       if (!active) return;
+      const rows = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
       setLots(rows);
-      setIssueLines((lines) => lines.map((line) => ({
-        ...line,
-        targets: line.targets.map((target) => rows.some((lot) => lot.id === target.stock_lot_id
-          && String(lot.material_version) === target.expected_lot_material_version
-          && String(lot.stock_version) === target.expected_stock_version)
-          ? target : { ...emptyStockTarget(), quantity: target.quantity }),
-      })));
-    }).catch((failure: unknown) => {
-      if (active) setError(failure);
+      setIssueLines((lines) => lines.map((line) => {
+        const targets = line.targets.map((target) => !target.stock_lot_id || rows.some((lot) => matchesLotPins(lot, target))
+          ? target : { ...emptyStockTarget(), quantity: target.quantity });
+        return targets.every((target, index) => target === line.targets[index]) ? line : { ...line, targets };
+      }));
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure) setError(failure.reason);
     });
     return () => { active = false; };
-  }, [base, workflow]);
+  }, [base, workflow, selectedIssue, selectedReservations]);
 
   const unitId = rf?.requesting_unit_id;
   useEffect(() => {
@@ -304,11 +395,11 @@ export function ActualIssueWorkspace({
       duty: 'COMMITTEE_REQUESTER', requesting_unit_id: unitId, exclude_user_id: userId,
     }).then((rows) => {
       if (!active) return;
-      setOfficers(rows);
+      setCandidateResult({ rfId, unitId, rows });
       setRecipientId((id) => rows.some((row) => row.user_id === id) ? id : '');
     }).catch((failure: unknown) => {
       if (!active) return;
-      setOfficers([]);
+      setCandidateResult(undefined);
       setRecipientId('');
       setError(failure);
     });
@@ -318,23 +409,23 @@ export function ActualIssueWorkspace({
   useEffect(() => {
     if (!issueId || !rfId) return;
     let active = true;
-    void apiGet<IssueRelated>(base + '/actual-issues/' + issueId + '/related').then(({ data }) => {
+    void apiGet<IssueWire>(base + '/actual-issues/' + issueId).then(({ data }) => {
       if (!active) return;
-      if (data.issue.id !== issueId || data.issue.rf_id !== rfId || data.rf.id !== rfId
-        || data.issue.snapshot.target.record_id !== issueId || data.issue.snapshot.target.purpose !== 'actual_issue') {
+      if (data.id !== issueId || data.rf_id !== rfId || data.chapter_id !== chapterId
+        || data.snapshot.target.record_id !== issueId || data.snapshot.target.purpose !== 'actual_issue') {
         throw new Error('This handover is unavailable for the selected RF.');
       }
-      setRelated(data);
-      setSignedEvidence((value) => value?.snapshotSha === data.issue.snapshot.sha256 ? value : undefined);
+      setSelectedIssue(readIssue(data));
+      setSignedEvidence((value) => value?.snapshotSha === data.snapshot.sha256 ? value : undefined);
     }).catch((failure: unknown) => {
       if (!active) return;
       setIssueId('');
-      setRelated(undefined);
+      setSelectedIssue(undefined);
       setSignedEvidence(undefined);
       setError(failure);
     });
     return () => { active = false; };
-  }, [base, rfId, issueId, refreshSignal, reload]);
+  }, [base, chapterId, rfId, issueId, refreshSignal, reload]);
 
   const snapshotSha = selectedIssue?.snapshot.sha256;
   useEffect(() => {
@@ -358,7 +449,8 @@ export function ActualIssueWorkspace({
     setStatusMessage(null);
     setDetailJson(null);
     setPrintHtml(null);
-    setRelated(undefined);
+    setSelectedIssue(undefined);
+    setLots([]);
     setSignedEvidence(undefined);
     setEvidenceChoices([]);
     setEvidenceBinding(emptyEvidenceBinding());
@@ -366,8 +458,7 @@ export function ActualIssueWorkspace({
     setIssueLines((rows) => rows.map(clearIssueLine));
     if (parent === 'rf') {
       setWorkflow(undefined);
-      setLots([]);
-      setOfficers([]);
+      setCandidateResult(undefined);
       setRecipientId('');
       setRfId(id);
       setIssueId('');
@@ -406,31 +497,26 @@ export function ActualIssueWorkspace({
     const reservation = reservations.find((row) => row.id === id);
     if (!reservation) return [];
     const targets = selectedIssue?.lines.filter((line) => line.reservation_id === id).flatMap((line) => {
-      const lot = related?.lots.find((row) => row.id === line.stock_lot_id);
+      const lot = lots.find((row) => row.id === line.stock_lot_id);
       return lot ? [{
         stock_lot_id: line.stock_lot_id,
         basis_segment_id: line.basis_segment_id,
         offset_quantity: line.offset_quantity,
-        quantity: line.issued_quantity,
+        quantity: line.quantity,
         expected_lot_material_version: lot.material_version,
         expected_stock_version: lot.stock_version,
       }] : [];
     }) ?? [];
     return [{ reservation_id: id, expected_version: reservation.version, expected_material_version: reservation.material_version, targets }];
   });
-  const eligibleReservations = reservations.filter((row) => row.allocations.length > 0 && row.active_hold_ids.length === 0);
+  const eligibleReservations = reservations.filter((row) => row.allocations.length > 0);
   const isEditing = opKind === 'prepare' || opKind === 'revise';
   const selectedRecipient = recipientOptions.find((officer) => officer.user_id === recipientId);
   const batchRecipient = recipientOptions.find((officer) => officer.user_id === selectedIssue?.recipient_id);
-  function targetIsCurrent(target: StockTargetInput) {
-    const lot = lots.find((item) => item.id === target.stock_lot_id);
-    return lot && String(lot.material_version) === target.expected_lot_material_version
-      && String(lot.stock_version) === target.expected_stock_version;
-  }
   const canEdit = selectedRecipient && Boolean(handedOverAt.trim()) === Boolean(acknowledgedAt.trim()) && issueLines.length > 0 && issueLines.every((row) => {
     const reservation = eligibleReservations.find((item) => item.id === row.reservation_id);
     return reservation && row.targets.length > 0 && row.targets.every((target) =>
-      targetIsCurrent(target) && reservation.allocations.some((range) => sameRange(range, target)));
+      lots.some((lot) => matchesLotPins(lot, target)) && reservation.allocations.some((range) => sameRange(range, target)));
   });
   const canPost = batchRecipient && selectedIssue?.acknowledgment && selectedIssue.lines.length > 0
     && sourcePins.reduce((sum, source) => sum + source.targets.length, 0) === selectedIssue.lines.length;
@@ -482,7 +568,8 @@ export function ActualIssueWorkspace({
       acknowledged_at: acknowledgedAt.trim() || null,
       recipient_accepts_partial: acceptsPartial,
       lines: isEditing ? issueLines.map((row) => {
-        const reservation = eligibleReservations.find((item) => item.id === row.reservation_id)!;
+        const reservation = eligibleReservations.find((item) => item.id === row.reservation_id);
+        if (!reservation) throw new Error('The selected reservation is no longer available.');
         return {
           rf_line_id: reservation.rf_line_id,
           reservation_id: reservation.id,
@@ -528,21 +615,22 @@ export function ActualIssueWorkspace({
       }
       if (opKind === 'ack') setOpKind('post');
       if (opKind === 'revise') setOpKind('ack');
+      if (opKind === 'post' || opKind === 'reconcile') setDirty(false);
       setSignedEvidence(undefined);
       setEvidenceChoices([]);
       setMatchesPaper(false);
-      setRelated(undefined);
+      setSelectedIssue(undefined);
       setLots([]);
       setReload((revision) => revision + 1);
       setStatusMessage(target.message);
     } catch (failure) {
       if (!current()) return;
       setError(failure);
-      if (failure instanceof ContractApiError && [403, 404, 409].includes(failure.status)) {
-        setRelated(undefined);
+      if (failure instanceof ContractApiError && [403, 404, 409, 422].includes(failure.status)) {
+        setSelectedIssue(undefined);
         setWorkflow(undefined);
         setLots([]);
-        setOfficers([]);
+        setCandidateResult(undefined);
         setSignedEvidence(undefined);
         setEvidenceChoices([]);
         setMatchesPaper(false);
@@ -585,7 +673,7 @@ export function ActualIssueWorkspace({
   }
 
   return (
-    <main className="p03-workspace-shell">
+    <main className="p03-workspace-shell" onChange={(event) => { if (!(event.target instanceof HTMLInputElement) || event.target.type !== 'search') setDirty(true); }}>
       <div className="p03-workspace-inner">
         <header className="p03-top-header surface-card">
           <SearchableRecordPicker
@@ -678,7 +766,8 @@ export function ActualIssueWorkspace({
                   key={rfId}
                   label="Issue handover batch"
                   value={issueId}
-                  options={issues.map((issue) => ({ id: issue.id, label: [issue.reference, issue.status, issue.recipient_name].join(' / ') }))}
+                  options={issues.map((issue) => ({ id: issue.id, label: [issue.reference, issue.status, officers.find((officer) => officer.user_id === issue.recipient_id)?.display_name
+                    ?? (issue.recipient_name === issue.recipient_id ? '' : issue.recipient_name)].filter(Boolean).join(' / ') }))}
                   onSelect={(id) => changeSelection(id, 'issue')}
                 />
 
@@ -811,6 +900,7 @@ export function ActualIssueWorkspace({
                         <input
                           className="form-control"
                           id="issue-handed-over"
+                          disabled={busy}
                           value={handedOverAt}
                           onChange={(e) => setHandedOverAt(e.target.value)}
                         />
@@ -820,6 +910,7 @@ export function ActualIssueWorkspace({
                         <input
                           className="form-control"
                           id="issue-acknowledged"
+                          disabled={busy}
                           value={acknowledgedAt}
                           onChange={(e) => setAcknowledgedAt(e.target.value)}
                         />
@@ -830,6 +921,7 @@ export function ActualIssueWorkspace({
                       <input
                         type="checkbox"
                         className="p03-sr-checkbox"
+                        disabled={busy}
                         checked={acceptsPartial}
                         onChange={(e) => setAcceptsPartial(e.target.checked)}
                       />
@@ -845,6 +937,7 @@ export function ActualIssueWorkspace({
                         <input
                           className="form-control"
                           required
+                          disabled={busy}
                           value={reviseReason}
                           onChange={(e) => setReviseReason(e.target.value)}
                         />
@@ -874,7 +967,7 @@ export function ActualIssueWorkspace({
                                 || !issueLines.some((other) => other.rf_line_id === item.rf_line_id)).map((item) => {
                                 const identity = rf?.lines.find((line) => line.id === item.rf_line_id)?.identity_at_approval;
                                 return { id: item.id, label: [identity?.variant_code, identity?.variant_label,
-                                  item.allocations.map((range) => rangeLabel(range, identity?.unit_code)).join(', ')].filter(Boolean).join(' / ') };
+                                  item.allocations.map((range) => range.quantity + ' ' + (identity?.unit_code ?? '') + ' at ' + range.offset_quantity).join(', ')].filter(Boolean).join(' / ') };
                               })}
                               onSelect={(id) => {
                                 const choice = eligibleReservations.find((item) => item.id === id);
@@ -904,7 +997,7 @@ export function ActualIssueWorkspace({
                                 />
                                 <label className="form-group">
                                   <span className="form-label">Handover quantity</span>
-                                  <input className="form-control" inputMode="decimal" required value={target.quantity}
+                                  <input className="form-control" inputMode="decimal" required disabled={busy} value={target.quantity}
                                     onChange={(event) => setIssueLines((rows) => rows.map((item, i) => i !== index ? item : {
                                       ...item, targets: item.targets.map((range, j) => j !== position ? range : { ...range, quantity: event.target.value }),
                                     }))}
@@ -974,7 +1067,7 @@ export function ActualIssueWorkspace({
                 )}
 
                 {opKind === 'post' && selectedIssue && (
-                  <p>{selectedIssue.reference} / {selectedIssue.recipient_name}</p>
+                  <p>{[selectedIssue.reference, batchRecipient?.display_name].filter(Boolean).join(' / ')}</p>
                 )}
 
                 {opKind === 'reconcile' && (
@@ -1042,7 +1135,7 @@ export function ActualIssueWorkspace({
                   <button
                     className="btn-batcave-secondary"
                     type="button"
-                    onClick={() => setStatusMessage('Draft saved for this chapter.')}
+                    onClick={() => { setDirty(true); setStatusMessage('Draft saved for this chapter.'); }}
                   >
                     Save Temporary Draft
                   </button>
