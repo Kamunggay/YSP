@@ -354,15 +354,19 @@ class RequisitionIssueService
                 }
             }
 
-            if ($rf && (array_key_exists('current_sources', $payload) || $lockedIssue->recipient_user_id !== null)) {
-                $this->assertRecipientEligible(
-                    $chapterId,
-                    $lockedIssue->recipient_user_id,
-                    $rf->requesting_unit_id,
-                    [now('UTC'), $lockedIssue->handed_over_at, $lockedIssue->acknowledged_at],
-                    [$lockedIssue->prepared_by_user_id, $lockedIssue->matched_by_user_id, $actorId],
-                    $this->formatIssue($lockedIssue)
-                );
+            if ($rf) {
+                $currentIssue = $this->formatIssue($lockedIssue);
+                if (array_key_exists('current_sources', $payload) || $lockedIssue->recipient_user_id !== null) {
+                    $this->assertRecipientEligible(
+                        $chapterId,
+                        $lockedIssue->recipient_user_id,
+                        $rf->requesting_unit_id,
+                        [now('UTC'), $lockedIssue->handed_over_at, $lockedIssue->acknowledged_at],
+                        [$lockedIssue->prepared_by_user_id, $lockedIssue->matched_by_user_id, $actorId],
+                        $currentIssue
+                    );
+                }
+                $this->assertPartialHandoverConsent($rf, $lockedIssue, $currentIssue);
             }
 
             // 5. Evidence Binding Fence
@@ -870,6 +874,46 @@ class RequisitionIssueService
         }
 
         return $grant;
+    }
+
+    /**
+     * Require explicit recipient_accepts_partial consent whenever a handover batch leaves
+     * any RF line unfulfilled or follows an already-issued partial batch.
+     *
+     * @param  array<string, mixed>|null  $current
+     */
+    public function assertPartialHandoverConsent(InternalRf $rf, ActualIssue $issue, ?array $current = null): void
+    {
+        if ($issue->recipient_accepts_partial) {
+            return;
+        }
+
+        $rf->loadMissing('lines');
+        $issue->loadMissing('lines');
+
+        $batchByLine = [];
+        foreach ($issue->lines as $line) {
+            $batchByLine[$line->requisition_line_id] = BcMath::add(
+                $batchByLine[$line->requisition_line_id] ?? '0',
+                (string) $line->issued_quantity
+            );
+        }
+
+        foreach ($rf->lines as $rfLine) {
+            $alreadyIssued = BcMath::str($rfLine->issued_quantity);
+            $remainingAfter = BcMath::sub(
+                BcMath::sub(BcMath::str($rfLine->approved_quantity), $alreadyIssued),
+                BcMath::add(BcMath::str($rfLine->canceled_quantity), $batchByLine[$rfLine->id] ?? '0')
+            );
+
+            if (BcMath::isPositive($alreadyIssued) || BcMath::isPositive($remainingAfter)) {
+                throw new ContractException(409, 'recipient_invalid', 'Recipient must accept partial handover before matching acknowledgment or posting.', [
+                    'failed_intent_committed' => false,
+                    'current' => $current ?? $this->formatIssue($issue),
+                    'setup_blockers' => [],
+                ]);
+            }
+        }
     }
 
     /**

@@ -630,14 +630,16 @@ class ActualIssueController extends Controller
                 }
 
                 if ($rf) {
+                    $current = $this->issueService->formatIssue($issue);
                     $this->issueService->assertRecipientEligible(
                         $chapterId,
                         $issue->recipient_user_id,
                         $rf->requesting_unit_id,
                         [now('UTC'), $issue->handed_over_at, $issue->acknowledged_at],
                         [$issue->prepared_by_user_id, $userId],
-                        $this->issueService->formatIssue($issue)
+                        $current
                     );
+                    $this->issueService->assertPartialHandoverConsent($rf, $issue, $current);
                 } elseif ($issue->recipient_user_id && ($issue->recipient_user_id === $userId || $issue->recipient_user_id === $issue->prepared_by_user_id)) {
                     throw new ContractException(409, 'recipient_invalid', 'Recipient cannot match their own acknowledgment.', [
                         'failed_intent_committed' => false,

@@ -3,6 +3,8 @@
 namespace App\Services\Inventory;
 
 use App\Exceptions\ContractException;
+use App\Http\Resources\PurchaseOrderResource;
+use App\Http\Resources\RepfResource;
 use App\Models\ActualIssue;
 use App\Models\CatalogueUnit;
 use App\Models\CatalogueVariant;
@@ -13,13 +15,23 @@ use App\Models\InternalRf;
 use App\Models\InternalRfLine;
 use App\Models\InternalRfVersion;
 use App\Models\InventoryMovement;
+use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
+use App\Models\Repf;
+use App\Models\RepfLine;
+use App\Models\Stage2RecordHistory;
 use App\Models\StockReservation;
+use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Notifications\DomainNotificationOutboxService;
+use App\Services\Procurement\PurchaseOrderWorkflow;
+use App\Services\Procurement\RepfWorkflow;
 use App\Services\Shared\BcMath;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class InternalRfService
@@ -376,7 +388,10 @@ class InternalRfService
 
             $this->assertExpectedVersions($rf, $input, checkProgress: true);
 
-            if ($rf->status === 'approved') {
+            $wasApproved = $rf->status === 'approved';
+            $committedAt = now('UTC')->toImmutable();
+
+            if ($wasApproved) {
                 $this->assertNoActiveCommitmentsOrIssues($rf, allowIssuedLines: true);
 
                 foreach ($rf->lines as $line) {
@@ -397,9 +412,13 @@ class InternalRfService
 
             $rf->status = 'canceled';
             $rf->cancel_reason = $reason;
-            $rf->closed_at = now();
+            $rf->closed_at = $committedAt;
             $rf->version += 1;
             $rf->save();
+
+            if ($wasApproved) {
+                $this->flagLinkedProcurementDemandCanceled($chapterId, $rf->id, $actorId, $reason, $committedAt);
+            }
 
             $rf = $rf->fresh('lines');
             $formatted = $this->formatRf($rf);
@@ -860,5 +879,124 @@ class InternalRfService
             'handovers' => $handovers,
             'movements' => $movements,
         ];
+    }
+
+    private function flagLinkedProcurementDemandCanceled(
+        string $chapterId,
+        string $rfId,
+        string $actorId,
+        string $reason,
+        CarbonImmutable $committedAt,
+    ): void {
+        if (! Schema::hasTable('repfs') || ! Schema::hasTable('repf_lines')
+            || ! Schema::hasTable('purchase_orders') || ! Schema::hasTable('purchase_order_lines')) {
+            return;
+        }
+
+        $repfLineRows = RepfLine::where('rf_id', $rfId)->get(['id', 'repf_id']);
+        if ($repfLineRows->isEmpty()) {
+            return;
+        }
+
+        $actorUser = User::find($actorId);
+        $actor = $actorUser ? RepfResource::actor($actorUser) : ['user_id' => $actorId, 'display_name' => 'Officer'];
+        $operationId = (string) Str::uuid();
+
+        // Acyclic lock order: internal_rfs (held) -> repfs (asc id) -> purchase_orders (asc id).
+        $openRepfStatuses = ['draft', 'pending_budget_review', 'held', 'returned_for_revision', 'approved', 'partially_ordered'];
+        $repfIds = $repfLineRows->pluck('repf_id')->unique()->sort()->values()->all();
+        $repfs = Repf::where('chapter_id', $chapterId)
+            ->whereIn('id', $repfIds)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->filter(fn (Repf $repf): bool => in_array($repf->status, $openRepfStatuses, true));
+
+        foreach ($repfs as $repf) {
+            RepfLine::where('repf_id', $repf->id)
+                ->where('rf_id', $rfId)
+                ->where('linked_demand_canceled', false)
+                ->update([
+                    'linked_demand_canceled' => true,
+                    'linked_demand_canceled_at' => $committedAt->format('Y-m-d H:i:s.u'),
+                ]);
+
+            $repf->linked_demand_canceled = true;
+            $repf->linked_demand_canceled_at ??= $committedAt;
+            $repf->version++;
+            $repf->save();
+
+            $snapshot = (new RepfResource($repf->load(RepfWorkflow::RELATIONS)))->resolve();
+            $history = RepfWorkflow::history($repf);
+            $history->create([
+                'chapter_id' => $chapterId,
+                'record_kind' => 'repf',
+                'record_id' => $repf->id,
+                'sequence_no' => ((int) (clone $history)->max('sequence_no')) + 1,
+                'version' => (int) $repf->version,
+                'material_version' => (int) $repf->material_version,
+                'is_version_snapshot' => true,
+                'event_type' => 'linked_demand_canceled',
+                'actor_user_id' => $actorId,
+                'reason' => $reason,
+                'snapshot_json' => $snapshot,
+                'operation_json' => ['operation_id' => $operationId, 'from_status' => $repf->status, 'rf_id' => $rfId, 'actor' => $actor],
+                'recorded_at' => $committedAt,
+            ]);
+            $this->outbox->recordIntent('stage2.repf.changed.v1', $chapterId, $repf->id, (int) $repf->version, (int) $repf->material_version);
+        }
+
+        $matchingRepfLineIds = $repfLineRows->pluck('id')->all();
+        $poIds = PurchaseOrderLine::whereIn('repf_line_id', $matchingRepfLineIds)
+            ->pluck('po_id')
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+        if ($poIds === []) {
+            return;
+        }
+
+        $openPoStatuses = ['draft', 'pending_approval', 'returned_for_revision', 'issued', 'partially_received'];
+        $orders = PurchaseOrder::where('chapter_id', $chapterId)
+            ->whereIn('id', $poIds)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->filter(fn (PurchaseOrder $po): bool => in_array($po->status, $openPoStatuses, true));
+
+        foreach ($orders as $po) {
+            PurchaseOrderLine::where('po_id', $po->id)
+                ->whereIn('repf_line_id', $matchingRepfLineIds)
+                ->where('linked_demand_canceled', false)
+                ->update([
+                    'linked_demand_canceled' => true,
+                    'linked_demand_canceled_at' => $committedAt->format('Y-m-d H:i:s.u'),
+                ]);
+
+            $po->linked_demand_canceled = true;
+            $po->linked_demand_canceled_at ??= $committedAt;
+            $po->version++;
+            $po->save();
+
+            $snapshot = PurchaseOrderResource::format($po->load(PurchaseOrderWorkflow::RELATIONS), enforceEvidenceRead: false);
+            $history = PurchaseOrderWorkflow::history($po);
+            $history->create([
+                'chapter_id' => $chapterId,
+                'record_kind' => 'purchase_order',
+                'record_id' => $po->id,
+                'sequence_no' => ((int) (clone $history)->max('sequence_no')) + 1,
+                'version' => (int) $po->version,
+                'material_version' => (int) $po->material_version,
+                'is_version_snapshot' => true,
+                'event_type' => 'linked_demand_canceled',
+                'actor_user_id' => $actorId,
+                'reason' => $reason,
+                'snapshot_json' => $snapshot,
+                'operation_json' => ['operation_id' => $operationId, 'from_status' => $po->status, 'rf_id' => $rfId, 'actor' => $actor],
+                'recorded_at' => $committedAt,
+            ]);
+            $this->outbox->recordIntent('stage2.purchase-order.changed.v1', $chapterId, $po->id, (int) $po->version, (int) $po->material_version);
+        }
     }
 }
