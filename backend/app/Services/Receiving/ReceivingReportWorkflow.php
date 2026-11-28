@@ -158,7 +158,7 @@ final class ReceivingReportWorkflow
 
                 if ($rmId !== null) {
                     // The initial metadata read may have established an older Repeatable Read snapshot.
-                    $rm->load(['lines' => fn ($query) => $query->lockForUpdate()] + array_diff(self::RELATIONS, ['lines']));
+                    $rm->load(['lines' => fn ($query) => $query->lockForUpdate(), ...self::RELATIONS]);
                     $before = ReceivingResource::report($rm);
                 }
 
@@ -171,6 +171,11 @@ final class ReceivingReportWorkflow
                         ->sharedLock()
                         ->get()
                         ->keyBy('id');
+
+                // Take the stock guard before receipt gap locks and catalogue locks.
+                $stockGuard = $lockSourceExclusive
+                    ? ChapterOpeningGuard::where('chapter_id', $chapterId)->lockForUpdate()->firstOrFail()
+                    : null;
 
                 if ($existing = (clone $receipts)->sharedLock()->first()) {
                     return $this->replay($existing, $fingerprint);
@@ -232,7 +237,7 @@ final class ReceivingReportWorkflow
                             throw self::conflict('invalid_transition', 'Only evidence-matched Receiving Reports can be posted.', $before);
                         }
                         [$postingSummary, $coEmitLotIds, $createdDiscrepancies] = $this->post(
-                            $rm, $source, $chapterId, $actorId, $actor, $operationId, $input, $now, $before, $lockedDiscrepancies
+                            $rm, $source, $chapterId, $actorId, $actor, $operationId, $input, $now, $before, $lockedDiscrepancies, $stockGuard
                         );
                         $sourceUpdated = true;
                         break;
@@ -563,6 +568,7 @@ final class ReceivingReportWorkflow
         CarbonImmutable $now,
         ?array $before,
         Collection $lockedDiscrepancies,
+        ChapterOpeningGuard $guard,
     ): array {
         if ((int) $rm->source_material_version !== (int) $input['source_material_version']
             || (int) $source->material_version !== (int) $input['source_material_version']) {
@@ -582,9 +588,6 @@ final class ReceivingReportWorkflow
 
         $policy = self::effectivePolicy($chapterId, 'valuation_rounding', 'FINANCE', 'OpeningValuationPolicyValue', $now);
         $mode = self::roundingMode((string) ($policy->rules_json['rounding_mode'] ?? ''));
-
-        // Serialize shared inventory writers before taking catalogue locks that the participant upgrades.
-        $guard = ChapterOpeningGuard::where('chapter_id', $chapterId)->lockForUpdate()->firstOrFail();
 
         $sourceLines = $source->lines->keyBy('id');
         $variants = CatalogueVariant::where('chapter_id', $chapterId)
