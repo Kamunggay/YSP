@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useState } from 'react';
 import { actionBlockReason, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiMutate, buildQuery, ContractApiError, newActionKey } from '../api/client.ts';
-import type { ApiEnvelope, ChapterAccessSnapshot } from '../api/types.ts';
+import type { ChapterAccessSnapshot } from '../api/types.ts';
+import { readAuthorizedPages } from '../api/pagination.ts';
+import { useSelectionGuard } from '../state/useSelectionGuard.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { SearchableRecordPicker } from '../components/SearchableRecordPicker.tsx';
 import {
@@ -38,6 +40,24 @@ interface ReservationRecord {
   active_quantity: string;
   blocked_quantity: string;
 }
+
+interface RfPins {
+  expected_rf_version: number;
+  expected_rf_material_version: number;
+  expected_rf_progress_version: number;
+}
+
+interface Preparation {
+  id: string;
+  rf_id: string;
+  rf_line_id: string;
+  version: number;
+  prepared_by: { user_id: string };
+}
+
+type PreparationWire = Preparation & (
+  { state: string; selection: RfPins } | ({ status: string } & RfPins)
+);
 
 interface FreeStockRange {
   basis_segment_id: string;
@@ -131,6 +151,13 @@ function emptySignatory(): SignatoryInput {
   };
 }
 
+function matchesCurrentTarget(target: StockTargetInput, lot: CandidateLotInfo, range: FreeStockRange) {
+  return lot.stock_lot_id === target.stock_lot_id && range.basis_segment_id === target.basis_segment_id
+    && range.offset_quantity === target.offset_quantity
+    && String(lot.stock_version) === target.expected_stock_version
+    && String(lot.material_version) === target.expected_lot_material_version;
+}
+
 export function ReservationAndHoldWorkspace({
   userId,
   chapterId,
@@ -141,43 +168,16 @@ export function ReservationAndHoldWorkspace({
   const [viewTab, setViewTab] = useState<'actions' | 'records' | 'status'>('actions');
   const formKey = 'reservation_hold_editor';
 
-  function readSavedDraft(): {
-    rfId?: string;
-    rfLineId?: string;
-    prepId?: string;
-    reservationId?: string;
-    holdId?: string;
-    opKind?: ResHoldOp;
-    reasonCode?: string;
-    reason?: string;
-    resolution?: string;
-    overridePolicyId?: string;
-    treatmentSourceId?: string;
-  } {
+  const [initialDraft] = useState(() => {
     const saved = memoryDraftStore.getDraft(userId, chapterId, formKey);
-    if (!saved) {
-      return {};
-    }
-    try {
-      return JSON.parse(saved.payloadJson) as {
-        rfId?: string;
-        rfLineId?: string;
-        prepId?: string;
-        reservationId?: string;
-        holdId?: string;
-        opKind?: ResHoldOp;
-        reasonCode?: string;
-        reason?: string;
-        resolution?: string;
-        overridePolicyId?: string;
-        treatmentSourceId?: string;
-      };
-    } catch {
-      return {};
-    }
-  }
-
-  const initialDraft = readSavedDraft();
+    return saved ? JSON.parse(saved.payloadJson) as {
+      rfId?: string; rfLineId?: string; prepId?: string; reservationId?: string; holdId?: string;
+      opKind?: ResHoldOp; reasonCode?: string; reason?: string; resolution?: string;
+      overridePolicyId?: string; treatmentSourceId?: string; targets?: StockTargetInput[];
+      ranges?: StockRangeInput[]; signatories?: SignatoryInput[];
+    } : {};
+  });
+  const [dirty, setDirty] = useState(() => Boolean(memoryDraftStore.getDraft(userId, chapterId, formKey)));
   const [rfId, setRfId] = useState(initialDraft.rfId ?? '');
   const [rfLineId, setRfLineId] = useState(initialDraft.rfLineId ?? '');
   const [prepId, setPrepId] = useState(initialDraft.prepId ?? '');
@@ -196,7 +196,8 @@ export function ReservationAndHoldWorkspace({
   const [expectedRfVersion, setExpectedRfVersion] = useState('1');
   const [expectedRfMaterialVersion, setExpectedRfMaterialVersion] = useState('1');
   const [expectedRfProgressVersion, setExpectedRfProgressVersion] = useState('1');
-  const [expectedPrepVersion, setExpectedPrepVersion] = useState('1');
+  const [preparation, setPreparation] = useState<PreparationWire>();
+  const { capture, invalidate } = useSelectionGuard();
   const [expectedVersion, setExpectedVersion] = useState('1');
   const [expectedMaterialVersion, setExpectedMaterialVersion] = useState('1');
   const [overridePolicyId, setOverridePolicyId] = useState(initialDraft.overridePolicyId ?? '');
@@ -209,9 +210,9 @@ export function ReservationAndHoldWorkspace({
   const [expectedSnapshotSha, setExpectedSnapshotSha] = useState('');
   const [matchesPaper, setMatchesPaper] = useState(true);
 
-  const [targets, setTargets] = useState<StockTargetInput[]>([emptyStockTarget()]);
-  const [ranges, setRanges] = useState<StockRangeInput[]>([emptyStockRange()]);
-  const [signatories, setSignatories] = useState<SignatoryInput[]>([emptySignatory()]);
+  const [targets, setTargets] = useState<StockTargetInput[]>(initialDraft.targets ?? [emptyStockTarget()]);
+  const [ranges, setRanges] = useState<StockRangeInput[]>(initialDraft.ranges ?? [emptyStockRange()]);
+  const [signatories, setSignatories] = useState<SignatoryInput[]>(initialDraft.signatories ?? [emptySignatory()]);
   const [evidenceBinding, setEvidenceBinding] = useState(emptyEvidenceBinding);
 
   const [lookupKey, setLookupKey] = useState('');
@@ -223,56 +224,53 @@ export function ReservationAndHoldWorkspace({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [replayed, setReplayed] = useState(false);
 
-  const loadHolds = useCallback(async () => {
-    const res = await apiGet<StockHoldRecord[]>(`/api/v1/chapters/${chapterId}/stock-holds?limit=25`);
-    setHolds(res.data);
-    if (!holdId && res.data[0]?.id) {
-      setHoldId(res.data[0].id);
-      setExpectedVersion(String(res.data[0].version));
-      setExpectedMaterialVersion(String(res.data[0].material_version));
+  const loadHolds = useCallback(async (current = capture()) => {
+    try {
+      const res = await apiGet<StockHoldRecord[]>(`/api/v1/chapters/${chapterId}/stock-holds?limit=25`);
+      if (!current()) return;
+      setHolds(res.data);
+      if (!holdId && res.data[0]?.id) {
+        setHoldId(res.data[0].id);
+        setExpectedVersion(String(res.data[0].version));
+        setExpectedMaterialVersion(String(res.data[0].material_version));
+      }
+    } catch (failure) {
+      if (current()) setError(failure);
     }
-  }, [chapterId, holdId]);
+  }, [chapterId, holdId, capture]);
 
   useEffect(() => {
     let active = true;
-    void (async () => {
-      try {
-        await loadHolds();
-        if (active) {
-          setError(null);
-        }
-      } catch (err) {
-        if (active) {
-          setError(err);
-        }
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [loadHolds, refreshSignal]);
+    const current = capture();
+    void Promise.resolve().then(() => {
+      if (active) return loadHolds(() => active && current());
+    });
+    return () => { active = false; };
+  }, [capture, loadHolds, refreshSignal]);
 
   const opBlockReason = actionBlockReason(chapterAccess, ...OP_REQUIRED_ACTIONS[opKind]);
 
+  const revalidateRf = useEffectEvent((entries: AllocationQueueEntry[]) => {
+    if (opKind !== 'prepare' || !rfLineId || entries.some((entry) => entry.rf_id === rfId && entry.rf_line_id === rfLineId)) return;
+    changeRf('');
+    setStatusMessage('The previous RF line is no longer available. Choose another RF line.');
+  });
+
   useEffect(() => {
-    if (opKind !== 'prepare' || opBlockReason) return;
+    if ((opKind !== 'prepare' && opKind !== 'commit') || opBlockReason) return;
     let current = true;
     const load = async () => {
-      const entries: AllocationQueueEntry[] = [];
-      let cursor: string | null = null;
-      do {
-        const response: ApiEnvelope<AllocationQueueEntry[]> = await apiGet(
-          `/api/v1/chapters/${chapterId}/allocation-queue${buildQuery({ limit: '100', cursor })}`,
-        );
-        if (!current) return;
-        entries.push(...response.data);
-        cursor = response.page?.next_cursor ?? null;
-      } while (cursor);
+      const entries = await readAuthorizedPages<AllocationQueueEntry>(
+        '/api/v1/chapters/' + chapterId + '/allocation-queue', () => current,
+      );
+      if (!current) return;
       setQueueResult({ generation, entries });
+      revalidateRf(entries);
     };
     void load().catch((failure: unknown) => {
       if (current) {
         setQueueResult({ generation, entries: [], failed: true });
+        revalidateRf([]);
         setError(failure);
       }
     });
@@ -284,9 +282,42 @@ export function ReservationAndHoldWorkspace({
   const queue = currentQueue?.entries ?? [];
   const selectedLine = queue.find((entry) => entry.rf_id === rfId && entry.rf_line_id === rfLineId);
 
+  useEffect(() => {
+    if (opKind !== 'commit' || opBlockReason || !rfId || !prepId) return;
+    let active = true;
+    const path = '/api/v1/chapters/' + chapterId + '/internal-rfs/' + rfId + '/reservation-preparations/' + prepId;
+    void apiGet<PreparationWire>(path).then(({ data }) => {
+      if (!active) return;
+      if (('state' in data ? data.state : data.status) !== 'prepared' || data.rf_id !== rfId || data.rf_line_id !== rfLineId
+        || data.prepared_by.user_id !== userId) {
+        throw new Error('The saved preparation is no longer available. Prepare the reservation again.');
+      }
+      setPreparation(data);
+    }).catch((failure: unknown) => {
+      if (!active) return;
+      setPreparation(undefined);
+      setPrepId('');
+      setOpKind('prepare');
+      setError(failure);
+    });
+    return () => { active = false; };
+  }, [chapterId, opKind, opBlockReason, rfId, rfLineId, prepId, userId, generation]);
+
   const selectedRfId = selectedLine?.rf_id;
   const selectedRfLineId = selectedLine?.rf_line_id;
   const requestedReview = `${generation}:${selectedRfId ?? ''}:${selectedRfLineId ?? ''}`;
+  const revalidateTargets = useEffectEvent((review: AllocationReviewData) => {
+    const lots = review.lines?.find((line) => line.rf_line_id === rfLineId)?.candidate_lots ?? [];
+    const checked = targets.map((target) => target.stock_lot_id && !lots.some((lot) =>
+      selectedLine?.eligible_sources.some((eligible) => eligible.stock_lot_id === lot.stock_lot_id)
+      && lot.free_intervals.some((range) => matchesCurrentTarget(target, lot, range)))
+      ? { ...emptyStockTarget(), quantity: target.quantity } : target);
+    if (checked.some((target, index) => target !== targets[index])) {
+      setTargets(checked);
+      setStatusMessage('A stock range changed. Choose a current range to continue.');
+    }
+  });
+
   useEffect(() => {
     if (opKind !== 'prepare' || opBlockReason || !selectedRfId || !selectedRfLineId) return;
     let current = true;
@@ -303,6 +334,7 @@ export function ReservationAndHoldWorkspace({
           return;
         }
         setReviewData(ranges.data);
+        revalidateTargets(ranges.data);
         setExpectedRfVersion(String(pins.rf_version));
         setExpectedRfMaterialVersion(String(pins.rf_material_version));
         setExpectedRfProgressVersion(String(pins.rf_progress_version));
@@ -315,14 +347,36 @@ export function ReservationAndHoldWorkspace({
   }, [chapterId, opKind, opBlockReason, selectedRfId, selectedRfLineId, requestedReview]);
 
   function chooseRfLine(id: string) {
+    if (id === rfLineId) return;
     const line = queue.find((entry) => entry.rf_line_id === id);
-    setRfId(line?.rf_id ?? '');
+    changeRf(line?.rf_id ?? '');
     setRfLineId(line?.rf_line_id ?? '');
+    setOpKind('prepare');
+  }
+
+  function changeRf(id: string) {
+    selectionChanged();
+    setStatusMessage(null);
+    setResultJson(null);
+    setRfId(id);
+    setRfLineId('');
     setPrepId('');
-    setReservationId('');
+    setPreparation(undefined);
+    clearReservationRanges('');
+    setReservations([]);
     setReviewData(null);
     setReviewGeneration('');
-    setTargets([emptyStockTarget()]);
+  }
+
+  function clearReservationRanges(id: string) {
+    setReservationId(id);
+    setRanges((rows) => rows.map(({ quantity }) => ({ ...emptyStockRange(), quantity })));
+    setTargets((rows) => rows.map(({ quantity }) => ({ ...emptyStockTarget(), quantity })));
+  }
+
+  function selectionChanged() {
+    invalidate();
+    setBusy(false);
     setError(null);
   }
 
@@ -339,58 +393,45 @@ export function ReservationAndHoldWorkspace({
     })) ?? [];
   }) ?? [];
 
-  const allTargetsSelected = targets.every((target) => stockChoices.some(({ lot, range }) =>
-    lot.stock_lot_id === target.stock_lot_id && range.basis_segment_id === target.basis_segment_id
-    && range.offset_quantity === target.offset_quantity
-    && String(lot.stock_version) === target.expected_stock_version
-    && String(lot.material_version) === target.expected_lot_material_version,
-  ));
+  const allTargetsSelected = targets.length > 0 && targets.every((target) => stockChoices.some(({ lot, range }) => matchesCurrentTarget(target, lot, range)));
   const canSubmit = !busy && !opBlockReason
     && (opKind !== 'prepare' || (queueState === 'ready' && selectedLine && allTargetsSelected))
-    && (opKind !== 'commit' || (rfId && prepId));
+    && (opKind !== 'commit' || (prepId === preparation?.id && rfId === preparation.rf_id));
 
   function reloadPicker() {
     setReviewData(null);
     setReviewGeneration('');
-    setTargets([emptyStockTarget()]);
+    setTargets((rows) => rows.map(({ quantity }) => ({ ...emptyStockTarget(), quantity })));
     setPickerRevision((revision) => revision + 1);
   }
 
-  function parkDraftInMemory() {
-    memoryDraftStore.saveDraft({
-      userId,
-      chapterId,
-      formKey,
-      label: `Reservation/Hold (${opKind})`,
-      baseVersion: Number.parseInt(expectedVersion, 10) || null,
-      pendingActionKey: null,
-      payloadJson: JSON.stringify({
-        rfId,
-        rfLineId,
-        prepId,
-        reservationId,
-        holdId,
-        opKind,
-        reasonCode,
-        reason,
-        resolution,
-        overridePolicyId,
-        treatmentSourceId,
-      }),
+  useEffect(() => {
+    if (!dirty) {
+      memoryDraftStore.clearDraft(userId, chapterId, formKey);
+      return;
+    }
+    const payloadJson = JSON.stringify({
+      rfId, rfLineId, prepId, reservationId, holdId, opKind, reasonCode, reason, resolution,
+      overridePolicyId, treatmentSourceId, targets, ranges, signatories,
     });
-    setStatusMessage('Reservation and hold changes saved as a temporary draft for this session.');
-  }
+    memoryDraftStore.saveDraft({
+      userId, chapterId, formKey, label: 'Reservation and hold', baseVersion: null, pendingActionKey: null, payloadJson,
+    });
+  }, [dirty, userId, chapterId, formKey, rfId, rfLineId, prepId, reservationId, holdId, opKind, reasonCode,
+    reason, resolution, overridePolicyId, treatmentSourceId, targets, ranges, signatories]);
 
   const loadRfAllocations = useCallback(async () => {
     if (!rfId.trim()) {
       return;
     }
+    const current = capture();
     setError(null);
     try {
       const [rev, resv] = await Promise.all([
         apiGet<AllocationReviewData>(`/api/v1/chapters/${chapterId}/internal-rfs/${rfId.trim()}/allocation-review`),
         apiGet<ReservationRecord[]>(`/api/v1/chapters/${chapterId}/internal-rfs/${rfId.trim()}/reservations?limit=25`),
       ]);
+      if (!current()) return;
       setReviewData(rev.data);
       setReservations(resv.data);
       if (rev.data.rf) {
@@ -405,9 +446,9 @@ export function ReservationAndHoldWorkspace({
         setReservationId(resv.data[0].id);
       }
     } catch (err) {
-      setError(err);
+      if (current()) setError(err);
     }
-  }, [chapterId, rfId, rfLineId, reservationId]);
+  }, [chapterId, rfId, rfLineId, reservationId, capture]);
 
   useEffect(() => {
     if (opKind === 'prepare' || opKind === 'commit' || refreshSignal === 0 || !rfId.trim()) {
@@ -462,8 +503,15 @@ export function ReservationAndHoldWorkspace({
           override_policy_id: overridePolicyId.trim() || null,
           reason: reason.trim(),
         };
-      case 'commit':
-        return { ...rfVers, expected_preparation_version: Number.parseInt(expectedPrepVersion, 10) || 1 };
+      case 'commit': {
+        const pins = preparation && ('selection' in preparation ? preparation.selection : preparation);
+        return {
+          expected_rf_version: pins?.expected_rf_version,
+          expected_rf_material_version: pins?.expected_rf_material_version,
+          expected_rf_progress_version: pins?.expected_rf_progress_version,
+          expected_preparation_version: preparation?.version,
+        };
+      }
       case 'release':
         return { ...entVers, ...rfVers, ranges: toWireRanges(ranges), reason: reason.trim(), release_kind: releaseKind };
       case 'reallocate':
@@ -506,6 +554,7 @@ export function ReservationAndHoldWorkspace({
   async function executeAction(e: React.FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
+    const current = capture();
     setBusy(true);
     setError(null);
     setReplayed(false);
@@ -525,8 +574,8 @@ export function ReservationAndHoldWorkspace({
     const key = newActionKey();
     try {
       const { result } = await apiMutate<Record<string, unknown>>(target.method, target.path, buildBody(), key);
+      if (!current()) return;
       const { record, operationId } = unwrapMutationData<Record<string, unknown>>(result.data);
-      memoryDraftStore.clearDraft(userId, chapterId, formKey);
       setReplayed(result.replayed);
       setResultJson(result.data);
       setLookupKey(key);
@@ -541,14 +590,18 @@ export function ReservationAndHoldWorkspace({
             : undefined;
       if (opKind === 'prepare' && returnedId) {
         setPrepId(returnedId);
-        setExpectedPrepVersion(String(record.version));
         setOpKind('commit');
       } else if (opKind === 'commit' && returnedId) {
         setReservationId(returnedId);
+        setDirty(false);
         setPrepId('');
+        setPreparation(undefined);
         setOpKind('prepare');
         reloadPicker();
-      } else if (opKind === 'placeHold' && returnedId) {
+      } else if (opKind !== 'prepare') {
+        setDirty(false);
+      }
+      if (opKind === 'placeHold' && returnedId) {
         setHoldId(returnedId);
       }
       if (typeof record.version === 'number') {
@@ -582,63 +635,68 @@ export function ReservationAndHoldWorkspace({
       setStatusMessage(`${actionLabels[opKind]}. Reference: ${key}`);
       if (opKind !== 'prepare' && opKind !== 'commit') {
         await loadHolds();
-        if (rfId.trim()) await loadRfAllocations();
+        if (current() && rfId.trim()) await loadRfAllocations();
       }
     } catch (err) {
+      if (!current()) return;
       setError(err);
-      if ((opKind === 'prepare' || opKind === 'commit') && err instanceof ContractApiError && [403, 404, 409].includes(err.status)) {
+      if ((opKind === 'prepare' || opKind === 'commit') && err instanceof ContractApiError && [403, 404, 409, 422].includes(err.status)) {
         setPrepId('');
+        setPreparation(undefined);
         setOpKind('prepare');
         reloadPicker();
         setStatusMessage('Availability or access changed. Choose a current stock range and prepare again.');
       }
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   }
 
   async function inspectSubresource(url: string) {
+    const current = capture();
     setError(null);
     try {
       const res = await apiGet<unknown>(url);
-      setResultJson(res.data);
+      if (current()) setResultJson(res.data);
     } catch (err) {
-      setError(err);
+      if (current()) setError(err);
     }
   }
 
   async function lookupByKey(e: React.FormEvent) {
     e.preventDefault();
+    const current = capture();
     setError(null);
     try {
       const res = await apiGet<unknown>(
         `/api/v1/chapters/${chapterId}/reservation-operations/by-key${buildQuery({ action_key: lookupKey.trim() })}`,
       );
-      setResultJson(res.data);
+      if (current()) setResultJson(res.data);
     } catch (err) {
-      setError(err);
+      if (current()) setError(err);
     }
   }
 
   async function lookupByOpId(e: React.FormEvent) {
     e.preventDefault();
+    const current = capture();
     if (!lookupOpId.trim()) {
       return;
     }
     setError(null);
     try {
       const res = await apiGet<unknown>(`/api/v1/chapters/${chapterId}/reservation-operations/${lookupOpId.trim()}`);
-      setResultJson(res.data);
+      if (current()) setResultJson(res.data);
     } catch (err) {
-      setError(err);
+      if (current()) setError(err);
     }
   }
 
   return (
-    <main className="p03-workspace-shell">
+    <main className="p03-workspace-shell" onChange={(event) => { if (!(event.target instanceof HTMLInputElement) || event.target.type !== 'search') setDirty(true); }}>
       <div className="p03-workspace-inner">
         <header className="p03-top-header surface-card">
-          {opKind === 'prepare' ? (
+          {opKind === 'prepare' || opKind === 'commit' ? (
             <div className="form-stack">
               <SearchableRecordPicker
                 label="Approved RF line"
@@ -647,13 +705,13 @@ export function ReservationAndHoldWorkspace({
                   label: `${entry.rf_reference} ? ${entry.item_code} / ${entry.variant_code} ? ${entry.variant_label} ? ${entry.unreserved_outstanding_quantity} ${entry.unit_code} needed`,
                 }))}
                 value={rfLineId}
-                disabled={busy || queueState !== 'ready'}
+                disabled={queueState !== 'ready'}
                 onSelect={chooseRfLine}
               />
               {queueState === 'loading' && !opBlockReason ? <p role="status">Loading allocation queue?</p> : null}
               {queueState === 'failed' ? <button type="button" onClick={reloadPicker}>Reload allocation queue</button> : null}
             </div>
-          ) : opKind !== 'commit' && (
+          ) : (
           <div className="p03-header-search-row">
             <div className="p03-search-input-wrap">
               <svg
@@ -673,7 +731,7 @@ export function ReservationAndHoldWorkspace({
                 id="res-rf"
                 className="form-control p03-search-input"
                 value={rfId}
-                onChange={(e) => setRfId(e.target.value)}
+                onChange={(e) => changeRf(e.target.value)}
                 placeholder="Enter requisition reference to load stock allocations..."
                 aria-label="Enter requisition reference"
               />
@@ -684,7 +742,7 @@ export function ReservationAndHoldWorkspace({
                 <button
                   type="button"
                   className="p03-search-clear-btn"
-                  onClick={() => setRfId('')}
+                  onClick={() => changeRf('')}
                 >
                   Clear
                 </button>
@@ -790,13 +848,13 @@ export function ReservationAndHoldWorkspace({
                       Preparation Reference
                     </label>
                     {opKind === 'prepare' || opKind === 'commit' ? (
-                      <p id="res-prep">{prepId ? 'Ready to commit' : 'No reservation prepared'}</p>
+                      <p id="res-prep">{preparation ? 'Ready to commit' : prepId ? 'Checking preparation' : 'No reservation prepared'}</p>
                     ) : (
                       <input
                         id="res-prep"
                         className="form-control"
                         value={prepId}
-                        onChange={(e) => setPrepId(e.target.value)}
+                        onChange={(e) => { selectionChanged(); setPrepId(e.target.value); }}
                       />
                     )}
                   </div>
@@ -808,7 +866,7 @@ export function ReservationAndHoldWorkspace({
                       id="res-id"
                       className="form-control"
                       value={reservationId}
-                      onChange={(e) => setReservationId(e.target.value)}
+                      onChange={(e) => { selectionChanged(); clearReservationRanges(e.target.value); }}
                     />
                   </div>
                 </div>
@@ -821,7 +879,7 @@ export function ReservationAndHoldWorkspace({
                     id="hold-id"
                     className="form-control"
                     value={holdId}
-                    onChange={(e) => setHoldId(e.target.value)}
+                    onChange={(e) => { selectionChanged(); setHoldId(e.target.value); }}
                   />
                 </div>
 
@@ -925,7 +983,7 @@ export function ReservationAndHoldWorkspace({
                       id="rh-op"
                       className="form-control"
                       value={opKind}
-                      onChange={(e) => setOpKind(e.target.value as ResHoldOp)}
+                      onChange={(e) => { selectionChanged(); setOpKind(e.target.value as ResHoldOp); }}
                     >
                       <option value="prepare">1. Prepare Stock Reservation</option>
                       <option value="commit">2. Confirm Prepared Reservation</option>
@@ -1022,32 +1080,36 @@ export function ReservationAndHoldWorkspace({
                                 options={stockChoices}
                                 value={selection?.id ?? ''}
                                 onSelect={(id) => {
+                                  selectionChanged();
+                                  setPrepId('');
+                                  setPreparation(undefined);
                                   const choice = stockChoices.find((option) => option.id === id);
                                   updateTarget(choice ? {
                                     stock_lot_id: choice.lot.stock_lot_id,
                                     basis_segment_id: choice.range.basis_segment_id,
                                     offset_quantity: choice.range.offset_quantity,
-                                    quantity: choice.range.quantity,
+                                    quantity: target.quantity,
                                     expected_lot_material_version: String(choice.lot.material_version),
                                     expected_stock_version: String(choice.lot.stock_version),
-                                  } : emptyStockTarget());
+                                  } : { ...emptyStockTarget(), quantity: target.quantity });
                                 }}
-                                disabled={busy || !selectedLine || requestedReview !== reviewGeneration}
+                                disabled={!selectedLine || requestedReview !== reviewGeneration}
                               />
-                              {selection ? (
+                              {selectedLine ? (
                                 <label className="form-group">
                                   <span className="form-label">Reserve quantity {index + 1}</span>
                                   <input
                                     className="form-control"
                                     inputMode="decimal"
                                     required
+                                    disabled={busy}
                                     value={target.quantity}
                                     onChange={(event) => updateTarget({ ...target, quantity: event.target.value })}
                                   />
                                 </label>
                               ) : null}
                               {targets.length > 1 ? (
-                                <button type="button" onClick={() => setTargets((rows) => rows.filter((_, position) => position !== index))}>
+                                <button type="button" onClick={() => { selectionChanged(); setTargets((rows) => rows.filter((_, position) => position !== index)); }}>
                                   Remove range {index + 1}
                                 </button>
                               ) : null}
@@ -1055,7 +1117,7 @@ export function ReservationAndHoldWorkspace({
                           );
                         })}
                         {stockChoices.length > 1 && targets.length < 50 ? (
-                          <button type="button" onClick={() => setTargets((rows) => [...rows, emptyStockTarget()])}>Add range</button>
+                          <button type="button" onClick={() => { selectionChanged(); setTargets((rows) => [...rows, emptyStockTarget()]); }}>Add range</button>
                         ) : null}
                       </div>
                     ) : (opKind === 'reallocate' || opKind === 'placeHold') && (
@@ -1068,6 +1130,7 @@ export function ReservationAndHoldWorkspace({
                       <input
                         className="form-control"
                         value={overridePolicyId}
+                        disabled={busy}
                         onChange={(e) => setOverridePolicyId(e.target.value)}
                       />
                     </div>
@@ -1104,6 +1167,7 @@ export function ReservationAndHoldWorkspace({
                       <label className="form-label" htmlFor="reservation-reason">Reason</label>
                       <input
                         id="reservation-reason"
+                        disabled={busy}
                         className="form-control"
                         required
                         value={reason}
@@ -1276,7 +1340,7 @@ export function ReservationAndHoldWorkspace({
                     <button
                       className="btn-batcave-secondary"
                       type="button"
-                      onClick={parkDraftInMemory}
+                      onClick={() => { setDirty(true); setStatusMessage('Draft saved for this chapter.'); }}
                     >
                       Save Temporary Draft
                     </button>
