@@ -1735,7 +1735,7 @@ class ActualIssueTest extends TestCase
             ->assertJsonPath('status', 'posted');
 
         $finalRf = $this->asBrowserOfficer($this->requesterId)
-            ->getJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rf['id']}")
+            ->get("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rf['id']}", ['Accept' => 'application/json'])
             ->assertStatus(200)->json('data');
         $this->assertSame('partially_issued', $finalRf['fulfillment']);
         $this->assertSame('4', $finalRf['lines'][0]['progress']['issued_quantity']);

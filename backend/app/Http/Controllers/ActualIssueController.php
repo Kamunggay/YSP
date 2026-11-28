@@ -15,8 +15,6 @@ use App\Models\InventoryLot;
 use App\Models\InventoryMovement;
 use App\Models\InventoryPosting;
 use App\Models\IssueReconciliation;
-use App\Models\StockHold;
-use App\Models\StockHoldRange;
 use App\Models\StockReservation;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Delivery\RequisitionIssueService;
@@ -52,11 +50,10 @@ class ActualIssueController extends Controller
         $actionKey = $this->actionKey($request);
 
         try {
+            $this->assertRawJsonArrayField($request, 'lines', 'targets');
             $rawLines = $request->input('lines');
             if (! is_array($rawLines) || empty($rawLines)) {
-                return response()->json([
-                    'error' => ['code' => 'invalid_input', 'message' => 'lines must be a non-empty array.'],
-                ], 422, ['Cache-Control' => 'no-store']);
+                throw new ContractException(422, 'invalid_input', 'lines must be a non-empty array.');
             }
 
             $handedOverAt = $request->input('handed_over_at');
@@ -83,33 +80,7 @@ class ActualIssueController extends Controller
                         ]);
                     }
 
-                    foreach (['expected_rf_version', 'expected_rf_material_version', 'expected_rf_progress_version'] as $pinField) {
-                        if (! is_int($request->input($pinField))) {
-                            throw new ContractException(422, 'invalid_input', "{$pinField} is required and must be an integer.");
-                        }
-                    }
-
-                    if ((int) $request->input('expected_rf_version') !== (int) $rf->version) {
-                        throw new ContractException(409, 'version_conflict', 'expected_rf_version mismatch.', [
-                            'failed_intent_committed' => false,
-                            'current' => null,
-                            'setup_blockers' => [],
-                        ]);
-                    }
-                    if ((int) $request->input('expected_rf_material_version') !== (int) $rf->material_version) {
-                        throw new ContractException(409, 'material_version_conflict', 'expected_rf_material_version mismatch.', [
-                            'failed_intent_committed' => false,
-                            'current' => null,
-                            'setup_blockers' => [],
-                        ]);
-                    }
-                    if ((int) $request->input('expected_rf_progress_version') !== (int) $rf->progress_version) {
-                        throw new ContractException(409, 'progress_version_conflict', 'expected_rf_progress_version mismatch.', [
-                            'failed_intent_committed' => false,
-                            'current' => null,
-                            'setup_blockers' => [],
-                        ]);
-                    }
+                    $this->issueService->assertRfPinsValid($rf, $request->all());
 
                     if (! is_string($recipientId) || $recipientId === '') {
                         throw new ContractException(422, 'invalid_input', 'recipient_id is required.');
@@ -123,7 +94,7 @@ class ActualIssueController extends Controller
                         [$userId]
                     );
 
-                    $preparedLines = $this->resolveSelectionLines($chapterId, $rf, $rawLines);
+                    $preparedLines = $this->issueService->resolveSelectionLines($chapterId, $rf, $rawLines);
                 } else {
                     if ($recipientId && $recipientId === $userId) {
                         throw new ContractException(409, 'recipient_invalid', 'Issuing officer cannot be the recipient of their own actual issue.', [
@@ -189,20 +160,7 @@ class ActualIssueController extends Controller
                     'material_sha256' => $materialSha,
                 ]);
 
-                foreach ($preparedLines as $pl) {
-                    ActualIssueLine::create([
-                        'actual_issue_id' => $issue->id,
-                        'requisition_line_id' => $pl['rf_line_id'],
-                        'reservation_id' => $pl['reservation_id'],
-                        'variant_id' => $pl['variant_id'],
-                        'unit_id' => $pl['unit_id'],
-                        'lot_id' => $pl['lot_id'],
-                        'basis_segment_id' => $pl['basis_segment_id'],
-                        'offset_quantity' => $pl['offset_quantity'],
-                        'allocated_quantity' => $pl['allocated_quantity'],
-                        'issued_quantity' => $pl['issued_quantity'],
-                    ]);
-                }
+                $this->issueService->syncIssueLines($issue, $preparedLines);
 
                 $formatted = $this->issueService->formatIssue($issue->fresh(['lines', 'reconciliations']));
                 ActualIssueHistory::create([
@@ -248,7 +206,7 @@ class ActualIssueController extends Controller
                 return response()->json($response, 201, ['Cache-Control' => 'no-store']);
             });
         } catch (ContractException $e) {
-            return response()->json($e->toArray(), $e->statusCode, ['Cache-Control' => 'no-store']);
+            return EnforceBrowserAuthority::error($e);
         }
     }
 
@@ -299,6 +257,7 @@ class ActualIssueController extends Controller
         $actionKey = $this->actionKey($request);
 
         try {
+            $this->assertRawJsonArrayField($request, 'lines', 'targets');
             $handedOverInstant = $request->has('handed_over_at')
                 ? $this->parseOptionalUtcInstant($request->input('handed_over_at'), 'handed_over_at')
                 : null;
@@ -348,7 +307,7 @@ class ActualIssueController extends Controller
                 $formattedCurrent = $this->issueService->formatIssue($issue);
 
                 if ($rf) {
-                    foreach (['expected_version', 'expected_material_version', 'expected_rf_version', 'expected_rf_material_version', 'expected_rf_progress_version'] as $pinField) {
+                    foreach (['expected_version', 'expected_material_version'] as $pinField) {
                         if (! is_int($request->input($pinField))) {
                             throw new ContractException(422, 'invalid_input', "{$pinField} is required and must be an integer.");
                         }
@@ -382,27 +341,7 @@ class ActualIssueController extends Controller
                             'setup_blockers' => [],
                         ]);
                     }
-                    if ((int) $request->input('expected_rf_version') !== (int) $rf->version) {
-                        throw new ContractException(409, 'version_conflict', 'expected_rf_version mismatch.', [
-                            'failed_intent_committed' => false,
-                            'current' => $formattedCurrent,
-                            'setup_blockers' => [],
-                        ]);
-                    }
-                    if ((int) $request->input('expected_rf_material_version') !== (int) $rf->material_version) {
-                        throw new ContractException(409, 'material_version_conflict', 'expected_rf_material_version mismatch.', [
-                            'failed_intent_committed' => false,
-                            'current' => $formattedCurrent,
-                            'setup_blockers' => [],
-                        ]);
-                    }
-                    if ((int) $request->input('expected_rf_progress_version') !== (int) $rf->progress_version) {
-                        throw new ContractException(409, 'progress_version_conflict', 'expected_rf_progress_version mismatch.', [
-                            'failed_intent_committed' => false,
-                            'current' => $formattedCurrent,
-                            'setup_blockers' => [],
-                        ]);
-                    }
+                    $this->issueService->assertRfPinsValid($rf, $request->all(), true, $formattedCurrent);
                     if (! is_string($recipientId) || $recipientId === '') {
                         throw new ContractException(422, 'invalid_input', 'recipient_id is required.');
                     }
@@ -422,7 +361,7 @@ class ActualIssueController extends Controller
                         $formattedCurrent
                     );
 
-                    $preparedLines = $this->resolveSelectionLines($chapterId, $rf, $rawLines, $formattedCurrent);
+                    $preparedLines = $this->issueService->resolveSelectionLines($chapterId, $rf, $rawLines, $formattedCurrent);
                 } else {
                     if (is_array($rawLines) && ! empty($rawLines)) {
                         $this->validateDisjointLineTargets($rawLines);
@@ -458,20 +397,7 @@ class ActualIssueController extends Controller
 
                 if ($preparedLines !== null) {
                     $issue->lines()->delete();
-                    foreach ($preparedLines as $pl) {
-                        ActualIssueLine::create([
-                            'actual_issue_id' => $issue->id,
-                            'requisition_line_id' => $pl['rf_line_id'],
-                            'reservation_id' => $pl['reservation_id'],
-                            'variant_id' => $pl['variant_id'],
-                            'unit_id' => $pl['unit_id'],
-                            'lot_id' => $pl['lot_id'],
-                            'basis_segment_id' => $pl['basis_segment_id'],
-                            'offset_quantity' => $pl['offset_quantity'],
-                            'allocated_quantity' => $pl['allocated_quantity'],
-                            'issued_quantity' => $pl['issued_quantity'],
-                        ]);
-                    }
+                    $this->issueService->syncIssueLines($issue, $preparedLines);
                 } elseif (is_array($rawLines) && ! empty($rawLines)) {
                     $issue->lines()->delete();
                     foreach ($rawLines as $line) {
@@ -574,7 +500,7 @@ class ActualIssueController extends Controller
                 return response()->json($response, 200, ['Cache-Control' => 'no-store']);
             });
         } catch (ContractException $e) {
-            return response()->json($e->toArray(), $e->statusCode, ['Cache-Control' => 'no-store']);
+            return EnforceBrowserAuthority::error($e);
         }
     }
 
@@ -859,30 +785,14 @@ class ActualIssueController extends Controller
         }
 
         try {
-            $rfExists = InternalRf::where('chapter_id', $chapterId)
-                ->where('id', $issue->requisition_id)
-                ->exists();
-
-            if ($rfExists) {
-                foreach (['expected_version', 'expected_material_version', 'expected_rf_version', 'expected_rf_material_version', 'expected_rf_progress_version'] as $pinField) {
-                    if (! is_int($request->input($pinField))) {
-                        throw new ContractException(422, 'invalid_input', "{$pinField} is required and must be an integer.");
-                    }
-                }
-                if (! is_string($request->input('acknowledgment_id')) || $request->input('acknowledgment_id') === '') {
-                    throw new ContractException(422, 'invalid_input', 'acknowledgment_id is required.');
-                }
-                $sources = $request->input('current_sources');
-                if (! is_array($sources) || empty($sources)) {
-                    throw new ContractException(422, 'invalid_input', 'current_sources must be a non-empty array.');
-                }
-            }
+            $this->assertRawJsonArrayField($request, 'current_sources', 'targets');
 
             $result = $this->issueService->postActualIssueBatch(
                 $issue,
                 $this->actorId($request),
                 $request->all(),
-                $this->actionKey($request)
+                $this->actionKey($request),
+                requireHttpContractPins: true
             );
 
             return response()->json($result, 200, ['Cache-Control' => 'no-store']);
@@ -1266,197 +1176,27 @@ class ActualIssueController extends Controller
         }
     }
 
-    /**
-     * Validate and resolve exact RF-line / reservation / lot target selections inside the write transaction.
-     *
-     * @param  array<int, array<string, mixed>>  $rawLines
-     * @param  array<string, mixed>|null  $currentIssue
-     * @return array<int, array<string, mixed>>
-     */
-    private function resolveSelectionLines(string $chapterId, InternalRf $rf, array $rawLines, ?array $currentIssue = null): array
+    private function assertRawJsonArrayField(Request $request, string $field, ?string $nestedListField = null): void
     {
-        $this->validateDisjointLineTargets($rawLines);
-
-        $seenRfLines = [];
-        $seenReservations = [];
-        $reservationIds = [];
-        $lotIds = [];
-
-        foreach ($rawLines as $idx => $line) {
-            if (! is_array($line)) {
-                throw new ContractException(422, 'invalid_input', "Line {$idx} must be an object.");
-            }
-            $rfLineId = $line['rf_line_id'] ?? null;
-            $resId = $line['reservation_id'] ?? null;
-            if (! is_string($rfLineId) || $rfLineId === '' || ! is_string($resId) || $resId === '') {
-                throw new ContractException(422, 'invalid_input', "Line {$idx} requires rf_line_id and reservation_id.");
-            }
-            if (isset($seenRfLines[$rfLineId])) {
-                throw new ContractException(422, 'invalid_input', "Duplicate rf_line_id {$rfLineId} in selection.");
-            }
-            if (isset($seenReservations[$resId])) {
-                throw new ContractException(422, 'invalid_input', "Duplicate reservation_id {$resId} in selection.");
-            }
-            $seenRfLines[$rfLineId] = true;
-            $seenReservations[$resId] = true;
-
-            if (! is_int($line['expected_reservation_version'] ?? null) || ! is_int($line['expected_reservation_material_version'] ?? null)) {
-                throw new ContractException(422, 'invalid_input', "Line {$idx} requires expected_reservation_version and expected_reservation_material_version.");
-            }
-            if (empty($line['targets']) || ! is_array($line['targets']) || count($line['targets']) > 50) {
-                throw new ContractException(422, 'invalid_input', "Line {$idx} requires 1 to 50 stock targets.");
-            }
-
-            $reservationIds[] = $resId;
-
-            foreach ($line['targets'] as $tIdx => $target) {
-                if (! is_array($target)
-                    || ! is_string($target['stock_lot_id'] ?? null) || $target['stock_lot_id'] === ''
-                    || ! is_string($target['basis_segment_id'] ?? null) || $target['basis_segment_id'] === ''
-                    || ! is_string($target['offset_quantity'] ?? null)
-                    || ! is_string($target['quantity'] ?? null)
-                    || ! is_int($target['expected_lot_material_version'] ?? null)
-                    || ! is_int($target['expected_stock_version'] ?? null)) {
-                    throw new ContractException(422, 'invalid_input', "Line {$idx} target {$tIdx} is missing required stock fields or version pins.");
+        $content = $request->getContent();
+        if ($content === '') {
+            return;
+        }
+        $decoded = json_decode($content, false);
+        if (! is_object($decoded) || ! property_exists($decoded, $field)) {
+            return;
+        }
+        $list = $decoded->{$field};
+        if (! is_array($list)) {
+            throw new ContractException(422, 'invalid_input', "{$field} must be a JSON array.");
+        }
+        if ($nestedListField !== null) {
+            foreach ($list as $idx => $item) {
+                if (is_object($item) && property_exists($item, $nestedListField) && ! is_array($item->{$nestedListField})) {
+                    throw new ContractException(422, 'invalid_input', "{$field}[{$idx}].{$nestedListField} must be a JSON array.");
                 }
-                if (BcMath::comp($target['quantity'], '0') <= 0) {
-                    throw new ContractException(422, 'invalid_input', 'Target quantity must be positive.');
-                }
-                $lotIds[] = $target['stock_lot_id'];
             }
         }
-
-        sort($reservationIds);
-        $reservationIds = array_values(array_unique($reservationIds));
-        $reservations = StockReservation::where('chapter_id', $chapterId)
-            ->whereIn('id', $reservationIds)
-            ->with('allocations')
-            ->orderBy('id')
-            ->lockForUpdate()
-            ->get()
-            ->keyBy('id');
-
-        sort($lotIds);
-        $lotIds = array_values(array_unique($lotIds));
-
-        StockHold::where('chapter_id', $chapterId)
-            ->where('status', 'active')
-            ->orderBy('id')
-            ->lockForUpdate()
-            ->get();
-
-        $activeHoldsByLot = StockHoldRange::where('chapter_id', $chapterId)
-            ->whereIn('lot_id', $lotIds)
-            ->whereHas('hold', fn ($q) => $q->where('status', 'active'))
-            ->get()
-            ->groupBy('lot_id');
-
-        $lots = InventoryLot::where('chapter_id', $chapterId)
-            ->whereIn('id', $lotIds)
-            ->orderBy('id')
-            ->lockForUpdate()
-            ->get()
-            ->keyBy('id');
-
-        $conflict = static fn (string $code, string $message) => new ContractException(409, $code, $message, [
-            'failed_intent_committed' => false,
-            'current' => $currentIssue,
-            'setup_blockers' => [],
-        ]);
-
-        $preparedLines = [];
-        foreach ($rawLines as $line) {
-            $rfLineId = (string) $line['rf_line_id'];
-            $resId = (string) $line['reservation_id'];
-
-            $rfLine = $rf->lines->firstWhere('id', $rfLineId);
-            if (! $rfLine) {
-                throw new ContractException(404, 'invalid_source', "RF line {$rfLineId} not found.");
-            }
-
-            /** @var StockReservation|null $reservation */
-            $reservation = $reservations->get($resId);
-            if (! $reservation) {
-                throw new ContractException(404, 'invalid_source', "Reservation {$resId} not found.");
-            }
-            if ($reservation->source_type !== 'RF'
-                || $reservation->source_id !== $rf->id
-                || ($reservation->rf_line_id ?? $reservation->source_line_id) !== $rfLine->id) {
-                throw $conflict('reservation_conflict', "Reservation {$resId} does not belong to RF line {$rfLine->id}.");
-            }
-            if ($reservation->status !== 'ACTIVE') {
-                throw $conflict('reservation_conflict', "Reservation {$resId} is not active.");
-            }
-            if ((int) $line['expected_reservation_version'] !== (int) $reservation->version) {
-                throw $conflict('reservation_conflict', 'Reservation version conflict.');
-            }
-            if ((int) $line['expected_reservation_material_version'] !== (int) $reservation->material_version) {
-                throw $conflict('material_version_conflict', 'Reservation material_version conflict.');
-            }
-
-            foreach ($line['targets'] as $target) {
-                $lotId = (string) $target['stock_lot_id'];
-                $segId = (string) $target['basis_segment_id'];
-                $offset = BcMath::str($target['offset_quantity']);
-                $qty = BcMath::str($target['quantity']);
-
-                /** @var InventoryLot|null $lot */
-                $lot = $lots->get($lotId);
-                if (! $lot) {
-                    throw new ContractException(404, 'invalid_source', "Stock lot {$lotId} not found.");
-                }
-                if ($lot->variant_id !== $rfLine->variant_id || $lot->unit_id !== $rfLine->unit_id) {
-                    throw $conflict('stock_ineligible', "Stock lot {$lotId} does not match RF line variant or unit.");
-                }
-                if ((int) $target['expected_lot_material_version'] !== (int) $lot->material_version) {
-                    throw $conflict('material_version_conflict', "Lot {$lotId} material_version conflict.");
-                }
-                if ((int) $target['expected_stock_version'] !== (int) $lot->stock_version) {
-                    throw $conflict('stock_version_conflict', "Lot {$lotId} stock_version conflict.");
-                }
-
-                $ownsInterval = false;
-                foreach ($reservation->allocations->where('status', 'active') as $alloc) {
-                    $rem = BcMath::sub($alloc->quantity, BcMath::add($alloc->consumed_quantity, $alloc->released_quantity));
-                    if ($alloc->lot_id === $lotId && $alloc->basis_segment_id === $segId && BcMath::intervalContains($alloc->offset_quantity, $rem, $offset, $qty)) {
-                        $ownsInterval = true;
-                        break;
-                    }
-                }
-                if (! $ownsInterval) {
-                    throw $conflict('reservation_conflict', 'Requested target interval is not covered by active reservation allocations.');
-                }
-
-                foreach ($activeHoldsByLot->get($lotId, collect()) as $hr) {
-                    if (BcMath::intervalsOverlap($offset, $qty, $hr->offset_quantity, $hr->quantity)) {
-                        throw $conflict('stock_held', 'Target interval is currently under an active stock hold.');
-                    }
-                }
-
-                if (strtoupper($lot->condition) !== 'USABLE'
-                    || strtoupper($lot->custody) !== 'STOCKROOM') {
-                    throw $conflict('stock_ineligible', "Stock lot {$lotId} is not usable stockroom stock.");
-                }
-
-                $preparedLines[] = [
-                    'rf_line_id' => $rfLine->id,
-                    'reservation_id' => $reservation->id,
-                    'variant_id' => $rfLine->variant_id,
-                    'unit_id' => $rfLine->unit_id,
-                    'lot_id' => $lot->id,
-                    'basis_segment_id' => $segId,
-                    'offset_quantity' => $offset,
-                    'allocated_quantity' => $qty,
-                    'issued_quantity' => $qty,
-                ];
-            }
-        }
-
-        if (count($preparedLines) > 100) {
-            throw new ContractException(422, 'invalid_input', 'Actual issue cannot exceed 100 material target lines.');
-        }
-
-        return $preparedLines;
     }
 
     private function validateDisjointLineTargets(array $rawLines): void
