@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { actionBlockReason, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiGetText, apiMutate, buildQuery, ContractApiError, formatManilaTime, newActionKey } from '../api/client.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
@@ -301,6 +301,20 @@ export function ActualIssueWorkspace({
   }, [dirty, userId, chapterId, formKey, rfId, issueId, opKind, recipientId, handedOverAt, acknowledgedAt,
     acceptsPartial, issueLines, reviseReason, reconcileReason, finding]);
 
+  const revalidateRf = useEffectEvent((approved: Rf[]) => {
+    if (rfId && !approved.some((row) => row.id === rfId)) changeSelection('', 'rf');
+  });
+  const revalidateBatch = useEffectEvent((batches: Issue[]) => {
+    if (issueId && !batches.some((batch) => batch.id === issueId)) changeSelection('', 'issue');
+  });
+  const revalidateRecipient = useEffectEvent((eligible: Officer[]) => {
+    if (recipientId && !eligible.some((row) => row.user_id === recipientId)) {
+      invalidate();
+      setBusy(false);
+      setRecipientId('');
+    }
+  });
+
   useEffect(() => {
     let active = true;
     void readAuthorizedPages<Rf>(base + '/internal-rfs', () => active)
@@ -308,12 +322,12 @@ export function ActualIssueWorkspace({
         if (!active) return;
         const approved = rows.filter((row) => row.status === 'approved' || row.status === 'closed');
         setRfs(approved);
-        setRfId((id) => approved.some((row) => row.id === id) ? id : '');
+        revalidateRf(approved);
       })
       .catch((failure: unknown) => {
         if (!active) return;
         setRfs([]);
-        setRfId('');
+        revalidateRf([]);
         setError(failure);
       });
     return () => { active = false; };
@@ -353,8 +367,9 @@ export function ActualIssueWorkspace({
           if (reservation.active_hold_ids.length) reservation.allocations = [];
         }
       }
-      setWorkflow({ rf: data, issues: batches.filter((issue) => issue.rf_id === rfId && issue.chapter_id === chapterId).map(readIssue), reservations: scopedStock });
-      setIssueId((id) => batches.some((issue) => issue.id === id && issue.rf_id === rfId && issue.chapter_id === chapterId) ? id : '');
+      const scopedBatches = batches.filter((issue) => issue.rf_id === rfId && issue.chapter_id === chapterId).map(readIssue);
+      setWorkflow({ rf: data, issues: scopedBatches, reservations: scopedStock });
+      revalidateBatch(scopedBatches);
       setIssueLines((rows) => rows.map((row) => {
         const reservation = scopedStock.find((candidate) => candidate.id === row.reservation_id && candidate.allocations.length > 0);
         return reservation && String(reservation.material_version) === row.expected_reservation_material_version
@@ -364,10 +379,7 @@ export function ActualIssueWorkspace({
       }));
     }).catch((failure: unknown) => {
       if (!active) return;
-      setWorkflow(undefined);
-      setIssueId('');
-      setRecipientId('');
-      setIssueLines((rows) => rows.map(clearIssueLine));
+      revalidateRf([]);
       setError(failure);
     });
     return () => { active = false; };
@@ -410,11 +422,11 @@ export function ActualIssueWorkspace({
     }).then((rows) => {
       if (!active) return;
       setCandidateResult({ rfId, unitId, rows });
-      setRecipientId((id) => rows.some((row) => row.user_id === id) ? id : '');
+      revalidateRecipient(rows);
     }).catch((failure: unknown) => {
       if (!active) return;
       setCandidateResult(undefined);
-      setRecipientId('');
+      revalidateRecipient([]);
       setError(failure);
     });
     return () => { active = false; };
@@ -434,9 +446,7 @@ export function ActualIssueWorkspace({
         && value.target.record_id === issueId ? value : undefined);
     }).catch((failure: unknown) => {
       if (!active) return;
-      setIssueId('');
-      setIssueDetail(undefined);
-      setSignedEvidence(undefined);
+      revalidateBatch([]);
       setError(failure);
     });
     return () => { active = false; };
