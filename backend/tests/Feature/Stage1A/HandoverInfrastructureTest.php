@@ -601,29 +601,19 @@ class HandoverInfrastructureTest extends TestCase
             'progress_version' => 1,
         ]);
 
-        // 1. Prepare actual issue
-        $preparePayload = [
+        // 1. Seed prepared actual issue directly (test covers reconciliation, not prepare)
+        $issue = ActualIssue::create([
+            'chapter_id' => $this->chapterId,
+            'requisition_id' => $rfId,
+            'issue_number' => 'IS-RECON-1',
+            'status' => 'prepared',
             'recipient_name' => 'Recon Custodian',
-            'lines' => [
-                [
-                    'variant_id' => 'VAR-RECON-01',
-                    'unit_id' => 'UNIT-PCS',
-                    'actual_quantity' => '12.0000',
-                ],
-            ],
-        ];
-
-        $prepareResp = $this->asBrowserOfficer($this->userId, (string) Str::uuid())
-            ->postJson(
-                "/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}/actual-issues",
-                $preparePayload
-            );
-
-        $prepareResp->assertStatus(201)
-            ->assertJsonPath('data.status', 'prepared')
-            ->assertJsonPath('data.recipient_name', 'Recon Custodian');
-
-        $issueId = $prepareResp->json('data.id');
+            'prepared_by_user_id' => $this->userId,
+            'material_version' => 1,
+            'version' => 1,
+            'handover_fence' => 'none',
+        ]);
+        $issueId = $issue->id;
 
         // 2. Post reconciliation record (handed_over_unposted requires matched acknowledgment or evidence reference)
         $reconPayload = [

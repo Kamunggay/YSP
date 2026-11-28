@@ -27,6 +27,7 @@ use App\Http\Controllers\RepfMutationController;
 use App\Http\Controllers\ReservationAndHoldController;
 use App\Http\Controllers\SalesOrderAcceptanceController;
 use App\Http\Controllers\SalesOrderController;
+use App\Http\Controllers\Stage2InventoryQueryController;
 use App\Http\Controllers\Stage2ReportController;
 use App\Http\Controllers\StockQueryController;
 use App\Http\PaperEvidenceDownload;
@@ -64,6 +65,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/candidates/requesting-units', [CandidateListController::class, 'requestingUnits'])->middleware('stage-one.action:candidates.read');
     Route::get('/candidates/evidence', [CandidateListController::class, 'evidence'])->middleware('stage-one.action:evidence.read');
     Route::get('/candidates/events', [CandidateListController::class, 'events'])->middleware('stage-one.action:candidates.read');
+    Route::get('/replenishment/needs', [Stage2InventoryQueryController::class, 'listReplenishmentNeeds'])->middleware('stage-one.action:replenishment.read');
 });
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:evidence', 'stage-one.chapter')->name('paper-evidence.')->group(function () {
@@ -149,7 +151,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/donations/{da_id}/print', [DonationController::class, 'print'])->middleware('stage-one.action:da.read');
     Route::get('/donation-operations/by-key', [DonationOperationController::class, 'byKey'])->middleware('stage-one.action:da.read');
     Route::get('/donation-operations/{operation_id}', [DonationOperationController::class, 'show'])->middleware('stage-one.action:da.read');
+});
 
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
     foreach ([
         'createDonation' => ['POST', '/donations'],
         'replaceDonation' => ['PUT', '/donations/{da_id}'],
@@ -271,6 +275,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority', 'stag
     Route::get('/stock/variants/{variant_id}', [StockQueryController::class, 'readVariantStock'])->middleware('stage-one.action:stock.read');
     Route::get('/stock/lots', [StockQueryController::class, 'listStockLots'])->middleware('stage-one.action:stock.read');
     Route::get('/stock/lots/{stock_lot_id}', [StockQueryController::class, 'readStockLot'])->middleware('stage-one.action:stock.read');
+    Route::get('/allocation-queue', [Stage2InventoryQueryController::class, 'listAllocationQueue'])->middleware('stage-one.action:allocation_queue.read');
     Route::get('/stock/lots/{stock_lot_id}/eligibility', [StockQueryController::class, 'readStockEligibility'])->middleware('stage-one.action:stock.read');
     Route::get('/stock/lots/{stock_lot_id}/history', [StockQueryController::class, 'listStockLotHistory'])->middleware('stage-one.action:history.read,stock.read');
 

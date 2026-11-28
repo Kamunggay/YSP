@@ -22,7 +22,7 @@ class EnforceStageOneAction
     {
         $authority = $request->attributes->get(ChapterAuthority::class);
         foreach ($actions as $action) {
-            if (! array_intersect($authority->duties(), (ChapterAuthority::ACTION_DUTIES[$action] ?? []))) {
+            if (! array_intersect($authority->duties(), ChapterAuthority::dutiesForAction($action))) {
                 throw new ContractException(403, 'duty_denied', 'Current duty does not permit this action.');
             }
         }
@@ -67,7 +67,7 @@ class EnforceStageOneAction
         $receipt = $request->isMethod('GET') && $request->is('*/internal-rfs/operation-results', '*/internal-rfs/operation-results/*', '*/actual-issue-operations/*', '*/reservation-operations/*', '*/opening-actions/*');
         if (! $rfList && ! $candidateList && ! $receipt) {
             foreach ($actions as $action) {
-                if (in_array($action, ['ipc.authorize', 'alerts.read'], true) || ($action === 'rf.draft' && ! $rf) || ($action === 'rf.read' && $rf)) {
+                if (in_array($action, ['ipc.authorize', 'alerts.read', 'allocation_queue.read'], true) || ($action === 'rf.draft' && ! $rf) || ($action === 'rf.read' && $rf)) {
                     continue;
                 }
                 if ($action === 'rf.approve' && $rf && $authority->routedRfApprover($rf)) {

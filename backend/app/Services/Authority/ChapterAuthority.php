@@ -111,6 +111,11 @@ final class ChapterAuthority
         'allocation_queue.read' => ['allocation_priority' => ['CHAPTER_HEAD', 'AllocationPriorityPolicyValue']],
     ];
 
+    public static function dutiesForAction(string $action): array
+    {
+        return self::ACTION_DUTIES[$action] ?? [];
+    }
+
     public const DUTIES = [
         'COMMITTEE_REQUESTER', 'RF_APPROVER', 'SALES_OFFICER', 'SALES_REVIEWER',
         'FINANCE', 'INVENTORY', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING',
@@ -188,6 +193,59 @@ final class ChapterAuthority
         });
 
         return new self($membership, $chapter, $grants->values(), $version, $alternateScopes);
+    }
+
+    public static function eligibleRecipient(string $chapterId, ?string $userId, ?string $unitId, array $instants): ?DutyGrant
+    {
+        if ($userId === null || $userId === '') {
+            return null;
+        }
+
+        $user = User::whereKey($userId)->sharedLock()->first();
+        if (! $user || ! in_array($user->status, ['active', 'enabled'], true)) {
+            return null;
+        }
+
+        $membership = ChapterMembership::where('chapter_id', $chapterId)
+            ->where('user_id', $userId)
+            ->sharedLock()
+            ->first();
+        if (! $membership || ! $membership->isCurrent()) {
+            return null;
+        }
+
+        $checks = array_values(array_filter($instants, static fn ($t) => $t !== null));
+        if ($checks === []) {
+            $checks = [now('UTC')];
+        }
+
+        foreach ($checks as $instant) {
+            if ($membership->effective_from !== null && $membership->effective_from->gt($instant)) {
+                return null;
+            }
+        }
+
+        $grants = DutyGrant::where('chapter_id', $chapterId)
+            ->where('user_id', $userId)
+            ->where('duty_code', 'COMMITTEE_REQUESTER')
+            ->where('is_alternate', false)
+            ->orderBy('id')
+            ->sharedLock()
+            ->get();
+
+        return $grants->first(function (DutyGrant $grant) use ($unitId, $checks): bool {
+            if (! self::covers($grant, $unitId)) {
+                return false;
+            }
+
+            foreach ($checks as $instant) {
+                if (! self::current($grant, $instant)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
     }
 
     private static function current(DutyGrant $grant, $now): bool
@@ -398,7 +456,7 @@ final class ChapterAuthority
 
     public function allows(string $action, ?string $unitId = null, ?string $decisionScope = null): bool
     {
-        return collect(self::ACTION_DUTIES[$action])->contains(fn ($duty) => $this->allowsDuty($duty, $unitId, $decisionScope));
+        return collect(self::dutiesForAction($action))->contains(fn ($duty) => $this->allowsDuty($duty, $unitId, $decisionScope));
     }
 
     public static function covers(DutyGrant $grant, ?string $unitId, ?string $amount = null): bool

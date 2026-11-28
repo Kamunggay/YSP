@@ -3,11 +3,13 @@
 namespace App\Providers;
 
 use App\Services\Inventory\Participants\ApplyLotRestrictionResolutionParticipant;
+use App\Services\Inventory\Participants\ComputeNetShortageSnapshotParticipant;
+use App\Services\Inventory\Participants\DatabaseOpenProcurementSupplyProvider;
 use App\Services\Inventory\Participants\LotRestrictionResolutionParticipant;
 use App\Services\Inventory\Participants\NetShortageSnapshotParticipant;
+use App\Services\Inventory\Participants\OpenProcurementSupplyProvider;
 use App\Services\Inventory\Participants\PrepareReceivingInventoryParticipant;
 use App\Services\Inventory\Participants\ReceivingInventoryParticipant;
-use App\Services\Inventory\Participants\UnavailableStageTwoParticipants;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -17,9 +19,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->bindIf(NetShortageSnapshotParticipant::class, UnavailableStageTwoParticipants::class);
-        $this->app->bindIf(ReceivingInventoryParticipant::class, PrepareReceivingInventoryParticipant::class);
-        $this->app->bindIf(LotRestrictionResolutionParticipant::class, ApplyLotRestrictionResolutionParticipant::class);
+        $this->app->bind(OpenProcurementSupplyProvider::class, DatabaseOpenProcurementSupplyProvider::class);
+        $this->app->bind(NetShortageSnapshotParticipant::class, ComputeNetShortageSnapshotParticipant::class);
+        $this->app->bind(ReceivingInventoryParticipant::class, PrepareReceivingInventoryParticipant::class);
+        $this->app->bind(LotRestrictionResolutionParticipant::class, ApplyLotRestrictionResolutionParticipant::class);
     }
 
     /**

@@ -6,18 +6,20 @@ use App\Exceptions\ContractException;
 use App\Http\Middleware\EnforceBrowserAuthority;
 use App\Models\IdempotencyRecord;
 use App\Models\InternalRf;
-use App\Models\InventoryLot;
 use App\Models\RfReservationHistory;
 use App\Models\RfReservationPreparation;
 use App\Models\StockHold;
 use App\Models\StockHoldHistory;
 use App\Models\StockReservation;
 use App\Services\Authority\ChapterAuthority;
+use App\Services\Inventory\AllocationSnapshotPage;
 use App\Services\Inventory\InternalRfService;
 use App\Services\Inventory\ReservationService;
+use App\Services\Inventory\RfAllocationReviewService;
 use App\Services\Inventory\StockViewQueryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class ReservationAndHoldController extends Controller
 {
@@ -76,7 +78,7 @@ class ReservationAndHoldController extends Controller
 
             return response()->json($envelope, 201, ['Cache-Control' => 'no-store']);
         } catch (ContractException $e) {
-            return response()->json($e->toArray(), $e->statusCode, ['Cache-Control' => 'no-store']);
+            return response()->json($e->toArray(isset($e->extra['setup_blockers']) ? (string) Str::uuid() : null), $e->statusCode, ['Cache-Control' => 'no-store']);
         }
     }
 
@@ -191,56 +193,31 @@ class ReservationAndHoldController extends Controller
 
             return response()->json($envelope, 200, ['Cache-Control' => 'no-store']);
         } catch (ContractException $e) {
-            return response()->json($e->toArray(), $e->statusCode, ['Cache-Control' => 'no-store']);
+            return response()->json($e->toArray(isset($e->extra['setup_blockers']) ? (string) Str::uuid() : null), $e->statusCode, ['Cache-Control' => 'no-store']);
         }
     }
 
-    public function readRfAllocationReview(string $chapterId, string $rfId): JsonResponse
+    public function readRfAllocationReview(Request $request, string $chapterId, string $rfId, RfAllocationReviewService $review): JsonResponse
     {
-        $rf = InternalRf::where('chapter_id', $chapterId)->where('id', $rfId)->with('lines')->first();
-        if (! $rf) {
-            return response()->json([
-                'error' => ['code' => 'resource_not_found', 'message' => "Internal RF {$rfId} not found."],
-            ], 404, ['Cache-Control' => 'no-store']);
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $rf = InternalRf::where('chapter_id', $chapterId)->whereKey($rfId)->with('lines')->firstOrFail();
+
+        if ($request->server('QUERY_STRING', '') === '') {
+            $data = $review->stockRangeReview($rf);
+        } else {
+            $pagination = app(AllocationSnapshotPage::class);
+            $selectors = $pagination->parseSelectors($request, ['rf_line_id', 'limit', 'cursor']);
+            $lineId = $pagination->requireUuidSelector($selectors['rf_line_id'] ?? '', 'rf_line_id');
+            $line = $rf->lines->firstWhere('id', $lineId);
+            if ($line === null || $rf->status !== 'approved') {
+                throw new ContractException(404, 'resource_not_found', 'Resource not found.');
+            }
+            $data = $review->reviewLine(
+                $authority, $rf, $line, $pagination->parseLimit($selectors['limit'] ?? null), $selectors['cursor'] ?? null,
+            );
         }
 
-        $lineReviews = [];
-        foreach ($rf->lines as $line) {
-            $views = $this->stockViewService->getSevenViews($chapterId, $line->variant_id);
-            $candidateLots = InventoryLot::where('chapter_id', $chapterId)
-                ->where('variant_id', $line->variant_id)
-                ->where('condition', 'USABLE')
-                ->where('custody', 'STOCKROOM')
-                ->where('immediately_allocatable', true)
-                ->orderBy('created_at')
-                ->get()
-                ->map(fn (InventoryLot $lot) => [
-                    'stock_lot_id' => $lot->id,
-                    'basis_segment_id' => $lot->basis_segment_id ?? $lot->id,
-                    'quantity_on_hand' => $lot->quantity_on_hand,
-                    'stock_version' => $lot->stock_version,
-                    'material_version' => $lot->material_version,
-                    'active_holds' => $this->stockViewService->getActiveHoldRangesForLot($chapterId, $lot->id),
-                    'active_reservations' => $this->stockViewService->getActiveReservationRangesForLot($chapterId, $lot->id),
-                ])
-                ->values();
-
-            $lineReviews[] = [
-                'rf_line_id' => $line->id,
-                'variant_id' => $line->variant_id,
-                'unit_id' => $line->unit_id,
-                'views' => $views,
-                'candidate_lots' => $candidateLots,
-            ];
-        }
-
-        return response()->json([
-            'data' => [
-                'rf' => $this->rfService->formatRf($rf),
-                'observed_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
-                'lines' => $lineReviews,
-            ],
-        ], 200, ['Cache-Control' => 'no-store']);
+        return response()->json(['data' => $data], 200, ['Cache-Control' => 'no-store']);
     }
 
     public function listStockHolds(Request $request, string $chapterId): JsonResponse

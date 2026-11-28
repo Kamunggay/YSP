@@ -12,7 +12,6 @@ use App\Models\InternalRf;
 use App\Models\InternalRfLine;
 use App\Models\InternalRfVersion;
 use App\Models\InventoryLot;
-use App\Models\LotRestrictionAssignment;
 use App\Models\PolicyRecord;
 use App\Models\RfReservationAllocation;
 use App\Models\RfReservationHistory;
@@ -22,7 +21,6 @@ use App\Models\StockHoldHistory;
 use App\Models\StockHoldRange;
 use App\Models\StockReservation;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
-use App\Services\Inventory\Participants\DonationRestrictionSupport;
 use App\Services\Inventory\Participants\PrepareRfDemandChangeParticipant;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
@@ -99,6 +97,18 @@ class ReservationService
         }
 
         return DB::transaction(function () use ($chapterId, $rf, $rfLine, $actorId, $input, $targets, $actionKey) {
+            // Capture lot pins for clients that prepared ranges before pins were exposed by the picker.
+            $lots = InventoryLot::where('chapter_id', $chapterId)->whereIn('id', array_column($targets, 'stock_lot_id'))
+                ->get(['id', 'material_version', 'stock_version'])->keyBy('id');
+            foreach ($targets as &$target) {
+                $lot = $lots->get($target['stock_lot_id'] ?? '');
+                if ($lot !== null) {
+                    $target['expected_lot_material_version'] ??= $lot->material_version;
+                    $target['expected_stock_version'] ??= $lot->stock_version;
+                }
+            }
+            unset($target);
+
             $advisory = [
                 'observed_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
                 'requested_total' => $this->sumTargetQuantities($targets),
@@ -172,7 +182,10 @@ class ReservationService
                 ->firstOrFail();
 
             if (
-                (isset($input['expected_rf_version']) && (int) $input['expected_rf_version'] !== (int) $rf->version)
+                (int) $prep->expected_rf_version !== (int) $rf->version
+                || (int) $prep->expected_rf_material_version !== (int) $rf->material_version
+                || (int) $prep->expected_rf_progress_version !== (int) $rf->progress_version
+                || (isset($input['expected_rf_version']) && (int) $input['expected_rf_version'] !== (int) $rf->version)
                 || (isset($input['expected_rf_material_version']) && (int) $input['expected_rf_material_version'] !== (int) $rf->material_version)
                 || (isset($input['expected_rf_progress_version']) && (int) $input['expected_rf_progress_version'] !== (int) $rf->progress_version)
             ) {
@@ -185,12 +198,16 @@ class ReservationService
             $targets = $prep->targets_json ?? [];
             $sortedLotIds = collect($targets)->pluck('stock_lot_id')->unique()->sort()->values()->all();
             $lots = InventoryLot::where('chapter_id', $chapterId)
-                ->whereIn('id', $sortedLotIds)
+                ->where(fn ($query) => $query->whereIn('id', $sortedLotIds)
+                    ->orWhere(fn ($pool) => $pool->where('variant_id', $rfLine->variant_id)->where('unit_id', $rfLine->unit_id)))
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
 
+            $saleCommitments = $this->stockViewQuery->saleCommitmentRanges(
+                $lots->where('variant_id', $rfLine->variant_id)->where('unit_id', $rfLine->unit_id), lock: true,
+            );
             $totalQty = BcMath::str('0');
             foreach ($targets as $target) {
                 $lotId = (string) $target['stock_lot_id'];
@@ -203,7 +220,7 @@ class ReservationService
                     ]);
                 }
 
-                $this->assertLotTargetAvailable($chapterId, $lot, $target, $rf);
+                $this->assertLotTargetAvailable($lot, $target, $rf, $rfLine, $saleCommitments[$lotId] ?? []);
                 $totalQty = BcMath::add($totalQty, $target['quantity']);
             }
 
@@ -378,6 +395,7 @@ class ReservationService
             $reservation->released_quantity = BcMath::add($reservation->released_quantity, $releaseTotal);
             $reservation->version += 1;
             $reservation->material_version += 1;
+            $reservation->unsetRelation('allocations');
             $this->syncReservationStateAndBlocked($reservation);
             $reservation->save();
 
@@ -460,36 +478,29 @@ class ReservationService
             $this->assertReservationVersions($reservation, $rf, $input);
             $this->assertNoUnresolvedHandoverForReservation($chapterId, $rf->id, $reservation->id);
 
-            $allocs = RfReservationAllocation::where('reservation_id', $reservation->id)
-                ->where('status', 'active')
+            $rfLine = InternalRfLine::where('rf_id', $rf->id)
+                ->whereKey($reservation->rf_line_id ?? $reservation->source_line_id)
                 ->lockForUpdate()
-                ->get();
+                ->firstOrFail();
 
-            // Lock all target lots in deterministic order
-            $targetLotIds = collect($toTargets)->pluck('stock_lot_id')->unique()->sort()->values()->all();
+            // Use the same lot-before-allocation order as a commit.
+            $lotIds = collect([...$fromRanges, ...$toTargets])->pluck('stock_lot_id')->unique()->sort()->values()->all();
             $lots = InventoryLot::where('chapter_id', $chapterId)
-                ->whereIn('id', $targetLotIds)
+                ->where(fn ($query) => $query->whereIn('id', $lotIds)
+                    ->orWhere(fn ($pool) => $pool->where('variant_id', $rfLine->variant_id)->where('unit_id', $rfLine->unit_id)))
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
 
-            // Verify target lots eligibility & availability BEFORE mutating old ranges
-            foreach ($toTargets as $target) {
-                $lotId = (string) $target['stock_lot_id'];
-                /** @var InventoryLot|null $lot */
-                $lot = $lots->get($lotId);
-                if (! $lot) {
-                    throw new ContractException(404, 'resource_not_found', "Target stock lot {$lotId} not found.", [
-                        'failed_intent_committed' => false,
-                        'current' => ['reservation' => $this->formatReservation($reservation)],
-                    ]);
-                }
+            $allocs = RfReservationAllocation::where('reservation_id', $reservation->id)
+                ->where('status', 'active')
+                ->lockForUpdate()
+                ->get();
 
-                $this->assertLotTargetAvailable($chapterId, $lot, $target, $rf, $reservation);
-            }
+            $currentReservation = $this->formatReservation($reservation);
 
-            // Release/mark reallocated on from_ranges (works even if held!)
+            // Rollback restores these ranges if a replacement is rejected.
             foreach ($fromRanges as $fr) {
                 $matched = $this->consumeOrReleaseAllocationInterval(
                     $allocs,
@@ -506,6 +517,24 @@ class ReservationService
                         'current' => ['reservation' => $this->formatReservation($reservation)],
                     ]);
                 }
+            }
+
+            $saleCommitments = $this->stockViewQuery->saleCommitmentRanges(
+                $lots->where('variant_id', $rfLine->variant_id)->where('unit_id', $rfLine->unit_id), lock: true,
+            );
+            // Recheck free ranges after releasing only the selected coordinates.
+            foreach ($toTargets as $target) {
+                $lotId = (string) $target['stock_lot_id'];
+                /** @var InventoryLot|null $lot */
+                $lot = $lots->get($lotId);
+                if (! $lot) {
+                    throw new ContractException(404, 'resource_not_found', "Target stock lot {$lotId} not found.", [
+                        'failed_intent_committed' => false,
+                        'current' => ['reservation' => $this->formatReservation($reservation)],
+                    ]);
+                }
+
+                $this->assertLotTargetAvailable($lot, $target, $rf, $rfLine, $saleCommitments[$lotId] ?? [], $currentReservation);
             }
 
             foreach ($toTargets as $tt) {
@@ -526,6 +555,7 @@ class ReservationService
             $reservation->lot_id = $toTargets[0]['stock_lot_id'] ?? $reservation->lot_id;
             $reservation->version += 1;
             $reservation->material_version += 1;
+            $reservation->unsetRelation('allocations');
             $this->syncReservationStateAndBlocked($reservation);
             $reservation->save();
 
@@ -1231,98 +1261,76 @@ class ReservationService
     }
 
     private function assertLotTargetAvailable(
-        string $chapterId,
         InventoryLot $lot,
         array $target,
         InternalRf $rf,
-        ?StockReservation $ignoreReservation = null
+        InternalRfLine $rfLine,
+        array $saleCommitments,
+        ?array $currentReservation = null,
     ): void {
-        if (strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
-            throw new ContractException(409, 'stock_ineligible', "Stock lot {$lot->id} is not usable stockroom inventory.", [
-                'failed_intent_committed' => false,
-                'current' => ['rf' => $this->rfService->formatRf($rf)],
-            ]);
+        $conflict = fn (string $code, string $message) => new ContractException(409, $code, $message, [
+            'failed_intent_committed' => false,
+            'setup_blockers' => [],
+            'current' => [
+                'rf' => null,
+                'preparation' => null,
+                'reservation' => $currentReservation,
+                'hold' => null,
+                'review' => null,
+            ],
+        ]);
+
+        if ($lot->chapter_id !== $rf->chapter_id || $lot->variant_id !== $rfLine->variant_id
+            || $lot->unit_id !== $rfLine->unit_id || strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
+            throw $conflict('availability_conflict', 'Stock lot does not match the approved RF line and usable stockroom scope.');
+        }
+        if (($target['expected_lot_material_version'] ?? null) !== $lot->material_version) {
+            throw $conflict('material_version_conflict', 'Lot material version changed.');
+        }
+        if (($target['expected_stock_version'] ?? null) !== $lot->stock_version) {
+            throw $conflict('availability_conflict', 'Lot stock version changed.');
         }
 
-        if (! ($lot->immediately_allocatable ?? true)
-            || ! DonationRestrictionSupport::allowsRf($lot->segments ?? [], $rf)
-            || LotRestrictionAssignment::where('lot_id', $lot->id)->exists()) {
-            throw new ContractException(409, 'restriction_unsupported', 'restriction unsupported', [
-                'failed_intent_committed' => false,
-                'setup_blockers' => [],
-                'current' => [
-                    'rf' => null,
-                    'preparation' => null,
-                    'reservation' => $ignoreReservation ? $this->formatReservation($ignoreReservation) : null,
-                    'hold' => null,
-                    'review' => null,
-                ],
-            ]);
-        }
-
-        if (isset($target['expected_lot_material_version']) && (int) $target['expected_lot_material_version'] !== (int) $lot->material_version) {
-            throw new ContractException(409, 'material_version_conflict', 'Lot material_version mismatch.', [
-                'failed_intent_committed' => false,
-            ]);
-        }
-        if (isset($target['expected_stock_version']) && (int) $target['expected_stock_version'] !== (int) $lot->stock_version) {
-            throw new ContractException(409, 'version_conflict', 'Lot stock_version mismatch.', [
-                'failed_intent_committed' => false,
-            ]);
+        $scale = $rfLine->identity_at_approval['quantity_scale'] ?? $lot->quantity_scale ?? 0;
+        foreach (['offset_quantity', 'quantity'] as $field) {
+            $value = $target[$field] ?? null;
+            if (! is_string($value) || ! preg_match('/^\d+(?:\.\d{1,6})?$/D', $value)
+                || BcMath::comp($value, BcMath::str($value, $scale)) !== 0) {
+                throw $conflict('availability_conflict', 'The requested range does not use the approved quantity scale.');
+            }
         }
 
         $offset = BcMath::str($target['offset_quantity']);
-        $qty = BcMath::str($target['quantity']);
-        $end = BcMath::add($offset, $qty);
-
-        $consumedData = $this->stockViewQuery->getConsumedIntervalsForLot($lot);
-        if (BcMath::comp($end, $consumedData['basis_total']) > 0) {
-            throw new ContractException(409, 'availability_conflict', 'availability conflict', [
-                'failed_intent_committed' => false,
-                'current' => ['rf' => $this->rfService->formatRf($rf)],
-            ]);
-        }
-        foreach ($consumedData['consumed_intervals'] as $ci) {
-            if (BcMath::intervalsOverlap($offset, $qty, $ci['offset'], $ci['quantity'])) {
-                throw new ContractException(409, 'availability_conflict', 'Target stock interval overlaps already-consumed coordinates.', [
-                    'failed_intent_committed' => false,
-                    'current' => ['rf' => $this->rfService->formatRf($rf)],
-                ]);
+        $quantity = BcMath::str($target['quantity']);
+        $eligibility = app(StockEligibilityEvaluator::class);
+        $covered = [];
+        foreach ($eligibility->segments($lot) as $segment) {
+            if ($segment['basis_segment_id'] !== $target['basis_segment_id']) {
+                continue;
             }
-        }
-
-        // Check active holds on this lot
-        $activeHoldRanges = StockHoldRange::where('chapter_id', $chapterId)
-            ->where('lot_id', $lot->id)
-            ->whereHas('hold', fn ($q) => $q->where('status', 'active'))
-            ->get();
-
-        foreach ($activeHoldRanges as $hr) {
-            if (BcMath::intervalsOverlap($offset, $qty, $hr->offset_quantity, $hr->quantity)) {
-                throw new ContractException(409, 'stock_held', 'Target stock interval overlaps an active stock hold.', [
-                    'failed_intent_committed' => false,
-                    'current' => ['rf' => $this->rfService->formatRf($rf)],
-                ]);
+            $intersections = BcMath::intersectIntervalLists([$segment], [['offset' => $offset, 'quantity' => $quantity]]);
+            if ($intersections === []) {
+                continue;
             }
+            $state = $eligibility->restrictionState(
+                $lot, $segment['restrictions'], $lot->restrictions()->sharedLock()->exists(), $rf->purpose, now('UTC'), $rf,
+            );
+            if (! in_array($state, ['unrestricted', 'bounded'], true)) {
+                throw $conflict('restriction_unsupported', 'Donor conditions do not permit this range for the RF.');
+            }
+            array_push($covered, ...$intersections);
         }
 
-        // Check active allocations on this lot (excluding own reservation if reallocating)
-        $allocQuery = RfReservationAllocation::where('chapter_id', $chapterId)
-            ->where('lot_id', $lot->id)
-            ->where('status', 'active')
-            ->whereHas('reservation', fn ($q) => $q->where('status', 'ACTIVE'));
-
-        if ($ignoreReservation) {
-            $allocQuery->where('reservation_id', '!=', $ignoreReservation->id);
+        if (! BcMath::isPositive($quantity) || BcMath::comp(BcMath::intervalUnionLength($covered), $quantity) !== 0) {
+            throw $conflict('availability_conflict', 'The named basis segment does not contain the requested range.');
         }
 
-        foreach ($allocQuery->get() as $alloc) {
-            $rem = BcMath::sub($alloc->quantity, BcMath::add($alloc->consumed_quantity, $alloc->released_quantity));
-            if (BcMath::isPositive($rem) && BcMath::intervalsOverlap($offset, $qty, $alloc->offset_quantity, $rem)) {
-                throw new ContractException(409, 'availability_conflict', 'Target stock interval overlaps another active reservation.', [
-                    'failed_intent_committed' => false,
-                    'current' => ['rf' => $this->rfService->formatRf($rf)],
-                ]);
+        $consumed = $this->stockViewQuery->getConsumedIntervalsForLot($lot)['consumed_intervals'];
+        $holds = $this->stockViewQuery->getActiveHoldRangesForLot($rf->chapter_id, $lot->id);
+        $reservations = $this->stockViewQuery->getActiveReservationRangesForLot($rf->chapter_id, $lot->id);
+        foreach ([...$consumed, ...$holds, ...$reservations, ...$saleCommitments] as $blocked) {
+            if (BcMath::intervalsOverlap($offset, $quantity, $blocked['offset'], $blocked['quantity'])) {
+                throw $conflict('availability_conflict', 'The requested range overlaps held, reserved or consumed stock.');
             }
         }
     }
