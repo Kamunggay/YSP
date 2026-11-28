@@ -3,6 +3,7 @@
 namespace Tests\Feature\Stage1A;
 
 use App\Models\ActualIssue;
+use App\Models\ActualIssueLine;
 use App\Models\AuditLog;
 use App\Models\BrowserSession;
 use App\Models\CatalogueItem;
@@ -15,11 +16,15 @@ use App\Models\DutyGrant;
 use App\Models\EvidenceBinding;
 use App\Models\EvidenceBlob;
 use App\Models\InternalRf;
+use App\Models\InternalRfLine;
+use App\Models\InventoryLot;
 use App\Models\OpeningCount;
 use App\Models\OpeningRecordHistory;
 use App\Models\OpeningRm;
 use App\Models\PolicyRecord;
+use App\Models\RfReservationAllocation;
 use App\Models\StockHold;
+use App\Models\StockReservation;
 use App\Models\User;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Shared\CanonicalJson;
@@ -569,8 +574,55 @@ class InventoryStage1ATest extends TestCase
             'public_id' => 'recipient@example.invalid', 'name' => 'Recipient', 'email' => 'recipient@example.invalid',
             'password_hash' => hash('sha256', 'test credential'), 'status' => 'active',
         ]);
+        ChapterMembership::create([
+            'chapter_id' => $this->chapterId, 'user_id' => $recipient->id, 'membership_status' => 'active',
+        ]);
+        DutyGrant::create([
+            'chapter_id' => $this->chapterId, 'user_id' => $recipient->id, 'duty_code' => 'COMMITTEE_REQUESTER',
+            'status' => 'active', 'is_alternate' => false, 'valid_from' => now()->subDay(),
+        ]);
         $rf = InternalRf::create([
             'chapter_id' => $this->chapterId, 'requester_user_id' => $recipient->id, 'status' => 'approved',
+            'version' => 1, 'material_version' => 1, 'progress_version' => 1,
+        ]);
+        $unit = CatalogueUnit::create([
+            'chapter_id' => $this->chapterId, 'code' => 'PCS', 'name' => 'Pieces',
+            'quantity_kind' => 'piece', 'quantity_scale' => 0, 'state' => 'active', 'material_version' => 1,
+        ]);
+        $item = CatalogueItem::create([
+            'chapter_id' => $this->chapterId, 'code' => 'MED', 'name' => 'Med Kit',
+            'unit_id' => $unit->id, 'state' => 'active', 'material_version' => 1,
+        ]);
+        $variant = CatalogueVariant::create([
+            'chapter_id' => $this->chapterId, 'item_id' => $item->id, 'sku' => 'MED-1', 'name' => 'Med Kit',
+            'unit_id' => $unit->id, 'quantity_scale' => 0, 'state' => 'active', 'material_version' => 1,
+        ]);
+        $location = CatalogueLocation::create([
+            'chapter_id' => $this->chapterId, 'code' => 'MAIN', 'name' => 'Main', 'kind' => 'stockroom',
+            'state' => 'active', 'material_version' => 1,
+        ]);
+        $lotId = (string) Str::uuid();
+        $lot = InventoryLot::create([
+            'id' => $lotId, 'chapter_id' => $this->chapterId, 'variant_id' => $variant->id, 'unit_id' => $unit->id,
+            'location_id' => $location->id, 'lot_code' => 'LOT-1', 'basis_segment_id' => $lotId,
+            'condition' => 'USABLE', 'custody' => 'STOCKROOM', 'quantity_on_hand' => 5, 'original_quantity' => 5,
+            'quantity_scale' => 0, 'stock_version' => 1, 'material_version' => 1, 'immediately_allocatable' => true,
+        ]);
+        $rfLine = InternalRfLine::create([
+            'rf_id' => $rf->id, 'line_order' => 1, 'variant_id' => $variant->id, 'unit_id' => $unit->id,
+            'requested_quantity' => 5, 'approved_quantity' => 5,
+        ]);
+        $res = StockReservation::create([
+            'chapter_id' => $this->chapterId, 'source_type' => 'RF', 'source_id' => $rf->id,
+            'source_line_id' => $rfLine->id, 'rf_line_id' => $rfLine->id, 'lot_id' => $lot->id,
+            'version' => 1, 'material_version' => 1, 'quantity' => 2, 'committed_quantity' => 2,
+            'active_quantity' => 2, 'fulfilled_quantity' => 0, 'released_quantity' => 0, 'blocked_quantity' => 0,
+            'status' => 'ACTIVE', 'state' => 'active',
+        ]);
+        RfReservationAllocation::create([
+            'chapter_id' => $this->chapterId, 'reservation_id' => $res->id, 'lot_id' => $lot->id,
+            'basis_segment_id' => $lot->basis_segment_id, 'offset_quantity' => '0', 'quantity' => '2',
+            'consumed_quantity' => '0', 'released_quantity' => '0', 'status' => 'active',
         ]);
         $issue = ActualIssue::create([
             'chapter_id' => $this->chapterId, 'requisition_id' => $rf->id, 'issue_number' => 'IS-1',
@@ -578,6 +630,12 @@ class InventoryStage1ATest extends TestCase
             'handed_over_at' => now()->subMinutes(2), 'acknowledged_at' => now()->subMinute(), 'entered_at' => now(),
             'material_json' => ['rf_id' => $rf->id], 'material_sha256' => CanonicalJson::sha256(['rf_id' => $rf->id]),
         ])->refresh();
+        ActualIssueLine::create([
+            'actual_issue_id' => $issue->id, 'requisition_line_id' => $rfLine->id, 'reservation_id' => $res->id,
+            'variant_id' => $variant->id, 'unit_id' => $unit->id, 'lot_id' => $lot->id,
+            'basis_segment_id' => $lot->basis_segment_id, 'offset_quantity' => '0',
+            'allocated_quantity' => '2', 'issued_quantity' => '2',
+        ]);
         $files = [['application/pdf', $this->paperPdf()]];
         $paper = $this->asOfficer($this->userId)->uploadPaper($issue, (string) Str::uuid(), $files)->assertCreated()->json('data');
         $path = "/api/v1/chapters/{$this->chapterId}/actual-issues/{$issue->id}";
@@ -590,7 +648,17 @@ class InventoryStage1ATest extends TestCase
         $this->assertEquals($this->byteBinding($paper), $match['bytes']);
 
         $post = fn () => $this->postJson("{$path}/post", [
-            'expected_version' => 2, 'expected_material_version' => 1, 'acknowledgment_id' => $match['acknowledgment_id'],
+            'expected_version' => 2, 'expected_material_version' => 1,
+            'expected_rf_version' => 1, 'expected_rf_material_version' => 1, 'expected_rf_progress_version' => 1,
+            'acknowledgment_id' => $match['acknowledgment_id'],
+            'current_sources' => [[
+                'reservation_id' => $res->id, 'expected_version' => 1, 'expected_material_version' => 1,
+                'targets' => [[
+                    'stock_lot_id' => $lot->id, 'basis_segment_id' => $lot->basis_segment_id,
+                    'offset_quantity' => '0', 'quantity' => '2',
+                    'expected_lot_material_version' => 1, 'expected_stock_version' => 1,
+                ]],
+            ]],
         ], ['X-Action-Key' => (string) Str::uuid()]);
         $blob = EvidenceBlob::findOrFail($paper['attachments'][0]['attachment_id']);
         $disk = Storage::disk('evidence');

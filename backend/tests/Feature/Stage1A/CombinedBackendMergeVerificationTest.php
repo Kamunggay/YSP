@@ -440,6 +440,8 @@ class CombinedBackendMergeVerificationTest extends TestCase
                         'basis_segment_id' => $basisSegmentId,
                         'offset_quantity' => '0',
                         'quantity' => '6',
+                        'expected_lot_material_version' => $usableLot['material_version'],
+                        'expected_stock_version' => $usableLot['stock_version'],
                     ]],
                 ]],
             ])->assertStatus(201);
@@ -481,6 +483,9 @@ class CombinedBackendMergeVerificationTest extends TestCase
                 'expected_material_version' => $reservationMaterialVersion,
                 'targets' => [[
                     'stock_lot_id' => $openingLotId,
+                    'basis_segment_id' => $basisSegmentId,
+                    'offset_quantity' => '0',
+                    'quantity' => '6',
                     'expected_lot_material_version' => $usableLot['material_version'],
                     'expected_stock_version' => $usableLot['stock_version'],
                 ]],

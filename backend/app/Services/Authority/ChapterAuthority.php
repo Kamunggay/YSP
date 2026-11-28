@@ -131,6 +131,59 @@ final class ChapterAuthority
         return new self($membership, $chapter, $grants->values(), $version, $alternateScopes);
     }
 
+    public static function eligibleRecipient(string $chapterId, ?string $userId, ?string $unitId, array $instants): ?DutyGrant
+    {
+        if ($userId === null || $userId === '') {
+            return null;
+        }
+
+        $user = User::whereKey($userId)->sharedLock()->first();
+        if (! $user || ! in_array($user->status, ['active', 'enabled'], true)) {
+            return null;
+        }
+
+        $membership = ChapterMembership::where('chapter_id', $chapterId)
+            ->where('user_id', $userId)
+            ->sharedLock()
+            ->first();
+        if (! $membership || ! $membership->isCurrent()) {
+            return null;
+        }
+
+        $checks = array_values(array_filter($instants, static fn ($t) => $t !== null));
+        if ($checks === []) {
+            $checks = [now('UTC')];
+        }
+
+        foreach ($checks as $instant) {
+            if ($membership->effective_from !== null && $membership->effective_from->gt($instant)) {
+                return null;
+            }
+        }
+
+        $grants = DutyGrant::where('chapter_id', $chapterId)
+            ->where('user_id', $userId)
+            ->where('duty_code', 'COMMITTEE_REQUESTER')
+            ->where('is_alternate', false)
+            ->orderBy('id')
+            ->sharedLock()
+            ->get();
+
+        return $grants->first(function (DutyGrant $grant) use ($unitId, $checks): bool {
+            if (! self::covers($grant, $unitId)) {
+                return false;
+            }
+
+            foreach ($checks as $instant) {
+                if (! self::current($grant, $instant)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+    }
+
     private static function current(DutyGrant $grant, $now): bool
     {
         return $grant->status === 'active' && in_array($grant->duty_code, self::DUTIES, true)

@@ -6,6 +6,7 @@ use App\Exceptions\ContractException;
 use App\Models\ActualIssue;
 use App\Models\ActualIssueHistory;
 use App\Models\ActualIssueLine;
+use App\Models\DutyGrant;
 use App\Models\EvidenceBinding;
 use App\Models\Handover;
 use App\Models\HandoverLine;
@@ -20,6 +21,7 @@ use App\Models\RfReservationHistory;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Models\StockReservation;
+use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Inventory\InternalRfService;
 use App\Services\Inventory\Participants\DonationRestrictionSupport;
@@ -30,6 +32,7 @@ use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
+use Carbon\CarbonInterface;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -181,26 +184,102 @@ class RequisitionIssueService
                     ->lockForUpdate()
                     ->get();
 
-            // Check current_sources versions if supplied
-            foreach (($payload['current_sources'] ?? []) as $src) {
-                $resId = $src['reservation_id'] ?? null;
-                $res = $resId ? $reservations->get($resId) : null;
-                if (! $res) {
-                    throw new ContractException(404, 'invalid_source', "Reservation {$resId} not found.", [
-                        'failed_intent_committed' => false,
-                        'current' => $this->formatIssue($lockedIssue),
-                    ]);
+            // Check current_sources exact 1-for-1 match and reservation versions if supplied
+            $targetPinsByLineId = [];
+            if (array_key_exists('current_sources', $payload)) {
+                $sources = $payload['current_sources'];
+                if (! is_array($sources) || empty($sources)) {
+                    throw new ContractException(422, 'invalid_input', 'current_sources must be a non-empty array.');
                 }
-                if (isset($src['expected_version']) && (int) $src['expected_version'] !== (int) $res->version) {
-                    throw new ContractException(409, 'version_conflict', "Reservation {$resId} version mismatch.", [
-                        'failed_intent_committed' => false,
-                        'current' => $this->formatIssue($lockedIssue),
-                    ]);
+
+                $seenResIds = [];
+                $unmatchedLines = $issueLines->keyBy('id');
+
+                foreach ($sources as $sIdx => $src) {
+                    if (! is_array($src)) {
+                        throw new ContractException(422, 'invalid_input', "current_sources[{$sIdx}] must be an object.");
+                    }
+                    $resId = $src['reservation_id'] ?? null;
+                    if (! is_string($resId) || $resId === ''
+                        || ! is_int($src['expected_version'] ?? null)
+                        || ! is_int($src['expected_material_version'] ?? null)
+                        || ! is_array($src['targets'] ?? null)
+                        || empty($src['targets'])) {
+                        throw new ContractException(422, 'invalid_input', "current_sources[{$sIdx}] requires reservation_id, expected_version, expected_material_version, and non-empty targets.");
+                    }
+                    if (isset($seenResIds[$resId])) {
+                        throw new ContractException(422, 'invalid_input', "Duplicate reservation_id {$resId} in current_sources.");
+                    }
+                    $seenResIds[$resId] = true;
+
+                    /** @var StockReservation|null $res */
+                    $res = $reservations->get($resId);
+                    if (! $res) {
+                        throw new ContractException(409, 'reservation_conflict', "Reservation {$resId} is not part of this actual issue.", [
+                            'failed_intent_committed' => false,
+                            'current' => $this->formatIssue($lockedIssue),
+                            'setup_blockers' => [],
+                        ]);
+                    }
+                    if ($res->status !== 'ACTIVE') {
+                        throw new ContractException(409, 'reservation_conflict', "Reservation {$resId} is not active.", [
+                            'failed_intent_committed' => false,
+                            'current' => $this->formatIssue($lockedIssue),
+                            'setup_blockers' => [],
+                        ]);
+                    }
+                    if ((int) $src['expected_version'] !== (int) $res->version) {
+                        throw new ContractException(409, 'reservation_conflict', "Reservation {$resId} version mismatch.", [
+                            'failed_intent_committed' => false,
+                            'current' => $this->formatIssue($lockedIssue),
+                            'setup_blockers' => [],
+                        ]);
+                    }
+                    if ((int) $src['expected_material_version'] !== (int) $res->material_version) {
+                        throw new ContractException(409, 'material_version_conflict', "Reservation {$resId} material_version mismatch.", [
+                            'failed_intent_committed' => false,
+                            'current' => $this->formatIssue($lockedIssue),
+                            'setup_blockers' => [],
+                        ]);
+                    }
+
+                    foreach ($src['targets'] as $tIdx => $target) {
+                        if (! is_array($target)
+                            || ! is_string($target['stock_lot_id'] ?? null) || $target['stock_lot_id'] === ''
+                            || ! is_string($target['basis_segment_id'] ?? null) || $target['basis_segment_id'] === ''
+                            || ! is_string($target['offset_quantity'] ?? null) || preg_match('/^\d+(?:\.\d{1,6})?$/', $target['offset_quantity']) !== 1
+                            || ! is_string($target['quantity'] ?? null) || preg_match('/^\d+(?:\.\d{1,6})?$/', $target['quantity']) !== 1
+                            || ! is_int($target['expected_lot_material_version'] ?? null)
+                            || ! is_int($target['expected_stock_version'] ?? null)) {
+                            throw new ContractException(422, 'invalid_input', "current_sources[{$sIdx}].targets[{$tIdx}] is missing required stock target fields or version pins.");
+                        }
+
+                        $matchedLine = $unmatchedLines->first(function (ActualIssueLine $l) use ($resId, $target): bool {
+                            return $l->reservation_id === $resId
+                                && $l->lot_id === $target['stock_lot_id']
+                                && ($l->basis_segment_id ?? $l->lot_id) === $target['basis_segment_id']
+                                && BcMath::comp($l->offset_quantity ?? '0', $target['offset_quantity']) === 0
+                                && BcMath::comp($l->issued_quantity, $target['quantity']) === 0;
+                        });
+
+                        if (! $matchedLine) {
+                            throw new ContractException(409, 'reservation_conflict', 'Posted stock target does not match the immutable signed issue material.', [
+                                'failed_intent_committed' => false,
+                                'current' => $this->formatIssue($lockedIssue),
+                                'setup_blockers' => [],
+                            ]);
+                        }
+
+                        $unmatchedLines->forget($matchedLine->id);
+                        $targetPinsByLineId[$matchedLine->id] = $target;
+                    }
                 }
-                if (isset($src['expected_material_version']) && (int) $src['expected_material_version'] !== (int) $res->material_version) {
-                    throw new ContractException(409, 'material_version_conflict', "Reservation {$resId} material_version mismatch.", [
+
+                if ($unmatchedLines->isNotEmpty()) {
+                    throw new ContractException(409, 'reservation_conflict', 'current_sources omits one or more signed issue targets.', [
                         'failed_intent_committed' => false,
                         'current' => $this->formatIssue($lockedIssue),
+                        'setup_blockers' => [],
                     ]);
                 }
             }
@@ -256,7 +335,35 @@ class RequisitionIssueService
                             'setup_blockers' => [],
                         ]);
                     }
+                    if ($lot && isset($targetPinsByLineId[$line->id])) {
+                        $pin = $targetPinsByLineId[$line->id];
+                        if ((int) $pin['expected_lot_material_version'] !== (int) $lot->material_version) {
+                            throw new ContractException(409, 'material_version_conflict', "Lot {$lot->id} material_version conflict.", [
+                                'failed_intent_committed' => false,
+                                'current' => $this->formatIssue($lockedIssue),
+                                'setup_blockers' => [],
+                            ]);
+                        }
+                        if ((int) $pin['expected_stock_version'] !== (int) $lot->stock_version) {
+                            throw new ContractException(409, 'stock_version_conflict', "Lot {$lot->id} stock_version conflict.", [
+                                'failed_intent_committed' => false,
+                                'current' => $this->formatIssue($lockedIssue),
+                                'setup_blockers' => [],
+                            ]);
+                        }
+                    }
                 }
+            }
+
+            if ($rf && (array_key_exists('current_sources', $payload) || $lockedIssue->recipient_user_id !== null)) {
+                $this->assertRecipientEligible(
+                    $chapterId,
+                    $lockedIssue->recipient_user_id,
+                    $rf->requesting_unit_id,
+                    [now('UTC'), $lockedIssue->handed_over_at, $lockedIssue->acknowledged_at],
+                    [$lockedIssue->prepared_by_user_id, $lockedIssue->matched_by_user_id, $actorId],
+                    $this->formatIssue($lockedIssue)
+                );
             }
 
             // 5. Evidence Binding Fence
@@ -723,5 +830,46 @@ class RequisitionIssueService
             'updated_at' => $issue->updated_at?->format('Y-m-d\TH:i:s.u\Z'),
             'setup_blockers' => [],
         ];
+    }
+
+    /**
+     * Validate that a named recipient is an enabled same-chapter member holding
+     * a current COMMITTEE_REQUESTER grant covering the RF's requesting unit
+     * across all relevant timestamps, and is distinct from forbidden actors.
+     *
+     * @param  array<int, CarbonInterface|null>  $instants
+     * @param  array<int, string|null>  $forbiddenUserIds
+     * @param  array<string, mixed>|null  $current
+     */
+    public function assertRecipientEligible(
+        string $chapterId,
+        ?string $recipientId,
+        ?string $unitId,
+        array $instants,
+        array $forbiddenUserIds = [],
+        ?array $current = null
+    ): DutyGrant {
+        $conflict = static fn (string $message) => new ContractException(409, 'recipient_invalid', $message, [
+            'failed_intent_committed' => false,
+            'current' => $current,
+            'setup_blockers' => [],
+        ]);
+
+        if ($recipientId === null || $recipientId === '') {
+            throw $conflict('Named recipient is required for this handover.');
+        }
+
+        foreach ($forbiddenUserIds as $forbiddenId) {
+            if ($forbiddenId !== null && $forbiddenId !== '' && $recipientId === $forbiddenId) {
+                throw $conflict('Recipient must be distinct from the issuing and matching officers.');
+            }
+        }
+
+        $grant = ChapterAuthority::eligibleRecipient($chapterId, $recipientId, $unitId, $instants);
+        if (! $grant) {
+            throw $conflict('Named recipient is not an enabled chapter member with current COMMITTEE_REQUESTER authority for this requesting unit.');
+        }
+
+        return $grant;
     }
 }
