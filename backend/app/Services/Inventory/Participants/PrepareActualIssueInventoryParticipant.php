@@ -96,13 +96,17 @@ class PrepareActualIssueInventoryParticipant
             if (isset($expectedVersionsByLot[$lot->id])) {
                 $exp = $expectedVersionsByLot[$lot->id];
                 if (isset($exp['expected_lot_material_version']) && (int) $exp['expected_lot_material_version'] !== (int) $lot->material_version) {
-                    throw new ContractException(409, 'version_conflict', "Lot {$lot->id} material_version conflict.", [
+                    throw new ContractException(409, 'material_version_conflict', "Lot {$lot->id} material_version conflict.", [
                         'failed_intent_committed' => false,
+                        'current' => null,
+                        'setup_blockers' => [],
                     ]);
                 }
                 if (isset($exp['expected_stock_version']) && (int) $exp['expected_stock_version'] !== (int) $lot->stock_version) {
-                    throw new ContractException(409, 'version_conflict', "Lot {$lot->id} stock_version conflict.", [
+                    throw new ContractException(409, 'stock_version_conflict', "Lot {$lot->id} stock_version conflict.", [
                         'failed_intent_committed' => false,
+                        'current' => null,
+                        'setup_blockers' => [],
                     ]);
                 }
             }

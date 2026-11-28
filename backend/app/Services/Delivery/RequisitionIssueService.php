@@ -6,6 +6,7 @@ use App\Exceptions\ContractException;
 use App\Models\ActualIssue;
 use App\Models\ActualIssueHistory;
 use App\Models\ActualIssueLine;
+use App\Models\DutyGrant;
 use App\Models\EvidenceBinding;
 use App\Models\Handover;
 use App\Models\HandoverLine;
@@ -20,6 +21,7 @@ use App\Models\RfReservationHistory;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Models\StockReservation;
+use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Inventory\InternalRfService;
 use App\Services\Inventory\Participants\DonationRestrictionSupport;
@@ -30,6 +32,7 @@ use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
+use Carbon\CarbonInterface;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -63,9 +66,10 @@ class RequisitionIssueService
         ActualIssue $issue,
         string $actorId,
         array $payload = [],
-        ?string $idempotencyKey = null
+        ?string $idempotencyKey = null,
+        bool $requireHttpContractPins = false
     ): array {
-        return DB::transaction(function () use ($issue, $actorId, $payload, $idempotencyKey) {
+        return DB::transaction(function () use ($issue, $actorId, $payload, $idempotencyKey, $requireHttpContractPins) {
             $chapterId = $issue->chapter_id;
 
             // 1. Lock RF & lines (if RF exists)
@@ -102,6 +106,7 @@ class RequisitionIssueService
                 throw new ContractException(409, 'material_version_conflict', 'Actual issue has been invalidated and must be revised/re-matched.', [
                     'failed_intent_committed' => false,
                     'current' => $this->formatIssue($lockedIssue),
+                    'setup_blockers' => [],
                 ]);
             }
 
@@ -109,6 +114,7 @@ class RequisitionIssueService
                 throw new ContractException(409, 'handover_unresolved', 'Disputed actual issue must be revised and re-matched before posting.', [
                     'failed_intent_committed' => false,
                     'current' => $this->formatIssue($lockedIssue),
+                    'setup_blockers' => [],
                 ]);
             }
 
@@ -117,49 +123,52 @@ class RequisitionIssueService
                     throw new ContractException(409, 'handover_unresolved', 'Actual issue must have an unresolved or retry_authorized handover fence before posting.', [
                         'failed_intent_committed' => false,
                         'current' => $this->formatIssue($lockedIssue),
+                        'setup_blockers' => [],
                     ]);
                 }
                 if ($lockedIssue->handover_fence === 'none' && ! $lockedIssue->evidence_binding_id && empty($payload['acknowledgment_id'])) {
                     throw new ContractException(409, 'handover_unresolved', 'Actual issue has no active handover match.', [
                         'failed_intent_committed' => false,
                         'current' => $this->formatIssue($lockedIssue),
+                        'setup_blockers' => [],
                     ]);
+                }
+            }
+
+            $formattedCurrent = $this->formatIssue($lockedIssue);
+
+            if ($rf && $requireHttpContractPins) {
+                foreach (['expected_version', 'expected_material_version'] as $pinField) {
+                    if (! is_int($payload[$pinField] ?? null)) {
+                        throw new ContractException(422, 'invalid_input', "{$pinField} is required and must be an integer.");
+                    }
+                }
+                if (! is_string($payload['acknowledgment_id'] ?? null) || $payload['acknowledgment_id'] === '') {
+                    throw new ContractException(422, 'invalid_input', 'acknowledgment_id is required.');
+                }
+                if (! is_array($payload['current_sources'] ?? null) || empty($payload['current_sources'])) {
+                    throw new ContractException(422, 'invalid_input', 'current_sources must be a non-empty array.');
                 }
             }
 
             if (isset($payload['expected_version']) && (int) $payload['expected_version'] !== (int) ($lockedIssue->version ?? 1)) {
                 throw new ContractException(409, 'version_conflict', 'expected_version mismatch.', [
                     'failed_intent_committed' => false,
-                    'current' => $this->formatIssue($lockedIssue),
+                    'current' => $formattedCurrent,
+                    'setup_blockers' => [],
                 ]);
             }
 
             if (isset($payload['expected_material_version']) && (int) $payload['expected_material_version'] !== (int) $lockedIssue->material_version) {
                 throw new ContractException(409, 'material_version_conflict', 'expected_material_version mismatch.', [
                     'failed_intent_committed' => false,
-                    'current' => $this->formatIssue($lockedIssue),
+                    'current' => $formattedCurrent,
+                    'setup_blockers' => [],
                 ]);
             }
 
             if ($rf) {
-                if (isset($payload['expected_rf_version']) && (int) $payload['expected_rf_version'] !== (int) $rf->version) {
-                    throw new ContractException(409, 'version_conflict', 'expected_rf_version mismatch.', [
-                        'failed_intent_committed' => false,
-                        'current' => $this->formatIssue($lockedIssue),
-                    ]);
-                }
-                if (isset($payload['expected_rf_material_version']) && (int) $payload['expected_rf_material_version'] !== (int) $rf->material_version) {
-                    throw new ContractException(409, 'material_version_conflict', 'expected_rf_material_version mismatch.', [
-                        'failed_intent_committed' => false,
-                        'current' => $this->formatIssue($lockedIssue),
-                    ]);
-                }
-                if (isset($payload['expected_rf_progress_version']) && (int) $payload['expected_rf_progress_version'] !== (int) $rf->progress_version) {
-                    throw new ContractException(409, 'progress_version_conflict', 'expected_rf_progress_version mismatch.', [
-                        'failed_intent_committed' => false,
-                        'current' => $this->formatIssue($lockedIssue),
-                    ]);
-                }
+                $this->assertRfPinsValid($rf, $payload, $requireHttpContractPins, $formattedCurrent);
             }
 
             // 3. Lock Reservations & Allocations
@@ -181,26 +190,95 @@ class RequisitionIssueService
                     ->lockForUpdate()
                     ->get();
 
-            // Check current_sources versions if supplied
-            foreach (($payload['current_sources'] ?? []) as $src) {
-                $resId = $src['reservation_id'] ?? null;
-                $res = $resId ? $reservations->get($resId) : null;
-                if (! $res) {
-                    throw new ContractException(404, 'invalid_source', "Reservation {$resId} not found.", [
-                        'failed_intent_committed' => false,
-                        'current' => $this->formatIssue($lockedIssue),
-                    ]);
+            // Check current_sources exact 1-for-1 match and reservation versions if supplied
+            $targetPinsByLineId = [];
+            if (array_key_exists('current_sources', $payload)) {
+                $sources = $payload['current_sources'];
+                if (! is_array($sources) || empty($sources) || ! array_is_list($sources)) {
+                    throw new ContractException(422, 'invalid_input', 'current_sources must be a non-empty array.');
                 }
-                if (isset($src['expected_version']) && (int) $src['expected_version'] !== (int) $res->version) {
-                    throw new ContractException(409, 'version_conflict', "Reservation {$resId} version mismatch.", [
-                        'failed_intent_committed' => false,
-                        'current' => $this->formatIssue($lockedIssue),
-                    ]);
+
+                $seenResIds = [];
+                $unmatchedLines = $issueLines->keyBy('id');
+
+                foreach ($sources as $sIdx => $src) {
+                    if (! is_array($src)) {
+                        throw new ContractException(422, 'invalid_input', "current_sources[{$sIdx}] must be an object.");
+                    }
+                    $resId = $src['reservation_id'] ?? null;
+                    if (! is_string($resId) || $resId === ''
+                        || ! is_int($src['expected_version'] ?? null)
+                        || ! is_int($src['expected_material_version'] ?? null)
+                        || ! is_array($src['targets'] ?? null)
+                        || empty($src['targets'])
+                        || ! array_is_list($src['targets'])) {
+                        throw new ContractException(422, 'invalid_input', "current_sources[{$sIdx}] requires reservation_id, expected_version, expected_material_version, and non-empty targets.");
+                    }
+                    if (isset($seenResIds[$resId])) {
+                        throw new ContractException(422, 'invalid_input', "Duplicate reservation_id {$resId} in current_sources.");
+                    }
+                    $seenResIds[$resId] = true;
+
+                    /** @var StockReservation|null $res */
+                    $res = $reservations->get($resId);
+                    if (! $res) {
+                        throw new ContractException(409, 'reservation_conflict', "Reservation {$resId} is not part of this actual issue.", [
+                            'failed_intent_committed' => false,
+                            'current' => $formattedCurrent,
+                            'setup_blockers' => [],
+                        ]);
+                    }
+                    if ($res->status !== 'ACTIVE') {
+                        throw new ContractException(409, 'reservation_conflict', "Reservation {$resId} is not active.", [
+                            'failed_intent_committed' => false,
+                            'current' => $formattedCurrent,
+                            'setup_blockers' => [],
+                        ]);
+                    }
+                    if ((int) $src['expected_version'] !== (int) $res->version) {
+                        throw new ContractException(409, 'reservation_conflict', "Reservation {$resId} version mismatch.", [
+                            'failed_intent_committed' => false,
+                            'current' => $formattedCurrent,
+                            'setup_blockers' => [],
+                        ]);
+                    }
+                    if ((int) $src['expected_material_version'] !== (int) $res->material_version) {
+                        throw new ContractException(409, 'material_version_conflict', "Reservation {$resId} material_version mismatch.", [
+                            'failed_intent_committed' => false,
+                            'current' => $formattedCurrent,
+                            'setup_blockers' => [],
+                        ]);
+                    }
+
+                    foreach ($src['targets'] as $tIdx => $target) {
+                        $this->validateReviewedStockTarget($target, "current_sources[{$sIdx}].targets[{$tIdx}]");
+
+                        $matchedLine = $unmatchedLines->first(function (ActualIssueLine $l) use ($resId, $target): bool {
+                            return $l->reservation_id === $resId
+                                && $l->lot_id === $target['stock_lot_id']
+                                && ($l->basis_segment_id ?? $l->lot_id) === $target['basis_segment_id']
+                                && BcMath::comp($l->offset_quantity ?? '0', $target['offset_quantity']) === 0
+                                && BcMath::comp($l->issued_quantity, $target['quantity']) === 0;
+                        });
+
+                        if (! $matchedLine) {
+                            throw new ContractException(409, 'reservation_conflict', 'Posted stock target does not match the immutable signed issue material.', [
+                                'failed_intent_committed' => false,
+                                'current' => $formattedCurrent,
+                                'setup_blockers' => [],
+                            ]);
+                        }
+
+                        $unmatchedLines->forget($matchedLine->id);
+                        $targetPinsByLineId[$matchedLine->id] = $target;
+                    }
                 }
-                if (isset($src['expected_material_version']) && (int) $src['expected_material_version'] !== (int) $res->material_version) {
-                    throw new ContractException(409, 'material_version_conflict', "Reservation {$resId} material_version mismatch.", [
+
+                if ($unmatchedLines->isNotEmpty()) {
+                    throw new ContractException(409, 'reservation_conflict', 'current_sources omits one or more signed issue targets.', [
                         'failed_intent_committed' => false,
-                        'current' => $this->formatIssue($lockedIssue),
+                        'current' => $formattedCurrent,
+                        'setup_blockers' => [],
                     ]);
                 }
             }
@@ -256,7 +334,35 @@ class RequisitionIssueService
                             'setup_blockers' => [],
                         ]);
                     }
+                    if ($lot && isset($targetPinsByLineId[$line->id])) {
+                        $pin = $targetPinsByLineId[$line->id];
+                        if ((int) $pin['expected_lot_material_version'] !== (int) $lot->material_version) {
+                            throw new ContractException(409, 'material_version_conflict', "Lot {$lot->id} material_version conflict.", [
+                                'failed_intent_committed' => false,
+                                'current' => $this->formatIssue($lockedIssue),
+                                'setup_blockers' => [],
+                            ]);
+                        }
+                        if ((int) $pin['expected_stock_version'] !== (int) $lot->stock_version) {
+                            throw new ContractException(409, 'stock_version_conflict', "Lot {$lot->id} stock_version conflict.", [
+                                'failed_intent_committed' => false,
+                                'current' => $this->formatIssue($lockedIssue),
+                                'setup_blockers' => [],
+                            ]);
+                        }
+                    }
                 }
+            }
+
+            if ($rf && (array_key_exists('current_sources', $payload) || $lockedIssue->recipient_user_id !== null)) {
+                $this->assertRecipientEligible(
+                    $chapterId,
+                    $lockedIssue->recipient_user_id,
+                    $rf->requesting_unit_id,
+                    [now('UTC'), $lockedIssue->handed_over_at, $lockedIssue->acknowledged_at],
+                    [$lockedIssue->prepared_by_user_id, $lockedIssue->matched_by_user_id, $actorId],
+                    $this->formatIssue($lockedIssue)
+                );
             }
 
             // 5. Evidence Binding Fence
@@ -723,5 +829,305 @@ class RequisitionIssueService
             'updated_at' => $issue->updated_at?->format('Y-m-d\TH:i:s.u\Z'),
             'setup_blockers' => [],
         ];
+    }
+
+    /**
+     * Validate that a named recipient is an enabled same-chapter member holding
+     * a current COMMITTEE_REQUESTER grant covering the RF's requesting unit
+     * across all relevant timestamps, and is distinct from forbidden actors.
+     *
+     * @param  array<int, CarbonInterface|null>  $instants
+     * @param  array<int, string|null>  $forbiddenUserIds
+     * @param  array<string, mixed>|null  $current
+     */
+    public function assertRecipientEligible(
+        string $chapterId,
+        ?string $recipientId,
+        ?string $unitId,
+        array $instants,
+        array $forbiddenUserIds = [],
+        ?array $current = null
+    ): DutyGrant {
+        $conflict = static fn (string $message) => new ContractException(409, 'recipient_invalid', $message, [
+            'failed_intent_committed' => false,
+            'current' => $current,
+            'setup_blockers' => [],
+        ]);
+
+        if ($recipientId === null || $recipientId === '') {
+            throw $conflict('Named recipient is required for this handover.');
+        }
+
+        foreach ($forbiddenUserIds as $forbiddenId) {
+            if ($forbiddenId !== null && $forbiddenId !== '' && $recipientId === $forbiddenId) {
+                throw $conflict('Recipient must be distinct from the issuing and matching officers.');
+            }
+        }
+
+        $grant = ChapterAuthority::eligibleRecipient($chapterId, $recipientId, $unitId, $instants);
+        if (! $grant) {
+            throw $conflict('Named recipient is not an enabled chapter member with current COMMITTEE_REQUESTER authority for this requesting unit.');
+        }
+
+        return $grant;
+    }
+
+    /**
+     * Validate expected RF version, material_version, and progress_version pins.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>|null  $current
+     */
+    public function assertRfPinsValid(InternalRf $rf, array $payload, bool $requireAll = true, ?array $current = null): void
+    {
+        if ($requireAll) {
+            foreach (['expected_rf_version', 'expected_rf_material_version', 'expected_rf_progress_version'] as $pinField) {
+                if (! is_int($payload[$pinField] ?? null)) {
+                    throw new ContractException(422, 'invalid_input', "{$pinField} is required and must be an integer.");
+                }
+            }
+        }
+
+        $conflict = static fn (string $code, string $message) => new ContractException(409, $code, $message, [
+            'failed_intent_committed' => false,
+            'current' => $current,
+            'setup_blockers' => [],
+        ]);
+
+        if (isset($payload['expected_rf_version']) && (int) $payload['expected_rf_version'] !== (int) $rf->version) {
+            throw $conflict('version_conflict', 'expected_rf_version mismatch.');
+        }
+        if (isset($payload['expected_rf_material_version']) && (int) $payload['expected_rf_material_version'] !== (int) $rf->material_version) {
+            throw $conflict('material_version_conflict', 'expected_rf_material_version mismatch.');
+        }
+        if (isset($payload['expected_rf_progress_version']) && (int) $payload['expected_rf_progress_version'] !== (int) $rf->progress_version) {
+            throw $conflict('progress_version_conflict', 'expected_rf_progress_version mismatch.');
+        }
+    }
+
+    /**
+     * Validate a single ReviewedStockTarget entry for required fields, decimal formats, and lot pins.
+     */
+    public function validateReviewedStockTarget(mixed $target, string $contextLabel): void
+    {
+        if (! is_array($target)
+            || ! is_string($target['stock_lot_id'] ?? null) || $target['stock_lot_id'] === ''
+            || ! is_string($target['basis_segment_id'] ?? null) || $target['basis_segment_id'] === ''
+            || ! is_string($target['offset_quantity'] ?? null) || preg_match('/^\d+(?:\.\d{1,6})?$/', $target['offset_quantity']) !== 1
+            || ! is_string($target['quantity'] ?? null) || preg_match('/^\d+(?:\.\d{1,6})?$/', $target['quantity']) !== 1
+            || ! is_int($target['expected_lot_material_version'] ?? null)
+            || ! is_int($target['expected_stock_version'] ?? null)) {
+            throw new ContractException(422, 'invalid_input', "{$contextLabel} is missing required stock target fields or version pins.");
+        }
+
+        if (BcMath::comp($target['quantity'], '0') <= 0) {
+            throw new ContractException(422, 'invalid_input', "{$contextLabel} quantity must be positive.");
+        }
+    }
+
+    /**
+     * Validate and resolve exact RF-line, reservation, and lot target selections inside the write transaction.
+     *
+     * @param  array<int, array<string, mixed>>  $rawLines
+     * @param  array<string, mixed>|null  $currentIssue
+     * @return array<int, array<string, mixed>>
+     */
+    public function resolveSelectionLines(string $chapterId, InternalRf $rf, array $rawLines, ?array $currentIssue = null): array
+    {
+        $seenRfLines = [];
+        $seenReservations = [];
+        $reservationIds = [];
+        $lotIds = [];
+        $allTargets = [];
+
+        foreach ($rawLines as $idx => $line) {
+            if (! is_array($line)) {
+                throw new ContractException(422, 'invalid_input', "Line {$idx} must be an object.");
+            }
+            $rfLineId = $line['rf_line_id'] ?? null;
+            $resId = $line['reservation_id'] ?? null;
+            if (! is_string($rfLineId) || $rfLineId === '' || ! is_string($resId) || $resId === '') {
+                throw new ContractException(422, 'invalid_input', "Line {$idx} requires rf_line_id and reservation_id.");
+            }
+            if (isset($seenRfLines[$rfLineId])) {
+                throw new ContractException(422, 'invalid_input', "Duplicate rf_line_id {$rfLineId} in selection.");
+            }
+            if (isset($seenReservations[$resId])) {
+                throw new ContractException(422, 'invalid_input', "Duplicate reservation_id {$resId} in selection.");
+            }
+            $seenRfLines[$rfLineId] = true;
+            $seenReservations[$resId] = true;
+
+            if (! is_int($line['expected_reservation_version'] ?? null) || ! is_int($line['expected_reservation_material_version'] ?? null)) {
+                throw new ContractException(422, 'invalid_input', "Line {$idx} requires expected_reservation_version and expected_reservation_material_version.");
+            }
+            if (empty($line['targets']) || ! is_array($line['targets']) || ! array_is_list($line['targets']) || count($line['targets']) > 50) {
+                throw new ContractException(422, 'invalid_input', "Line {$idx} requires 1 to 50 stock targets.");
+            }
+
+            $reservationIds[] = $resId;
+
+            foreach ($line['targets'] as $tIdx => $target) {
+                $this->validateReviewedStockTarget($target, "Line {$idx} target {$tIdx}");
+                $allTargets[] = $target;
+                $lotIds[] = $target['stock_lot_id'];
+            }
+        }
+
+        BcMath::assertDisjointIntervals($allTargets);
+
+        sort($reservationIds);
+        $reservationIds = array_values(array_unique($reservationIds));
+        $reservations = StockReservation::where('chapter_id', $chapterId)
+            ->whereIn('id', $reservationIds)
+            ->with('allocations')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
+
+        sort($lotIds);
+        $lotIds = array_values(array_unique($lotIds));
+
+        StockHold::where('chapter_id', $chapterId)
+            ->where('status', 'active')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        $activeHoldsByLot = StockHoldRange::where('chapter_id', $chapterId)
+            ->whereIn('lot_id', $lotIds)
+            ->whereHas('hold', fn ($q) => $q->where('status', 'active'))
+            ->get()
+            ->groupBy('lot_id');
+
+        $lots = InventoryLot::where('chapter_id', $chapterId)
+            ->whereIn('id', $lotIds)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
+
+        $conflict = static fn (string $code, string $message) => new ContractException(409, $code, $message, [
+            'failed_intent_committed' => false,
+            'current' => $currentIssue,
+            'setup_blockers' => [],
+        ]);
+
+        $preparedLines = [];
+        foreach ($rawLines as $line) {
+            $rfLineId = (string) $line['rf_line_id'];
+            $resId = (string) $line['reservation_id'];
+
+            $rfLine = $rf->lines->firstWhere('id', $rfLineId);
+            if (! $rfLine) {
+                throw new ContractException(404, 'invalid_source', "RF line {$rfLineId} not found.");
+            }
+
+            /** @var StockReservation|null $reservation */
+            $reservation = $reservations->get($resId);
+            if (! $reservation) {
+                throw new ContractException(404, 'invalid_source', "Reservation {$resId} not found.");
+            }
+            if ($reservation->source_type !== 'RF'
+                || $reservation->source_id !== $rf->id
+                || ($reservation->rf_line_id ?? $reservation->source_line_id) !== $rfLine->id) {
+                throw $conflict('reservation_conflict', "Reservation {$resId} does not belong to RF line {$rfLine->id}.");
+            }
+            if ($reservation->status !== 'ACTIVE') {
+                throw $conflict('reservation_conflict', "Reservation {$resId} is not active.");
+            }
+            if ((int) $line['expected_reservation_version'] !== (int) $reservation->version) {
+                throw $conflict('reservation_conflict', 'Reservation version conflict.');
+            }
+            if ((int) $line['expected_reservation_material_version'] !== (int) $reservation->material_version) {
+                throw $conflict('material_version_conflict', 'Reservation material_version conflict.');
+            }
+
+            foreach ($line['targets'] as $target) {
+                $lotId = (string) $target['stock_lot_id'];
+                $segId = (string) $target['basis_segment_id'];
+                $offset = BcMath::str($target['offset_quantity']);
+                $qty = BcMath::str($target['quantity']);
+
+                /** @var InventoryLot|null $lot */
+                $lot = $lots->get($lotId);
+                if (! $lot) {
+                    throw new ContractException(404, 'invalid_source', "Stock lot {$lotId} not found.");
+                }
+                if ($lot->variant_id !== $rfLine->variant_id || $lot->unit_id !== $rfLine->unit_id) {
+                    throw $conflict('stock_ineligible', "Stock lot {$lotId} does not match RF line variant or unit.");
+                }
+                if ((int) $target['expected_lot_material_version'] !== (int) $lot->material_version) {
+                    throw $conflict('material_version_conflict', "Lot {$lotId} material_version conflict.");
+                }
+                if ((int) $target['expected_stock_version'] !== (int) $lot->stock_version) {
+                    throw $conflict('stock_version_conflict', "Lot {$lotId} stock_version conflict.");
+                }
+
+                $ownsInterval = false;
+                foreach ($reservation->allocations->where('status', 'active') as $alloc) {
+                    $rem = BcMath::sub($alloc->quantity, BcMath::add($alloc->consumed_quantity, $alloc->released_quantity));
+                    if ($alloc->lot_id === $lotId && $alloc->basis_segment_id === $segId && BcMath::intervalContains($alloc->offset_quantity, $rem, $offset, $qty)) {
+                        $ownsInterval = true;
+                        break;
+                    }
+                }
+                if (! $ownsInterval) {
+                    throw $conflict('reservation_conflict', 'Requested target interval is not covered by active reservation allocations.');
+                }
+
+                foreach ($activeHoldsByLot->get($lotId, collect()) as $hr) {
+                    if (BcMath::intervalsOverlap($offset, $qty, $hr->offset_quantity, $hr->quantity)) {
+                        throw $conflict('stock_held', 'Target interval is currently under an active stock hold.');
+                    }
+                }
+
+                if (strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
+                    throw $conflict('stock_ineligible', "Stock lot {$lotId} is not usable stockroom stock.");
+                }
+
+                $preparedLines[] = [
+                    'rf_line_id' => $rfLine->id,
+                    'reservation_id' => $reservation->id,
+                    'variant_id' => $rfLine->variant_id,
+                    'unit_id' => $rfLine->unit_id,
+                    'lot_id' => $lot->id,
+                    'basis_segment_id' => $segId,
+                    'offset_quantity' => $offset,
+                    'allocated_quantity' => $qty,
+                    'issued_quantity' => $qty,
+                ];
+            }
+        }
+
+        if (count($preparedLines) > 100) {
+            throw new ContractException(422, 'invalid_input', 'Actual issue cannot exceed 100 material target lines.');
+        }
+
+        return $preparedLines;
+    }
+
+    /**
+     * Persist resolved ActualIssueLine rows for an issue batch.
+     *
+     * @param  array<int, array<string, mixed>>  $preparedLines
+     */
+    public function syncIssueLines(ActualIssue $issue, array $preparedLines): void
+    {
+        foreach ($preparedLines as $pl) {
+            ActualIssueLine::create([
+                'actual_issue_id' => $issue->id,
+                'requisition_line_id' => $pl['rf_line_id'],
+                'reservation_id' => $pl['reservation_id'],
+                'variant_id' => $pl['variant_id'],
+                'unit_id' => $pl['unit_id'],
+                'lot_id' => $pl['lot_id'],
+                'basis_segment_id' => $pl['basis_segment_id'],
+                'offset_quantity' => $pl['offset_quantity'],
+                'allocated_quantity' => $pl['allocated_quantity'],
+                'issued_quantity' => $pl['issued_quantity'],
+            ]);
+        }
     }
 }
