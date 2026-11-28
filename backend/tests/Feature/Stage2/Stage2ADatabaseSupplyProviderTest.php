@@ -25,28 +25,29 @@ use Tests\TestCase;
  */
 class Stage2ADatabaseSupplyProviderTest extends TestCase
 {
-    private array $tempTables = [
-        'receiving_discrepancies',
-        'purchase_order_lines',
-        'purchase_orders',
-        'repf_lines',
-        'repfs',
-    ];
+    private string $chapterId;
 
-    private string $chapterId = '';
+    private string $originalConnection;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        if (! Schema::hasTable('chapters')) {
-            Artisan::call('migrate', ['--force' => true]);
-        }
+        $this->originalConnection = DB::getDefaultConnection();
+        $database = getenv('YSP_SUPPLY_FIXTURE_DATABASE');
+        $connection = $database === false
+            ? ['driver' => 'sqlite', 'database' => ':memory:', 'foreign_key_constraints' => true]
+            : array_replace(config('database.connections.mysql'), ['database' => $database, 'url' => null]);
+        config(['database.connections.supply_fixture' => $connection]);
+        DB::setDefaultConnection('supply_fixture');
+        $this->assertSame(
+            [],
+            Schema::getTableListing($database === false ? null : $database),
+            'Supply fixture connection must point to an empty disposable database.',
+        );
+        $this->assertSame(0, Artisan::call('migrate', ['--database' => 'supply_fixture', '--force' => true]));
 
-        foreach ($this->tempTables as $tbl) {
-            Schema::dropIfExists($tbl);
-        }
-
+        // The Leader procurement migration is not part of this integration base.
         Schema::create('repfs', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->uuid('chapter_id');
@@ -91,17 +92,8 @@ class Stage2ADatabaseSupplyProviderTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach ($this->tempTables as $tbl) {
-            Schema::dropIfExists($tbl);
-        }
-        if ($this->chapterId !== '') {
-            DB::table('catalogue_variants')->where('chapter_id', $this->chapterId)->delete();
-            DB::table('catalogue_items')->where('chapter_id', $this->chapterId)->delete();
-            DB::table('catalogue_units')->where('chapter_id', $this->chapterId)->delete();
-            DB::table('catalogue_locations')->where('chapter_id', $this->chapterId)->delete();
-            DB::table('chapter_memberships')->where('chapter_id', $this->chapterId)->delete();
-            DB::table('chapters')->where('id', $this->chapterId)->delete();
-        }
+        DB::purge('supply_fixture');
+        DB::setDefaultConnection($this->originalConnection);
         parent::tearDown();
     }
 
@@ -292,5 +284,28 @@ class Stage2ADatabaseSupplyProviderTest extends TestCase
         $chapterMetrics = $stockViews->getRawMetrics($this->chapterId, null);
         $this->assertSame('150.000000', $chapterMetrics['inbound_open_po_str']);
         $this->assertSame('0.000000', $chapterMetrics['usable_on_hand_str']);
+
+        $withoutRepf = $provider->getInboundSourcesForVariants($this->chapterId, [$variantAId], excludeRepfId: $repfId);
+        $this->assertFalse(collect($withoutRepf)->contains('source_kind', 'repf'));
+
+        if (DB::getDriverName() === 'mysql') {
+            $readOpenPo = fn () => collect($provider->getInboundSourcesForVariants(
+                $this->chapterId, [$variantAId], lock: false,
+            ))->first(fn (array $source) => $source['source_id'] === $poMixedId && $source['coverage_state'] === 'counted')['open_quantity'];
+
+            $writer = DB::build(config('database.connections.supply_fixture'));
+            try {
+                DB::transaction(function () use ($writer, $readOpenPo, $poCountedLineId): void {
+                    // Establish the caller's inventory read view before the receipt reduces outstanding supply.
+                    DB::table('inventory_lots')->count();
+                    $writer->table('purchase_order_lines')->where('id', $poCountedLineId)->update(['outstanding_quantity' => 30]);
+                    $this->assertSame('40.000000', $readOpenPo());
+                });
+                $this->assertSame('30.000000', $readOpenPo());
+            } finally {
+                $writer->disconnect();
+            }
+        }
+
     }
 }

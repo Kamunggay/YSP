@@ -5,25 +5,21 @@ namespace App\Http\Controllers;
 use App\Exceptions\ContractException;
 use App\Http\Requests\AuthInput;
 use App\Models\CatalogueVariant;
-use App\Models\InternalRf;
 use App\Models\InventoryLot;
 use App\Models\InventoryMovement;
 use App\Models\LotRestrictionAssignment;
 use App\Models\StockHold;
-use App\Services\Inventory\StockEligibilityEvaluator;
 use App\Services\Inventory\StockViewQueryService;
 use App\Services\Shared\BcMath;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class StockQueryController extends Controller
 {
     public function __construct(
-        protected StockViewQueryService $stockViewService,
-        protected ?StockEligibilityEvaluator $eligibilityEvaluator = null,
-    ) {
-        $this->eligibilityEvaluator = $eligibilityEvaluator ?? app(StockEligibilityEvaluator::class);
-    }
+        protected StockViewQueryService $stockViewService
+    ) {}
 
     /**
      * GET /api/v1/chapters/{chapter_id}/stock
@@ -213,6 +209,32 @@ class StockQueryController extends Controller
      */
     public function readStockEligibility(Request $request, string $chapterId, string $stockLotId): JsonResponse
     {
+        $selectors = ['intended_use', 'unit_id', 'requesting_unit_id', 'event_id', 'needed_at', 'quantity'];
+        $seen = [];
+        $query = (string) $request->server('QUERY_STRING', '');
+        foreach ($query === '' ? [] : explode('&', $query) as $parameter) {
+            $name = urldecode(explode('=', $parameter, 2)[0]);
+            if (! in_array($name, $selectors, true) || isset($seen[$name])) {
+                throw new ContractException(400, 'invalid_selector', 'Unsupported or duplicate stock eligibility selector.');
+            }
+            $seen[$name] = true;
+        }
+        $intendedUse = $request->query('intended_use');
+        if ($intendedUse !== null && ! in_array($intendedUse, ['internal_use', 'sale', 'booth_custody'], true)) {
+            throw new ContractException(400, 'invalid_selector', 'Invalid intended stock use.');
+        }
+        foreach (['unit_id', 'requesting_unit_id', 'event_id'] as $name) {
+            $value = $request->query($name);
+            if ($value !== null && (! is_string($value) || preg_match(AuthInput::UUID, $value) !== 1)) {
+                throw new ContractException(400, 'invalid_selector', "Invalid {$name} selector.");
+            }
+        }
+        $neededAt = $request->query('needed_at');
+        if ($neededAt !== null && (! is_string($neededAt) || ! CarbonImmutable::canBeCreatedFromFormat($neededAt, 'Y-m-d\TH:i:s.u\Z')
+            && ! CarbonImmutable::canBeCreatedFromFormat($neededAt, 'Y-m-d\TH:i:s\Z'))) {
+            throw new ContractException(400, 'invalid_selector', 'Invalid needed_at selector.');
+        }
+
         $lot = InventoryLot::where('chapter_id', $chapterId)
             ->where('id', $stockLotId)
             ->with(['variant', 'unit'])
@@ -264,52 +286,28 @@ class StockQueryController extends Controller
             ->values()
             ->all();
 
-        if (! empty($restrictions)) {
+        $scale = $lot->quantity_scale ?? 0;
+        $quantity = $request->query('quantity');
+        if ($quantity !== null && (! is_string($quantity) || ! preg_match('/^\d+(?:\.\d{1,6})?$/D', $quantity)
+            || strlen(explode('.', $quantity, 2)[1] ?? '') > $scale || ! BcMath::isPositive($quantity))) {
+            throw new ContractException(400, 'invalid_selector', 'Invalid stock quantity selector.');
+        }
+        $ranges = $this->stockViewService->loadLotRanges(collect([$lot]))[$lot->id];
+        $at = CarbonImmutable::now('UTC');
+        $availability = fn (?string $use) => $this->stockViewService->getLotAvailability(
+            $lot, $at, $use,
+            requestingUnitId: $request->query('requesting_unit_id'),
+            eventId: $request->query('event_id'),
+            neededAt: $neededAt === null ? null : CarbonImmutable::parse($neededAt, 'UTC'),
+            ranges: $ranges,
+        );
+        $available = $availability($intendedUse);
+        $canAllocate = fn (array $projection) => BcMath::isPositive($projection['eligible_free_quantity'])
+            && ($quantity === null || BcMath::comp($projection['eligible_free_quantity'], $quantity) >= 0)
+            && $request->query('unit_id', $lot->unit_id) === $lot->unit_id;
+        if (BcMath::isPositive($available['ineligible_restricted_quantity']) || BcMath::isPositive($available['uninterpreted_restricted_quantity'])) {
             $blockers[] = 'lot_restricted';
         }
-
-        $intendedUse = strtolower((string) ($request->query('intended_use') ?? 'internal_use'));
-        if (! in_array($intendedUse, ['internal_use', 'sale', 'booth_custody'], true)) {
-            throw new ContractException(400, 'invalid_selector', 'intended_use must be internal_use, sale, or booth_custody.');
-        }
-
-        $targetRf = null;
-        $rfIdParam = $request->query('rf_id');
-        if ($rfIdParam !== null && $rfIdParam !== '') {
-            if (! is_string($rfIdParam) || preg_match(AuthInput::UUID, $rfIdParam) !== 1) {
-                throw new ContractException(400, 'invalid_selector', 'rf_id must be a valid UUID.');
-            }
-            $targetRf = InternalRf::where('chapter_id', $chapterId)->whereKey($rfIdParam)->first();
-            if (! $targetRf) {
-                throw new ContractException(404, 'resource_not_found', "Internal RF {$rfIdParam} was not found.");
-            }
-        }
-
-        $eval = $this->eligibilityEvaluator->evaluateLot($lot, $targetRf, null, [], $intendedUse);
-        $internalEval = $intendedUse === 'internal_use' && $targetRf === null
-            ? $eval
-            : $this->eligibilityEvaluator->evaluateLot($lot, $targetRf, null, [], 'internal_use');
-        $saleEval = $intendedUse === 'sale' && $targetRf === null
-            ? $eval
-            : $this->eligibilityEvaluator->evaluateLot($lot, null, null, [], 'sale');
-
-        $hasPositiveFree = BcMath::isPositive($eval['eligible_free_quantity']);
-        if (BcMath::isPositive($eval['uninterpreted_restricted_quantity'])) {
-            $blockers[] = 'uninterpreted_restriction';
-        }
-        if (BcMath::isPositive($eval['ineligible_restricted_quantity'])) {
-            $blockers[] = 'lot_restricted';
-        }
-
-        $eligible = $isUsable
-            && empty($restrictions)
-            && $hasPositiveFree;
-        $internalUseEligible = $isUsable
-            && empty($restrictions)
-            && BcMath::isPositive($internalEval['eligible_free_quantity']);
-        $saleEligible = $isUsable
-            && empty($restrictions)
-            && BcMath::isPositive($saleEval['eligible_free_quantity']);
 
         return response()->json([
             'data' => [
@@ -320,15 +318,15 @@ class StockQueryController extends Controller
                 'variant_material_version' => (int) ($lot->variant?->material_version ?? 1),
                 'unit_material_version' => (int) ($lot->unit?->material_version ?? 1),
                 'unit_id' => $lot->unit_id,
+                'eligible' => $canAllocate($available),
                 'intended_use' => $intendedUse,
-                'eligible' => $eligible,
-                'internal_use_eligible' => $internalUseEligible,
-                'sale_eligible' => $saleEligible,
-                'restriction_state' => $eval['restriction_state'],
-                'eligible_free_quantity' => BcMath::format($eval['eligible_free_quantity'], $lot->quantity_scale ?? 0),
-                'ineligible_restricted_quantity' => BcMath::format($eval['ineligible_restricted_quantity'], $lot->quantity_scale ?? 0),
-                'uninterpreted_restricted_quantity' => BcMath::format($eval['uninterpreted_restricted_quantity'], $lot->quantity_scale ?? 0),
-                'free_intervals' => $eval['free_intervals'],
+                'internal_use_eligible' => $canAllocate($intendedUse === 'internal_use' ? $available : $availability('internal_use')),
+                'sale_eligible' => $canAllocate($intendedUse === 'sale' ? $available : $availability('sale')),
+                'restriction_state' => $available['restriction_state'],
+                'eligible_free_quantity' => BcMath::format($available['eligible_free_quantity'], $scale),
+                'ineligible_restricted_quantity' => BcMath::format($available['ineligible_restricted_quantity'], $scale),
+                'uninterpreted_restricted_quantity' => BcMath::format($available['uninterpreted_restricted_quantity'], $scale),
+                'free_intervals' => $available['free_intervals'],
                 'active_hold_ids' => $activeHoldIds,
                 'blocked_quantity' => BcMath::format($blockedQty, $lot->quantity_scale ?? 0),
                 'restrictions' => $restrictions,

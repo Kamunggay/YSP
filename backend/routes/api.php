@@ -41,6 +41,7 @@ Route::prefix('v1/auth')->group(function () {
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter')->group(function () {
     Route::get('/context', [ChapterAccessController::class, 'context']);
     Route::get('/access', [ChapterAccessController::class, 'access']);
+    Route::get('/replenishment/needs', [Stage2InventoryQueryController::class, 'listReplenishmentNeeds'])->middleware('stage-one.action:replenishment.read');
 });
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:evidence', 'stage-one.chapter')->group(function () {
@@ -100,12 +101,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority', 'stag
     Route::get('/stock/variants/{variant_id}', [StockQueryController::class, 'readVariantStock'])->middleware('stage-one.action:stock.read');
     Route::get('/stock/lots', [StockQueryController::class, 'listStockLots'])->middleware('stage-one.action:stock.read');
     Route::get('/stock/lots/{stock_lot_id}', [StockQueryController::class, 'readStockLot'])->middleware('stage-one.action:stock.read');
+    Route::get('/allocation-queue', [Stage2InventoryQueryController::class, 'listAllocationQueue'])->middleware('stage-one.action:allocation_queue.read');
     Route::get('/stock/lots/{stock_lot_id}/eligibility', [StockQueryController::class, 'readStockEligibility'])->middleware('stage-one.action:stock.read');
     Route::get('/stock/lots/{stock_lot_id}/history', [StockQueryController::class, 'listStockLotHistory'])->middleware('stage-one.action:history.read,stock.read');
-
-    // ================= STAGE 2A INVENTORY QUERIES =================
-    Route::get('/replenishment/needs', [Stage2InventoryQueryController::class, 'listReplenishmentNeeds'])->middleware('stage-one.action:replenishment.read');
-    Route::get('/allocation-queue', [Stage2InventoryQueryController::class, 'listAllocationQueue'])->middleware('stage-one.action:allocation_queue.read');
 
     // ================= OPENING INVENTORY (IPC & OPENING RM) =================
     Route::get('/opening-actions/by-key', [OpeningInventoryController::class, 'findOpeningActionByKey'])->middleware('stage-one.action:opening.result.read');

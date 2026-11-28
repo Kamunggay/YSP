@@ -15,8 +15,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->singleton(OpenProcurementSupplyProvider::class, DatabaseOpenProcurementSupplyProvider::class);
-        $this->app->singleton(NetShortageSnapshotParticipant::class, ComputeNetShortageSnapshotParticipant::class);
+        $this->app->bind(OpenProcurementSupplyProvider::class, DatabaseOpenProcurementSupplyProvider::class);
+        $this->app->bind(NetShortageSnapshotParticipant::class, ComputeNetShortageSnapshotParticipant::class);
     }
 
     /**

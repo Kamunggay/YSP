@@ -4,20 +4,140 @@ namespace App\Services\Inventory;
 
 use App\Models\ActualIssueLine;
 use App\Models\CatalogueVariant;
+use App\Models\InternalRf;
 use App\Models\InventoryLot;
 use App\Models\RfReservationAllocation;
-use App\Models\StockHold;
+use App\Models\StockHoldRange;
 use App\Models\StockReservation;
 use App\Services\Inventory\Participants\OpenProcurementSupplyProvider;
 use App\Services\Shared\BcMath;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
 
 class StockViewQueryService
 {
     public function __construct(
-        private readonly ?OpenProcurementSupplyProvider $supplyProvider = null,
+        private StockEligibilityEvaluator $eligibility,
+        private OpenProcurementSupplyProvider $supply,
     ) {}
+
+    public function getLotAvailability(
+        InventoryLot $lot,
+        CarbonInterface $at,
+        ?string $use,
+        ?InternalRf $rf = null,
+        ?string $requestingUnitId = null,
+        ?string $eventId = null,
+        ?CarbonInterface $neededAt = null,
+        ?array $ranges = null,
+        ?array $potentialUses = null,
+    ): array {
+        return $this->eligibility->project(
+            $lot,
+            $ranges['consumed'] ?? $this->getConsumedIntervalsForLot($lot)['consumed_intervals'],
+            $ranges['holds'] ?? $this->getActiveHoldRangesForLot($lot->chapter_id, $lot->id),
+            [
+                ...($ranges['reservations'] ?? $this->getActiveReservationRangesForLot($lot->chapter_id, $lot->id)),
+                ...($ranges['sale_commitments'] ?? []),
+            ],
+            $lot->restrictions_exists ?? $lot->restrictions()->exists(),
+            $at, $use, $rf, $requestingUnitId, $eventId, $neededAt, $potentialUses,
+        );
+    }
+
+    /** @param Collection<int, InventoryLot> $lots Lots from one authorized chapter. */
+    public function loadLotRanges(
+        Collection $lots, bool $protectSales = false, bool $lock = false, ?CarbonInterface $observedAt = null,
+    ): array {
+        if ($lots->isEmpty()) {
+            return [];
+        }
+
+        $ids = $lots->pluck('id')->all();
+        $chapterId = $lots->first()->chapter_id;
+        $holds = StockHoldRange::where('chapter_id', $chapterId)->whereIn('lot_id', $ids)
+            ->whereHas('hold', fn ($query) => $query->where('status', 'active'))
+            ->orderBy('id')->when($lock, fn ($query) => $query->sharedLock())->get()->groupBy('lot_id');
+        $reservations = RfReservationAllocation::where('chapter_id', $chapterId)->whereIn('lot_id', $ids)
+            ->where('status', 'active')
+            ->whereHas('reservation', fn ($query) => $query->where('status', 'ACTIVE'))
+            ->orderBy('id')->when($lock, fn ($query) => $query->sharedLock())->get()->groupBy('lot_id');
+        $issues = ActualIssueLine::whereIn('lot_id', $ids)
+            ->whereHas('actualIssue', fn ($query) => $query->where('chapter_id', $chapterId)->where('status', 'posted'))
+            ->orderBy('id')->when($lock, fn ($query) => $query->sharedLock())->get()->groupBy('lot_id');
+
+        $ranges = [];
+        foreach ($lots as $lot) {
+            $ranges[$lot->id] = [
+                'consumed' => $this->consumedIntervals($lot, $issues->get($lot->id, collect()))['consumed_intervals'],
+                'holds' => $holds->get($lot->id, collect())->map(fn (StockHoldRange $range) => [
+                    'hold_id' => $range->hold_id,
+                    'offset' => BcMath::str($range->offset_quantity),
+                    'quantity' => BcMath::str($range->quantity),
+                ])->all(),
+                'reservations' => $this->reservationIntervals($reservations->get($lot->id, collect())),
+            ];
+        }
+
+        if ($protectSales) {
+            foreach ($this->saleCommitmentRanges($lots, $ranges, $lock, $observedAt) as $id => $committed) {
+                $ranges[$id]['sale_commitments'] = $committed;
+            }
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * Sales reservations have no basis coordinates yet. Protect their quantity
+     * from sale-eligible free stock in stable lot order.
+     *
+     * @param  Collection<int, InventoryLot>  $lots  All matching lots in one chapter
+     */
+    public function saleCommitmentRanges(
+        Collection $lots, ?array $ranges = null, bool $lock = false, ?CarbonInterface $observedAt = null,
+    ): array {
+        if ($lots->isEmpty()) {
+            return [];
+        }
+        $sales = StockReservation::query()->join('sales_order_lines', 'sales_order_lines.id', '=', 'stock_reservations.source_line_id')
+            ->where('stock_reservations.chapter_id', $lots->first()->chapter_id)
+            ->where('stock_reservations.source_type', 'SO')
+            ->where('stock_reservations.status', 'ACTIVE')
+            ->whereNull('stock_reservations.lot_id')
+            ->whereIn('sales_order_lines.variant_id', $lots->pluck('variant_id')->unique())
+            ->orderBy('stock_reservations.id')
+            ->when($lock, fn ($query) => $query->sharedLock())
+            ->get(['sales_order_lines.variant_id', 'stock_reservations.active_quantity', 'stock_reservations.quantity'])
+            ->groupBy('variant_id')
+            ->map(fn ($rows) => $rows->reduce(fn (string $sum, StockReservation $sale) => BcMath::add($sum, $sale->active_quantity ?? $sale->quantity), '0'));
+        if ($sales->isEmpty()) {
+            return [];
+        }
+
+        $ranges ??= $this->loadLotRanges($lots, lock: $lock);
+        $commitments = [];
+        $observedAt ??= now('UTC');
+        foreach ($lots->sortBy('id') as $lot) {
+            $variantId = $lot->variant_id;
+            $remaining = $sales->get($variantId, '0');
+            if (! BcMath::isPositive($remaining)) {
+                continue;
+            }
+            $available = $this->getLotAvailability($lot, $observedAt, 'sale', ranges: $ranges[$lot->id]);
+            foreach ($available['free_intervals'] as $range) {
+                if (! BcMath::isPositive($remaining)) {
+                    break;
+                }
+                $quantity = BcMath::min($remaining, $range['quantity']);
+                $commitments[$lot->id][] = ['offset' => $range['offset_quantity'], 'quantity' => $quantity];
+                $remaining = BcMath::sub($remaining, $quantity);
+            }
+            $sales[$variantId] = $remaining;
+        }
+
+        return $commitments;
+    }
 
     /**
      * Get raw numeric/decimal metrics for the seven non-additive stock views.
@@ -26,14 +146,14 @@ class StockViewQueryService
      *
      * @return array<string, mixed>
      */
-    public function getRawMetrics(string $chapterId, ?string $variantId = null): array
+    public function getRawMetrics(string $chapterId, ?string $variantId = null, ?string $use = null): array
     {
         $lotQuery = InventoryLot::where('chapter_id', $chapterId);
         if ($variantId) {
             $lotQuery->where('variant_id', $variantId);
         }
 
-        $lots = $lotQuery->get();
+        $lots = $lotQuery->withExists('restrictions')->get();
 
         $usableOnHand = BcMath::str('0');
         $boothCustody = BcMath::str('0');
@@ -41,7 +161,7 @@ class StockViewQueryService
         $quarantineOnly = BcMath::str('0');
         $rejectedOnly = BcMath::str('0');
 
-        $usableLotIds = [];
+        $usableLots = [];
 
         foreach ($lots as $lot) {
             $qty = BcMath::str($lot->quantity_on_hand);
@@ -52,7 +172,7 @@ class StockViewQueryService
                 $boothCustody = BcMath::add($boothCustody, $qty);
             } elseif ($cond === 'USABLE' && $cust === 'STOCKROOM') {
                 $usableOnHand = BcMath::add($usableOnHand, $qty);
-                $usableLotIds[] = $lot->id;
+                $usableLots[$lot->id] = $lot;
             } elseif ($cond === 'QUARANTINE') {
                 $quarantinedRejected = BcMath::add($quarantinedRejected, $qty);
                 $quarantineOnly = BcMath::add($quarantineOnly, $qty);
@@ -82,7 +202,6 @@ class StockViewQueryService
 
         $rfReserved = BcMath::str('0');
         $soReserved = BcMath::str('0');
-        $rfAllocIntervalsByLot = [];
         $unallocatedRfReserved = BcMath::str('0');
 
         foreach ($reservations as $res) {
@@ -93,157 +212,38 @@ class StockViewQueryService
                 $activeAllocs = $res->allocations->where('status', 'active');
                 if ($activeAllocs->isEmpty()) {
                     $unallocatedRfReserved = BcMath::add($unallocatedRfReserved, $rQty);
-                } else {
-                    foreach ($activeAllocs as $alloc) {
-                        $remainingAllocQty = BcMath::sub(
-                            $alloc->quantity,
-                            BcMath::add($alloc->consumed_quantity, $alloc->released_quantity)
-                        );
-                        if (BcMath::comp($remainingAllocQty, '0') > 0) {
-                            $rfAllocIntervalsByLot[$alloc->lot_id][] = [
-                                'offset' => BcMath::str($alloc->offset_quantity),
-                                'quantity' => $remainingAllocQty,
-                            ];
-                        }
-                    }
                 }
             } elseif ($type === 'SO') {
                 $soReserved = BcMath::add($soReserved, $rQty);
             }
         }
 
-        // Active stock holds
-        $holdIntervalsByLot = [];
-        if (! empty($usableLotIds)) {
-            $activeHolds = StockHold::where('chapter_id', $chapterId)
-                ->where('status', 'active')
-                ->with(['ranges' => fn ($q) => $q->whereIn('lot_id', $usableLotIds)])
-                ->get();
-
-            foreach ($activeHolds as $hold) {
-                foreach ($hold->ranges as $range) {
-                    $holdIntervalsByLot[$range->lot_id][] = [
-                        'offset' => BcMath::str($range->offset_quantity),
-                        'quantity' => BcMath::str($range->quantity),
-                    ];
-                }
-            }
-        }
-
-        // Compute blocked_reserved = union(RF_alloc ∩ Holds) across lots
-        // Compute unavailable_in_lots = union(RF_alloc ∪ Holds) across usable lots
         $blockedReserved = BcMath::str('0');
-        $unavailableAllocatedOrHeld = $unallocatedRfReserved;
-
-        $allAffectedLotIds = array_unique(array_merge(
-            array_keys($rfAllocIntervalsByLot),
-            array_keys($holdIntervalsByLot),
-            $usableLotIds
-        ));
-
-        foreach ($allAffectedLotIds as $lotId) {
-            $rfIntervals = $rfAllocIntervalsByLot[$lotId] ?? [];
-            $holdIntervals = $holdIntervalsByLot[$lotId] ?? [];
-
-            if (! empty($rfIntervals) && ! empty($holdIntervals)) {
-                $intersections = BcMath::intersectIntervalLists($rfIntervals, $holdIntervals);
-                $blockedReserved = BcMath::add($blockedReserved, BcMath::intervalUnionLength($intersections));
-            }
-
-            if (in_array($lotId, $usableLotIds, true)) {
-                $combined = array_merge($rfIntervals, $holdIntervals);
-                if (! empty($combined)) {
-                    $unavailableAllocatedOrHeld = BcMath::add(
-                        $unavailableAllocatedOrHeld,
-                        BcMath::intervalUnionLength($combined)
-                    );
-                }
-            }
+        $freeOnHand = BcMath::str('0');
+        $observedAt = now('UTC');
+        $lotRanges = $this->loadLotRanges(collect($usableLots));
+        foreach ($usableLots as $lotId => $lot) {
+            $ranges = $lotRanges[$lotId];
+            $overlaps = BcMath::intersectIntervalLists($ranges['reservations'], $ranges['holds']);
+            $blockedReserved = BcMath::add($blockedReserved, BcMath::intervalUnionLength($overlaps));
+            $availability = $this->getLotAvailability($lot, $observedAt, $use, ranges: $ranges);
+            $freeOnHand = BcMath::add($freeOnHand, $availability['eligible_free_quantity']);
         }
 
-        $totalUnavailable = BcMath::add($unavailableAllocatedOrHeld, $soReserved);
-        $availableToAllocateStr = BcMath::sub($usableOnHand, $totalUnavailable);
-        if (BcMath::comp($availableToAllocateStr, '0') < 0) {
-            $availableToAllocateStr = BcMath::str('0');
-        }
-
-        // Subtract uninterpreted / immediately_allocatable=false usable quantities so available_to_allocate stays honest per ADR 0004
-        $uninterpretedStr = BcMath::str('0');
-        foreach ($lots as $lot) {
-            if (strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
-                continue;
-            }
-            $lotQty = BcMath::str($lot->quantity_on_hand);
-            if (! BcMath::isPositive($lotQty)) {
-                continue;
-            }
-            $immediatelyAllocatable = $lot->getAttribute('immediately_allocatable');
-            if ($immediatelyAllocatable === false || $immediatelyAllocatable === 0 || $immediatelyAllocatable === '0') {
-                $uninterpretedStr = BcMath::add($uninterpretedStr, $lotQty);
-
-                continue;
-            }
-            if (is_array($lot->segments) && $lot->segments !== []) {
-                $consumedData = $this->getConsumedIntervalsForLot($lot);
-                foreach ($lot->segments as $seg) {
-                    if (! is_array($seg) || ($seg['restrictions']['state'] ?? 'unrestricted') !== 'uninterpreted') {
-                        continue;
-                    }
-                    $segStart = BcMath::str($seg['offset_quantity'] ?? '0');
-                    $segQty = BcMath::str($seg['quantity'] ?? '0');
-                    if (! BcMath::isPositive($segQty)) {
-                        continue;
-                    }
-                    $overlap = BcMath::intervalUnionLength(BcMath::intersectIntervalLists(
-                        [['offset' => $segStart, 'quantity' => $segQty]],
-                        $consumedData['consumed_intervals']
-                    ));
-                    $rem = BcMath::sub($segQty, $overlap);
-                    if (BcMath::isPositive($rem)) {
-                        $uninterpretedStr = BcMath::add($uninterpretedStr, $rem);
-                    }
-                }
-            }
-        }
-        $availableToAllocateStr = BcMath::sub($availableToAllocateStr, $uninterpretedStr);
-        if (BcMath::comp($availableToAllocateStr, '0') < 0) {
-            $availableToAllocateStr = BcMath::str('0');
-        }
-
-        $inboundOpenPoStr = BcMath::str('0');
-        if ($variantId) {
-            $variantIdsForPo = [$variantId];
-        } else {
-            $poVariantIds = [];
-            if (Schema::hasTable('purchase_orders') && Schema::hasTable('purchase_order_lines')) {
-                $poVariantIds = DB::table('purchase_order_lines')
-                    ->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.po_id')
-                    ->where('purchase_orders.chapter_id', $chapterId)
-                    ->whereIn('purchase_orders.status', ['issued', 'partially_received'])
-                    ->whereRaw('purchase_order_lines.outstanding_quantity > 0')
-                    ->distinct()
-                    ->pluck('purchase_order_lines.variant_id')
-                    ->all();
-            }
-            $variantIdsForPo = array_values(array_unique(array_merge(
-                $lots->pluck('variant_id')->all(),
-                CatalogueVariant::where('chapter_id', $chapterId)->pluck('id')->all(),
-                $poVariantIds
-            )));
-        }
-        if ($variantIdsForPo !== []) {
-            $provider = $this->supplyProvider ?? app(OpenProcurementSupplyProvider::class);
-            foreach ($provider->getInboundSourcesForVariants($chapterId, $variantIdsForPo) as $source) {
-                if (($source['source_kind'] ?? null) === 'po') {
-                    $inboundOpenPoStr = BcMath::add($inboundOpenPoStr, BcMath::str($source['open_quantity'] ?? '0'));
-                }
-            }
-        }
+        $availableToAllocateStr = BcMath::max('0', BcMath::sub($freeOnHand, BcMath::add($unallocatedRfReserved, $soReserved)));
 
         $totalPhysicalStr = BcMath::add(
             BcMath::add($usableOnHand, $boothCustody),
             $quarantinedRejected
         );
+
+        $inbound = BcMath::str('0');
+        $variants = $variantId === null ? CatalogueVariant::where('chapter_id', $chapterId)->pluck('id')->all() : [$variantId];
+        foreach ($this->supply->getInboundSourcesForVariants($chapterId, $variants) as $source) {
+            if ($source['source_kind'] === 'po') {
+                $inbound = BcMath::add($inbound, $source['open_quantity']);
+            }
+        }
 
         return [
             'usable_on_hand' => (float) $usableOnHand,
@@ -257,8 +257,9 @@ class StockViewQueryService
             'quarantined_rejected' => (float) $quarantinedRejected,
             'quarantine' => (float) $quarantineOnly,
             'rejected' => (float) $rejectedOnly,
-            'inbound_po' => (float) $inboundOpenPoStr,
-            'inbound_open_po' => (float) $inboundOpenPoStr,
+            'inbound_po' => (float) $inbound,
+            'inbound_open_po' => (float) $inbound,
+            'inbound_open_po_str' => $inbound,
             'total_physical_balance' => (float) $totalPhysicalStr,
             // Exact bcmath strings for callers needing arbitrary precision
             'usable_on_hand_str' => $usableOnHand,
@@ -268,7 +269,6 @@ class StockViewQueryService
             'blocked_reserved_str' => $blockedReserved,
             'booth_custody_str' => $boothCustody,
             'quarantined_rejected_str' => $quarantinedRejected,
-            'inbound_open_po_str' => $inboundOpenPoStr,
             'total_physical_balance_str' => $totalPhysicalStr,
         ];
     }
@@ -341,23 +341,13 @@ class StockViewQueryService
      */
     public function getActiveHoldRangesForLot(string $chapterId, string $lotId): array
     {
-        $holds = StockHold::where('chapter_id', $chapterId)
-            ->where('status', 'active')
-            ->with(['ranges' => fn ($q) => $q->where('lot_id', $lotId)])
-            ->get();
-
-        $result = [];
-        foreach ($holds as $hold) {
-            foreach ($hold->ranges as $range) {
-                $result[] = [
-                    'hold_id' => $hold->id,
-                    'offset' => BcMath::str($range->offset_quantity),
-                    'quantity' => BcMath::str($range->quantity),
-                ];
-            }
-        }
-
-        return $result;
+        return StockHoldRange::where('chapter_id', $chapterId)->where('lot_id', $lotId)
+            ->whereHas('hold', fn ($query) => $query->where('status', 'active'))
+            ->sharedLock()->get()->map(fn (StockHoldRange $range) => [
+                'hold_id' => $range->hold_id,
+                'offset' => BcMath::str($range->offset_quantity),
+                'quantity' => BcMath::str($range->quantity),
+            ])->all();
     }
 
     /**
@@ -371,8 +361,13 @@ class StockViewQueryService
             ->where('lot_id', $lotId)
             ->where('status', 'active')
             ->whereHas('reservation', fn ($q) => $q->where('status', 'ACTIVE'))
-            ->get();
+            ->sharedLock()->get();
 
+        return $this->reservationIntervals($allocs);
+    }
+
+    private function reservationIntervals(Collection $allocs): array
+    {
         $result = [];
         foreach ($allocs as $alloc) {
             $rem = BcMath::sub(
@@ -401,13 +396,6 @@ class StockViewQueryService
      */
     public function getConsumedIntervalsForLot(InventoryLot $lot, ?string $excludeIssueId = null): array
     {
-        $basisTotal = BcMath::str($lot->original_quantity ?? $lot->quantity_on_hand);
-        $onHand = BcMath::str($lot->quantity_on_hand);
-        $totalConsumed = BcMath::sub($basisTotal, $onHand);
-        if (BcMath::comp($totalConsumed, '0') < 0) {
-            $totalConsumed = BcMath::str('0');
-        }
-
         $postedLinesQuery = ActualIssueLine::where('lot_id', $lot->id)
             ->whereHas('actualIssue', fn ($q) => $q->where('chapter_id', $lot->chapter_id)->where('status', 'posted'));
 
@@ -415,7 +403,18 @@ class StockViewQueryService
             $postedLinesQuery->where('actual_issue_id', '!=', $excludeIssueId);
         }
 
-        $postedLines = $postedLinesQuery->get();
+        return $this->consumedIntervals($lot, $postedLinesQuery->sharedLock()->get());
+    }
+
+    private function consumedIntervals(InventoryLot $lot, Collection $postedLines): array
+    {
+        $basisTotal = BcMath::str($lot->original_quantity ?? $lot->quantity_on_hand);
+        $onHand = BcMath::str($lot->quantity_on_hand);
+        $totalConsumed = BcMath::sub($basisTotal, $onHand);
+        if (BcMath::comp($totalConsumed, '0') < 0) {
+            $totalConsumed = BcMath::str('0');
+        }
+
         $intervals = [];
         $explicitSum = BcMath::str('0');
 

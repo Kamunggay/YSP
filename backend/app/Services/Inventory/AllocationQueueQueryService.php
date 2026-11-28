@@ -20,7 +20,7 @@ use Carbon\CarbonImmutable;
 final class AllocationQueueQueryService
 {
     public function __construct(
-        private readonly StockEligibilityEvaluator $eligibilityEvaluator,
+        private readonly StockViewQueryService $stockViews,
         private readonly InventoryPolicyResolver $policyResolver,
     ) {}
 
@@ -36,7 +36,8 @@ final class AllocationQueueQueryService
      *   allocation_policy: array{policy_id: string, version: int},
      *   observed_at: string,
      *   snapshot_version: positive-int,
-     *   entries: list<array<string, mixed>>
+     *   entries: list<array<string, mixed>>,
+     *   ranges: array<string, array>
      * }
      */
     public function buildQueue(ChapterAuthority $authority, array $filters): array
@@ -63,8 +64,7 @@ final class AllocationQueueQueryService
                 }
             })
             ->with(['rf', 'reservations' => fn ($q) => $q->where('status', 'ACTIVE')])
-            ->orderBy('id')
-            ->sharedLock();
+            ->orderBy('id');
 
         if (! empty($filters['variant_id'])) {
             $lineQuery->where('variant_id', $filters['variant_id']);
@@ -80,7 +80,6 @@ final class AllocationQueueQueryService
             ? CatalogueVariant::where('chapter_id', $chapterId)
                 ->whereIn('id', $variantIds)
                 ->with(['item', 'unit'])
-                ->sharedLock()
                 ->get()
                 ->keyBy('id')
             : collect();
@@ -142,12 +141,13 @@ final class AllocationQueueQueryService
         $lots = $queuedVariantIdList !== []
             ? InventoryLot::where('chapter_id', $chapterId)
                 ->whereIn('variant_id', $queuedVariantIdList)
+                ->where('condition', 'USABLE')->where('custody', 'STOCKROOM')
+                ->withExists('restrictions')
                 ->orderBy('created_at')
                 ->orderBy('id')
-                ->sharedLock()
                 ->get()
             : collect();
-        $preloaded = $this->eligibilityEvaluator->preloadLots($chapterId, $lots);
+        $ranges = $this->stockViews->loadLotRanges($lots, protectSales: true);
         $lotsByVariant = $lots->groupBy('variant_id');
 
         $entries = [];
@@ -173,7 +173,13 @@ final class AllocationQueueQueryService
                 $overridePolicyId = null;
             }
 
-            $priorityRank = max(1, min(1000, (int) ($allocPolicy['unit_ranks'][$rf->requesting_unit_id] ?? 1000)));
+            $priorityRank = $allocPolicy['unit_ranks'][$rf->requesting_unit_id] ?? null;
+            if ($priorityRank === null) {
+                $blocker = ChapterAuthority::setupBlocker('allocation_priority', 'CHAPTER_HEAD', 'missing');
+                throw new ContractException(409, 'setup_blocked', 'An approved allocation rank is required for the requesting unit.', [
+                    'blockers' => [$blocker],
+                ]);
+            }
             $neededAt = $rf->needed_at?->utc()->format('Y-m-d\TH:i:s.u\Z') ?? $observedStr;
             $approvedAt = $rf->approved_at?->utc()->format('Y-m-d\TH:i:s.u\Z') ?? $observedStr;
 
@@ -185,10 +191,16 @@ final class AllocationQueueQueryService
             $eligibleSources = [];
 
             foreach ($lotsByVariant->get($variant->id, collect()) as $lot) {
-                $eval = $this->eligibilityEvaluator->evaluateLot($lot, $rf, $observedAt, $preloaded);
-                if (! $eval['is_usable_stockroom']) {
+                $kind = match (strtoupper($lot->source_kind ?? $lot->source_type ?? '')) {
+                    'IPC', 'IPC_RM', 'OPENING_RM' => 'opening_rm',
+                    'PO', 'PO_DR', 'PO_RM' => 'po_rm',
+                    'DA', 'DA_RM' => 'da_rm',
+                    default => null,
+                };
+                if ($lot->unit_id !== $rfLine->unit_id || ! in_array($kind, ['opening_rm', 'po_rm', 'da_rm'], true)) {
                     continue;
                 }
+                $eval = $this->stockViews->getLotAvailability($lot, $observedAt, $rf->purpose, $rf, ranges: $ranges[$lot->id]);
                 $usableOnHand = BcMath::add($usableOnHand, $eval['usable_stockroom_on_hand']);
                 $activeHoldQty = BcMath::add($activeHoldQty, $eval['active_stock_hold_quantity']);
                 $ineligibleRestricted = BcMath::add($ineligibleRestricted, $eval['ineligible_restricted_quantity']);
@@ -197,10 +209,10 @@ final class AllocationQueueQueryService
 
                 if (BcMath::isPositive($eval['eligible_free_quantity'])) {
                     $eligibleSources[] = [
-                        'stock_lot_id' => $eval['stock_lot_id'],
-                        'source_kind' => $eval['source_kind'],
-                        'source_reference' => $eval['source_reference'],
-                        'location_id' => $eval['location_id'],
+                        'stock_lot_id' => $lot->id,
+                        'source_kind' => $kind,
+                        'source_reference' => $lot->source_reference ?: $lot->lot_code,
+                        'location_id' => $lot->location_id,
                         'free_quantity' => BcMath::format($eval['eligible_free_quantity'], $scale),
                         'restriction_state' => $eval['restriction_state'] === 'bounded' ? 'bounded' : 'unrestricted',
                     ];
@@ -218,6 +230,8 @@ final class AllocationQueueQueryService
                 $b['restriction_state'] === 'unrestricted' ? 0 : 1,
                 $b['stock_lot_id'],
             ]);
+
+            $eligibleSources = array_slice($eligibleSources, 0, 100);
 
             $fulfillment = BcMath::isPositive($item['issued_qty']) ? 'partially_issued' : 'outstanding';
 
@@ -258,7 +272,7 @@ final class AllocationQueueQueryService
                     'ineligible_restricted_quantity' => BcMath::format($ineligibleRestricted, $scale),
                     'uninterpreted_restricted_quantity' => BcMath::format($uninterpretedRestricted, $scale),
                     'eligible_available_quantity' => BcMath::format($eligibleAvailQty, $scale),
-                    'eligible_sources' => array_slice($eligibleSources, 0, 50),
+                    'eligible_sources' => $eligibleSources,
                     'stage1_next_routes' => [
                         'allocation_review_route' => "/api/v1/chapters/{$chapterId}/internal-rfs/{$rf->id}/allocation-review?rf_line_id={$rfLine->id}",
                         'reservation_prepare_route' => "/api/v1/chapters/{$chapterId}/internal-rfs/{$rf->id}/reservation-preparations",
@@ -290,6 +304,7 @@ final class AllocationQueueQueryService
             'observed_at' => $observedStr,
             'snapshot_version' => $snapshotVersion,
             'entries' => $formatted,
+            'ranges' => $ranges,
         ];
     }
 
@@ -299,20 +314,9 @@ final class AllocationQueueQueryService
     public function canCallerViewRf(ChapterAuthority $authority, InternalRf $rf): bool
     {
         $unitId = $rf->requesting_unit_id;
-        $isApproved = $rf->approved_at !== null || $rf->status === 'approved';
 
-        foreach (['INVENTORY', 'DISPATCH', 'CHAPTER_HEAD'] as $duty) {
-            if ($isApproved && $authority->allowsDuty($duty, $unitId)) {
-                return true;
-            }
-        }
-
-        if ($rf->status !== 'draft'
-            && $rf->submitted_at !== null
-            && $authority->routedRfApprover($rf) !== null) {
-            return true;
-        }
-
-        return false;
+        return $authority->canReadRf($rf)
+            && ($authority->allows('allocation_queue.read', $unitId)
+                || $authority->routedRfApprover($rf) !== null);
     }
 }

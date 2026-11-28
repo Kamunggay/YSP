@@ -7,7 +7,6 @@ namespace App\Services\Inventory;
 use App\Exceptions\ContractException;
 use App\Models\PolicyRecord;
 use App\Services\Authority\ChapterAuthority;
-use App\Services\Shared\BcMath;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
@@ -64,67 +63,28 @@ final class InventoryPolicyResolver
         ];
     }
 
-    /**
-     * @param  Collection<int, PolicyRecord>  $policies
-     * @return array{
-     *   approved_rop: string|null,
-     *   rop_policy: array{policy_id: string, version: int}|null,
-     *   rop_unit_id: string|null,
-     *   approved_target_level: string|null,
-     *   target_level_policy: array{policy_id: string, version: int}|null,
-     *   target_unit_id: string|null,
-     *   blockers: list<array<string, mixed>>
-     * }
-     */
-    public function resolveItemThresholds(
-        ChapterAuthority $authority,
-        Collection $policies,
-        string $itemId,
-        int $scale
-    ): array {
-        $rop = $this->resolveSubjectPolicy(
-            $authority,
-            $policies,
-            'rop',
-            'CatalogueThresholdPolicyValue',
-            $itemId,
-            fn (PolicyRecord $record) => [
-                'quantity' => BcMath::format($record->rules_json['quantity'] ?? '0', $scale),
-                'unit_id' => $record->rules_json['unit_id'] ?? null,
-            ],
-            'Effective approved rop policy is required for ROP replenishment evaluation.'
-        );
-
-        $target = $this->resolveSubjectPolicy(
-            $authority,
-            $policies,
-            'target_level',
-            'CatalogueThresholdPolicyValue',
-            $itemId,
-            fn (PolicyRecord $record) => [
-                'quantity' => BcMath::format($record->rules_json['quantity'] ?? '0', $scale),
-                'unit_id' => $record->rules_json['unit_id'] ?? null,
-            ],
-            'Effective approved target_level policy is required for ROP replenishment evaluation.'
-        );
-
-        $blockers = [];
-        if ($rop['blocker'] !== null) {
-            $blockers[] = $rop['blocker'];
-        }
-        if ($target['blocker'] !== null) {
-            $blockers[] = $target['blocker'];
+    public function resolveItemThresholds(ChapterAuthority $authority, Collection $policies, string $itemId): array
+    {
+        $thresholds = ['blockers' => []];
+        foreach (['rop' => 'approved_rop', 'target_level' => 'approved_target_level'] as $code => $quantityKey) {
+            $policy = $this->resolveSubjectPolicy(
+                $authority,
+                $policies,
+                $code,
+                'CatalogueThresholdPolicyValue',
+                $itemId,
+                fn (PolicyRecord $record) => $record->rules_json,
+                "An effective approved {$code} policy is required for this item.",
+            );
+            $thresholds[$quantityKey] = $policy['data']['quantity'] ?? null;
+            $thresholds[$code.'_unit_id'] = $policy['data']['unit_id'] ?? null;
+            $thresholds[$code.'_policy'] = $policy['policy_ref'];
+            if ($policy['blocker'] !== null) {
+                $thresholds['blockers'][] = $policy['blocker'];
+            }
         }
 
-        return [
-            'approved_rop' => $rop['effective'] ? $rop['data']['quantity'] : null,
-            'rop_policy' => $rop['effective'] ? $rop['policy_ref'] : null,
-            'rop_unit_id' => $rop['effective'] ? $rop['data']['unit_id'] : null,
-            'approved_target_level' => $target['effective'] ? $target['data']['quantity'] : null,
-            'target_level_policy' => $target['effective'] ? $target['policy_ref'] : null,
-            'target_unit_id' => $target['effective'] ? $target['data']['unit_id'] : null,
-            'blockers' => $blockers,
-        ];
+        return $thresholds;
     }
 
     /**
