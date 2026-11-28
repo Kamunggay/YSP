@@ -191,9 +191,21 @@ function matchesLotPins(lot: StockLot, target: StockTargetInput) {
     && String(lot.stock_version) === target.expected_stock_version;
 }
 
-function sameRange(left: StockRangeInput, right: StockRangeInput) {
-  return left.stock_lot_id === right.stock_lot_id && left.basis_segment_id === right.basis_segment_id
-    && left.offset_quantity === right.offset_quantity;
+function rangeMatches(available: StockRangeInput, target: StockRangeInput) {
+  return available.stock_lot_id === target.stock_lot_id && available.basis_segment_id === target.basis_segment_id
+    && available.offset_quantity === target.offset_quantity;
+}
+
+function compareRanges(left: StockRangeInput, right: StockRangeInput) {
+  const byLot = left.stock_lot_id.localeCompare(right.stock_lot_id);
+  const byBasis = left.basis_segment_id.localeCompare(right.basis_segment_id);
+  const offset = units(left.offset_quantity) - units(right.offset_quantity);
+  return byLot || byBasis || (offset < 0n ? -1 : Number(offset > 0n));
+}
+
+function fitsRange(available: StockRangeInput, target: StockRangeInput) {
+  return /^(0|[1-9]\d*)(\.\d{1,6})?$/.test(target.quantity)
+    && units(target.quantity) > 0n && units(target.quantity) <= units(available.quantity);
 }
 
 function clearIssueLine(row: IssueLineSelectionInput): IssueLineSelectionInput {
@@ -237,7 +249,7 @@ export function ActualIssueWorkspace({
   const [matchesPaper, setMatchesPaper] = useState(false);
   const [rfs, setRfs] = useState<Rf[]>([]);
   const [workflow, setWorkflow] = useState<{ rf: Rf; issues: Issue[]; reservations: Reservation[] }>();
-  const [selectedIssue, setSelectedIssue] = useState<Issue>();
+  const [issueDetail, setIssueDetail] = useState<Issue>();
   const [lots, setLots] = useState<StockLot[]>([]);
   const [evidenceChoices, setEvidenceChoices] = useState<UploadedEvidence[]>([]);
   const [candidateResult, setCandidateResult] = useState<{ rfId: string; unitId: string; rows: Officer[] }>();
@@ -268,9 +280,11 @@ export function ActualIssueWorkspace({
   const rf = workflow?.rf.id === rfId ? workflow.rf : undefined;
   const issues = rf ? workflow?.issues ?? [] : [];
   const reservations = rf ? workflow?.reservations ?? [] : [];
+  const selectedIssue = rf && issueDetail?.rf_id === rf.id && issueDetail.id === issueId ? issueDetail : undefined;
   const officers = rf && candidateResult?.rfId === rf.id && candidateResult.unitId === rf.requesting_unit_id
     ? candidateResult.rows : [];
-  const recipientOptions = officers.filter((officer) => opKind === 'prepare' || officer.user_id !== selectedIssue?.created_by);
+  const recipientOptions = opKind === 'prepare' ? officers
+    : selectedIssue ? officers.filter((officer) => officer.user_id !== selectedIssue.created_by) : [];
 
   useEffect(() => {
     if (!dirty) {
@@ -344,7 +358,7 @@ export function ActualIssueWorkspace({
       setIssueLines((rows) => rows.map((row) => {
         const reservation = scopedStock.find((candidate) => candidate.id === row.reservation_id && candidate.allocations.length > 0);
         return reservation && String(reservation.material_version) === row.expected_reservation_material_version
-          ? { ...row, targets: row.targets.map((target) => reservation.allocations.some((range) => sameRange(range, target))
+          ? { ...row, targets: row.targets.map((target) => reservation.allocations.some((range) => rangeMatches(range, target))
             ? target : { ...emptyStockTarget(), quantity: target.quantity }) }
           : clearIssueLine(row);
       }));
@@ -415,12 +429,13 @@ export function ActualIssueWorkspace({
         || data.snapshot.target.record_id !== issueId || data.snapshot.target.purpose !== 'actual_issue') {
         throw new Error('This handover is unavailable for the selected RF.');
       }
-      setSelectedIssue(readIssue(data));
-      setSignedEvidence((value) => value?.snapshotSha === data.snapshot.sha256 ? value : undefined);
+      setIssueDetail(readIssue(data));
+      setSignedEvidence((value) => value?.snapshotSha === data.snapshot.sha256
+        && value.target.record_id === issueId ? value : undefined);
     }).catch((failure: unknown) => {
       if (!active) return;
       setIssueId('');
-      setSelectedIssue(undefined);
+      setIssueDetail(undefined);
       setSignedEvidence(undefined);
       setError(failure);
     });
@@ -431,15 +446,22 @@ export function ActualIssueWorkspace({
   useEffect(() => {
     if (!snapshotSha || opKind !== 'ack') return;
     let active = true;
-    void readAuthorizedPages<UploadedEvidence>(base + '/candidates/evidence', () => active, {
+    const current = capture();
+    void readAuthorizedPages<UploadedEvidence>(base + '/candidates/evidence', () => active && current(), {
       purpose: 'actual_issue', record_id: issueId,
     }).then((rows) => {
-      if (active) setEvidenceChoices(rows.filter((row) => isBatchEvidence(row, chapterId, issueId)));
+      if (!active || !current()) return;
+      const eligible = rows.filter((row) => isBatchEvidence(row, chapterId, issueId));
+      setEvidenceChoices(eligible);
+      setSignedEvidence((value) => eligible.some((candidate) => candidate.version_id === value?.version_id) ? value : undefined);
     }).catch((failure: unknown) => {
-      if (active) setError(failure);
+      if (!active || !current()) return;
+      setEvidenceChoices([]);
+      setSignedEvidence(undefined);
+      setError(failure);
     });
     return () => { active = false; };
-  }, [base, chapterId, issueId, opKind, snapshotSha, refreshSignal, reload]);
+  }, [base, capture, chapterId, issueId, opKind, snapshotSha, refreshSignal, reload]);
 
   function changeSelection(id: string, parent: 'rf' | 'issue') {
     if (id === (parent === 'rf' ? rfId : issueId)) return;
@@ -449,7 +471,7 @@ export function ActualIssueWorkspace({
     setStatusMessage(null);
     setDetailJson(null);
     setPrintHtml(null);
-    setSelectedIssue(undefined);
+    setIssueDetail(undefined);
     setLots([]);
     setSignedEvidence(undefined);
     setEvidenceChoices([]);
@@ -507,7 +529,7 @@ export function ActualIssueWorkspace({
         expected_stock_version: lot.stock_version,
       }] : [];
     }) ?? [];
-    return [{ reservation_id: id, expected_version: reservation.version, expected_material_version: reservation.material_version, targets }];
+    return [{ reservation_id: id, expected_version: reservation.version, expected_material_version: reservation.material_version, targets: targets.sort(compareRanges) }];
   });
   const eligibleReservations = reservations.filter((row) => row.allocations.length > 0);
   const isEditing = opKind === 'prepare' || opKind === 'revise';
@@ -516,7 +538,7 @@ export function ActualIssueWorkspace({
   const canEdit = selectedRecipient && Boolean(handedOverAt.trim()) === Boolean(acknowledgedAt.trim()) && issueLines.length > 0 && issueLines.every((row) => {
     const reservation = eligibleReservations.find((item) => item.id === row.reservation_id);
     return reservation && row.targets.length > 0 && row.targets.every((target) =>
-      lots.some((lot) => matchesLotPins(lot, target)) && reservation.allocations.some((range) => sameRange(range, target)));
+      lots.some((lot) => matchesLotPins(lot, target)) && reservation.allocations.some((range) => rangeMatches(range, target) && fitsRange(range, target)));
   });
   const canPost = batchRecipient && selectedIssue?.acknowledgment && selectedIssue.lines.length > 0
     && sourcePins.reduce((sum, source) => sum + source.targets.length, 0) === selectedIssue.lines.length;
@@ -533,6 +555,7 @@ export function ActualIssueWorkspace({
 
   async function uploadSignedEvidence(fileList: FileList | null) {
     if (!fileList?.length || !selectedIssue || busy) return;
+    invalidate();
     const current = capture();
     setBusy(true);
     setError(null);
@@ -575,7 +598,7 @@ export function ActualIssueWorkspace({
           reservation_id: reservation.id,
           expected_reservation_version: reservation.version,
           expected_reservation_material_version: reservation.material_version,
-          targets: toWireTargets(row.targets),
+          targets: toWireTargets(row.targets).sort(compareRanges),
         };
       }).sort((left, right) => left.rf_line_id.localeCompare(right.rf_line_id)) : [],
     };
@@ -619,7 +642,7 @@ export function ActualIssueWorkspace({
       setSignedEvidence(undefined);
       setEvidenceChoices([]);
       setMatchesPaper(false);
-      setSelectedIssue(undefined);
+      setIssueDetail(undefined);
       setLots([]);
       setReload((revision) => revision + 1);
       setStatusMessage(target.message);
@@ -627,7 +650,7 @@ export function ActualIssueWorkspace({
       if (!current()) return;
       setError(failure);
       if (failure instanceof ContractApiError && [403, 404, 409, 422].includes(failure.status)) {
-        setSelectedIssue(undefined);
+        setIssueDetail(undefined);
         setWorkflow(undefined);
         setLots([]);
         setCandidateResult(undefined);
@@ -975,7 +998,10 @@ export function ActualIssueWorkspace({
                                   expected_reservation_material_version: String(choice?.material_version ?? 1) });
                               }}
                             />
-                            {row.targets.map((target, position) => (
+                            {row.targets.map((target, position) => {
+                              const available = ranges.find((range) => rangeMatches(range, target));
+                              const invalidQuantity = available && !fitsRange(available, target);
+                              return (
                               <div key={position} className="form-stack">
                                 <SearchableRecordPicker
                                   key={row.reservation_id}
@@ -997,17 +1023,19 @@ export function ActualIssueWorkspace({
                                 />
                                 <label className="form-group">
                                   <span className="form-label">Handover quantity</span>
-                                  <input className="form-control" inputMode="decimal" required disabled={busy} value={target.quantity}
+                                  <input className="form-control" inputMode="decimal" required disabled={busy} value={target.quantity} aria-invalid={Boolean(invalidQuantity)}
                                     onChange={(event) => setIssueLines((rows) => rows.map((item, i) => i !== index ? item : {
                                       ...item, targets: item.targets.map((range, j) => j !== position ? range : { ...range, quantity: event.target.value }),
                                     }))}
                                   />
                                 </label>
+                                {invalidQuantity && <p role="status">Enter a positive quantity within the selected range.</p>}
                                 {row.targets.length > 1 && (
                                   <button type="button" onClick={() => update({ ...row, targets: row.targets.filter((_, i) => i !== position) })}>Remove range</button>
                                 )}
                               </div>
-                            ))}
+                              );
+                            })}
                             {row.targets.length < ranges.length && (
                               <button type="button" onClick={() => update({ ...row, targets: [...row.targets, emptyStockTarget()] })}>Add range</button>
                             )}

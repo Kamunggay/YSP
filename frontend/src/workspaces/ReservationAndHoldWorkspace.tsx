@@ -1130,6 +1130,7 @@ export function ReservationAndHoldWorkspace({
                       <input
                         className="form-control"
                         value={overridePolicyId}
+                        disabled={busy}
                         onChange={(e) => setOverridePolicyId(e.target.value)}
                       />
                     </div>
