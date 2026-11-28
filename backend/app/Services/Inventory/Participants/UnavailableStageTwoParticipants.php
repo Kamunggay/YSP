@@ -6,19 +6,9 @@ namespace App\Services\Inventory\Participants;
 
 use App\Exceptions\ContractException;
 
-final class UnavailableStageTwoParticipants implements LotRestrictionResolutionParticipant, NetShortageSnapshotParticipant, ReceivingInventoryParticipant
+final class UnavailableStageTwoParticipants implements NetShortageSnapshotParticipant
 {
     public function computeNetShortageSnapshot(array $input): never
-    {
-        $this->unavailable();
-    }
-
-    public function prepareReceivingInventory(array $input): never
-    {
-        $this->unavailable();
-    }
-
-    public function applyLotRestrictionResolution(array $input): never
     {
         $this->unavailable();
     }

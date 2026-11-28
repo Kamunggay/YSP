@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Inventory\Participants;
 
+use Carbon\CarbonImmutable;
+
 /**
  * PrepareReceivingInventoryInput and PrepareReceivingInventoryResult in contracts/stage2/openapi.yaml.
  *
@@ -150,7 +152,8 @@ interface ReceivingInventoryParticipant
 {
     /**
      * @param  ParticipantInput  $input
+     * @param  array<string, mixed>  $lockedContext  Canonical snapshot and current source lines, held by the RM transaction.
      * @return ReadyResult|RejectedResult
      */
-    public function prepareReceivingInventory(array $input): array;
+    public function prepareReceivingInventory(array $input, array $lockedContext, CarbonImmutable $postedAt): array;
 }

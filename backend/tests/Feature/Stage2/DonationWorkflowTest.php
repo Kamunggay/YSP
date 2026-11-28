@@ -13,7 +13,6 @@ use App\Models\InventoryLot;
 use App\Models\PolicyRecord;
 use App\Models\StockHold;
 use App\Models\User;
-use App\Services\Inventory\Participants\LotRestrictionResolutionParticipant;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -23,7 +22,6 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
-use Tests\Feature\Stage2\Fixtures\DonationLotRestrictionFake;
 use Tests\TestCase;
 
 class DonationWorkflowTest extends TestCase
@@ -252,8 +250,6 @@ class DonationWorkflowTest extends TestCase
     public function test_restriction_resolutions_apply_vs_audit_review_holds_and_outbox_coemission(): void
     {
         [$chapter, $preparer, $approver, $variant, $unit] = $this->scenario();
-        $fake = new DonationLotRestrictionFake;
-        $this->app->instance(LotRestrictionResolutionParticipant::class, $fake);
 
         $this->valuationPolicy($chapter, $approver, 'half_up');
         $this->daAuthPolicy($chapter, $approver, ['CHAPTER_HEAD'], ['CHAPTER_HEAD', 'FINANCE'], true);
@@ -320,7 +316,6 @@ class DonationWorkflowTest extends TestCase
             ->assertJsonPath('data.result.material_version', 1)
             ->assertJsonPath('data.result.lines.0.restrictions.state', 'uninterpreted')
             ->assertJsonPath('data.restriction_resolution.resolution_kind', 'audit_review');
-        $this->assertCount(0, $fake->calls);
         $this->assertSame(0, DomainNotificationOutbox::where('event_name', 'stage1.stock-lot.changed.v1')->count());
 
         // Reject audit_review that tries to unblock stock -> 422
@@ -401,7 +396,6 @@ class DonationWorkflowTest extends TestCase
         $applyZeroLots->assertJsonPath('data.result.version', 5)
             ->assertJsonPath('data.result.material_version', 2)
             ->assertJsonPath('data.result.lines.0.restrictions.state', 'bounded');
-        $this->assertCount(1, $fake->calls);
         $this->assertSame(0, DomainNotificationOutbox::where('event_name', 'stage1.stock-lot.changed.v1')->count());
 
         // 3. Seed a posted DA-RM stock lot + independent active StockHold for line 1; refine bounded -> bounded
@@ -427,7 +421,6 @@ class DonationWorkflowTest extends TestCase
         // Participant target_locked -> 409 target_locked, clean rollback
         $applyPaper2 = $this->uploadPaper($chapter, $approver, 'donor_restriction_resolution', $daId);
         $refinedBounded = array_replace($resolvedBounded, ['allowed_uses' => ['internal_use', 'sale']]);
-        $fake->failure = ['outcome' => 'rejected', 'reason' => 'target_locked'];
         $this->write($approver, "$url/$daId/restriction-resolutions", [
             'expected_version' => 5,
             'expected_material_version' => 2,
@@ -439,7 +432,11 @@ class DonationWorkflowTest extends TestCase
             'resolution_kind' => 'apply',
             'restrictions' => $refinedBounded,
         ])->assertConflict()->assertJsonPath('error.code', 'target_locked');
-        $fake->failure = null;
+        $lot->update(['segments' => [[
+            'id' => $lot->basis_segment_id,
+            'quantity' => '2.00',
+            'restrictions' => $resolvedBounded,
+        ]]]);
 
         // Succeeds with lot update -> co-emits stage1.stock-lot.changed.v1, preserves quantity & active StockHold
         $resKey = (string) Str::uuid();
@@ -464,6 +461,8 @@ class DonationWorkflowTest extends TestCase
 
         $lotEvent = DomainNotificationOutbox::where('event_name', 'stage1.stock-lot.changed.v1')->first();
         $this->assertNotNull($lotEvent);
+        $this->assertSame(1, DomainNotificationOutbox::where('event_name', 'stage1.stock-lot.changed.v1')->count());
+        $this->assertSame(2, (int) $lotEvent->resource_version);
         $this->assertSame($lot->id, $lotEvent->resource_id);
         $daEvent = DomainNotificationOutbox::where('event_name', 'stage2.donation.changed.v1')->latest('created_at')->first();
         $this->assertNotNull($daEvent);

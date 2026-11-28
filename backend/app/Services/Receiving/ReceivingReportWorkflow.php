@@ -17,9 +17,11 @@ use App\Models\CatalogueVariant;
 use App\Models\ChapterMembership;
 use App\Models\ChapterOpeningGuard;
 use App\Models\Donation;
+use App\Models\DonationLine;
 use App\Models\InventoryLot;
 use App\Models\PolicyRecord;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
 use App\Models\ReceivingDiscrepancy;
 use App\Models\ReceivingHold;
 use App\Models\ReceivingReport;
@@ -155,7 +157,8 @@ final class ReceivingReportWorkflow
                     : (ReceivingReport::where('chapter_id', $chapterId)->whereKey($rmId)->lockForUpdate()->first() ?? throw self::notFound());
 
                 if ($rmId !== null) {
-                    $rm->load(self::RELATIONS);
+                    // The initial metadata read may have established an older Repeatable Read snapshot.
+                    $rm->load(['lines' => fn ($query) => $query->lockForUpdate()] + array_diff(self::RELATIONS, ['lines']));
                     $before = ReceivingResource::report($rm);
                 }
 
@@ -580,6 +583,9 @@ final class ReceivingReportWorkflow
         $policy = self::effectivePolicy($chapterId, 'valuation_rounding', 'FINANCE', 'OpeningValuationPolicyValue', $now);
         $mode = self::roundingMode((string) ($policy->rules_json['rounding_mode'] ?? ''));
 
+        // Serialize shared inventory writers before taking catalogue locks that the participant upgrades.
+        $guard = ChapterOpeningGuard::where('chapter_id', $chapterId)->lockForUpdate()->firstOrFail();
+
         $sourceLines = $source->lines->keyBy('id');
         $variants = CatalogueVariant::where('chapter_id', $chapterId)
             ->whereIn('id', $rm->lines->pluck('variant_id'))
@@ -648,13 +654,13 @@ final class ReceivingReportWorkflow
                 'unit_id' => $unit->id,
                 'unit_material_version' => max(1, (int) ($unit->material_version ?? 1)),
                 'quantity_scale' => $scale,
-                'historical_variant_label' => mb_substr($label, 0, 200),
+                'historical_variant_label' => mb_substr($label, 0, 120),
                 'delivered_quantity' => (string) $delivered->toScale($scale),
                 'accepted_quantity' => (string) $accepted->toScale($scale),
                 'damaged_quantity' => (string) $damaged->toScale($scale),
                 'rejected_quantity' => (string) $rejected->toScale($scale),
                 'unit_valuation_php' => (string) $line->unit_valuation_php,
-                'restrictions' => $rm->source_kind === 'da' ? ($sourceLine->restrictions ?? ReceivingResource::UNRESTRICTED) : ReceivingResource::UNRESTRICTED,
+                'restrictions' => $line->restrictions,
                 'discrepancy_notes' => $line->discrepancy_notes,
                 'resolves_discrepancy_id' => $line->resolves_discrepancy_id,
             ];
@@ -677,14 +683,6 @@ final class ReceivingReportWorkflow
             'sha256' => $rm->snapshot_sha256,
         ];
         $this->evidence->verifyMatch($chapterId, $actorId, $snapshot, $ack['bytes'] ?? null, $ack, $before);
-
-        DB::table('chapter_opening_guards')->insertOrIgnore([
-            'chapter_id' => $chapterId,
-            'stock_version' => 1,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-        $guard = ChapterOpeningGuard::where('chapter_id', $chapterId)->lockForUpdate()->firstOrFail();
 
         // Allocate shared yearly RM sequence LATE inside the commit transaction.
         $seq = $this->sequences->nextReference($chapterId, 'RM', requireApprovedPolicy: true);
@@ -709,7 +707,21 @@ final class ReceivingReportWorkflow
             'lines' => $participantLines,
         ];
 
-        $outcome = $this->inventory->prepareReceivingInventory($participantInput);
+        $lockedContext = [
+            'snapshot' => $snapshot,
+            'source_status' => $source->status,
+            'source_material_version' => (int) $source->material_version,
+            'open_discrepancy_ids' => $lockedDiscrepancies->pluck('id')->all(),
+            'lines' => $sourceLines->map(static fn (PurchaseOrderLine|DonationLine $line): array => [
+                'variant_id' => $line->variant_id,
+                'unit_id' => $line->unit_id,
+                'unit_valuation_php' => $line instanceof PurchaseOrderLine ? $line->unit_price_php : $line->unit_value_php,
+                'accepted_quantity' => $line instanceof PurchaseOrderLine ? $line->accepted_quantity : $line->received_quantity,
+                'outstanding_quantity' => $line->outstanding_quantity,
+                'restrictions' => $line instanceof DonationLine ? $line->restrictions : null,
+            ])->all(),
+        ];
+        $outcome = $this->inventory->prepareReceivingInventory($participantInput, $lockedContext, $now);
         if (($outcome['outcome'] ?? null) === 'rejected') {
             $reason = (string) ($outcome['reason'] ?? 'target_locked');
             if ($reason === 'authority_changed') {
@@ -1074,7 +1086,7 @@ final class ReceivingReportWorkflow
 
         $source = ($exclusive ? $query->lockForUpdate() : $query->sharedLock())->first();
         if ($source !== null) {
-            $source->load('lines');
+            $source->load(['lines' => fn ($lines) => $exclusive ? $lines->lockForUpdate() : $lines->sharedLock()]);
         }
 
         return $source;

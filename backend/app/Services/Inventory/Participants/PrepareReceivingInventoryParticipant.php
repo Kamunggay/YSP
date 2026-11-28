@@ -29,7 +29,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
 
-class PrepareReceivingInventoryParticipant
+class PrepareReceivingInventoryParticipant implements ReceivingInventoryParticipant
 {
     private const MAX_PHP_VALUE = '999999999999.99';
 
@@ -77,6 +77,11 @@ class PrepareReceivingInventoryParticipant
     ];
 
     public function __construct(private CheckEvidenceBindingParticipant $evidence) {}
+
+    public function prepareReceivingInventory(array $input, array $lockedContext, CarbonImmutable $postedAt): array
+    {
+        return $this->prepare($input, $lockedContext, $postedAt);
+    }
 
     /**
      * Synchronous internal Stage 2 receiving-posting participant (PrepareReceivingInventoryInput -> PrepareReceivingInventoryResult).

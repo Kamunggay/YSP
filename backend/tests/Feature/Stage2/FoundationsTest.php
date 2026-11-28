@@ -8,8 +8,10 @@ use App\Models\DomainNotificationOutbox;
 use App\Models\Stage2RecordHistory;
 use App\Models\User;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
+use App\Services\Inventory\Participants\ApplyLotRestrictionResolutionParticipant;
 use App\Services\Inventory\Participants\LotRestrictionResolutionParticipant;
 use App\Services\Inventory\Participants\NetShortageSnapshotParticipant;
+use App\Services\Inventory\Participants\PrepareReceivingInventoryParticipant;
 use App\Services\Inventory\Participants\ReceivingInventoryParticipant;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Notifications\NotificationSubjectRead;
@@ -241,23 +243,21 @@ class FoundationsTest extends TestCase
         }
     }
 
-    public function test_unwired_participants_fail_closed_without_public_routes(): void
+    public function test_stage_two_participants_are_internal_and_unwired_shortage_fails_closed(): void
     {
-        foreach ([
-            NetShortageSnapshotParticipant::class => 'computeNetShortageSnapshot',
-            ReceivingInventoryParticipant::class => 'prepareReceivingInventory',
-            LotRestrictionResolutionParticipant::class => 'applyLotRestrictionResolution',
-        ] as $interface => $method) {
-            try {
-                app($interface)->{$method}([]);
-                $this->fail("Unwired participant {$method} must abort the caller.");
-            } catch (ContractException $exception) {
-                $this->assertSame(503, $exception->statusCode);
-                $this->assertSame('unavailable', $exception->errorCode);
-            }
+        $this->assertInstanceOf(PrepareReceivingInventoryParticipant::class, app(ReceivingInventoryParticipant::class));
+        $this->assertInstanceOf(ApplyLotRestrictionResolutionParticipant::class, app(LotRestrictionResolutionParticipant::class));
+        foreach (['computeNetShortageSnapshot', 'prepareReceivingInventory', 'applyLotRestrictionResolution', 'checkEvidenceBinding'] as $method) {
             $this->assertFalse(collect(Route::getRoutes())->contains(fn ($route) => $route->getActionMethod() === $method));
         }
-        $this->assertFalse(collect(Route::getRoutes())->contains(fn ($route) => $route->getActionMethod() === 'checkEvidenceBinding'));
+
+        try {
+            app(NetShortageSnapshotParticipant::class)->computeNetShortageSnapshot([]);
+            $this->fail('An unwired shortage participant must abort the caller.');
+        } catch (ContractException $exception) {
+            $this->assertSame(503, $exception->statusCode);
+            $this->assertSame('unavailable', $exception->errorCode);
+        }
     }
 
     private function officer(Chapter $chapter, array $duties): User

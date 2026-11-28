@@ -16,10 +16,10 @@ use App\Models\PolicyRecord;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\ReceivingDiscrepancy;
+use App\Models\ReceivingReport;
 use App\Models\Repf;
 use App\Models\RepfLine;
 use App\Models\User;
-use App\Services\Inventory\Participants\ReceivingInventoryParticipant;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -28,21 +28,16 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
-use Tests\Feature\Stage2\Fixtures\ReceivingInventoryFake;
 use Tests\TestCase;
 
 class ReceivingWorkflowTest extends TestCase
 {
     use AuthenticatesBrowserOfficer, RefreshDatabase;
 
-    private ReceivingInventoryFake $fakeInventory;
-
     protected function setUp(): void
     {
         parent::setUp();
         Storage::fake('evidence');
-        $this->fakeInventory = new ReceivingInventoryFake;
-        $this->app->instance(ReceivingInventoryParticipant::class, $this->fakeInventory);
     }
 
     public function test_po_partial_receipt_evidence_invalidation_replacement_loop_and_short_close_quarantine_invariant(): void
@@ -264,6 +259,28 @@ class ReceivingWorkflowTest extends TestCase
 
         // Seed RM reference_series policy and post RM1
         $this->rmSeriesPolicy($chapter, $head);
+        $rm = ReceivingReport::findOrFail($rm1Id);
+        $ack = $rm->evidence_acknowledgment;
+        $staleAck = $ack;
+        $staleAck['snapshot']['sha256'] = $snap1;
+        $rm->update(['evidence_acknowledgment' => $staleAck]);
+        $outboxCount = DomainNotificationOutbox::count();
+        $this->write($receiver, "$rmUrl/$rm1Id/post", [
+            'expected_version' => 6,
+            'expected_material_version' => 2,
+            'source_material_version' => 1,
+            'acknowledgment_id' => $ack2Id,
+        ])->assertConflict()
+            ->assertJsonPath('error.code', 'evidence_mismatch')
+            ->assertJsonPath('failed_intent_committed', false)
+            ->assertJsonPath('setup_blockers', [])
+            ->assertJsonStructure(['request_id', 'current']);
+        $this->assertSame(4, (int) ChapterOpeningGuard::findOrFail($chapter->id)->stock_version);
+        $this->assertDatabaseCount('inventory_lots', 0);
+        $this->assertDatabaseCount('inventory_movements', 0);
+        $this->assertSame($outboxCount, DomainNotificationOutbox::count());
+        $rm->update(['evidence_acknowledgment' => $ack]);
+
         $posted = $this->write($receiver, "$rmUrl/$rm1Id/post", [
             'expected_version' => 6,
             'expected_material_version' => 2,
@@ -281,7 +298,20 @@ class ReceivingWorkflowTest extends TestCase
         $discrepancyId = $posted->json('data.posting.created_discrepancy_ids.0');
         $this->assertNotEmpty($discrepancyId);
         $this->assertSame(5, (int) ChapterOpeningGuard::findOrFail($chapter->id)->stock_version);
-        $this->assertSame(4, $this->fakeInventory->calls[0]['current_stock_version']);
+        $lotIds = [
+            ...$posted->json('data.posting.usable_lot_ids'),
+            ...$posted->json('data.posting.quarantined_or_rejected_lot_ids'),
+        ];
+        $lotEvents = DomainNotificationOutbox::where('event_name', 'stage1.stock-lot.changed.v1')
+            ->whereIn('resource_id', $lotIds)->get();
+        $this->assertEqualsCanonicalizing($lotIds, $lotEvents->pluck('resource_id')->all());
+        foreach ($lotEvents as $event) {
+            $this->assertEqualsCanonicalizing(
+                ['event_id', 'event_name', 'chapter_id', 'resource_kind', 'resource_id', 'resource_version', 'material_version', 'committed_at'],
+                array_keys($event->payload_json),
+            );
+            $this->assertSame(5, $event->payload_json['resource_version']);
+        }
 
         // PO progress: 100 ordered -> 40 accepted, 10 rejected_or_disputed, 60 outstanding
         $po->refresh();
