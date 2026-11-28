@@ -129,6 +129,8 @@ interface ReservationAndHoldWorkspaceProps {
   chapterId: string;
   refreshSignal: number;
   chapterAccess: ChapterAccessSnapshot | null;
+  initialRfId?: string | null;
+  initialRfLineId?: string | null;
   onBackToDashboard?: () => void;
 }
 
@@ -163,6 +165,8 @@ export function ReservationAndHoldWorkspace({
   chapterId,
   refreshSignal,
   chapterAccess,
+  initialRfId = null,
+  initialRfLineId = null,
   onBackToDashboard,
 }: ReservationAndHoldWorkspaceProps) {
   const [viewTab, setViewTab] = useState<'actions' | 'records' | 'status'>('actions');
@@ -177,11 +181,14 @@ export function ReservationAndHoldWorkspace({
       ranges?: StockRangeInput[]; signatories?: SignatoryInput[];
     } : {};
   });
+  const matchesInitialRf = !initialRfId || !initialDraft.rfId || initialDraft.rfId === initialRfId;
   const [dirty, setDirty] = useState(() => Boolean(memoryDraftStore.getDraft(userId, chapterId, formKey)));
-  const [rfId, setRfId] = useState(initialDraft.rfId ?? '');
-  const [rfLineId, setRfLineId] = useState(initialDraft.rfLineId ?? '');
-  const [prepId, setPrepId] = useState(initialDraft.prepId ?? '');
-  const [reservationId, setReservationId] = useState(initialDraft.reservationId ?? '');
+  const [rfId, setRfId] = useState(initialRfId ?? initialDraft.rfId ?? '');
+  const [rfLineId, setRfLineId] = useState(
+    initialRfLineId ?? (matchesInitialRf ? (initialDraft.rfLineId ?? '') : ''),
+  );
+  const [prepId, setPrepId] = useState(matchesInitialRf ? (initialDraft.prepId ?? '') : '');
+  const [reservationId, setReservationId] = useState(matchesInitialRf ? (initialDraft.reservationId ?? '') : '');
   const [holdId, setHoldId] = useState(initialDraft.holdId ?? '');
 
   const [queueResult, setQueueResult] = useState<{ generation: string; entries: AllocationQueueEntry[]; failed?: true }>();
