@@ -21,7 +21,7 @@ interface RfSummaryRow {
   id: string;
   reference: string | null;
   status: string;
-  fulfillment_status: string;
+  fulfillment: string;
   purpose: string;
   needed_at: string | null;
 }
@@ -400,7 +400,7 @@ interface PriorityItem {
         title: rf.purpose || 'Internal Stock Requisition',
         tagLabel: rf.status.replace(/_/g, ' '),
         tagTone: rf.status === 'draft' ? 'is-overdue' : '',
-        summary: `Fulfillment: ${rf.fulfillment_status.replace(/_/g, ' ')}`,
+        summary: `Fulfillment: ${rf.fulfillment.replace(/_/g, ' ')}`,
         meta: rf.needed_at ? `Needed ${formatManilaTime(rf.needed_at)}` : 'No target date',
         actionLabel: 'Open Request',
         onAction: () => onSelectTab('requisitions'),
