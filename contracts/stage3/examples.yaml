@@ -8550,6 +8550,578 @@ cases:
             updated_at: '2026-11-29T05:25:00.000000Z'
             setup_blockers: []
 
+  - name: stage3-06-alerts-all-eight
+    operationId: listOfficerAlerts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+        - alert_key: so_pending_review:sales_order:a9600000-0000-4000-8000-000000000001
+          alert_type: so_pending_review
+          severity: warning
+          record_kind: sales_order
+          record_id: a9600000-0000-4000-8000-000000000001
+          record_reference: null
+          responsible_duty: SALES_REVIEWER
+          summary: SO is pending_review.
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/sales-orders/a9600000-0000-4000-8000-000000000001
+          detected_at: '2026-11-30T06:00:00.000000Z'
+        - alert_key: so_backorder_cost_pending:sales_order_line:a9600000-0000-4000-8000-000000000002
+          alert_type: so_backorder_cost_pending
+          severity: warning
+          record_kind: sales_order_line
+          record_id: a9600000-0000-4000-8000-000000000002
+          record_reference: null
+          responsible_duty: FINANCE
+          summary: Open shortage line is backorder_pending_cost.
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/sales-orders/d1000000-0000-4000-8000-000000000003
+          detected_at: '2026-11-30T06:00:00.000000Z'
+        - alert_key: so_backorder_cost_exceeded:sales_order_line:a9600000-0000-4000-8000-000000000003
+          alert_type: so_backorder_cost_exceeded
+          severity: warning
+          record_kind: sales_order_line
+          record_id: a9600000-0000-4000-8000-000000000003
+          record_reference: null
+          responsible_duty: SALES_REVIEWER
+          summary: Open line is backorder_cost_review_required.
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/sales-orders/d1000000-0000-4000-8000-000000000003
+          detected_at: '2026-11-30T06:00:00.000000Z'
+        - alert_key: so_payment_verification_pending:payment:a9600000-0000-4000-8000-000000000004
+          alert_type: so_payment_verification_pending
+          severity: warning
+          record_kind: payment
+          record_id: a9600000-0000-4000-8000-000000000004
+          record_reference: null
+          responsible_duty: FINANCE
+          summary: Payment submission is pending_verification.
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/payments/a9600000-0000-4000-8000-000000000004
+          detected_at: '2026-11-30T06:00:00.000000Z'
+        - alert_key: so_reservation_expired_notify_buyer:sales_order:a9600000-0000-4000-8000-000000000005
+          alert_type: so_reservation_expired_notify_buyer
+          severity: warning
+          record_kind: sales_order
+          record_id: a9600000-0000-4000-8000-000000000005
+          record_reference: null
+          responsible_duty: SALES_OFFICER
+          summary: At least one committed unpaid reservation expiry has no Sales reservation_expiry_notice communication
+            attempt logged at or after that expiry.
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/sales-orders/a9600000-0000-4000-8000-000000000005
+          detected_at: '2026-11-30T06:00:00.000000Z'
+        - alert_key: so_backorder_funding_lapsed:sales_order_line:a9600000-0000-4000-8000-000000000006
+          alert_type: so_backorder_funding_lapsed
+          severity: warning
+          record_kind: sales_order_line
+          record_id: a9600000-0000-4000-8000-000000000006
+          record_reference: null
+          responsible_duty: SALES_OFFICER
+          summary: Open SO line is backorder_unfunded_lapsed.
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/sales-orders/d1000000-0000-4000-8000-000000000003
+          detected_at: '2026-11-30T06:00:00.000000Z'
+        - alert_key: so_pickup_overdue:sales_order:a9600000-0000-4000-8000-000000000007
+          alert_type: so_pickup_overdue
+          severity: warning
+          record_kind: sales_order
+          record_id: a9600000-0000-4000-8000-000000000007
+          record_reference: null
+          responsible_duty: SALES_OFFICER
+          summary: Agreed pickup or delivery deadline has passed and paid or funded goods remain protected and awaiting
+            handover.
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/sales-orders/a9600000-0000-4000-8000-000000000007
+          detected_at: '2026-11-30T06:00:00.000000Z'
+        - alert_key: so_financial_resolution_pending:financial_resolution_obligation:a9600000-0000-4000-8000-000000000008
+          alert_type: so_financial_resolution_pending
+          severity: warning
+          record_kind: financial_resolution_obligation
+          record_id: a9600000-0000-4000-8000-000000000008
+          record_reference: null
+          responsible_duty: FINANCE
+          summary: FinancialResolutionObligation is pending_stage4_resolution.
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/sales-orders/d1000000-0000-4000-8000-000000000003
+          detected_at: '2026-11-30T06:00:00.000000Z'
+        caller_matched_duties:
+        - SALES_REVIEWER
+        - FINANCE
+        - SALES_OFFICER
+        persisted_ack_supported: false
+        observed_at: '2026-11-30T06:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 30
+  - name: stage3-06-alerts-sales-expiry-before-contact
+    operationId: listOfficerAlerts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        alert_type: so_reservation_expired_notify_buyer
+    response:
+      status: '200'
+      body:
+        data:
+        - alert_key: so_reservation_expired_notify_buyer:sales_order:a9600000-0000-4000-8000-000000000005
+          alert_type: so_reservation_expired_notify_buyer
+          severity: warning
+          record_kind: sales_order
+          record_id: a9600000-0000-4000-8000-000000000005
+          record_reference: null
+          responsible_duty: SALES_OFFICER
+          summary: At least one committed unpaid reservation expiry has no Sales reservation_expiry_notice communication
+            attempt logged at or after that expiry.
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/sales-orders/a9600000-0000-4000-8000-000000000005
+          detected_at: '2026-11-30T06:00:00.000000Z'
+        caller_matched_duties:
+        - SALES_OFFICER
+        persisted_ack_supported: false
+        observed_at: '2026-11-30T06:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 30
+    before: Sales holds the matching duty. The committed reservation expiry has no buyer contact attempt.
+  - name: stage3-06-alerts-sales-expiry-after-contact
+    operationId: listOfficerAlerts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        alert_type: so_reservation_expired_notify_buyer
+    response:
+      status: '200'
+      body:
+        data: []
+        caller_matched_duties:
+        - SALES_OFFICER
+        persisted_ack_supported: false
+        observed_at: '2026-11-30T06:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 31
+    before: Same SO and selectors after Sales logs a reservation_expiry_notice attempt for the affected buyer at or
+      after expiry.
+  - name: stage3-06-alerts-finance-filtered-out
+    operationId: listOfficerAlerts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        alert_type: so_reservation_expired_notify_buyer
+    response:
+      status: '200'
+      body:
+        data: []
+        caller_matched_duties:
+        - FINANCE
+        persisted_ack_supported: false
+        observed_at: '2026-11-30T06:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 30
+    before: Finance-only caller cannot see the Sales-only expiry notification alert.
+  - name: stage3-06-alerts-duty-denied
+    operationId: listOfficerAlerts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+    response:
+      status: '403'
+      body:
+        error:
+          code: duty_denied
+          message: No active officer alert duty.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-json
+    operationId: readFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+        buyer_id: a1000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+        payment_account_id: b2000000-0000-4000-8000-000000000002
+        channel: gcash
+        status: partially_fulfilled
+    response:
+      status: '200'
+      body:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+        generated_at: '2026-11-30T06:00:00.000000Z'
+        currency: PHP
+        booth_reconciliation_deferred_to_stage4: true
+        orders:
+        - so_id: d1000000-0000-4000-8000-000000000003
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000003
+          so_status: partially_fulfilled
+          order_date: '2026-11-29'
+          sales_invoice:
+            id: d6000000-0000-4000-8000-000000000002
+            si_reference: CEBSI-2026-000002
+            status: issued
+            original_invoice_total_php: '1200.00'
+            adjustments_total_php: '-100.00'
+            net_invoice_due_php: '1100.00'
+          verified_official_receipts:
+          - payment_id: d7000000-0000-4000-8000-000000000001
+            or_reference: CEBOR-2026-000001
+            channel: gcash
+            amount_php: '400.00'
+            allocated_amount_php: '400.00'
+            unallocated_amount_php: '0.00'
+            actual_received_at: '2026-11-29T04:24:05.000000Z'
+            independent_reconciliation_required: false
+            payment_account_id: b2000000-0000-4000-8000-000000000002
+          - payment_id: d7000000-0000-4000-8000-000000000002
+            or_reference: CEBOR-2026-000002
+            channel: cash
+            amount_php: '600.00'
+            allocated_amount_php: '600.00'
+            unallocated_amount_php: '0.00'
+            actual_received_at: '2026-11-29T05:10:05.000000Z'
+            independent_reconciliation_required: true
+            payment_account_id: b2000000-0000-4000-8000-000000000001
+          credit_allocations:
+          - allocation_id: d7100000-0000-4000-8000-000000000001
+            payment_id: d7000000-0000-4000-8000-000000000001
+            or_reference: CEBOR-2026-000001
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            purpose: procurement_funding
+            amount_php: '400.00'
+            consumed_release_coverage_php: '300.00'
+            unconsumed_release_coverage_php: '100.00'
+            counts_once_for_line_release_coverage: true
+            creates_second_payment: false
+            shared_with_other_lines: false
+            allocated_by:
+              user_id: 10000000-0000-4000-8000-000000000013
+              display_name: Efren Finance
+            allocated_at: '2026-11-29T04:26:00.000000Z'
+            notes: Designate PHP 400.00 deposit to backorder procurement funding (PAY-06).
+          - allocation_id: d7100000-0000-4000-8000-000000000002
+            payment_id: d7000000-0000-4000-8000-000000000002
+            or_reference: CEBOR-2026-000002
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            purpose: release_coverage
+            amount_php: '600.00'
+            consumed_release_coverage_php: '0.00'
+            unconsumed_release_coverage_php: '600.00'
+            counts_once_for_line_release_coverage: true
+            creates_second_payment: false
+            shared_with_other_lines: false
+            allocated_by:
+              user_id: 10000000-0000-4000-8000-000000000013
+              display_name: Efren Finance
+            allocated_at: '2026-11-29T05:12:00.000000Z'
+            notes: Allocate remaining PHP 600.00 to Line 1 release coverage.
+          lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            line_number: 1
+            variant_id: e1000000-0000-4000-8000-000000000001
+            demand_state: backorder_funded
+            line_net_php: '1000.00'
+            approved_procurement_cost_php: '400.00'
+            allocated_credit_php: '1000.00'
+            procurement_funding_designated_php: '400.00'
+            release_coverage_consumed_php: '300.00'
+            release_coverage_available_php: '700.00'
+            isolated_to_line: true
+          posted_customer_releases:
+          - id: a9900000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000007
+            posted_at: '2026-11-30T06:00:00.000000Z'
+            status: posted
+            release_coverage_consumed_php: '300.00'
+          remaining_balance_due_php: '100.00'
+          financial_resolution_obligations:
+          - obligation_id: d5000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            status: pending_stage4_resolution
+            kind: funded_so_cancellation
+            amount_php: '100.00'
+            or_ids:
+            - d7000000-0000-4000-8000-000000000001
+            repf_id: d7000000-0000-4000-8000-000000000001
+            po_id: d8000000-0000-4000-8000-000000000001
+            linked_demand_canceled: true
+            blocks_so_closure: true
+            read_only_in_stage3: true
+            reason: Funded SO canceled with verified deposit and open supplier PO; requires Stage 4 Finance resolution
+              (PAY-12, AC-20).
+            created_at: '2026-11-30T06:00:00.000000Z'
+        collections_by_channel:
+        - channel: gcash
+          receipt_count: 1
+          collected_php: '400.00'
+        collections_by_payment_account:
+        - payment_account_id: b2000000-0000-4000-8000-000000000002
+          channel: gcash
+          receipt_count: 1
+          collected_php: '400.00'
+    before: Finance filters the GCash collection totals while retaining the complete selected SO reconciliation, including
+      the flagged cash OR.
+  - name: stage3-06-finance-print
+    operationId: printFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+        buyer_id: a1000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+        payment_account_id: b2000000-0000-4000-8000-000000000002
+        channel: gcash
+        status: partially_fulfilled
+      headers:
+        Accept: text/html
+    response:
+      status: '200'
+      body: |-
+        <!doctype html>
+        <html lang="en"><title>Track 1 Finance reconciliation</title>
+        <h1>Track 1 Finance reconciliation</h1>
+        <p>Chapter 60000000-0000-4000-8000-000000000001 | 2026-11-01 to 2026-11-30 | Generated 2026-11-30T06:00:00.000000Z</p>
+        <p>Collections for the selected channel and account: gcash, b2000000-0000-4000-8000-000000000002, 1 OR, PHP 400.00.</p>
+        <h2>CEBSO-2026-000003 | Buyer a1000000-0000-4000-8000-000000000001 | Partially fulfilled</h2>
+        <p>CEBSI-2026-000002: original PHP 1200.00, adjustments PHP -100.00, net PHP 1100.00, balance PHP 100.00.</p>
+        <p>CEBOR-2026-000001 gcash PHP 400.00, procurement funding PHP 400.00.</p>
+        <p>CEBOR-2026-000002 cash PHP 600.00, release coverage PHP 600.00, independent reconciliation required.</p>
+        <p>Line 1: PHP 300.00 consumed by posted CEBDR-2026-000007, PHP 700.00 unconsumed.</p>
+        <p>Pending financial resolution: PHP 100.00. Booth reconciliation and ADJ deferred to Stage 4.</p>
+        </html>
+      media_type: text/html
+      headers:
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
+        X-Content-Type-Options: nosniff
+  - name: stage3-06-finance-json-inverted
+    operationId: readFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-12-01'
+        date_to: '2026-11-30'
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-json-oversized
+    operationId: readFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2025-11-29'
+        date_to: '2026-11-30'
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-json-malformed
+    operationId: readFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+        buyer_id: not-a-uuid
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-json-unknown
+    operationId: readFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+        export: csv
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-json-repeated
+    operationId: readFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+        channel:
+        - cash
+        - gcash
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-json-missing-date
+    operationId: readFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-json-duty-denied
+    operationId: readFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+    response:
+      status: '403'
+      body:
+        error:
+          code: duty_denied
+          message: Finance report duty required.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-print-inverted
+    operationId: printFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-12-01'
+        date_to: '2026-11-30'
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-print-oversized
+    operationId: printFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2025-11-29'
+        date_to: '2026-11-30'
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-print-malformed
+    operationId: printFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+        buyer_id: not-a-uuid
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-print-unknown
+    operationId: printFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+        export: csv
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-print-repeated
+    operationId: printFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+        channel:
+        - cash
+        - gcash
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-print-missing-date
+    operationId: printFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+    response:
+      status: '400'
+      body:
+        error:
+          code: invalid_selector
+          message: Invalid report selectors.
+        request_id: 49000000-0000-4000-8000-000000000001
+  - name: stage3-06-finance-print-duty-denied
+    operationId: printFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-11-01'
+        date_to: '2026-11-30'
+    response:
+      status: '403'
+      body:
+        error:
+          code: duty_denied
+          message: Finance report duty required.
+        request_id: 49000000-0000-4000-8000-000000000001
+
 procedure_cases:
   - name: stage3-01-record-policy-so-series
     procedureId: recordPolicy

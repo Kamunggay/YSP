@@ -2,9 +2,9 @@ openapi: 3.1.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: YSP Stage 3 canonical HTTP agreement
-  version: 0.5.0
+  version: 0.6.0
   description: >-
-    Specification #38 canonical Stage 3 contract package (Tickets 01-05).
+    Specification #38 canonical Stage 3 contract package (Tickets 01-06).
     Reuses Stage 1 and Stage 2 transport, cookie/CSRF security, X-Action-Key
     idempotency, 5-minute snapshot-bound cursor pagination, scalar quantity/PHP/UTC
     formats, error/blocker envelopes, and BoundedRestriction verbatim while
@@ -47,6 +47,10 @@ tags:
     description: Covered signed Customer Releases (Customer DRs), dual-mode recipient acknowledgment, inventory posting, reconciliation, and printable DR views owned by Efren.
   - name: Customer Release Operations
     description: Action-receipt recovery lookups for uncertain Stage 3 Customer Release mutations owned by Efren.
+  - name: Officer Alerts
+    description: Leader-owned live derived officer alerts.
+  - name: Reports
+    description: Efren-owned Track 1 Finance reconciliation.
 
 paths:
   /api/v1/chapters/{chapter_id}/buyers:
@@ -3286,6 +3290,192 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /api/v1/chapters/{chapter_id}/alerts:
+    get:
+      operationId: listOfficerAlerts
+      tags:
+        - Officer Alerts
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Glenn
+      x-existence: reused_additive
+      x-required-action: alerts.read
+      summary: Query live chapter-scoped, duty-filtered officer alerts
+      description: >-
+        Current full individual session/MFA, chapter membership, and at least one
+        alerts.read operational or oversight duty are required on every call.
+        Derived live from current committed chapter records with zero persisted alert
+        acknowledgment or dismissal write routes (RPT-01; persisted_ack_supported:
+        false). Surfaces chapter-scoped low-stock ROP breaches, pending RepF/PO/DA
+        approvals, linked-RF demand_changed warnings (PRC-08), open receiving
+        discrepancies, active missing-source delivery holds, and open RF shortages.
+        Adds the eight Stage 3 OfficerAlert types and their committed-state predicates
+        without changing the Stage 2 selectors or envelope. Linked funded SO cancellation
+        on open RepFs/POs also uses the existing demand_changed alert. Require current
+        record-read scope in addition to a matching responsible duty. Observe one
+        committed snapshot, with no writes or synthetic alert-only events.
+        Results are strictly filtered to alerts whose responsible_duty is held by
+        the caller's active chapter duty grants (reported in caller_matched_duties);
+        supplying responsible_duty intersects with the caller's active grants and
+        never discloses alerts belonging to duties the caller does not hold. Safe
+        GET accepts no request body and no X-Action-Key. Reject unknown or repeated
+        query selectors with 400 invalid_selector. Expired or mutated 5-minute
+        cursors return 409 snapshot_stale. Every response sends Cache-Control: no-store.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+        - $ref: '#/components/parameters/AlertTypeFilter'
+        - $ref: '#/components/parameters/AlertSeverityFilter'
+        - $ref: '#/components/parameters/AlertDutyFilter'
+      responses:
+        '200':
+          description: Live chapter-scoped officer alerts filtered strictly to the caller's active chapter duties.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfficerAlertList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/reports/finance:
+    get:
+      operationId: readFinanceReport
+      tags:
+        - Reports
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Leader
+        - Glenn
+      x-existence: new
+      x-required-action: reports.finance.read
+      summary: Read Track 1 Finance reconciliation
+      description: 'Report cohort is Track 1 SOs ordered within the inclusive Asia/Manila business-date
+        range. Buyer, SO and status filters intersect. Account and channel filters require a matching verified
+        OR received within the same period. For selected SOs include complete committed reconciliation through
+        generated_at, including linked records outside the period. Collection sums count only verified ORs
+        whose actual_received_at falls in the period and matches the account and channel filters. Both collection
+        summaries total the same OR set independently. All financial projections use one committed snapshot.
+        Requires full individual session/MFA, current chapter membership and reports.finance.read. Requires
+        date_from and date_to covering at most 366 inclusive calendar dates. Missing required dates, unknown
+        query keys or enum values, repeated keys, malformed values, and inverted or oversized ranges return
+        400 invalid_selector. Well-formed unknown or foreign chapter-owned IDs return uniform 404 resource_not_found
+        after admission. Safe GET accepts no request body or X-Action-Key. Every response sends Cache-Control:
+        no-store.'
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/ReportDateFrom'
+        - $ref: '#/components/parameters/ReportDateTo'
+        - $ref: '#/components/parameters/FinanceReportBuyerFilter'
+        - $ref: '#/components/parameters/FinanceReportSoFilter'
+        - $ref: '#/components/parameters/FinanceReportAccountFilter'
+        - $ref: '#/components/parameters/FinanceReportChannelFilter'
+        - $ref: '#/components/parameters/FinanceReportStatusFilter'
+      responses:
+        '200':
+          description: Track 1 Finance reconciliation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceReport'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/chapters/{chapter_id}/reports/finance/print:
+    get:
+      operationId: printFinanceReport
+      tags:
+        - Reports
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Leader
+        - Glenn
+      x-existence: new
+      x-required-action: reports.finance.read
+      summary: Print Track 1 Finance reconciliation
+      description: 'Renders the same authorized reconciliation and selector scope as readFinanceReport as
+        escaped, non-executable HTML. Labels chapter, dates, PHP amounts, server report time and Stage 4
+        deferrals. Omits raw evidence attachment URLs and signature images. Sends strict PrintCsp and NoSniff
+        on the HTML response. Requires full individual session/MFA, current chapter membership and reports.finance.read.
+        Requires date_from and date_to covering at most 366 inclusive calendar dates. Missing required dates,
+        unknown query keys or enum values, repeated keys, malformed values, and inverted or oversized ranges
+        return 400 invalid_selector. Well-formed unknown or foreign chapter-owned IDs return uniform 404
+        resource_not_found after admission. Safe GET accepts no request body or X-Action-Key. Every response
+        sends Cache-Control: no-store.'
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/ReportDateFrom'
+        - $ref: '#/components/parameters/ReportDateTo'
+        - $ref: '#/components/parameters/FinanceReportBuyerFilter'
+        - $ref: '#/components/parameters/FinanceReportSoFilter'
+        - $ref: '#/components/parameters/FinanceReportAccountFilter'
+        - $ref: '#/components/parameters/FinanceReportChannelFilter'
+        - $ref: '#/components/parameters/FinanceReportStatusFilter'
+      responses:
+        '200':
+          description: Escaped printable HTML.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/PrintCsp'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+          content:
+            text/html:
+              schema:
+                type: string
+                minLength: 1
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
 components:
   securitySchemes:
     browserSession:
@@ -3666,6 +3856,82 @@ components:
       schema:
         $ref: '#/components/schemas/Uuid'
       example: 4e000000-0000-4000-8000-000000000001
+
+    AlertTypeFilter:
+      in: query
+      name: alert_type
+      required: false
+      description: Optional officer alert category filter. Unknown or repeated values return 400 invalid_selector.
+      schema:
+        $ref: '#/components/schemas/OfficerAlertType'
+    AlertSeverityFilter:
+      in: query
+      name: severity
+      required: false
+      description: Optional officer alert severity filter (critical, warning, or info).
+      schema:
+        $ref: '#/components/schemas/OfficerAlertSeverity'
+    AlertDutyFilter:
+      in: query
+      name: responsible_duty
+      required: false
+      description: Optional responsible duty filter intersected strictly with the caller's active chapter
+        duties; never discloses alerts outside caller grants.
+      schema:
+        $ref: '#/components/schemas/Duty'
+    ReportDateFrom:
+      in: query
+      name: date_from
+      required: true
+      description: Required inclusive report start date (ISO 8601 YYYY-MM-DD, must be <= date_to with maximum
+        366-day span). Missing, malformed, repeated, or inverted range returns 400 invalid_selector.
+      schema:
+        $ref: '#/components/schemas/FinanceReportDate'
+      example: '2026-11-01'
+    ReportDateTo:
+      in: query
+      name: date_to
+      required: true
+      description: Required inclusive report end date (ISO 8601 YYYY-MM-DD, must be >= date_from with maximum
+        366-day span). Missing, malformed, repeated, or inverted range returns 400 invalid_selector.
+      schema:
+        $ref: '#/components/schemas/FinanceReportDate'
+      example: '2026-11-27'
+    FinanceReportBuyerFilter:
+      in: query
+      name: buyer_id
+      required: false
+      description: Optional Chapter-owned buyer filter.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    FinanceReportSoFilter:
+      in: query
+      name: so_id
+      required: false
+      description: Optional Chapter-owned SO filter.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    FinanceReportAccountFilter:
+      in: query
+      name: payment_account_id
+      required: false
+      description: Optional Chapter-owned payment account filter.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    FinanceReportChannelFilter:
+      in: query
+      name: channel
+      required: false
+      description: Optional Verified collection channel filter.
+      schema:
+        $ref: '#/components/schemas/PaymentChannel'
+    FinanceReportStatusFilter:
+      in: query
+      name: status
+      required: false
+      description: Optional Current SO lifecycle status filter.
+      schema:
+        $ref: '#/components/schemas/SalesOrderStatus'
 
   responses:
     InvalidSelector:
@@ -12769,6 +13035,551 @@ components:
                 - already_posted
                 - handover_unresolved
 
+    OfficerAlertType:
+      type: string
+      enum:
+        - low_stock_rop
+        - repf_pending_approval
+        - po_pending_approval
+        - da_pending_acknowledgment
+        - demand_changed
+        - open_receiving_discrepancy
+        - active_missing_source_hold
+        - open_rf_shortage
+        - so_pending_review
+        - so_backorder_cost_pending
+        - so_backorder_cost_exceeded
+        - so_payment_verification_pending
+        - so_reservation_expired_notify_buyer
+        - so_backorder_funding_lapsed
+        - so_pickup_overdue
+        - so_financial_resolution_pending
+    OfficerAlertSeverity:
+      type: string
+      enum:
+        - critical
+        - warning
+        - info
+    OfficerAlertRecordKind:
+      type: string
+      enum:
+        - variant
+        - repf
+        - purchase_order
+        - donation
+        - receiving_discrepancy
+        - receiving_hold
+        - internal_rf
+        - sales_order
+        - sales_order_line
+        - payment
+        - financial_resolution_obligation
+    OfficerAlert:
+      type: object
+      additionalProperties: false
+      required:
+        - alert_key
+        - alert_type
+        - severity
+        - record_kind
+        - record_id
+        - record_reference
+        - responsible_duty
+        - summary
+        - target_route_hint
+        - detected_at
+      properties:
+        alert_key:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: ^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*:[0-9a-f-]{36}$
+          description: Stable alert_type:record_kind:record_id key. If several eligible duties apply, emit
+            one row with the first caller-held duty in the declared rule order after filters.
+        alert_type:
+          $ref: '#/components/schemas/OfficerAlertType'
+        severity:
+          $ref: '#/components/schemas/OfficerAlertSeverity'
+        record_kind:
+          $ref: '#/components/schemas/OfficerAlertRecordKind'
+        record_id:
+          $ref: '#/components/schemas/Uuid'
+        record_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+          description: Allocated human document reference or variant code; null for unnumbered drafts or missing-source
+            holds.
+        responsible_duty:
+          $ref: '#/components/schemas/Duty'
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        target_route_hint:
+          type: string
+          minLength: 1
+          maxLength: 240
+          pattern: ^/api/v1/chapters/[0-9a-f-]{36}/
+          description: Canonical chapter-scoped subject read. Stage 3 order, line and obligation rows link
+            to their parent SO; payment rows link to readPayment. Require current target-read authorization
+            before disclosing a row.
+        detected_at:
+          $ref: '#/components/schemas/UtcInstant'
+      allOf:
+        - if:
+            properties:
+              alert_type:
+                const: low_stock_rop
+          then:
+            properties:
+              record_kind:
+                const: variant
+              responsible_duty:
+                enum:
+                  - INVENTORY
+                  - PURCHASING
+        - if:
+            properties:
+              alert_type:
+                const: repf_pending_approval
+          then:
+            properties:
+              record_kind:
+                const: repf
+              responsible_duty:
+                enum:
+                  - BUDGET_APPROVER
+                  - CHAPTER_HEAD
+        - if:
+            properties:
+              alert_type:
+                const: po_pending_approval
+          then:
+            properties:
+              record_kind:
+                const: purchase_order
+              responsible_duty:
+                enum:
+                  - BUDGET_APPROVER
+                  - CHAPTER_HEAD
+        - if:
+            properties:
+              alert_type:
+                const: da_pending_acknowledgment
+          then:
+            properties:
+              record_kind:
+                const: donation
+              responsible_duty:
+                enum:
+                  - INVENTORY
+                  - RECEIVING
+                  - CHAPTER_HEAD
+                  - FINANCE
+        - if:
+            properties:
+              alert_type:
+                const: demand_changed
+          then:
+            properties:
+              record_kind:
+                enum:
+                  - repf
+                  - purchase_order
+              responsible_duty:
+                enum:
+                  - PURCHASING
+                  - BUDGET_APPROVER
+                  - CHAPTER_HEAD
+        - if:
+            properties:
+              alert_type:
+                const: open_receiving_discrepancy
+          then:
+            properties:
+              record_kind:
+                const: receiving_discrepancy
+              responsible_duty:
+                enum:
+                  - RECEIVING
+                  - PURCHASING
+                  - INVENTORY
+                  - CHAPTER_HEAD
+        - if:
+            properties:
+              alert_type:
+                const: active_missing_source_hold
+          then:
+            properties:
+              record_kind:
+                const: receiving_hold
+              responsible_duty:
+                enum:
+                  - RECEIVING
+                  - INVENTORY
+                  - CHAPTER_HEAD
+        - if:
+            properties:
+              alert_type:
+                const: open_rf_shortage
+          then:
+            properties:
+              record_kind:
+                const: internal_rf
+              responsible_duty:
+                enum:
+                  - INVENTORY
+                  - PURCHASING
+                  - DISPATCH
+        - if:
+            properties:
+              alert_type:
+                const: so_pending_review
+          then:
+            description: SO is pending_review.
+            properties:
+              record_kind:
+                const: sales_order
+              responsible_duty:
+                enum:
+                  - SALES_REVIEWER
+                  - FINANCE
+        - if:
+            properties:
+              alert_type:
+                const: so_backorder_cost_pending
+          then:
+            description: Open shortage line is backorder_pending_cost.
+            properties:
+              record_kind:
+                const: sales_order_line
+              responsible_duty:
+                enum:
+                  - FINANCE
+        - if:
+            properties:
+              alert_type:
+                const: so_backorder_cost_exceeded
+          then:
+            description: Open line is backorder_cost_review_required.
+            properties:
+              record_kind:
+                const: sales_order_line
+              responsible_duty:
+                enum:
+                  - SALES_REVIEWER
+                  - BUDGET_APPROVER
+                  - CHAPTER_HEAD
+        - if:
+            properties:
+              alert_type:
+                const: so_payment_verification_pending
+          then:
+            description: Payment submission is pending_verification.
+            properties:
+              record_kind:
+                const: payment
+              responsible_duty:
+                enum:
+                  - FINANCE
+        - if:
+            properties:
+              alert_type:
+                const: so_reservation_expired_notify_buyer
+          then:
+            description: At least one committed unpaid reservation expiry has no Sales reservation_expiry_notice
+              communication attempt logged at or after that expiry. A later expiry can require a new attempt.
+            properties:
+              record_kind:
+                const: sales_order
+              responsible_duty:
+                enum:
+                  - SALES_OFFICER
+        - if:
+            properties:
+              alert_type:
+                const: so_backorder_funding_lapsed
+          then:
+            description: Open SO line is backorder_unfunded_lapsed.
+            properties:
+              record_kind:
+                const: sales_order_line
+              responsible_duty:
+                enum:
+                  - SALES_OFFICER
+                  - FINANCE
+        - if:
+            properties:
+              alert_type:
+                const: so_pickup_overdue
+          then:
+            description: Agreed pickup or delivery deadline has passed and paid or funded goods remain protected
+              and awaiting handover. Read-only; no release of stock or forfeiture.
+            properties:
+              record_kind:
+                const: sales_order
+              responsible_duty:
+                enum:
+                  - SALES_OFFICER
+                  - DISPATCH
+        - if:
+            properties:
+              alert_type:
+                const: so_financial_resolution_pending
+          then:
+            description: FinancialResolutionObligation is pending_stage4_resolution.
+            properties:
+              record_kind:
+                const: financial_resolution_obligation
+              responsible_duty:
+                enum:
+                  - FINANCE
+                  - SALES_REVIEWER
+                  - CHAPTER_HEAD
+    OfficerAlertList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - caller_matched_duties
+        - persisted_ack_supported
+        - observed_at
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/OfficerAlert'
+        caller_matched_duties:
+          type: array
+          minItems: 1
+          maxItems: 11
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - INVENTORY
+              - DISPATCH
+              - PURCHASING
+              - BUDGET_APPROVER
+              - RECEIVING
+              - RF_APPROVER
+              - FINANCE
+              - CHAPTER_HEAD
+              - INDEPENDENT_REVIEWER
+              - SALES_OFFICER
+              - SALES_REVIEWER
+        persisted_ack_supported:
+          const: false
+        observed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        page:
+          $ref: '#/components/schemas/Page'
+    FinanceReportDate:
+      type: string
+      format: date
+      pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+    FinanceReportReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - payment_id
+        - or_reference
+        - channel
+        - amount_php
+        - allocated_amount_php
+        - unallocated_amount_php
+        - actual_received_at
+        - independent_reconciliation_required
+        - payment_account_id
+      properties:
+        payment_id:
+          $ref: '#/components/schemas/Uuid'
+        or_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        channel:
+          $ref: '#/components/schemas/PaymentChannel'
+        amount_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        allocated_amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        unallocated_amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        actual_received_at:
+          $ref: '#/components/schemas/UtcInstant'
+        independent_reconciliation_required:
+          type: boolean
+          description: GOV-07/PAY-09 independent reconciliation flag copied from the verified OR.
+        payment_account_id:
+          $ref: '#/components/schemas/Uuid'
+    FinanceReportPostedRelease:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - dr_reference
+        - posted_at
+        - status
+        - release_coverage_consumed_php
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        dr_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        posted_at:
+          $ref: '#/components/schemas/UtcInstant'
+        status:
+          const: posted
+        release_coverage_consumed_php:
+          $ref: '#/components/schemas/PhpAmount'
+          description: Greater of zero and net SI due minus verified receipts, calculated for the entire SO.
+            Allocations and posted releases consume credit without creating a second collection.
+    FinanceReportOrder:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - buyer_id
+        - so_reference
+        - so_status
+        - order_date
+        - sales_invoice
+        - verified_official_receipts
+        - credit_allocations
+        - lines
+        - posted_customer_releases
+        - remaining_balance_due_php
+        - financial_resolution_obligations
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        buyer_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type:
+            - string
+            - 'null'
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        so_status:
+          $ref: '#/components/schemas/SalesOrderStatus'
+        order_date:
+          $ref: '#/components/schemas/FinanceReportDate'
+        sales_invoice:
+          anyOf:
+            - $ref: '#/components/schemas/SalesInvoiceBrief'
+            - type: 'null'
+          description: Once-only SI with original total, signed sum of immutable SalesInvoiceAdjustment amounts,
+            and net due.
+        verified_official_receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinanceReportReceipt'
+        credit_allocations:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentCreditAllocation'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/SalesOrderLineFinancialSummary'
+        posted_customer_releases:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinanceReportPostedRelease'
+        remaining_balance_due_php:
+          $ref: '#/components/schemas/PhpAmount'
+          description: Greater of zero and net SI due minus verified receipts, calculated for the entire SO.
+            Allocations and posted releases consume credit without creating a second collection.
+        financial_resolution_obligations:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinancialResolutionObligation'
+    FinanceReport:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - date_from
+        - date_to
+        - generated_at
+        - currency
+        - booth_reconciliation_deferred_to_stage4
+        - orders
+        - collections_by_channel
+        - collections_by_payment_account
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        date_from:
+          $ref: '#/components/schemas/FinanceReportDate'
+        date_to:
+          $ref: '#/components/schemas/FinanceReportDate'
+        generated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        currency:
+          const: PHP
+        booth_reconciliation_deferred_to_stage4:
+          const: true
+        orders:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinanceReportOrder'
+        collections_by_channel:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - channel
+              - receipt_count
+              - collected_php
+            properties:
+              channel:
+                $ref: '#/components/schemas/PaymentChannel'
+              receipt_count:
+                type: integer
+                minimum: 1
+              collected_php:
+                $ref: '#/components/schemas/PhpAmount'
+                description: Greater of zero and net SI due minus verified receipts, calculated for the entire
+                  SO. Allocations and posted releases consume credit without creating a second collection.
+        collections_by_payment_account:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - payment_account_id
+              - channel
+              - receipt_count
+              - collected_php
+            properties:
+              payment_account_id:
+                $ref: '#/components/schemas/Uuid'
+              channel:
+                $ref: '#/components/schemas/PaymentChannel'
+              receipt_count:
+                type: integer
+                minimum: 1
+              collected_php:
+                $ref: '#/components/schemas/PhpAmount'
+                description: Greater of zero and net SI due minus verified receipts, calculated for the entire
+                  SO. Allocations and posted releases consume credit without creating a second collection.
+
 x-stage3-supersession:
   status: full_supersession_of_legacy_placeholders
   legacy_routes_superseded:
@@ -12812,6 +13623,23 @@ x-controlled-procedures:
       $ref: '#/components/schemas/ControlledSetupResult'
     transport: controlled-command-only; no HTTP route; executable command syntax belongs to later runtime implementation
 x-stage3-action-duties:
+  alerts.read:
+    - INVENTORY
+    - DISPATCH
+    - PURCHASING
+    - BUDGET_APPROVER
+    - RECEIVING
+    - RF_APPROVER
+    - FINANCE
+    - CHAPTER_HEAD
+    - INDEPENDENT_REVIEWER
+    - SALES_OFFICER
+    - SALES_REVIEWER
+  reports.finance.read:
+    - FINANCE
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+
   buyers.read:
     - SALES_OFFICER
     - SALES_REVIEWER
@@ -12953,6 +13781,15 @@ x-stage3-action-duties:
     - INVENTORY
     - INDEPENDENT_REVIEWER
     - CHAPTER_HEAD
+x-stage3-deferred-reporting:
+  stage4:
+    booth_reconciliation: deferred
+    booth_remittance: deferred
+    adj_reporting: deferred
+  RPT-07:
+    binary_pdf: deferred
+    csv_export: deferred
+
 x-stage3-policy-values:
   reference_series_so:
     setting_key: reference_series
