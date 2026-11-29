@@ -7,7 +7,7 @@ use App\Services\Shared\BcMath;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
-class ApplyLotRestrictionResolutionParticipant
+class ApplyLotRestrictionResolutionParticipant implements LotRestrictionResolutionParticipant
 {
     private const REQUIRED_INPUT_KEYS = [
         'chapter_id',
@@ -17,6 +17,11 @@ class ApplyLotRestrictionResolutionParticipant
         'previous_restrictions',
         'restrictions',
     ];
+
+    public function applyLotRestrictionResolution(array $input): array
+    {
+        return $this->apply($input);
+    }
 
     /**
      * Synchronous internal Stage 2 participant (`applyLotRestrictionResolution`).

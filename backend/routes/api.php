@@ -3,20 +3,40 @@
 use App\Http\Controllers\ActualIssueController;
 use App\Http\Controllers\BrowserSessionController;
 use App\Http\Controllers\BuyerController;
+use App\Http\Controllers\CandidateListController;
 use App\Http\Controllers\CatalogueController;
 use App\Http\Controllers\ChapterAccessController;
+use App\Http\Controllers\DonationController;
+use App\Http\Controllers\DonationMutationController;
+use App\Http\Controllers\DonationOperationController;
 use App\Http\Controllers\HandoverController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\InternalRfController;
 use App\Http\Controllers\NotificationSubscriptionController;
+use App\Http\Controllers\OfficerAlertController;
 use App\Http\Controllers\OpeningInventoryController;
 use App\Http\Controllers\PaperEvidenceController;
+use App\Http\Controllers\ProcurementOperationController;
+use App\Http\Controllers\PurchaseOrderController;
+use App\Http\Controllers\QuotationController;
+use App\Http\Controllers\ReceivingDiscrepancyAndHoldController;
+use App\Http\Controllers\ReceivingOperationController;
+use App\Http\Controllers\ReceivingReportController;
+use App\Http\Controllers\RepfController;
+use App\Http\Controllers\RepfMutationController;
 use App\Http\Controllers\ReservationAndHoldController;
 use App\Http\Controllers\SalesOrderAcceptanceController;
 use App\Http\Controllers\SalesOrderController;
 use App\Http\Controllers\Stage2InventoryQueryController;
+use App\Http\Controllers\Stage2ReportController;
 use App\Http\Controllers\StockQueryController;
 use App\Http\PaperEvidenceDownload;
+use App\Services\Donations\DonationWorkflow;
+use App\Services\Procurement\PurchaseOrderWorkflow;
+use App\Services\Procurement\QuotationWorkflow;
+use App\Services\Procurement\RepfWorkflow;
+use App\Services\Receiving\ReceivingExceptionWorkflow;
+use App\Services\Receiving\ReceivingReportWorkflow;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', HealthController::class);
@@ -41,21 +61,176 @@ Route::prefix('v1/auth')->group(function () {
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter')->group(function () {
     Route::get('/context', [ChapterAccessController::class, 'context']);
     Route::get('/access', [ChapterAccessController::class, 'access']);
+    Route::get('/candidates/officers', [CandidateListController::class, 'officers'])->middleware('stage-one.action:candidates.read');
+    Route::get('/candidates/requesting-units', [CandidateListController::class, 'requestingUnits'])->middleware('stage-one.action:candidates.read');
+    Route::get('/candidates/evidence', [CandidateListController::class, 'evidence'])->middleware('stage-one.action:evidence.read');
+    Route::get('/candidates/events', [CandidateListController::class, 'events'])->middleware('stage-one.action:candidates.read');
     Route::get('/replenishment/needs', [Stage2InventoryQueryController::class, 'listReplenishmentNeeds'])->middleware('stage-one.action:replenishment.read');
 });
 
-Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:evidence', 'stage-one.chapter')->group(function () {
-    Route::post('/evidence', [PaperEvidenceController::class, 'upload'])->middleware('stage-one.action:evidence.prepare');
-    Route::get('/evidence/{evidence_id}', [PaperEvidenceController::class, 'show'])->middleware('stage-one.action:evidence.read');
-    Route::get('/evidence/{evidence_id}/versions', [PaperEvidenceController::class, 'versions'])->middleware('stage-one.action:evidence.read,history.read');
-    Route::post('/evidence/{evidence_id}/versions', [PaperEvidenceController::class, 'upload'])->middleware('stage-one.action:evidence.prepare')->name('paper-evidence.replace');
-    Route::get('/evidence/{evidence_id}/versions/{version_id}', [PaperEvidenceController::class, 'showVersion'])->middleware('stage-one.action:evidence.read,history.read');
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:evidence', 'stage-one.chapter')->name('paper-evidence.')->group(function () {
+    Route::post('/evidence', [PaperEvidenceController::class, 'upload'])->middleware('stage-one.action:evidence.prepare')->name('upload');
+    Route::get('/evidence/{evidence_id}', [PaperEvidenceController::class, 'show'])->middleware('stage-one.action:evidence.read')->name('show');
+    Route::get('/evidence/{evidence_id}/versions', [PaperEvidenceController::class, 'versions'])->middleware('stage-one.action:evidence.read,history.read')->name('versions');
+    Route::post('/evidence/{evidence_id}/versions', [PaperEvidenceController::class, 'upload'])->middleware('stage-one.action:evidence.prepare')->name('replace');
+    Route::get('/evidence/{evidence_id}/versions/{version_id}', [PaperEvidenceController::class, 'showVersion'])->middleware('stage-one.action:evidence.read,history.read')->name('show-version');
     Route::get('/evidence/{evidence_id}/versions/{version_id}/attachments/{attachment_id}/content', [PaperEvidenceController::class, 'retrieveAttachment'])
-        ->middleware('stage-one.action:'.implode(',', PaperEvidenceDownload::ACTIONS));
+        ->middleware('stage-one.action:'.implode(',', PaperEvidenceDownload::ACTIONS))->name('download');
 });
 
 Route::post('/v1/chapters/{chapter_id}/notification-subscriptions/authorize', [NotificationSubscriptionController::class, 'authorizeChapter'])
     ->middleware('browser.authority:notifications');
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter', 'stage-one.action:repf.read')->group(function () {
+    Route::get('/repfs', [RepfController::class, 'index']);
+    Route::get('/repfs/{repf_id}', [RepfController::class, 'show']);
+    Route::get('/repfs/{repf_id}/history', [RepfController::class, 'history']);
+    Route::get('/repfs/{repf_id}/versions/{version}', [RepfController::class, 'version']);
+    Route::get('/repfs/{repf_id}/related', [RepfController::class, 'related']);
+    Route::get('/repfs/{repf_id}/print', [RepfController::class, 'print']);
+    Route::get('/procurement-operations/by-key', [ProcurementOperationController::class, 'byKey']);
+    Route::get('/procurement-operations/{operation_id}', [ProcurementOperationController::class, 'show']);
+});
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter')->group(function () {
+    Route::get('/repfs/{repf_id}/quotations', [QuotationController::class, 'index'])->middleware('stage-one.action:quotation.read');
+    Route::get('/purchase-orders', [PurchaseOrderController::class, 'index'])->middleware('stage-one.action:po.read');
+    Route::get('/purchase-orders/{po_id}', [PurchaseOrderController::class, 'show'])->middleware('stage-one.action:po.read');
+    Route::get('/purchase-orders/{po_id}/history', [PurchaseOrderController::class, 'history'])->middleware('stage-one.action:po.read,history.read');
+    Route::get('/purchase-orders/{po_id}/versions/{version}', [PurchaseOrderController::class, 'version'])->middleware('stage-one.action:po.read,history.read');
+    Route::get('/purchase-orders/{po_id}/related', [PurchaseOrderController::class, 'related'])->middleware('stage-one.action:po.read');
+    Route::get('/purchase-orders/{po_id}/print', [PurchaseOrderController::class, 'print'])->middleware('stage-one.action:po.read');
+});
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
+    Route::post('/internal-rfs/{rf_id}/cancel', [InternalRfController::class, 'cancelInternalRf'])->middleware('stage-one.action:rf.draft', 'idempotent');
+    foreach ([
+        'createRepf' => ['POST', '/repfs'],
+        'replaceRepf' => ['PUT', '/repfs/{repf_id}'],
+        'submitRepf' => ['POST', '/repfs/{repf_id}/submit'],
+        'reviewRepfBudget' => ['POST', '/repfs/{repf_id}/budget-review'],
+        'resumeRepfReview' => ['POST', '/repfs/{repf_id}/resume-review'],
+        'reviseRepf' => ['POST', '/repfs/{repf_id}/revise'],
+        'cancelRepf' => ['POST', '/repfs/{repf_id}/cancel'],
+    ] as $operation => [$method, $path]) {
+        Route::match([$method], $path, RepfMutationController::class)
+            ->name($operation)->middleware('stage-one.action:'.RepfWorkflow::ACTIONS[$operation]);
+    }
+    foreach ([
+        'createRepfQuotation' => ['POST', '/repfs/{repf_id}/quotations'],
+        'replaceRepfQuotation' => ['PUT', '/repfs/{repf_id}/quotations/{quotation_id}'],
+        'deleteRepfQuotation' => ['DELETE', '/repfs/{repf_id}/quotations/{quotation_id}'],
+        'recordSupplierSelection' => ['POST', '/repfs/{repf_id}/supplier-selection'],
+    ] as $operation => [$method, $path]) {
+        Route::match([$method], $path, [QuotationController::class, 'mutate'])
+            ->name($operation)->middleware('stage-one.action:'.QuotationWorkflow::ACTIONS[$operation]);
+    }
+    foreach ([
+        'createPurchaseOrder' => ['POST', '/purchase-orders'],
+        'replacePurchaseOrder' => ['PUT', '/purchase-orders/{po_id}'],
+        'submitPurchaseOrder' => ['POST', '/purchase-orders/{po_id}/submit'],
+        'approvePurchaseOrder' => ['POST', '/purchase-orders/{po_id}/approve'],
+        'returnPurchaseOrder' => ['POST', '/purchase-orders/{po_id}/return'],
+        'rejectPurchaseOrder' => ['POST', '/purchase-orders/{po_id}/reject'],
+        'recordPurchaseOrderAcknowledgment' => ['POST', '/purchase-orders/{po_id}/acknowledgment'],
+        'proposePurchaseOrderAmendment' => ['POST', '/purchase-orders/{po_id}/amendments'],
+        'approvePurchaseOrderAmendment' => ['POST', '/purchase-orders/{po_id}/amendments/{amendment_id}/approve'],
+        'closeShortPurchaseOrder' => ['POST', '/purchase-orders/{po_id}/close-short'],
+        'cancelPurchaseOrder' => ['POST', '/purchase-orders/{po_id}/cancel'],
+    ] as $operation => [$method, $path]) {
+        Route::match([$method], $path, [PurchaseOrderController::class, 'mutate'])
+            ->name($operation)->middleware('stage-one.action:'.PurchaseOrderWorkflow::ACTIONS[$operation]);
+    }
+});
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter')->group(function () {
+    Route::get('/donations', [DonationController::class, 'index'])->middleware('stage-one.action:da.read');
+    Route::get('/donations/{da_id}', [DonationController::class, 'show'])->middleware('stage-one.action:da.read');
+    Route::get('/donations/{da_id}/history', [DonationController::class, 'history'])->middleware('stage-one.action:da.history_read,history.read');
+    Route::get('/donations/{da_id}/versions/{version}', [DonationController::class, 'version'])->middleware('stage-one.action:da.history_read,history.read');
+    Route::get('/donations/{da_id}/related', [DonationController::class, 'related'])->middleware('stage-one.action:da.read');
+    Route::get('/donations/{da_id}/print', [DonationController::class, 'print'])->middleware('stage-one.action:da.read');
+    Route::get('/donation-operations/by-key', [DonationOperationController::class, 'byKey'])->middleware('stage-one.action:da.read');
+    Route::get('/donation-operations/{operation_id}', [DonationOperationController::class, 'show'])->middleware('stage-one.action:da.read');
+});
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
+    foreach ([
+        'createDonation' => ['POST', '/donations'],
+        'replaceDonation' => ['PUT', '/donations/{da_id}'],
+        'submitDonation' => ['POST', '/donations/{da_id}/submit'],
+        'acknowledgeDonation' => ['POST', '/donations/{da_id}/acknowledge'],
+        'returnDonation' => ['POST', '/donations/{da_id}/return'],
+        'declineDonation' => ['POST', '/donations/{da_id}/decline'],
+        'reviseDonation' => ['POST', '/donations/{da_id}/revise'],
+        'closeShortDonation' => ['POST', '/donations/{da_id}/close-short'],
+        'cancelDonation' => ['POST', '/donations/{da_id}/cancel'],
+        'resolveDonationRestriction' => ['POST', '/donations/{da_id}/restriction-resolutions'],
+    ] as $operation => [$method, $path]) {
+        Route::match([$method], $path, DonationMutationController::class)
+            ->name($operation)->middleware('stage-one.action:'.DonationWorkflow::ACTIONS[$operation]);
+    }
+});
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter')->group(function () {
+    Route::get('/receiving-operations/by-key', [ReceivingOperationController::class, 'byKey'])->middleware('stage-one.action:receiving.read');
+    Route::get('/receiving-operations/{operation_id}', [ReceivingOperationController::class, 'show'])->middleware('stage-one.action:receiving.read');
+
+    Route::get('/receiving-reports', [ReceivingReportController::class, 'index'])->middleware('stage-one.action:receiving.read');
+    Route::get('/receiving-reports/{rm_id}', [ReceivingReportController::class, 'show'])->middleware('stage-one.action:receiving.read');
+    Route::get('/receiving-reports/{rm_id}/movements', [ReceivingReportController::class, 'movements'])->middleware('stage-one.action:receiving.read');
+    Route::get('/receiving-reports/{rm_id}/discrepancies', [ReceivingReportController::class, 'discrepancies'])->middleware('stage-one.action:receiving.read');
+    Route::get('/receiving-reports/{rm_id}/history', [ReceivingReportController::class, 'history'])->middleware('stage-one.action:receiving.read,history.read');
+    Route::get('/receiving-reports/{rm_id}/versions/{version}', [ReceivingReportController::class, 'version'])->middleware('stage-one.action:receiving.read,history.read');
+    Route::get('/receiving-reports/{rm_id}/related', [ReceivingReportController::class, 'related'])->middleware('stage-one.action:receiving.read');
+    Route::get('/receiving-reports/{rm_id}/print', [ReceivingReportController::class, 'print'])->middleware('stage-one.action:receiving.read');
+
+    Route::get('/receiving-discrepancies', [ReceivingDiscrepancyAndHoldController::class, 'indexDiscrepancies'])->middleware('stage-one.action:receiving.read');
+    Route::get('/receiving-discrepancies/{discrepancy_id}', [ReceivingDiscrepancyAndHoldController::class, 'showDiscrepancy'])->middleware('stage-one.action:receiving.read');
+
+    Route::get('/receiving-holds', [ReceivingDiscrepancyAndHoldController::class, 'indexHolds'])->middleware('stage-one.action:receiving.read');
+    Route::get('/receiving-holds/{hold_id}', [ReceivingDiscrepancyAndHoldController::class, 'showHold'])->middleware('stage-one.action:receiving.read');
+    Route::get('/receiving-holds/{hold_id}/history', [ReceivingDiscrepancyAndHoldController::class, 'holdHistory'])->middleware('stage-one.action:receiving.read,history.read');
+});
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
+    foreach ([
+        'createReceivingReport' => ['POST', '/receiving-reports'],
+        'replaceReceivingReport' => ['PUT', '/receiving-reports/{rm_id}'],
+        'inspectReceivingReport' => ['POST', '/receiving-reports/{rm_id}/inspection'],
+        'matchReceivingReportEvidence' => ['POST', '/receiving-reports/{rm_id}/evidence-match'],
+        'postReceivingReport' => ['POST', '/receiving-reports/{rm_id}/post'],
+        'cancelReceivingReport' => ['POST', '/receiving-reports/{rm_id}/cancel'],
+    ] as $operation => [$method, $path]) {
+        Route::match([$method], $path, [ReceivingReportController::class, 'mutate'])
+            ->name($operation)->middleware('stage-one.action:'.ReceivingReportWorkflow::ACTIONS[$operation]);
+    }
+    foreach ([
+        'notifySupplierOfReceivingDiscrepancy' => ['POST', '/receiving-discrepancies/{discrepancy_id}/notify-supplier'],
+        'resolveReceivingDiscrepancy' => ['POST', '/receiving-discrepancies/{discrepancy_id}/resolutions'],
+    ] as $operation => [$method, $path]) {
+        Route::match([$method], $path, [ReceivingDiscrepancyAndHoldController::class, 'mutateDiscrepancy'])
+            ->name($operation)->middleware('stage-one.action:'.ReceivingExceptionWorkflow::DISCREPANCY_ACTIONS[$operation]);
+    }
+    foreach ([
+        'createReceivingHold' => ['POST', '/receiving-holds'],
+        'linkReceivingHoldSource' => ['POST', '/receiving-holds/{hold_id}/link-source'],
+        'rejectReturnReceivingHold' => ['POST', '/receiving-holds/{hold_id}/reject-return'],
+    ] as $operation => [$method, $path]) {
+        Route::match([$method], $path, [ReceivingDiscrepancyAndHoldController::class, 'mutateHold'])
+            ->name($operation)->middleware('stage-one.action:'.ReceivingExceptionWorkflow::HOLD_ACTIONS[$operation]);
+    }
+});
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter')->group(function () {
+    Route::get('/alerts', OfficerAlertController::class)->middleware('stage-one.action:alerts.read');
+    foreach (['inventory', 'procurement', 'control'] as $kind) {
+        Route::get("/reports/{$kind}", [Stage2ReportController::class, 'show'])
+            ->defaults('report_kind', $kind)->defaults('print', false)->middleware("stage-one.action:reports.{$kind}.read");
+        Route::get("/reports/{$kind}/print", [Stage2ReportController::class, 'show'])
+            ->defaults('report_kind', $kind)->defaults('print', true)->middleware("stage-one.action:reports.{$kind}.read");
+    }
+});
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority', 'stage-one.chapter')->group(function () {
     // Catalogue Operations (static paths before dynamic {operation_id})
@@ -152,7 +327,6 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority', 'stag
     Route::put('/internal-rfs/{rf_id}', [InternalRfController::class, 'replaceInternalRfDraft'])->middleware('stage-one.action:rf.draft', 'idempotent');
     Route::post('/internal-rfs/{rf_id}/submit', [InternalRfController::class, 'submitInternalRf'])->middleware('stage-one.action:rf.submit', 'idempotent');
     Route::post('/internal-rfs/{rf_id}/revise', [InternalRfController::class, 'reviseInternalRf'])->middleware('stage-one.action:rf.draft', 'idempotent');
-    Route::post('/internal-rfs/{rf_id}/cancel', [InternalRfController::class, 'cancelInternalRf'])->middleware('stage-one.action:rf.draft', 'idempotent');
 
     Route::post('/internal-rfs/{rf_id}/approve', [InternalRfController::class, 'approveInternalRf'])->middleware('stage-one.action:rf.approve', 'idempotent');
     Route::post('/internal-rfs/{rf_id}/return', [InternalRfController::class, 'returnInternalRf'])->middleware('stage-one.action:rf.approve', 'idempotent');

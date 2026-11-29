@@ -1,0 +1,1093 @@
+<?php
+
+namespace Tests\Feature\Stage2;
+
+use App\Models\AuditLog;
+use App\Models\CatalogueItem;
+use App\Models\CatalogueLocation;
+use App\Models\CatalogueUnit;
+use App\Models\CatalogueVariant;
+use App\Models\Chapter;
+use App\Models\Donation;
+use App\Models\InventoryLot;
+use App\Models\OpeningRm;
+use App\Models\PolicyRecord;
+use App\Models\PurchaseOrderLine;
+use App\Models\ReferenceSequence;
+use App\Models\Repf;
+use App\Models\User;
+use App\Services\Shared\CanonicalJson;
+use Illuminate\Foundation\Testing\DatabaseTruncation;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use PDO;
+use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
+use Tests\TestCase;
+
+class Stage2MysqlConcurrencyTest extends TestCase
+{
+    use AuthenticatesBrowserOfficer, DatabaseTruncation;
+
+    private string $origin = 'https://stage2-concurrency.example.invalid';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            $this->markTestSkipped('Requires real MySQL connection.');
+        }
+
+        $this->browserOrigin = $this->origin;
+        config(['app.url' => $this->origin]);
+        app('url')->useOrigin($this->origin);
+        app('url')->forceScheme('https');
+    }
+
+    public function test_concurrent_repf_submissions_serialize_on_variant_guard_with_duplicate_supply_coverage(): void
+    {
+        $ctx = $this->seedChapterContext();
+        $base = "/api/v1/chapters/{$ctx['chapter']->id}";
+        $rf = $this->createAndApproveRf($ctx, '10');
+        $rfLineId = $rf['lines'][0]['id'];
+
+        $repfBody = [
+            'funding_source' => 'chapter_funds',
+            'urgency' => 'normal',
+            'justification' => 'Concurrent RepF race',
+            'lines' => [[
+                'trigger_kind' => 'rf_shortage',
+                'variant_id' => $ctx['variant']->id,
+                'unit_id' => $ctx['unit']->id,
+                'rf_id' => $rf['id'],
+                'rf_line_id' => $rfLineId,
+                'requested_quantity' => '10',
+                'estimated_unit_cost_php' => '10.00',
+                'needed_by' => null,
+                'additional_purchase_reason' => null,
+                'notes' => null,
+            ]],
+        ];
+
+        $repf1 = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/repfs", $repfBody)->assertCreated()->json('data.result.id');
+        $repf2 = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/repfs", $repfBody)->assertCreated()->json('data.result.id');
+
+        $s1 = $this->browserSessionFor($ctx['inventory']->id);
+        $s2 = $this->browserSessionFor($ctx['inventory']->id);
+
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT chapter_id FROM chapter_variant_procurement_guards WHERE chapter_id = ? AND variant_id = ? FOR UPDATE',
+            [$ctx['chapter']->id, $ctx['variant']->id],
+            [
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/repfs/{$repf1}/submit",
+                    'token' => $s1['token'],
+                    'csrf' => $s1['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => ['expected_version' => 1, 'expected_material_version' => 1],
+                ],
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/repfs/{$repf2}/submit",
+                    'token' => $s2['token'],
+                    'csrf' => $s2['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => ['expected_version' => 1, 'expected_material_version' => 1],
+                ],
+            ]
+        );
+
+        $this->assertGreaterThanOrEqual(2, $waiters, 'Both submitRepf workers must overlap on chapter_variant_procurement_guards.');
+        $statuses = [$results[0]['status'], $results[1]['status']];
+        sort($statuses);
+        $this->assertSame([200, 409], $statuses, json_encode($results));
+        $loser = $results[0]['status'] === 409 ? $results[0] : $results[1];
+        $this->assertSame('duplicate_supply_coverage', $loser['body']['error']['code'] ?? null);
+        $this->assertSame(1, (int) ReferenceSequence::where('chapter_id', $ctx['chapter']->id)->where('document_kind', 'REPF')->value('last_sequence'));
+    }
+
+    public function test_concurrent_cancel_internal_rf_and_repf_submit_or_review_have_zero_deadlocks(): void
+    {
+        // Case A: cancelInternalRf vs submitRepf
+        $ctxA = $this->seedChapterContext();
+        $baseA = "/api/v1/chapters/{$ctxA['chapter']->id}";
+        $rfA = $this->createAndApproveRf($ctxA, '10');
+        $repfA = $this->asBrowserOfficer($ctxA['inventory']->id, (string) Str::uuid())->postJson("{$baseA}/repfs", [
+            'funding_source' => 'chapter_funds',
+            'urgency' => 'normal',
+            'justification' => 'Race cancel vs submit',
+            'lines' => [[
+                'trigger_kind' => 'rf_shortage',
+                'variant_id' => $ctxA['variant']->id,
+                'unit_id' => $ctxA['unit']->id,
+                'rf_id' => $rfA['id'],
+                'rf_line_id' => $rfA['lines'][0]['id'],
+                'requested_quantity' => '10',
+                'estimated_unit_cost_php' => '10.00',
+                'needed_by' => null,
+                'additional_purchase_reason' => null,
+                'notes' => null,
+            ]],
+        ])->assertCreated()->json('data.result.id');
+
+        $sCancelA = $this->browserSessionFor($ctxA['requester']->id);
+        $sSubmitA = $this->browserSessionFor($ctxA['inventory']->id);
+
+        [$resA, $waitersA] = $this->runOverlappingWorkers(
+            'SELECT id FROM internal_rfs WHERE id = ? FOR UPDATE',
+            [$rfA['id']],
+            [
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$baseA}/internal-rfs/{$rfA['id']}/cancel",
+                    'token' => $sCancelA['token'],
+                    'csrf' => $sCancelA['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => [
+                        'reason' => 'Cancel concurrent with RepF submit',
+                        'expected_version' => $rfA['version'],
+                        'expected_material_version' => $rfA['material_version'],
+                        'expected_progress_version' => $rfA['progress_version'],
+                    ],
+                ],
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$baseA}/repfs/{$repfA}/submit",
+                    'token' => $sSubmitA['token'],
+                    'csrf' => $sSubmitA['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => ['expected_version' => 1, 'expected_material_version' => 1],
+                ],
+            ]
+        );
+
+        $this->assertGreaterThanOrEqual(2, $waitersA);
+        $this->assertSame(200, $resA[0]['status'], json_encode($resA));
+        $this->assertContains($resA[1]['status'], [200, 409], json_encode($resA));
+        if ($resA[1]['status'] === 200) {
+            $this->assertTrue((bool) Repf::findOrFail($repfA)->linked_demand_canceled);
+        }
+
+        // Case B: cancelInternalRf vs reviewRepfBudget (approve)
+        $ctxB = $this->seedChapterContext();
+        $baseB = "/api/v1/chapters/{$ctxB['chapter']->id}";
+        $rfB = $this->createAndApproveRf($ctxB, '10');
+        $repfB = $this->asBrowserOfficer($ctxB['inventory']->id, (string) Str::uuid())->postJson("{$baseB}/repfs", [
+            'funding_source' => 'chapter_funds',
+            'urgency' => 'normal',
+            'justification' => 'Race cancel vs budget review',
+            'lines' => [[
+                'trigger_kind' => 'rf_shortage',
+                'variant_id' => $ctxB['variant']->id,
+                'unit_id' => $ctxB['unit']->id,
+                'rf_id' => $rfB['id'],
+                'rf_line_id' => $rfB['lines'][0]['id'],
+                'requested_quantity' => '10',
+                'estimated_unit_cost_php' => '10.00',
+                'needed_by' => null,
+                'additional_purchase_reason' => null,
+                'notes' => null,
+            ]],
+        ])->assertCreated()->json('data.result.id');
+        $this->asBrowserOfficer($ctxB['inventory']->id, (string) Str::uuid())
+            ->postJson("{$baseB}/repfs/{$repfB}/submit", ['expected_version' => 1, 'expected_material_version' => 1])
+            ->assertOk();
+
+        $sCancelB = $this->browserSessionFor($ctxB['requester']->id);
+        $sReviewB = $this->browserSessionFor($ctxB['budget_approver']->id);
+
+        [$resB, $waitersB] = $this->runOverlappingWorkers(
+            'SELECT id FROM internal_rfs WHERE id = ? FOR UPDATE',
+            [$rfB['id']],
+            [
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$baseB}/internal-rfs/{$rfB['id']}/cancel",
+                    'token' => $sCancelB['token'],
+                    'csrf' => $sCancelB['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => [
+                        'reason' => 'Cancel concurrent with budget review',
+                        'expected_version' => $rfB['version'],
+                        'expected_material_version' => $rfB['material_version'],
+                        'expected_progress_version' => $rfB['progress_version'],
+                    ],
+                ],
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$baseB}/repfs/{$repfB}/budget-review",
+                    'token' => $sReviewB['token'],
+                    'csrf' => $sReviewB['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => ['expected_version' => 2, 'expected_material_version' => 1, 'decision' => 'approve', 'reason' => null],
+                ],
+            ]
+        );
+
+        $this->assertGreaterThanOrEqual(2, $waitersB);
+        $this->assertSame(200, $resB[0]['status'], json_encode($resB));
+        $this->assertContains($resB[1]['status'], [200, 409], json_encode($resB));
+        $this->assertTrue((bool) Repf::findOrFail($repfB)->linked_demand_canceled);
+    }
+
+    public function test_concurrent_repf_po_da_rm_and_opening_rm_allocate_unique_yearly_and_shared_rm_references(): void
+    {
+        $ctx = $this->seedChapterContext();
+        $chapterId = $ctx['chapter']->id;
+        $base = "/api/v1/chapters/{$chapterId}";
+
+        // 1. Draft RepF ready to submit
+        $repfDraft = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/repfs", [
+            'funding_source' => 'chapter_funds',
+            'urgency' => 'normal',
+            'justification' => 'Concurrent sequence test',
+            'lines' => [[
+                'trigger_kind' => 'rop_replenishment',
+                'variant_id' => $ctx['variant']->id,
+                'unit_id' => $ctx['unit']->id,
+                'rf_id' => null,
+                'rf_line_id' => null,
+                'requested_quantity' => '10',
+                'estimated_unit_cost_php' => '10.00',
+                'needed_by' => null,
+                'additional_purchase_reason' => null,
+                'notes' => null,
+            ]],
+        ])->assertCreated()->json('data.result.id');
+
+        // 2. Pending-approval PO ready to approve
+        [$poPending] = $this->createPendingApprovalPo($ctx, '20', '10.00');
+
+        // 3. Submitted DA ready to acknowledge
+        $da = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/donations", [
+            'donor_name' => 'Concurrent Sequence Donor',
+            'lines' => [[
+                'variant_id' => $ctx['variant']->id,
+                'unit_id' => $ctx['unit']->id,
+                'pledged_quantity' => '5',
+                'unit_value_php' => '10.00',
+                'valuation_kind' => 'declared',
+                'valuation_basis' => 'Receipt',
+                'condition_notes' => 'Good',
+                'restrictions' => [
+                    'state' => 'unrestricted', 'allowed_uses' => [], 'event_ids' => [], 'requesting_unit_ids' => [],
+                    'effective_from' => null, 'effective_until' => null, 'interpretation_id' => null, 'source_condition_reference' => null,
+                ],
+            ]],
+        ])->assertCreated()->json('data.result');
+        $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/donations/{$da['da_id']}/submit", ['expected_version' => 1, 'expected_material_version' => 1])->assertOk();
+        $daPaper = $this->uploadRealPaper($ctx, $ctx['inventory'], 'da_acknowledgment', $da['da_id']);
+
+        // 4. Matched PO-RM ready to post
+        [$poIssued, $poIssuedLine] = $this->issuePoViaHttp($ctx, '10', '10.00');
+        [$poRmId, $poRmAckId] = $this->prepareMatchedPoRm($ctx, $poIssued, $poIssuedLine, '10', 'DR-SEQ-1');
+
+        // 5. Matched Stage 1 OpeningRm ready to post (racing RM sequence against Stage 2 PO-RM!)
+        $openingRm = $this->seedMatchedOpeningRm($ctx);
+
+        $sessions = [
+            $this->browserSessionFor($ctx['inventory']->id),
+            $this->browserSessionFor($ctx['budget_approver']->id),
+            $this->browserSessionFor($ctx['head']->id),
+            $this->browserSessionFor($ctx['receiving']->id),
+            $this->browserSessionFor($ctx['receiving']->id),
+        ];
+
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM chapters WHERE id = ? FOR UPDATE',
+            [$chapterId],
+            [
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/repfs/{$repfDraft}/submit",
+                    'token' => $sessions[0]['token'],
+                    'csrf' => $sessions[0]['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => ['expected_version' => 1, 'expected_material_version' => 1],
+                ],
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/purchase-orders/{$poPending['id']}/approve",
+                    'token' => $sessions[1]['token'],
+                    'csrf' => $sessions[1]['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => ['expected_version' => 2, 'expected_material_version' => 1, 'approval_notes' => 'Concurrent approve'],
+                ],
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/donations/{$da['da_id']}/acknowledge",
+                    'token' => $sessions[2]['token'],
+                    'csrf' => $sessions[2]['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => [
+                        'expected_version' => 2,
+                        'expected_material_version' => 1,
+                        'evidence' => $daPaper,
+                        'signed_at' => now('UTC')->subMinute()->format('Y-m-d\TH:i:s.u\Z'),
+                        'confirm_paper_matches' => true,
+                    ],
+                ],
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/receiving-reports/{$poRmId}/post",
+                    'token' => $sessions[3]['token'],
+                    'csrf' => $sessions[3]['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => [
+                        'expected_version' => 3,
+                        'expected_material_version' => 1,
+                        'source_material_version' => $poIssued['material_version'],
+                        'acknowledgment_id' => $poRmAckId,
+                    ],
+                ],
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/opening-rms/{$openingRm['rm_id']}/post",
+                    'token' => $sessions[4]['token'],
+                    'csrf' => $sessions[4]['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => [
+                        'expected_revision' => $openingRm['rm_revision'],
+                        'material_version' => 2,
+                        'ipc_material_version' => 1,
+                        'acknowledgment_id' => $openingRm['acknowledgment_id'],
+                    ],
+                ],
+            ]
+        );
+
+        $this->assertGreaterThanOrEqual(5, $waiters, 'All 5 sequence-allocating workers must overlap.');
+        foreach ($results as $idx => $res) {
+            $this->assertSame(200, $res['status'], "Worker {$idx} failed: ".json_encode($res));
+        }
+
+        $stage2RmRef = $results[3]['body']['data']['result']['rm_reference'];
+        $openingRmRef = $results[4]['body']['data']['record']['reference'];
+        $this->assertNotSame($stage2RmRef, $openingRmRef);
+        $this->assertSame(2, (int) ReferenceSequence::where('chapter_id', $chapterId)->where('document_kind', 'RM')->value('last_sequence'));
+        $this->assertSame(3, (int) ReferenceSequence::where('chapter_id', $chapterId)->where('document_kind', 'REPF')->value('last_sequence'));
+        $this->assertSame(2, (int) ReferenceSequence::where('chapter_id', $chapterId)->where('document_kind', 'PO')->value('last_sequence'));
+        $this->assertSame(1, (int) ReferenceSequence::where('chapter_id', $chapterId)->where('document_kind', 'DA')->value('last_sequence'));
+    }
+
+    public function test_concurrent_partial_po_rm_posts_never_over_receive_past_outstanding_quantity(): void
+    {
+        $ctx = $this->seedChapterContext();
+        $base = "/api/v1/chapters/{$ctx['chapter']->id}";
+        [$po, $poLine] = $this->issuePoViaHttp($ctx, '50', '10.00');
+
+        [$rm1Id, $ack1Id] = $this->prepareMatchedPoRm($ctx, $po, $poLine, '30', 'DR-PART-1');
+        [$rm2Id, $ack2Id] = $this->prepareMatchedPoRm($ctx, $po, $poLine, '30', 'DR-PART-2');
+
+        $s1 = $this->browserSessionFor($ctx['receiving']->id);
+        $s2 = $this->browserSessionFor($ctx['receiving']->id);
+
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM purchase_orders WHERE id = ? FOR UPDATE',
+            [$po['id']],
+            [
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/receiving-reports/{$rm1Id}/post",
+                    'token' => $s1['token'],
+                    'csrf' => $s1['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => ['expected_version' => 3, 'expected_material_version' => 1, 'source_material_version' => 1, 'acknowledgment_id' => $ack1Id],
+                ],
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/receiving-reports/{$rm2Id}/post",
+                    'token' => $s2['token'],
+                    'csrf' => $s2['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => ['expected_version' => 3, 'expected_material_version' => 1, 'source_material_version' => 1, 'acknowledgment_id' => $ack2Id],
+                ],
+            ]
+        );
+
+        $this->assertGreaterThanOrEqual(2, $waiters);
+        $statuses = [$results[0]['status'], $results[1]['status']];
+        sort($statuses);
+        $this->assertSame([200, 409], $statuses, json_encode($results));
+
+        $line = PurchaseOrderLine::where('po_id', $po['id'])->firstOrFail();
+        $this->assertSame('30.000000', (string) $line->accepted_quantity);
+        $this->assertSame('20.000000', (string) $line->outstanding_quantity);
+        $this->assertSame(1, (int) ReferenceSequence::where('chapter_id', $ctx['chapter']->id)->where('document_kind', 'RM')->value('last_sequence'));
+    }
+
+    public function test_concurrent_da_rm_post_vs_resolve_donation_restriction_serialize_on_da_row(): void
+    {
+        $ctx = $this->seedChapterContext();
+        $base = "/api/v1/chapters/{$ctx['chapter']->id}";
+        $uninterpreted = [
+            'state' => 'uninterpreted', 'allowed_uses' => [], 'event_ids' => [], 'requesting_unit_ids' => [],
+            'effective_from' => null, 'effective_until' => null, 'interpretation_id' => null, 'source_condition_reference' => 'Donor note',
+        ];
+        $unrestricted = [
+            'state' => 'unrestricted', 'allowed_uses' => [], 'event_ids' => [], 'requesting_unit_ids' => [],
+            'effective_from' => null, 'effective_until' => null, 'interpretation_id' => null, 'source_condition_reference' => null,
+        ];
+
+        $da = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/donations", [
+            'donor_name' => 'Concurrent Restriction Donor',
+            'lines' => [[
+                'variant_id' => $ctx['variant']->id,
+                'unit_id' => $ctx['unit']->id,
+                'pledged_quantity' => '10',
+                'unit_value_php' => '10.00',
+                'valuation_kind' => 'declared',
+                'valuation_basis' => 'Slip',
+                'condition_notes' => 'Good',
+                'restrictions' => $uninterpreted,
+            ]],
+        ])->assertCreated()->json('data.result');
+        $daId = $da['da_id'];
+        $daLineId = $da['lines'][0]['line_id'];
+        $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/donations/{$daId}/submit", ['expected_version' => 1, 'expected_material_version' => 1])->assertOk();
+        $daAckPaper = $this->uploadRealPaper($ctx, $ctx['inventory'], 'da_acknowledgment', $daId);
+        $this->asBrowserOfficer($ctx['head']->id, (string) Str::uuid())->postJson("{$base}/donations/{$daId}/acknowledge", [
+            'expected_version' => 2,
+            'expected_material_version' => 1,
+            'evidence' => $daAckPaper,
+            'signed_at' => now('UTC')->subMinutes(3)->format('Y-m-d\TH:i:s.u\Z'),
+            'confirm_paper_matches' => true,
+        ])->assertOk();
+
+        // Post DA-RM #1 (4 units) so a posted DA-RM stockroom lot already exists
+        [$rm1Id, $ack1Id] = $this->prepareMatchedDaRm($ctx, $daId, $daLineId, '4');
+        $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/receiving-reports/{$rm1Id}/post", [
+            'expected_version' => 3, 'expected_material_version' => 1, 'source_material_version' => 1, 'acknowledgment_id' => $ack1Id,
+        ])->assertOk();
+
+        // Prepare DA-RM #2 (3 units) and a signed restriction resolution
+        [$rm2Id, $ack2Id] = $this->prepareMatchedDaRm($ctx, $daId, $daLineId, '3');
+        $resPaper = $this->uploadRealPaper($ctx, $ctx['inventory'], 'donor_restriction_resolution', $daId);
+
+        $sRm = $this->browserSessionFor($ctx['receiving']->id);
+        $sRes = $this->browserSessionFor($ctx['head']->id);
+
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM donations WHERE id = ? FOR UPDATE',
+            [$daId],
+            [
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/receiving-reports/{$rm2Id}/post",
+                    'token' => $sRm['token'],
+                    'csrf' => $sRm['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => ['expected_version' => 3, 'expected_material_version' => 1, 'source_material_version' => 1, 'acknowledgment_id' => $ack2Id],
+                ],
+                [
+                    'origin' => $this->origin,
+                    'path' => "{$base}/donations/{$daId}/restriction-resolutions",
+                    'token' => $sRes['token'],
+                    'csrf' => $sRes['csrf'],
+                    'action_key' => (string) Str::uuid(),
+                    'body' => [
+                        'expected_version' => 3,
+                        'expected_material_version' => 1,
+                        'evidence' => $resPaper,
+                        'signed_at' => now('UTC')->subMinute()->format('Y-m-d\TH:i:s.u\Z'),
+                        'confirm_paper_matches' => true,
+                        'da_line_id' => $daLineId,
+                        'reason' => 'Concurrent restriction resolution',
+                        'resolution_kind' => 'apply',
+                        'restrictions' => $unrestricted,
+                    ],
+                ],
+            ]
+        );
+
+        $this->assertGreaterThanOrEqual(2, $waiters);
+        $statuses = [$results[0]['status'], $results[1]['status']];
+        sort($statuses);
+        $this->assertContains($statuses, [[200, 409], [201, 409]], json_encode($results));
+
+        $daFresh = Donation::with('lines')->findOrFail($daId);
+        if ($results[0]['status'] === 200) {
+            $resPaper2 = $this->uploadRealPaper($ctx, $ctx['inventory'], 'donor_restriction_resolution', $daId);
+            $this->asBrowserOfficer($ctx['head']->id, (string) Str::uuid())->postJson("{$base}/donations/{$daId}/restriction-resolutions", [
+                'expected_version' => $daFresh->version,
+                'expected_material_version' => $daFresh->material_version,
+                'evidence' => $resPaper2,
+                'signed_at' => now('UTC')->subMinute()->format('Y-m-d\TH:i:s.u\Z'),
+                'confirm_paper_matches' => true,
+                'da_line_id' => $daLineId,
+                'reason' => 'Apply restriction resolution after serialized DA-RM post',
+                'resolution_kind' => 'apply',
+                'restrictions' => $unrestricted,
+            ])->assertCreated();
+            $daFresh = Donation::with('lines')->findOrFail($daId);
+        }
+
+        $this->assertSame('unrestricted', $daFresh->lines->first()->restrictions['state']);
+        foreach (InventoryLot::where('origin_source_id', $daId)->get() as $lot) {
+            $this->assertTrue((bool) $lot->immediately_allocatable);
+            $this->assertSame('unrestricted', $lot->segments[0]['restrictions']['state']);
+        }
+    }
+
+    /**
+     * @param  array<int, mixed>  $lockParams
+     * @param  array<int, array<string, mixed>>  $jobs
+     * @return array{0: list<array<string, mixed>>, 1: int}
+     */
+    private function runOverlappingWorkers(string $lockSql, array $lockParams, array $jobs): array
+    {
+        $cfg = config('database.connections.mysql');
+        $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $cfg['host'], $cfg['port'], $cfg['database']);
+        $holder = new PDO($dsn, $cfg['username'], $cfg['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+
+        $rootPass = getenv('MYSQL_ROOT_PASSWORD');
+        $observer = ($rootPass !== false && $rootPass !== '')
+            ? new PDO($dsn, 'root', $rootPass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION])
+            : new PDO($dsn, $cfg['username'], $cfg['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+
+        $holder->beginTransaction();
+        $stmt = $holder->prepare($lockSql);
+        $stmt->execute($lockParams);
+        $this->assertNotFalse($stmt->fetch());
+
+        $workerScript = base_path('tests/Fixtures/opening-post-worker.php');
+        $procs = [];
+        $pipesList = [];
+        foreach ($jobs as $i => $job) {
+            $proc = proc_open(['php', $workerScript], [
+                0 => ['pipe', 'r'],
+                1 => ['pipe', 'w'],
+                2 => ['pipe', 'w'],
+            ], $pipes);
+            $this->assertIsResource($proc);
+            fwrite($pipes[0], json_encode($job, JSON_THROW_ON_ERROR));
+            fclose($pipes[0]);
+            $procs[$i] = $proc;
+            $pipesList[$i] = $pipes;
+        }
+
+        $targetCount = count($jobs);
+        $observedWaiters = 0;
+        $deadline = microtime(true) + 15.0;
+        while (microtime(true) < $deadline) {
+            $trxWaiters = (int) $observer->query("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'")->fetchColumn();
+            $psWaiters = ($rootPass !== false && $rootPass !== '')
+                ? (int) $observer->query('SELECT COUNT(DISTINCT REQUESTING_ENGINE_TRANSACTION_ID) FROM performance_schema.data_lock_waits')->fetchColumn()
+                : 0;
+            $observedWaiters = max($observedWaiters, $trxWaiters, $psWaiters);
+            if ($observedWaiters >= $targetCount) {
+                break;
+            }
+            $allDone = true;
+            foreach ($procs as $proc) {
+                if (proc_get_status($proc)['running']) {
+                    $allDone = false;
+                    break;
+                }
+            }
+            if ($allDone) {
+                break;
+            }
+            usleep(50_000);
+        }
+
+        $holder->rollBack();
+
+        $results = [];
+        foreach ($procs as $i => $proc) {
+            $stdout = stream_get_contents($pipesList[$i][1]);
+            $stderr = stream_get_contents($pipesList[$i][2]);
+            fclose($pipesList[$i][1]);
+            fclose($pipesList[$i][2]);
+            $exit = proc_close($proc);
+            $this->assertSame(0, $exit, "Worker {$i} exited {$exit}: {$stderr} {$stdout}");
+            $results[$i] = json_decode((string) $stdout, true, flags: JSON_THROW_ON_ERROR);
+        }
+
+        return [$results, $observedWaiters];
+    }
+
+    /** @return array<string, mixed> */
+    private function seedChapterContext(): array
+    {
+        $chapter = Chapter::create(['id' => (string) Str::uuid(), 'code' => 'SYN-CONC-'.substr((string) Str::uuid(), 0, 8), 'name' => 'Concurrency Chapter', 'status' => 'live', 'version' => 1]);
+        $reqUnitId = (string) Str::uuid();
+        DB::table('chapter_organizational_units')->insert([
+            'id' => $reqUnitId,
+            'chapter_id' => $chapter->id,
+            'code' => 'HEALTH',
+            'name' => 'Health Committee',
+            'ended_at' => null,
+        ]);
+
+        $requester = $this->officer($chapter, ['COMMITTEE_REQUESTER'], unitId: $reqUnitId);
+        $rfApprover = $this->officer($chapter, ['RF_APPROVER'], unitId: $reqUnitId);
+        $inventory = $this->officer($chapter, ['INVENTORY']);
+        $purchasing = $this->officer($chapter, ['PURCHASING', 'INVENTORY']);
+        $receiving = $this->officer($chapter, ['RECEIVING', 'INVENTORY']);
+        $budgetApprover = $this->officer($chapter, ['BUDGET_APPROVER'], limitPhp: '100000.00');
+        $head = $this->officer($chapter, ['CHAPTER_HEAD', 'BUDGET_APPROVER'], limitPhp: '100000.00');
+        $finance = $this->officer($chapter, ['FINANCE']);
+
+        $location = CatalogueLocation::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $chapter->id, 'code' => 'STK-MAIN', 'name' => 'Main Stockroom',
+            'kind' => 'stockroom', 'custodian_id' => $inventory->id, 'state' => 'active', 'material_version' => 1,
+        ]);
+        $unit = CatalogueUnit::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $chapter->id, 'code' => 'PCS', 'name' => 'Pieces',
+            'quantity_kind' => 'counted', 'quantity_scale' => 0, 'state' => 'active', 'material_version' => 1,
+        ]);
+        $item = CatalogueItem::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $chapter->id, 'code' => 'SHIRT', 'name' => 'Chapter Shirt',
+            'unit_id' => $unit->id, 'state' => 'active', 'is_active' => true, 'material_version' => 1,
+        ]);
+        $variant = CatalogueVariant::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $chapter->id, 'item_id' => $item->id, 'unit_id' => $unit->id,
+            'code' => 'SHIRT-M', 'sku' => 'SHIRT-M', 'name' => 'Medium Shirt', 'label' => 'Medium Shirt',
+            'quantity_scale' => 0, 'state' => 'active', 'is_active' => true, 'material_version' => 1,
+        ]);
+
+        $rfApproverGrantId = $rfApprover->dutyGrants()->where('duty_code', 'RF_APPROVER')->value('id');
+        $openingPolicies = $this->seedEffectiveStage1Policies($chapter->id, $head->id, $finance->id, $reqUnitId, $rfApproverGrantId, countTeamIds: [$inventory->id, $receiving->id]);
+
+        foreach ([
+            ['quantity_scale', 'CHAPTER_HEAD', 'CatalogueQuantityPolicyValue', $variant->id, ['unit_id' => $unit->id, 'quantity_scale' => 0], $head->id],
+            ['rop', 'CHAPTER_HEAD', 'CatalogueThresholdPolicyValue', $item->id, ['unit_id' => $unit->id, 'quantity' => '10'], $head->id],
+            ['target_level', 'CHAPTER_HEAD', 'CatalogueThresholdPolicyValue', $item->id, ['unit_id' => $unit->id, 'quantity' => '100'], $head->id],
+            ['allocation_priority', 'CHAPTER_HEAD', 'AllocationPriorityPolicyValue', null, ['priorities' => [['requesting_unit_id' => $reqUnitId, 'rank' => 1]], 'overrides' => []], $head->id],
+            ['reference_series', 'CHAPTER_HEAD', 'RepfReferenceSeriesPolicyValue', null, ['document_kind' => 'REPF', 'prefix' => 'REPF', 'sequence_width' => 6, 'year_basis' => 'Asia/Manila'], $head->id],
+            ['reference_series', 'CHAPTER_HEAD', 'PoReferenceSeriesPolicyValue', null, ['document_kind' => 'PO', 'prefix' => 'PO', 'sequence_width' => 6, 'year_basis' => 'Asia/Manila'], $head->id],
+            ['reference_series', 'CHAPTER_HEAD', 'DaReferenceSeriesPolicyValue', null, ['document_kind' => 'DA', 'prefix' => 'DA', 'sequence_width' => 6, 'year_basis' => 'Asia/Manila'], $head->id],
+            ['purchasing_quotation_policy', 'CHAPTER_HEAD', 'PurchasingQuotationPolicyValue', null, [
+                'currency' => 'PHP',
+                'tiers' => [['min_amount_php' => '0.00', 'max_amount_php' => null, 'minimum_comparable_quotes' => 1]],
+                'emergency_waiver' => ['permitted' => true, 'require_reason' => true, 'minimum_quotes_when_waived' => 1, 'approving_duties' => ['CHAPTER_HEAD']],
+            ], $head->id],
+            ['da_authorization', 'CHAPTER_HEAD', 'DaAuthorizationPolicyValue', null, [
+                'acknowledge_duties' => ['CHAPTER_HEAD', 'FINANCE'],
+                'restriction_resolve_duties' => ['CHAPTER_HEAD', 'FINANCE'],
+                'require_preparer_independence' => true,
+            ], $head->id],
+        ] as [$code, $owner, $schema, $subjectId, $rules, $approverId]) {
+            $id = (string) Str::uuid();
+            PolicyRecord::create([
+                'id' => $id, 'aggregate_id' => $id, 'chapter_id' => $chapter->id,
+                'policy_code' => $code, 'policy_version' => 1,
+                'rules_json' => $rules, 'effective_from' => now('UTC')->subDay(),
+            ]);
+            AuditLog::create([
+                'chapter_id' => $chapter->id, 'user_id' => $approverId, 'action' => 'controlled:recordPolicy',
+                'entity_type' => 'policy', 'entity_id' => $id,
+                'details' => [
+                    'version' => 1, 'subject_id' => $subjectId, 'value_schema_reference' => '#/components/schemas/'.$schema,
+                    'value_sha256' => CanonicalJson::sha256($rules), 'approvals' => [['authority' => $owner, 'approver_id' => $approverId]],
+                ],
+            ]);
+        }
+
+        return [
+            'chapter' => $chapter,
+            'requesting_unit_id' => $reqUnitId,
+            'requester' => $requester,
+            'rf_approver' => $rfApprover,
+            'inventory' => $inventory,
+            'purchasing' => $purchasing,
+            'receiving' => $receiving,
+            'budget_approver' => $budgetApprover,
+            'head' => $head,
+            'finance' => $finance,
+            'location' => $location,
+            'unit' => $unit,
+            'item' => $item,
+            'variant' => $variant,
+            'opening_policies' => $openingPolicies,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function createAndApproveRf(array $ctx, string $qty): array
+    {
+        $base = "/api/v1/chapters/{$ctx['chapter']->id}";
+        $draft = $this->asBrowserOfficer($ctx['requester']->id, (string) Str::uuid())->postJson("{$base}/internal-rfs", [
+            'requesting_unit_id' => $ctx['requesting_unit_id'],
+            'purpose' => 'internal_use',
+            'justification' => 'Concurrency test need',
+            'needed_at' => now('UTC')->addDays(7)->format('Y-m-d\TH:i:s.u\Z'),
+            'lines' => [[
+                'variant_id' => $ctx['variant']->id,
+                'unit_id' => $ctx['unit']->id,
+                'requested_quantity' => $qty,
+                'notes' => null,
+            ]],
+        ])->assertCreated()->json('data.result');
+        $this->asBrowserOfficer($ctx['requester']->id, (string) Str::uuid())->postJson("{$base}/internal-rfs/{$draft['id']}/submit", [
+            'expected_version' => 1, 'expected_material_version' => 1,
+        ])->assertOk();
+
+        return $this->asBrowserOfficer($ctx['rf_approver']->id, (string) Str::uuid())->postJson("{$base}/internal-rfs/{$draft['id']}/approve", [
+            'expected_version' => 2, 'expected_material_version' => 1,
+        ])->assertOk()->json('data.result');
+    }
+
+    /** @return array{0: array<string, mixed>, 1: array<string, mixed>} */
+    private function createPendingApprovalPo(array $ctx, string $qty, string $price): array
+    {
+        $base = "/api/v1/chapters/{$ctx['chapter']->id}";
+        $repf = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/repfs", [
+            'funding_source' => 'chapter_funds',
+            'urgency' => 'normal',
+            'justification' => 'ROP stock',
+            'lines' => [[
+                'trigger_kind' => 'rop_replenishment',
+                'variant_id' => $ctx['variant']->id,
+                'unit_id' => $ctx['unit']->id,
+                'rf_id' => null,
+                'rf_line_id' => null,
+                'requested_quantity' => $qty,
+                'estimated_unit_cost_php' => $price,
+                'needed_by' => null,
+                'additional_purchase_reason' => null,
+                'notes' => null,
+            ]],
+        ])->assertCreated()->json('data.result');
+        $repfLineId = $repf['lines'][0]['id'];
+        $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/repfs/{$repf['id']}/submit", ['expected_version' => 1, 'expected_material_version' => 1])->assertOk();
+        $this->asBrowserOfficer($ctx['budget_approver']->id, (string) Str::uuid())->postJson("{$base}/repfs/{$repf['id']}/budget-review", [
+            'expected_version' => 2, 'expected_material_version' => 1, 'decision' => 'approve', 'reason' => null,
+        ])->assertOk();
+
+        $quote = $this->asBrowserOfficer($ctx['purchasing']->id, (string) Str::uuid())->postJson("{$base}/repfs/{$repf['id']}/quotations", [
+            'supplier' => ['supplier_name' => 'Vendor Seq', 'supplier_subtype' => 'wholesaler', 'contact_reference' => 'seq@example.invalid', 'supplier_reference' => 'S-1'],
+            'quoted_at' => '2026-11-28T01:00:00.000000Z',
+            'valid_until' => '2026-12-20',
+            'lead_time_days' => 5,
+            'availability_summary' => 'In stock',
+            'quality_warranty_terms' => 'Warranty',
+            'payment_and_delivery_terms' => 'Net 15',
+            'reliability_notes' => null,
+            'evidence' => null,
+            'lines' => [['repf_line_id' => $repfLineId, 'variant_id' => $ctx['variant']->id, 'unit_id' => $ctx['unit']->id, 'quoted_quantity' => $qty, 'unit_price_php' => $price, 'notes' => null]],
+        ])->assertCreated()->json('data.result');
+
+        $sel = $this->asBrowserOfficer($ctx['purchasing']->id, (string) Str::uuid())->postJson("{$base}/repfs/{$repf['id']}/supplier-selection", [
+            'expected_repf_version' => 3,
+            'expected_repf_material_version' => 1,
+            'selected_quotation_id' => $quote['id'],
+            'comparable_quotation_ids' => [$quote['id']],
+            'selection_rationale' => 'Single tier quote',
+            'emergency_waiver' => null,
+        ])->assertCreated()->json('data.result');
+
+        $po = $this->asBrowserOfficer($ctx['purchasing']->id, (string) Str::uuid())->postJson("{$base}/purchase-orders", [
+            'repf_id' => $repf['id'],
+            'supplier_selection_id' => $sel['id'],
+            'delivery_location' => $ctx['location']->name,
+            'expected_delivery_date' => '2026-12-25',
+            'payment_and_delivery_terms' => 'Net 15',
+            'lines' => [[
+                'repf_line_id' => $repfLineId,
+                'quotation_line_id' => $quote['lines'][0]['id'],
+                'variant_id' => $ctx['variant']->id,
+                'unit_id' => $ctx['unit']->id,
+                'ordered_quantity' => $qty,
+                'unit_price_php' => $price,
+                'specifications' => 'Shirt',
+                'notes' => null,
+            ]],
+        ])->assertCreated()->json('data.result');
+
+        $pending = $this->asBrowserOfficer($ctx['purchasing']->id, (string) Str::uuid())->postJson("{$base}/purchase-orders/{$po['id']}/submit", [
+            'expected_version' => 1, 'expected_material_version' => 1,
+        ])->assertOk()->json('data.result');
+
+        return [$pending, $pending['lines'][0]];
+    }
+
+    /** @return array{0: array<string, mixed>, 1: array<string, mixed>} */
+    private function issuePoViaHttp(array $ctx, string $qty, string $price): array
+    {
+        [$pending] = $this->createPendingApprovalPo($ctx, $qty, $price);
+        $issued = $this->asBrowserOfficer($ctx['budget_approver']->id, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$ctx['chapter']->id}/purchase-orders/{$pending['id']}/approve", [
+                'expected_version' => 2, 'expected_material_version' => 1, 'approval_notes' => 'Approved',
+            ])->assertOk()->json('data.result');
+
+        return [$issued, $issued['lines'][0]];
+    }
+
+    /** @return array{0: string, 1: string} */
+    private function prepareMatchedPoRm(array $ctx, array $po, array $poLine, string $qty, string $drRef): array
+    {
+        $base = "/api/v1/chapters/{$ctx['chapter']->id}";
+        $line = [
+            'source_line_id' => $poLine['id'],
+            'variant_id' => $poLine['variant_id'],
+            'unit_id' => $poLine['unit_id'],
+            'delivered_quantity' => $qty,
+            'accepted_quantity' => $qty,
+            'damaged_quantity' => '0',
+            'rejected_quantity' => '0',
+            'unit_valuation_php' => $poLine['unit_price_php'],
+            'discrepancy_notes' => null,
+            'resolves_discrepancy_id' => null,
+        ];
+        $rmId = $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/receiving-reports", [
+            'source_kind' => 'po',
+            'source_id' => $po['id'],
+            'source_material_version' => $po['material_version'],
+            'originating_hold_id' => null,
+            'supplier_dr_reference' => $drRef,
+            'supplier_dr_date' => '2026-11-28',
+            'location_id' => $ctx['location']->id,
+            'lines' => [$line],
+        ])->assertCreated()->json('data.result.id');
+
+        $snap = $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/receiving-reports/{$rmId}/inspection", [
+            'expected_version' => 1,
+            'expected_material_version' => 1,
+            'source_material_version' => $po['material_version'],
+            'technical_or_requesting_representative_id' => null,
+            'inspected_at' => '2026-11-28T03:00:00.000000Z',
+            'inspection_notes' => 'Inspected',
+            'lines' => [$line],
+        ])->assertOk()->json('data.result.snapshot.sha256');
+
+        $paper = $this->uploadRealPaper($ctx, $ctx['receiving'], 'po_supplier_dr', $rmId);
+        $ackId = $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/receiving-reports/{$rmId}/evidence-match", [
+            'expected_version' => 2,
+            'expected_material_version' => 1,
+            'snapshot_sha256' => $snap,
+            'evidence' => $paper,
+            'acknowledged_at' => '2026-11-28T03:05:00.000000Z',
+        ])->assertOk()->json('data.result.evidence_acknowledgment.acknowledgment_id');
+
+        return [$rmId, $ackId];
+    }
+
+    /** @return array{0: string, 1: string} */
+    private function prepareMatchedDaRm(array $ctx, string $daId, string $daLineId, string $qty): array
+    {
+        $base = "/api/v1/chapters/{$ctx['chapter']->id}";
+        $line = [
+            'source_line_id' => $daLineId,
+            'variant_id' => $ctx['variant']->id,
+            'unit_id' => $ctx['unit']->id,
+            'delivered_quantity' => $qty,
+            'accepted_quantity' => $qty,
+            'damaged_quantity' => '0',
+            'rejected_quantity' => '0',
+            'unit_valuation_php' => '10.00',
+            'discrepancy_notes' => null,
+            'resolves_discrepancy_id' => null,
+        ];
+        $rmId = $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/receiving-reports", [
+            'source_kind' => 'da',
+            'source_id' => $daId,
+            'source_material_version' => 1,
+            'originating_hold_id' => null,
+            'supplier_dr_reference' => null,
+            'supplier_dr_date' => null,
+            'location_id' => $ctx['location']->id,
+            'lines' => [$line],
+        ])->assertCreated()->json('data.result.id');
+
+        $snap = $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/receiving-reports/{$rmId}/inspection", [
+            'expected_version' => 1,
+            'expected_material_version' => 1,
+            'source_material_version' => 1,
+            'technical_or_requesting_representative_id' => null,
+            'inspected_at' => '2026-11-28T04:00:00.000000Z',
+            'inspection_notes' => 'Inspected DA',
+            'lines' => [$line],
+        ])->assertOk()->json('data.result.snapshot.sha256');
+
+        $paper = $this->uploadRealPaper($ctx, $ctx['receiving'], 'da_receipt', $rmId);
+        $ackId = $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/receiving-reports/{$rmId}/evidence-match", [
+            'expected_version' => 2,
+            'expected_material_version' => 1,
+            'snapshot_sha256' => $snap,
+            'evidence' => $paper,
+            'acknowledged_at' => '2026-11-28T04:05:00.000000Z',
+        ])->assertOk()->json('data.result.evidence_acknowledgment.acknowledgment_id');
+
+        return [$rmId, $ackId];
+    }
+
+    /** @return array{rm_id: string, rm_revision: int, acknowledgment_id: string} */
+    private function seedMatchedOpeningRm(array $ctx): array
+    {
+        $chapterId = $ctx['chapter']->id;
+        $base = "/api/v1/chapters/{$chapterId}";
+        $lineId = (string) Str::uuid();
+        $ipcLines = [[
+            'line_id' => $lineId,
+            'item_id' => $ctx['item']->id,
+            'variant_id' => $ctx['variant']->id,
+            'variant_material_version' => 1,
+            'unit_id' => $ctx['unit']->id,
+            'unit_material_version' => 1,
+            'quantity_scale' => 0,
+            'historical_variant_label' => 'Medium Shirt',
+            'location_id' => $ctx['location']->id,
+            'location_material_version' => 1,
+            'regular_custodian_ids' => [$ctx['inventory']->id],
+            'condition' => 'usable',
+            'counted_quantity' => '15',
+            'unit_value' => '10.00',
+            'valuation_basis' => 'Documented cost basis',
+            'provenance_reference' => 'Sheet M-1',
+            'restrictions' => [
+                'state' => 'unrestricted', 'allowed_uses' => ['internal_use', 'sale', 'booth_custody'],
+                'event_ids' => [], 'requesting_unit_ids' => [], 'effective_from' => null,
+                'effective_until' => null, 'interpretation_id' => null, 'source_condition_reference' => null,
+            ],
+        ]];
+        $ipc = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/ipcs", [
+            'material' => [
+                'cutoff_at' => '2026-11-01T00:00:00.000000Z',
+                'informal_movements_suspended' => true,
+                'count_team' => [
+                    ['user_id' => $ctx['inventory']->id, 'regular_custodian' => true],
+                    ['user_id' => $ctx['receiving']->id, 'regular_custodian' => false],
+                ],
+                'policies' => $ctx['opening_policies'],
+                'lines' => $ipcLines,
+                'notes' => 'Opening IPC',
+            ],
+        ])->assertCreated()->json('data.record');
+
+        $rm = $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/opening-rms", [
+            'ipc_id' => $ipc['id'],
+            'material' => ['ipc_material_version' => 1, 'lines' => [], 'notes' => null],
+        ])->assertCreated()->json('data.record');
+
+        $countedAt = now('UTC')->subMinutes(4)->format('Y-m-d\TH:i:s.u\Z');
+        $entries = [[
+            'ipc_line_id' => $lineId,
+            'quantity' => '15',
+            'condition' => 'usable',
+            'notes' => null,
+        ]];
+        $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->putJson("{$base}/ipcs/{$ipc['id']}/my-count", [
+            'expected_revision' => 1, 'material_version' => 1, 'counted_at' => $countedAt, 'completed' => true, 'signed_at' => $countedAt, 'entries' => $entries,
+        ])->assertOk();
+        $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->putJson("{$base}/ipcs/{$ipc['id']}/my-count", [
+            'expected_revision' => 2, 'material_version' => 1, 'counted_at' => $countedAt, 'completed' => true, 'signed_at' => $countedAt, 'entries' => $entries,
+        ])->assertOk();
+
+        $signedIpc = $this->uploadRealPaper($ctx, $ctx['receiving'], 'opening_receipt', $rm['id']);
+        $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/ipcs/{$ipc['id']}/submit", [
+            'expected_revision' => 3, 'material_version' => 1, 'signed_ipc' => $signedIpc,
+        ])->assertOk();
+        $authSignedAt = now('UTC')->subMinutes(3)->format('Y-m-d\TH:i:s.u\Z');
+        $this->asBrowserOfficer($ctx['head']->id, (string) Str::uuid())->postJson("{$base}/ipcs/{$ipc['id']}/authorizations", [
+            'duty' => 'CHAPTER_HEAD', 'expected_revision' => 4, 'material_version' => 1, 'signed_at' => $authSignedAt,
+        ])->assertOk();
+        $this->asBrowserOfficer($ctx['finance']->id, (string) Str::uuid())->postJson("{$base}/ipcs/{$ipc['id']}/authorizations", [
+            'duty' => 'FINANCE', 'expected_revision' => 5, 'material_version' => 1, 'signed_at' => $authSignedAt,
+        ])->assertOk();
+
+        $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->putJson("{$base}/opening-rms/{$rm['id']}", [
+            'expected_revision' => 1,
+            'reason' => 'Populate Opening RM lines',
+            'material' => [
+                'ipc_material_version' => 1,
+                'lines' => [[
+                    'ipc_line_id' => $lineId,
+                    'accepted_quantity' => '15',
+                    'damaged_quantity' => '0',
+                    'rejected_quantity' => '0',
+                    'accepted_value' => '150.00',
+                    'finding_reason' => null,
+                ]],
+                'notes' => 'Opening RM',
+            ],
+        ])->assertOk();
+
+        $insp = $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/opening-rms/{$rm['id']}/inspection", [
+            'expected_revision' => 2,
+            'ipc_material_version' => 1,
+            'inspected_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
+            'technical_representative_id' => null,
+            'inspection_notes' => 'Inspected at receiving table',
+        ])->assertOk()->json('data.record');
+
+        $paper = $this->uploadRealPaper($ctx, $ctx['receiving'], 'opening_receipt', $rm['id']);
+        $matched = $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())->postJson("{$base}/opening-rms/{$rm['id']}/evidence-match", [
+            'expected_revision' => $insp['revision'],
+            'material_version' => 2,
+            'snapshot_sha256' => $insp['snapshot_sha256'],
+            'bytes' => $paper,
+            'acknowledged_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
+        ])->assertOk()->json('data.record');
+
+        return [
+            'rm_id' => $rm['id'],
+            'rm_revision' => $matched['revision'],
+            'acknowledgment_id' => $matched['acknowledgment']['acknowledgment_id'],
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function uploadRealPaper(array $ctx, User $actor, string $purpose, string $recordId): array
+    {
+        $pdf = $this->validPaperPdf("Concurrency {$purpose} {$recordId}");
+        $uploaded = $this->sendRawMultipartPaper(
+            "/api/v1/chapters/{$ctx['chapter']->id}/evidence",
+            $actor->id,
+            (string) Str::uuid(),
+            ['purpose' => $purpose, 'record_id' => $recordId],
+            [['filename' => 'paper.pdf', 'media_type' => 'application/pdf', 'bytes' => $pdf]],
+        )->assertCreated()->json('data');
+
+        return [
+            'evidence_id' => $uploaded['evidence_id'],
+            'version_id' => $uploaded['version_id'],
+            'attachments' => [[
+                'attachment_id' => $uploaded['attachments'][0]['attachment_id'],
+                'sha256' => hash('sha256', $pdf),
+            ]],
+        ];
+    }
+
+    private function officer(Chapter $chapter, array $duties, ?string $unitId = null, ?string $limitPhp = null): User
+    {
+        $id = (string) Str::uuid();
+        $user = User::create([
+            'id' => $id,
+            'name' => 'Officer '.substr($id, 0, 6),
+            'public_id' => "conc-{$id}@example.invalid",
+            'email' => "conc-{$id}@example.invalid",
+            'password_hash' => Hash::make('Synthetic test credential'),
+            'status' => 'active',
+            'version' => 1,
+        ]);
+        $user->memberships()->create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $chapter->id,
+            'membership_status' => 'active',
+            'version' => 1,
+        ]);
+        foreach ($duties as $duty) {
+            $scope = ($unitId !== null && in_array($duty, ['COMMITTEE_REQUESTER', 'RF_APPROVER'], true))
+                ? ['unit_id' => $unitId]
+                : ($limitPhp !== null && in_array($duty, ['BUDGET_APPROVER', 'CHAPTER_HEAD'], true)
+                    ? ['limit_php' => $limitPhp]
+                    : null);
+            $user->dutyGrants()->create([
+                'id' => (string) Str::uuid(),
+                'chapter_id' => $chapter->id,
+                'duty_code' => $duty,
+                'status' => 'active',
+                'is_alternate' => false,
+                'scope' => $scope,
+                'valid_from' => now()->subDay(),
+                'version' => 1,
+            ]);
+        }
+
+        return $user;
+    }
+}

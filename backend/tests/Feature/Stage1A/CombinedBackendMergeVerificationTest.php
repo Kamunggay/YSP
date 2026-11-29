@@ -40,6 +40,87 @@ class CombinedBackendMergeVerificationTest extends TestCase
         'GET /api/v1/chapters/{}/sales-orders',
         'POST /api/v1/chapters/{}/sales-orders',
         'GET /api/v1/chapters/{}/sales-orders/{}',
+        'GET /api/v1/chapters/{}/procurement-operations/by-key',
+        'GET /api/v1/chapters/{}/procurement-operations/{}',
+        'GET /api/v1/chapters/{}/donation-operations/by-key',
+        'GET /api/v1/chapters/{}/donation-operations/{}',
+        'GET /api/v1/chapters/{}/donations',
+        'POST /api/v1/chapters/{}/donations',
+        'GET /api/v1/chapters/{}/donations/{}',
+        'PUT /api/v1/chapters/{}/donations/{}',
+        'GET /api/v1/chapters/{}/donations/{}/history',
+        'GET /api/v1/chapters/{}/donations/{}/versions/{}',
+        'GET /api/v1/chapters/{}/donations/{}/related',
+        'GET /api/v1/chapters/{}/donations/{}/print',
+        'POST /api/v1/chapters/{}/donations/{}/submit',
+        'POST /api/v1/chapters/{}/donations/{}/acknowledge',
+        'POST /api/v1/chapters/{}/donations/{}/return',
+        'POST /api/v1/chapters/{}/donations/{}/decline',
+        'POST /api/v1/chapters/{}/donations/{}/revise',
+        'POST /api/v1/chapters/{}/donations/{}/close-short',
+        'POST /api/v1/chapters/{}/donations/{}/cancel',
+        'POST /api/v1/chapters/{}/donations/{}/restriction-resolutions',
+        'GET /api/v1/chapters/{}/repfs',
+        'POST /api/v1/chapters/{}/repfs',
+        'GET /api/v1/chapters/{}/repfs/{}',
+        'PUT /api/v1/chapters/{}/repfs/{}',
+        'POST /api/v1/chapters/{}/repfs/{}/submit',
+        'POST /api/v1/chapters/{}/repfs/{}/budget-review',
+        'POST /api/v1/chapters/{}/repfs/{}/resume-review',
+        'POST /api/v1/chapters/{}/repfs/{}/revise',
+        'POST /api/v1/chapters/{}/repfs/{}/cancel',
+        'GET /api/v1/chapters/{}/repfs/{}/history',
+        'GET /api/v1/chapters/{}/repfs/{}/versions/{}',
+        'GET /api/v1/chapters/{}/repfs/{}/related',
+        'GET /api/v1/chapters/{}/repfs/{}/print',
+        'GET /api/v1/chapters/{}/repfs/{}/quotations',
+        'POST /api/v1/chapters/{}/repfs/{}/quotations',
+        'PUT /api/v1/chapters/{}/repfs/{}/quotations/{}',
+        'DELETE /api/v1/chapters/{}/repfs/{}/quotations/{}',
+        'POST /api/v1/chapters/{}/repfs/{}/supplier-selection',
+        'GET /api/v1/chapters/{}/purchase-orders',
+        'POST /api/v1/chapters/{}/purchase-orders',
+        'GET /api/v1/chapters/{}/purchase-orders/{}',
+        'PUT /api/v1/chapters/{}/purchase-orders/{}',
+        'POST /api/v1/chapters/{}/purchase-orders/{}/submit',
+        'POST /api/v1/chapters/{}/purchase-orders/{}/approve',
+        'POST /api/v1/chapters/{}/purchase-orders/{}/return',
+        'POST /api/v1/chapters/{}/purchase-orders/{}/reject',
+        'POST /api/v1/chapters/{}/purchase-orders/{}/acknowledgment',
+        'POST /api/v1/chapters/{}/purchase-orders/{}/amendments',
+        'POST /api/v1/chapters/{}/purchase-orders/{}/amendments/{}/approve',
+        'POST /api/v1/chapters/{}/purchase-orders/{}/close-short',
+        'POST /api/v1/chapters/{}/purchase-orders/{}/cancel',
+        'GET /api/v1/chapters/{}/purchase-orders/{}/history',
+        'GET /api/v1/chapters/{}/purchase-orders/{}/versions/{}',
+        'GET /api/v1/chapters/{}/purchase-orders/{}/related',
+        'GET /api/v1/chapters/{}/purchase-orders/{}/print',
+        'GET /api/v1/chapters/{}/receiving-reports',
+        'POST /api/v1/chapters/{}/receiving-reports',
+        'GET /api/v1/chapters/{}/receiving-reports/{}',
+        'PUT /api/v1/chapters/{}/receiving-reports/{}',
+        'POST /api/v1/chapters/{}/receiving-reports/{}/inspection',
+        'POST /api/v1/chapters/{}/receiving-reports/{}/evidence-match',
+        'POST /api/v1/chapters/{}/receiving-reports/{}/post',
+        'POST /api/v1/chapters/{}/receiving-reports/{}/cancel',
+        'GET /api/v1/chapters/{}/receiving-reports/{}/movements',
+        'GET /api/v1/chapters/{}/receiving-reports/{}/discrepancies',
+        'GET /api/v1/chapters/{}/receiving-reports/{}/history',
+        'GET /api/v1/chapters/{}/receiving-reports/{}/versions/{}',
+        'GET /api/v1/chapters/{}/receiving-reports/{}/related',
+        'GET /api/v1/chapters/{}/receiving-reports/{}/print',
+        'GET /api/v1/chapters/{}/receiving-discrepancies',
+        'GET /api/v1/chapters/{}/receiving-discrepancies/{}',
+        'POST /api/v1/chapters/{}/receiving-discrepancies/{}/notify-supplier',
+        'POST /api/v1/chapters/{}/receiving-discrepancies/{}/resolutions',
+        'GET /api/v1/chapters/{}/receiving-holds',
+        'POST /api/v1/chapters/{}/receiving-holds',
+        'GET /api/v1/chapters/{}/receiving-holds/{}',
+        'POST /api/v1/chapters/{}/receiving-holds/{}/link-source',
+        'POST /api/v1/chapters/{}/receiving-holds/{}/reject-return',
+        'GET /api/v1/chapters/{}/receiving-holds/{}/history',
+        'GET /api/v1/chapters/{}/receiving-operations/by-key',
+        'GET /api/v1/chapters/{}/receiving-operations/{}',
         'POST /api/v1/chapters/{}/sales-orders/{}/cancel',
         'GET /api/v1/chapters/{}/sales-orders/{}/print',
         'POST /api/v1/chapters/{}/sales-orders/{}/review',
@@ -100,33 +181,41 @@ class CombinedBackendMergeVerificationTest extends TestCase
             $this->markTestSkipped('Locked Stage 1 OpenAPI file is not mounted in this container.');
         }
 
-        $locked = [];
-        $inPaths = false;
-        $currentPath = null;
-        foreach (file($specPath, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
-            if (preg_match('/^paths:\s*$/', $line)) {
-                $inPaths = true;
+        $readOperations = static function (string $path): array {
+            $ops = [];
+            $inPaths = false;
+            $currentPath = null;
+            foreach (file($path, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+                if (preg_match('/^paths:\s*$/', $line)) {
+                    $inPaths = true;
 
-                continue;
-            }
-            if ($inPaths && preg_match('/^[A-Za-z0-9_-]+:/', $line)) {
-                $inPaths = false;
+                    continue;
+                }
+                if ($inPaths && preg_match('/^[A-Za-z0-9_-]+:/', $line)) {
+                    $inPaths = false;
 
-                continue;
-            }
-            if (! $inPaths) {
-                continue;
-            }
-            if (preg_match('/^  (\/\S+):\s*$/', $line, $match)) {
-                $currentPath = $match[1];
+                    continue;
+                }
+                if (! $inPaths) {
+                    continue;
+                }
+                if (preg_match('/^  (\/\S+):\s*$/', $line, $match)) {
+                    $currentPath = $match[1];
 
-                continue;
+                    continue;
+                }
+                if ($currentPath !== null && preg_match('/^    (get|post|put|patch|delete):\s*$/', $line, $match)) {
+                    $key = strtoupper($match[1]).' '.preg_replace('/\{[^}]+\}/', '{}', $currentPath);
+                    $ops[$key] = strtoupper($match[1]).' '.$currentPath;
+                }
             }
-            if ($currentPath !== null && preg_match('/^    (get|post|put|patch|delete):\s*$/', $line, $match)) {
-                $key = strtoupper($match[1]).' '.preg_replace('/\{[^}]+\}/', '{}', $currentPath);
-                $locked[$key] = strtoupper($match[1]).' '.$currentPath;
-            }
-        }
+
+            return $ops;
+        };
+
+        $locked = $readOperations($specPath);
+        $stage2Path = realpath(base_path('../contracts/stage2/openapi.yaml'));
+        $stage2Locked = ($stage2Path !== false && is_file($stage2Path)) ? $readOperations($stage2Path) : [];
 
         $registered = [];
         foreach (Route::getRoutes() as $route) {
@@ -147,10 +236,10 @@ class CombinedBackendMergeVerificationTest extends TestCase
         $this->assertSame([], array_diff_key($locked, $registered), 'Missing locked Stage 1 OpenAPI operations.');
 
         $extra = array_keys(array_diff_key($registered, $locked));
-        sort($extra);
-        $allowed = self::ALLOWED_EXTRA_ROUTES;
-        sort($allowed);
-        $this->assertSame($allowed, $extra);
+        $unexpected = array_values(array_diff($extra, self::ALLOWED_EXTRA_ROUTES, array_keys($stage2Locked)));
+        $this->assertSame([], $unexpected, 'Unexpected uncontracted API routes registered.');
+        $missingAllowed = array_values(array_diff(self::ALLOWED_EXTRA_ROUTES, $extra));
+        $this->assertSame([], $missingAllowed, 'Missing expected Stage 1 extra routes.');
     }
 
     public function test_connected_journey_from_approved_ipc_and_opening_rm_to_stock_rf_reservation_and_signed_actual_issue(): void

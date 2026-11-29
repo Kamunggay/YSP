@@ -22,6 +22,7 @@ use App\Models\ReferenceSequence;
 use App\Models\User;
 use App\Services\Shared\CanonicalJson;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -30,6 +31,8 @@ use Tests\TestCase;
 
 class OpeningBaselineMysqlConcurrencyTest extends TestCase
 {
+    use DatabaseTruncation;
+
     private string $origin = 'https://opening.example.invalid';
 
     private string $cutoffAt = '2026-11-01T00:00:00.000000Z';
@@ -45,6 +48,15 @@ class OpeningBaselineMysqlConcurrencyTest extends TestCase
         config(['app.url' => $this->origin]);
         app('url')->useOrigin($this->origin);
         app('url')->forceScheme('https');
+    }
+
+    protected function tearDown(): void
+    {
+        if (DB::connection()->getDriverName() === 'mysql') {
+            $this->truncateTablesForAllConnections();
+        }
+
+        parent::tearDown();
     }
 
     public function test_parallel_mysql_workers_enforce_one_baseline_and_unique_constraints(): void
@@ -226,7 +238,10 @@ class OpeningBaselineMysqlConcurrencyTest extends TestCase
         $cfg = config('database.connections.mysql');
         $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $cfg['host'], $cfg['port'], $cfg['database']);
         $holder = new PDO($dsn, $cfg['username'], $cfg['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-        $observer = new PDO($dsn, $cfg['username'], $cfg['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $observerPassword = getenv('MYSQL_ROOT_PASSWORD');
+        $observerUser = ($observerPassword !== false && $observerPassword !== '') ? 'root' : $cfg['username'];
+        $observerPass = ($observerPassword !== false && $observerPassword !== '') ? $observerPassword : $cfg['password'];
+        $observer = new PDO($dsn, $observerUser, $observerPass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 
         $holder->beginTransaction();
         $stmt = $holder->prepare('SELECT chapter_id FROM chapter_opening_guards WHERE chapter_id = ? FOR UPDATE');
