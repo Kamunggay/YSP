@@ -50,6 +50,12 @@ REQUIRED_STAGE3_ACTIONS = {
     "payments.verify",
     "payments.allocate",
     "finance_operations.read",
+    "customer_releases.read",
+    "customer_releases.prepare",
+    "customer_releases.acknowledge",
+    "customer_releases.post",
+    "customer_releases.reconcile",
+    "customer_release_operations.read",
 }
 FORBIDDEN_PUBLIC_PATH_FRAGMENTS = (
     "/policies",
@@ -62,6 +68,8 @@ FORBIDDEN_PUBLIC_PATH_FRAGMENTS = (
     "/consume-so-reservation",
     "/check-and-consume-release-coverage",
     "/verify-so-procurement-funding-gate",
+    "/prepare-customer-release-inventory",
+    "/stock-movements/post",
     "/financial-resolution-obligations",
     "/test-clock",
     "/set-clock",
@@ -202,6 +210,59 @@ def assert_public_path_allowed(path):
             raise ValueError(f"Forbidden public policy/participant/legacy/Stage4 path: {path}")
     if lowered.endswith("/adj") or ("/adjustments" in lowered and "/sales-invoices/" not in lowered):
         raise ValueError(f"Forbidden non-SI /adjustments or Stage 4 /adj path: {path}")
+
+
+def check_customer_release_invariants(release, label):
+    material = release["material"]
+    for header_field, rel_field in (
+        ("chapter_id", "chapter_id"),
+        ("release_id", "id"),
+        ("dr_reference", "dr_reference"),
+        ("so_id", "so_id"),
+        ("so_reference", "so_reference"),
+        ("buyer_snapshot", "buyer_snapshot"),
+    ):
+        if material[header_field] != release[rel_field]:
+            raise ValueError(f"{label}: material.{header_field} diverges from release.{rel_field}")
+    mat_lines_sum = sum((Decimal(l["batch_line_merchandise_value_php"]) for l in material["lines"]), Decimal("0.00"))
+    total_merch = Decimal(release["total_merchandise_value_php"])
+    if mat_lines_sum != total_merch or Decimal(material["total_merchandise_value_php"]) != total_merch:
+        raise ValueError(f"{label}: material lines merchandise sum {mat_lines_sum} != total_merchandise_value_php {total_merch}")
+    mat_by_line = {l["so_line_id"]: l for l in material["lines"]}
+    cov_by_line = {c["so_line_id"]: c for c in release["line_coverages"]}
+    if set(mat_by_line) != set(cov_by_line):
+        raise ValueError(f"{label}: line_coverages keys diverge from material.lines")
+    for line_id, mat_line in mat_by_line.items():
+        cov = cov_by_line[line_id]
+        if Decimal(cov["batch_line_merchandise_value_php"]) != Decimal(mat_line["batch_line_merchandise_value_php"]):
+            raise ValueError(f"{label}: coverage batch value diverges from material line {line_id}")
+    expected_snapshot_target = {"purpose": "customer_dr_acknowledgment", "record_id": release["id"]}
+    if release["snapshot"]["target"] != expected_snapshot_target or release["snapshot"]["material_version"] != release["material_version"]:
+        raise ValueError(f"{label}: release snapshot diverges from customer_dr_acknowledgment / material_version")
+    total_consumed = Decimal(release["total_consumed_coverage_php"])
+    if release["status"] in {"prepared", "acknowledged", "invalidated", "canceled"}:
+        if total_consumed != Decimal("0.00"):
+            raise ValueError(f"{label}: unposted release must have total_consumed_coverage_php == 0.00")
+        for line_id, cov in cov_by_line.items():
+            if Decimal(cov["consumed_coverage_php"]) != Decimal("0.00"):
+                raise ValueError(f"{label}: unposted release line {line_id} consumed_coverage_php must be 0.00")
+            if release["status"] != "canceled" and Decimal(cov["unconsumed_allocated_credit_php"]) < Decimal(cov["batch_line_merchandise_value_php"]):
+                raise ValueError(f"{label}: line {line_id} unconsumed_allocated_credit_php < batch_line_merchandise_value_php (SO-08/PAY-05)")
+    elif release["status"] == "posted":
+        if total_consumed != total_merch:
+            raise ValueError(f"{label}: posted release total_consumed_coverage_php {total_consumed} != {total_merch}")
+        for line_id, cov in cov_by_line.items():
+            if Decimal(cov["consumed_coverage_php"]) != Decimal(cov["batch_line_merchandise_value_php"]):
+                raise ValueError(f"{label}: posted release line {line_id} consumed_coverage_php != batch_line_merchandise_value_php")
+        if release["acknowledgment"]["evidence_binding"]["snapshot"] != release["snapshot"]:
+            raise ValueError(f"{label}: posted release acknowledgment snapshot diverges from release snapshot")
+        mv_qty = {m["so_line_id"]: Decimal(m["quantity"]) for m in release["posting"]["movements"]}
+        for line_id, mat_line in mat_by_line.items():
+            if mv_qty.get(line_id) != Decimal(mat_line["release_quantity"]):
+                raise ValueError(f"{label}: posted movement quantity diverges from material line {line_id}")
+    if release["status"] == "acknowledged":
+        if release["acknowledgment"]["evidence_binding"]["snapshot"] != release["snapshot"]:
+            raise ValueError(f"{label}: acknowledged release acknowledgment snapshot diverges from release snapshot")
 
 
 def floor_to_scale(numerator, denominator, scale):
@@ -604,8 +665,11 @@ def main():
     finance_ops = set(document["components"]["schemas"]["FinanceOperationName"]["enum"])
     if finance_ops - unsafe_operations:
         raise ValueError(f"FinanceOperationName references non-unsafe or unknown operations: {sorted(finance_ops - unsafe_operations)}")
+    release_ops = set(document["components"]["schemas"]["CustomerReleaseOperationName"]["enum"])
+    if release_ops - unsafe_operations:
+        raise ValueError(f"CustomerReleaseOperationName references non-unsafe or unknown operations: {sorted(release_ops - unsafe_operations)}")
 
-    # Verify x-stage3-si-transitions and x-stage3-payment-transitions
+    # Verify x-stage3-si-transitions, x-stage3-payment-transitions, and x-stage3-customer-release-transitions
     si_transitions = document.get("x-stage3-si-transitions", {})
     valid_si_statuses = set(document["components"]["schemas"]["SalesInvoiceStatus"]["enum"]) | {"absent"}
     if not si_transitions:
@@ -622,6 +686,22 @@ def main():
         for src, dsts in mapping.items():
             if src not in valid_payment_statuses or not dsts or not set(dsts) <= valid_payment_statuses:
                 raise ValueError(f"x-stage3-payment-transitions[{op_name}] has invalid state {src} -> {dsts}")
+    release_transitions = document.get("x-stage3-customer-release-transitions", {})
+    valid_release_statuses = set(document["components"]["schemas"]["CustomerReleaseStatus"]["enum"]) | {"absent"}
+    if not release_transitions:
+        raise ValueError("Missing x-stage3-customer-release-transitions")
+    for op_name, mapping in release_transitions.items():
+        for src, dsts in mapping.items():
+            if src not in valid_release_statuses or not dsts or not set(dsts) <= valid_release_statuses:
+                raise ValueError(f"x-stage3-customer-release-transitions[{op_name}] has invalid state {src} -> {dsts}")
+    inv_participants = document.get("x-stage3-inventory-participants", {})
+    prep_inv = inv_participants.get("prepareCustomerReleaseInventory", {})
+    if (
+        prep_inv.get("public_http_route_permitted") is not False
+        or prep_inv.get("source_free_posting_permitted") is not False
+        or not prep_inv.get("transaction_lock_sequence")
+    ):
+        raise ValueError("prepareCustomerReleaseInventory must forbid public/source-free posting and define transaction_lock_sequence")
 
     # Verify x-stage3-so-transitions covers valid SalesOrderStatus and SalesOrderLineDemandState enums
     so_transitions = document.get("x-stage3-so-transitions", {})
@@ -639,7 +719,7 @@ def main():
                 raise ValueError(f"x-stage3-so-transitions.line_demand_states[{op_name}] has invalid state {src} -> {dsts}")
 
     # Verify print security headers and GOV-07 independence_required 403 branches
-    for print_op in ("printSalesOrder", "printSalesInvoice", "printPayment"):
+    for print_op in ("printSalesOrder", "printSalesInvoice", "printPayment", "printCustomerRelease"):
         _, print_resp = dereference(operations[print_op][0] + "/responses/200")
         if not {"Cache-Control", "Content-Security-Policy", "X-Content-Type-Options"} <= set(print_resp.get("headers", {})):
             raise ValueError(f"{print_op} 200 missing PrintCsp/NoSniff/NoStore headers")
@@ -669,6 +749,7 @@ def main():
     so_states = {}
     si_states = {}
     payment_states = {}
+    release_states = {}
     for case in examples["cases"]:
         name = case["name"]
         if name in names:
@@ -824,7 +905,72 @@ def main():
                         if line["rsv_04_funding_expires_at"]:
                             assert_48h_elapsed(summary["accepted_at"], line["rsv_04_funding_expires_at"], f"{name} RSV-04")
             op_id = case["operationId"]
-            if status.startswith("2") and op_id in so_transitions["order_status"] and op_id != "recordSalesOrderCommunication":
+            if op_id in {
+                "prepareCustomerRelease",
+                "readCustomerRelease",
+                "reviseCustomerRelease",
+                "cancelCustomerRelease",
+                "matchCustomerReleaseAcknowledgment",
+                "postCustomerRelease",
+                "recordCustomerReleaseReconciliation",
+            } and status.startswith("2"):
+                rel = response["body"]["data"]
+                check_customer_release_invariants(rel, name)
+                req_body = request.get("body", {})
+                if op_id == "matchCustomerReleaseAcknowledgment":
+                    ack = rel["acknowledgment"]
+                    binding = ack["evidence_binding"] if ack else None
+                    if (
+                        ack is None
+                        or binding is None
+                        or rel["handed_over_at"] != req_body["handed_over_at"]
+                        or rel["acknowledged_at"] != req_body["acknowledged_at"]
+                        or binding["acknowledged_at"] != req_body["acknowledged_at"]
+                        or binding["snapshot"]["target"] != {"purpose": "customer_dr_acknowledgment", "record_id": rel["id"]}
+                        or binding["snapshot"]["material_version"] != rel["material_version"]
+                        or binding["snapshot"]["sha256"] != req_body["expected_snapshot"]["sha256"]
+                        or binding["bytes"]["evidence_id"] != req_body["evidence"]["evidence_id"]
+                        or binding["bytes"]["version_id"] != req_body["evidence"]["version_id"]
+                        or binding["bytes"]["attachments"] != req_body["evidence"]["attachments"]
+                    ):
+                        raise ValueError(f"{name}: customer_dr_acknowledgment binding diverges from request")
+                if op_id == "postCustomerRelease":
+                    posting = rel["posting"]
+                    if posting["so_status_after"] not in so_transitions["order_status"]["postCustomerRelease"].get(posting["so_status_before"], []):
+                        raise ValueError(f"{name}: postCustomerRelease SO transition {posting['so_status_before']} -> {posting['so_status_after']} violates x-stage3-so-transitions")
+                    for lout in posting["line_outcomes"]:
+                        if lout["to_demand_state"] not in so_transitions["line_demand_states"]["postCustomerRelease"].get(lout["from_demand_state"], []):
+                            raise ValueError(f"{name}: postCustomerRelease line transition {lout['from_demand_state']} -> {lout['to_demand_state']} violates x-stage3-so-transitions")
+                if op_id in release_transitions:
+                    rel_id = rel["id"]
+                    if op_name := op_id:
+                        if op_name == "prepareCustomerRelease":
+                            if rel["status"] not in release_transitions[op_name].get("absent", []):
+                                raise ValueError(f"{name}: prepareCustomerRelease status violates x-stage3-customer-release-transitions")
+                        elif rel_id in release_states and req_body.get("expected_version") == release_states[rel_id]["version"]:
+                            prev_rel = release_states[rel_id]
+                            if rel["status"] not in release_transitions[op_name].get(prev_rel["status"], []):
+                                raise ValueError(f"{name}: {op_name} transition {prev_rel['status']} -> {rel['status']} violates x-stage3-customer-release-transitions")
+                            if rel["dr_reference"] != prev_rel["dr_reference"]:
+                                raise ValueError(f"{name}: {op_name} mutated dr_reference")
+                            if op_name == "reviseCustomerRelease" and rel["material_version"] != prev_rel["material_version"] + 1:
+                                raise ValueError(f"{name}: reviseCustomerRelease must increment material_version by 1")
+                    release_states[rel_id] = {
+                        "version": rel["version"],
+                        "material_version": rel["material_version"],
+                        "status": rel["status"],
+                        "dr_reference": rel["dr_reference"],
+                    }
+            if op_id in {"findCustomerReleaseOperationByKey", "readCustomerReleaseOperation"} and status == "200":
+                check_operation_receipt_invariants(
+                    response["body"]["data"],
+                    request,
+                    op_id == "findCustomerReleaseOperationByKey",
+                    {"prepareCustomerRelease"},
+                    "customer release",
+                    name,
+                )
+            if status.startswith("2") and op_id in so_transitions["order_status"] and op_id not in {"recordSalesOrderCommunication", "postCustomerRelease"}:
                 so = response["body"]["data"]
                 so_id = so["id"]
                 if op_id == "createSalesOrder":
@@ -969,6 +1115,16 @@ def main():
                     raise ValueError(f"{name}: consumed_coverage_php diverges from required_merchandise_value_php")
         if participant_id == "processDueSoDeadlines" and case["output"]["outcome"] == "ready":
             check_process_due_so_deadlines_invariants(case["input"], case["output"], so_transitions, name)
+        if participant_id == "prepareCustomerReleaseInventory" and case["output"]["outcome"] == "ready":
+            posting = case["output"]["posting"]
+            if posting["acknowledgment_id"] != case["input"]["commit_request"]["acknowledgment_id"]:
+                raise ValueError(f"{name}: posting acknowledgment_id diverges from commit_request")
+            if case["input"]["evidence_check"]["outcome"] != "ready" or case["input"]["coverage_check"]["outcome"] != "ready" or case["input"]["reservation_check"]["outcome"] != "ready":
+                raise ValueError(f"{name}: ready inventory posting requires ready evidence, coverage, and reservation checks")
+            in_qty = {l["so_line_id"]: Decimal(l["quantity"]) for l in case["input"]["lines"]}
+            mv_qty = {m["so_line_id"]: Decimal(m["quantity"]) for m in posting["movements"]}
+            if in_qty != mv_qty:
+                raise ValueError(f"{name}: inventory movement quantities diverge from input lines")
         if case["output"]["outcome"] == "ready" and case.get("input_valid", True):
             participant_coverage.add(participant_id)
     if participant_coverage != participants.keys():
@@ -1840,6 +1996,225 @@ def main():
                 },
                 "deliberately invalid FundedSoCancellationCompatibilityOutcome claiming buyer_funds_forfeited: true (AC-20)",
             ),
+            (
+                "#/components/schemas/MatchCustomerReleaseAcknowledgmentRequest",
+                {
+                    "expected_version": 1,
+                    "expected_material_version": 1,
+                    "expected_snapshot": {
+                        "target": {"purpose": "customer_dr_acknowledgment", "record_id": "c3000000-0000-4000-8000-000000000001"},
+                        "material_version": 1,
+                        "sha256": "5" * 64,
+                    },
+                    "evidence": {
+                        "evidence_id": "c4000000-0000-4000-8000-000000000501",
+                        "version_id": "c4000000-0000-4000-8000-000000000502",
+                        "attachments": [{"attachment_id": "c4000000-0000-4000-8000-000000000503", "sha256": "5" * 64}],
+                    },
+                    "capture_mode": "canvas_signature",
+                    "attachment_media_type": "application/pdf",
+                    "canvas_stroke_metadata": None,
+                    "handed_over_at": "2026-11-29T05:26:00.000000Z",
+                    "acknowledged_at": "2026-11-29T05:26:10.000000Z",
+                    "matches_recipient_proof": True,
+                },
+                "deliberately invalid canvas_signature using application/pdf instead of image/png",
+            ),
+            (
+                "#/components/schemas/MatchCustomerReleaseAcknowledgmentRequest",
+                {
+                    "expected_version": 1,
+                    "expected_material_version": 1,
+                    "expected_snapshot": {
+                        "target": {"purpose": "customer_dr_acknowledgment", "record_id": "c3000000-0000-4000-8000-000000000001"},
+                        "material_version": 1,
+                        "sha256": "5" * 64,
+                    },
+                    "evidence": {
+                        "evidence_id": "c4000000-0000-4000-8000-000000000501",
+                        "version_id": "c4000000-0000-4000-8000-000000000502",
+                        "attachments": [{"attachment_id": "c4000000-0000-4000-8000-000000000503", "sha256": "5" * 64}],
+                    },
+                    "capture_mode": "canvas_signature",
+                    "attachment_media_type": "image/png",
+                    "canvas_stroke_metadata": {
+                        "stroke_count": 0,
+                        "point_count": 0,
+                        "canvas_width_px": 640,
+                        "canvas_height_px": 220,
+                        "captured_duration_ms": 0,
+                        "ink_coverage_ratio": 0,
+                    },
+                    "handed_over_at": "2026-11-29T05:26:00.000000Z",
+                    "acknowledged_at": "2026-11-29T05:26:10.000000Z",
+                    "matches_recipient_proof": True,
+                },
+                "deliberately invalid empty canvas_signature with stroke_count 0 (ADD-AC-06)",
+            ),
+            (
+                "#/components/schemas/MatchCustomerReleaseAcknowledgmentRequest",
+                {
+                    "expected_version": 1,
+                    "expected_material_version": 1,
+                    "expected_snapshot": {
+                        "target": {"purpose": "customer_dr_acknowledgment", "record_id": "c3000000-0000-4000-8000-000000000002"},
+                        "material_version": 1,
+                        "sha256": "5" * 64,
+                    },
+                    "evidence": {
+                        "evidence_id": "c4000000-0000-4000-8000-000000000510",
+                        "version_id": "c4000000-0000-4000-8000-000000000511",
+                        "attachments": [{"attachment_id": "c4000000-0000-4000-8000-000000000512", "sha256": "5" * 64}],
+                    },
+                    "capture_mode": "signed_paper_scan",
+                    "attachment_media_type": "application/pdf",
+                    "canvas_stroke_metadata": {
+                        "stroke_count": 3,
+                        "point_count": 50,
+                        "canvas_width_px": 640,
+                        "canvas_height_px": 220,
+                        "captured_duration_ms": 1000,
+                        "ink_coverage_ratio": 0.1,
+                    },
+                    "handed_over_at": "2026-11-29T05:36:00.000000Z",
+                    "acknowledged_at": "2026-11-29T05:36:10.000000Z",
+                    "matches_recipient_proof": True,
+                },
+                "deliberately invalid signed_paper_scan with non-null canvas_stroke_metadata",
+            ),
+            (
+                "#/components/schemas/CustomerReleaseLineCoverage",
+                {
+                    "so_line_id": "d2000000-0000-4000-8000-000000000003",
+                    "batch_line_merchandise_value_php": "500.00",
+                    "unconsumed_allocated_credit_php": "500.00",
+                    "consumed_coverage_php": "0.00",
+                    "source_allocation_ids": ["d7100000-0000-4000-8000-000000000001"],
+                    "includes_procurement_funding_credit": False,
+                    "double_charged": False,
+                    "cross_line_credit_used": False,
+                    "invoice_or_unverified_only": True,
+                },
+                "deliberately invalid CustomerReleaseLineCoverage claiming invoice_or_unverified_only: true",
+            ),
+            (
+                "#/components/schemas/CustomerReleaseReconciliation",
+                {
+                    "reconciliation_id": "c8000000-0000-4000-8000-000000000599",
+                    "release_id": "c3000000-0000-4000-8000-000000000001",
+                    "observed_by": {"user_id": "10000000-0000-4000-8000-000000000012", "display_name": "Nadia Reviewer"},
+                    "observed_at": "2026-11-29T05:31:00.000000Z",
+                    "finding": "committed",
+                    "reason": "Invalid retry permission on committed posting.",
+                    "evidence": None,
+                    "accepted_post_operation_id": "4e000000-0000-4000-8000-000000000001",
+                    "retry_permitted": True,
+                    "inventory_delta": "none",
+                },
+                "deliberately invalid CustomerReleaseReconciliation permitting retry when finding is committed",
+            ),
+            (
+                "#/components/schemas/CustomerRelease",
+                {
+                    "id": "c3000000-0000-4000-8000-000000000099",
+                    "chapter_id": "60000000-0000-4000-8000-000000000001",
+                    "so_id": "d1000000-0000-4000-8000-000000000003",
+                    "so_reference": "CEBSO-2026-000003",
+                    "dr_reference": "CEBDR-2026-000099",
+                    "version": 2,
+                    "material_version": 1,
+                    "status": "posted",
+                    "handover_fence": "committed",
+                    "buyer_snapshot": {
+                        "buyer_id": "a1000000-0000-4000-8000-000000000001",
+                        "buyer_material_version": 1,
+                        "buyer_type": "external",
+                        "display_name": "Cebu Youth Cooperative",
+                        "organization_name": None,
+                        "contact_person": None,
+                        "phone": None,
+                        "email": None,
+                        "address": None,
+                        "member_reference": None,
+                        "login_account_supported": False,
+                    },
+                    "material": {
+                        "chapter_id": "60000000-0000-4000-8000-000000000001",
+                        "release_id": "c3000000-0000-4000-8000-000000000099",
+                        "dr_reference": "CEBDR-2026-000099",
+                        "dr_reference_policy_id": "73000000-0000-4000-8000-000000000002",
+                        "dr_reference_policy_version": 1,
+                        "so_id": "d1000000-0000-4000-8000-000000000003",
+                        "so_reference": "CEBSO-2026-000003",
+                        "so_material_version": 5,
+                        "buyer_snapshot": {
+                            "buyer_id": "a1000000-0000-4000-8000-000000000001",
+                            "buyer_material_version": 1,
+                            "buyer_type": "external",
+                            "display_name": "Cebu Youth Cooperative",
+                            "organization_name": None,
+                            "contact_person": None,
+                            "phone": None,
+                            "email": None,
+                            "address": None,
+                            "member_reference": None,
+                            "login_account_supported": False,
+                        },
+                        "issuing_officer": {"user_id": "10000000-0000-4000-8000-000000000011", "display_name": "Diego Dispatch"},
+                        "recipient_name": "Mara Santos",
+                        "recipient_relationship": "buyer_self",
+                        "recipient_id_presented": None,
+                        "lines": [
+                            {
+                                "so_line_id": "d2000000-0000-4000-8000-000000000003",
+                                "reservation_id": "d3000000-0000-4000-8000-000000000003",
+                                "reservation_status": "reserved_paid_protected",
+                                "variant_id": "e1000000-0000-4000-8000-000000000001",
+                                "unit_id": "e2000000-0000-4000-8000-000000000001",
+                                "quantity_scale": 0,
+                                "historical_variant_label": "First Aid Kit",
+                                "location_id": "e3000000-0000-4000-8000-000000000001",
+                                "intervals": [{"lot_id": "f1000000-0000-4000-8000-000000000001", "basis_segment_id": "f2000000-0000-4000-8000-000000000001", "offset_quantity": "0", "quantity": "2"}],
+                                "release_quantity": "2",
+                                "effective_unit_price_php": "250.00",
+                                "batch_line_merchandise_value_php": "500.00",
+                            }
+                        ],
+                        "total_merchandise_value_php": "500.00",
+                        "recipient_accepts_partial": False,
+                    },
+                    "snapshot": {"target": {"purpose": "customer_dr_acknowledgment", "record_id": "c3000000-0000-4000-8000-000000000099"}, "material_version": 1, "sha256": "5" * 64},
+                    "handed_over_at": "2026-11-29T05:29:00.000000Z",
+                    "acknowledged_at": "2026-11-29T05:29:10.000000Z",
+                    "acknowledgment": None,
+                    "line_coverages": [
+                        {
+                            "so_line_id": "d2000000-0000-4000-8000-000000000003",
+                            "batch_line_merchandise_value_php": "500.00",
+                            "unconsumed_allocated_credit_php": "500.00",
+                            "consumed_coverage_php": "500.00",
+                            "source_allocation_ids": ["d7100000-0000-4000-8000-000000000001"],
+                            "includes_procurement_funding_credit": False,
+                            "double_charged": False,
+                            "cross_line_credit_used": False,
+                            "invoice_or_unverified_only": False,
+                        }
+                    ],
+                    "total_merchandise_value_php": "500.00",
+                    "total_consumed_coverage_php": "500.00",
+                    "posting": None,
+                    "reconciliation": None,
+                    "canceled_by": None,
+                    "canceled_at": None,
+                    "cancellation_reason": None,
+                    "notes": None,
+                    "created_by": {"user_id": "10000000-0000-4000-8000-000000000011", "display_name": "Diego Dispatch"},
+                    "created_at": "2026-11-29T05:25:00.000000Z",
+                    "updated_at": "2026-11-29T05:30:00.000000Z",
+                    "setup_blockers": [],
+                },
+                "deliberately invalid posted CustomerRelease missing acknowledgment and posting",
+            ),
         ]
         rejections = []
         for schema_ptr, payload, probe_label in probes:
@@ -2082,7 +2457,104 @@ def main():
                 "exact equality boundary treated as timely payment",
             ),
         ]
-        collect_probe_rejections(finance_invariant_probes + clock_and_deadline_probes, rejections)
+        customer_release_invariant_probes = [
+            (
+                lambda: check_customer_release_invariants(
+                    {
+                        "id": "c3000000-0000-4000-8000-000000000099",
+                        "chapter_id": "60000000-0000-4000-8000-000000000001",
+                        "dr_reference": "CEBDR-2026-000099",
+                        "so_id": "d1000000-0000-4000-8000-000000000003",
+                        "so_reference": "CEBSO-2026-000003",
+                        "buyer_snapshot": {"buyer_id": "a1000000-0000-4000-8000-000000000001"},
+                        "material_version": 1,
+                        "status": "prepared",
+                        "total_merchandise_value_php": "500.00",
+                        "total_consumed_coverage_php": "0.00",
+                        "snapshot": {
+                            "target": {"purpose": "customer_dr_acknowledgment", "record_id": "c3000000-0000-4000-8000-000000000099"},
+                            "material_version": 1,
+                            "sha256": "5" * 64,
+                        },
+                        "material": {
+                            "chapter_id": "60000000-0000-4000-8000-000000000001",
+                            "release_id": "c3000000-0000-4000-8000-000000000099",
+                            "dr_reference": "CEBDR-2026-000099",
+                            "so_id": "d1000000-0000-4000-8000-000000000003",
+                            "so_reference": "CEBSO-2026-000003",
+                            "buyer_snapshot": {"buyer_id": "a1000000-0000-4000-8000-000000000001"},
+                            "total_merchandise_value_php": "500.00",
+                            "lines": [
+                                {"so_line_id": "d2000000-0000-4000-8000-000000000003", "batch_line_merchandise_value_php": "500.00", "release_quantity": "2"}
+                            ],
+                        },
+                        "line_coverages": [
+                            {
+                                "so_line_id": "d2000000-0000-4000-8000-000000000003",
+                                "batch_line_merchandise_value_php": "500.00",
+                                "unconsumed_allocated_credit_php": "400.00",
+                                "consumed_coverage_php": "0.00",
+                            }
+                        ],
+                    },
+                    "deliberately invalid under-covered CustomerRelease (400.00 < 500.00)",
+                ),
+                "under-covered CustomerRelease (SO-08/PAY-05)",
+            ),
+            (
+                lambda: check_customer_release_invariants(
+                    {
+                        "id": "c3000000-0000-4000-8000-000000000098",
+                        "chapter_id": "60000000-0000-4000-8000-000000000001",
+                        "dr_reference": "CEBDR-2026-000098",
+                        "so_id": "d1000000-0000-4000-8000-000000000003",
+                        "so_reference": "CEBSO-2026-000003",
+                        "buyer_snapshot": {"buyer_id": "a1000000-0000-4000-8000-000000000001"},
+                        "material_version": 2,
+                        "status": "acknowledged",
+                        "total_merchandise_value_php": "500.00",
+                        "total_consumed_coverage_php": "0.00",
+                        "snapshot": {
+                            "target": {"purpose": "customer_dr_acknowledgment", "record_id": "c3000000-0000-4000-8000-000000000098"},
+                            "material_version": 2,
+                            "sha256": "5" * 64,
+                        },
+                        "material": {
+                            "chapter_id": "60000000-0000-4000-8000-000000000001",
+                            "release_id": "c3000000-0000-4000-8000-000000000098",
+                            "dr_reference": "CEBDR-2026-000098",
+                            "so_id": "d1000000-0000-4000-8000-000000000003",
+                            "so_reference": "CEBSO-2026-000003",
+                            "buyer_snapshot": {"buyer_id": "a1000000-0000-4000-8000-000000000001"},
+                            "total_merchandise_value_php": "500.00",
+                            "lines": [
+                                {"so_line_id": "d2000000-0000-4000-8000-000000000003", "batch_line_merchandise_value_php": "500.00", "release_quantity": "2"}
+                            ],
+                        },
+                        "line_coverages": [
+                            {
+                                "so_line_id": "d2000000-0000-4000-8000-000000000003",
+                                "batch_line_merchandise_value_php": "500.00",
+                                "unconsumed_allocated_credit_php": "500.00",
+                                "consumed_coverage_php": "0.00",
+                            }
+                        ],
+                        "acknowledgment": {
+                            "evidence_binding": {
+                                "snapshot": {
+                                    "target": {"purpose": "customer_dr_acknowledgment", "record_id": "c3000000-0000-4000-8000-000000000098"},
+                                    "material_version": 1,
+                                    "sha256": "1" * 64,
+                                }
+                            }
+                        },
+                    },
+                    "deliberately invalid stale acknowledgment bound to material_version 1 on release material_version 2",
+                ),
+                "stale acknowledgment material_version mismatch",
+            ),
+        ]
+        collect_probe_rejections(finance_invariant_probes + clock_and_deadline_probes + customer_release_invariant_probes, rejections)
         raise ValueError("; ".join(rejections))
 
 

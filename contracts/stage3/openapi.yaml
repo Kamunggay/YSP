@@ -2,9 +2,9 @@ openapi: 3.1.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: YSP Stage 3 canonical HTTP agreement
-  version: 0.4.0
+  version: 0.5.0
   description: >-
-    Specification #38 canonical Stage 3 contract package (Tickets 01-04).
+    Specification #38 canonical Stage 3 contract package (Tickets 01-05).
     Reuses Stage 1 and Stage 2 transport, cookie/CSRF security, X-Action-Key
     idempotency, 5-minute snapshot-bound cursor pagination, scalar quantity/PHP/UTC
     formats, error/blocker envelopes, and BoundedRestriction verbatim while
@@ -43,6 +43,10 @@ tags:
     description: Action-receipt recovery lookups for uncertain Stage 3 Sales Invoice, Payment, Official Receipt, and Credit Allocation mutations owned by Efren.
   - name: Candidates
     description: Server-restricted searchable candidate pickers for Buyers (Glenn), approved payment accounts (Efren), and ready evidence manifests (Leader additive extension).
+  - name: Customer Releases
+    description: Covered signed Customer Releases (Customer DRs), dual-mode recipient acknowledgment, inventory posting, reconciliation, and printable DR views owned by Efren.
+  - name: Customer Release Operations
+    description: Action-receipt recovery lookups for uncertain Stage 3 Customer Release mutations owned by Efren.
 
 paths:
   /api/v1/chapters/{chapter_id}/buyers:
@@ -2499,6 +2503,789 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/customer-releases:
+    get:
+      operationId: listCustomerReleases
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.read
+      summary: List Customer Releases (Customer DR batches) for a Sales Order
+      description: >-
+        Lists Customer Release (Customer DR) batches for a chapter-scoped Sales
+        Order with server-side search (q), status, and eligible_for workflow
+        filters under a 5-minute snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/CandidateSearchQuery'
+        - $ref: '#/components/parameters/CustomerReleaseStatusFilter'
+        - $ref: '#/components/parameters/CustomerReleaseEligibleForFilter'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of Customer Releases for the Sales Order.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReleaseList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: prepareCustomerRelease
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.prepare
+      summary: Prepare a covered Customer Release (Customer DR) batch against protected SO reservations
+      description: >-
+        Prepares a pre-post Customer Release batch against active protected SO
+        reservations (reserved_paid_protected or backorder_replenished_protected),
+        allocating a once-only yearly DR reference from CHAPTER_HEAD-approved
+        reference_series (409 setup_blocked if missing or expired) and enforcing
+        SO-08/PAY-05 release coverage via checkAndConsumeReleaseCoverage preview
+        (409 insufficient_release_coverage for SI-only, unverified screenshot,
+        cross-line credit, or insufficient unconsumed allocated credit). Makes
+        zero physical stockroom movements.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrepareCustomerReleaseRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/CustomerReleaseMutationCreated'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CustomerReleaseMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/CustomerReleaseMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}:
+    get:
+      operationId: readCustomerRelease
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.read
+      summary: Read a Customer Release (Customer DR) with line coverage, acknowledgment, and posting outcome
+      description: >-
+        Returns the full Customer Release record including frozen
+        CustomerReleaseEvidenceMaterial, EvidenceSnapshot, line-isolated
+        release coverage, dual-mode acknowledgment binding, posting outcome,
+        and reconciliation status.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+      responses:
+        '200':
+          description: Authorized Customer Release detail.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReleaseDetail'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: reviseCustomerRelease
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.prepare
+      summary: Revise a pre-post Customer Release batch and invalidate any prior acknowledgment
+      description: >-
+        Replaces editable pre-post Customer Release quantities, intervals,
+        recipient metadata, or handover timestamps while preserving the
+        allocated dr_reference. Bumps version and material_version, rechecks
+        protected reservations and line release coverage, and invalidates any
+        prior acknowledgment (acknowledged -> invalidated, acknowledgment: null)
+        so stale canvas or paper-scan signatures cannot post edited goods.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviseCustomerReleaseRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/CustomerReleaseMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CustomerReleaseMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/CustomerReleaseMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/cancel:
+    post:
+      operationId: cancelCustomerRelease
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.prepare
+      summary: Cancel a pre-post Customer Release batch with mandatory reason
+      description: >-
+        Cancels an unposted Customer Release batch (prepared, acknowledged, or
+        invalidated) with a mandatory non-blank reason while preserving the
+        allocated dr_reference and audit history. Posted releases reject with
+        409 already_posted.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelCustomerReleaseRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/CustomerReleaseMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CustomerReleaseMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/CustomerReleaseMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/acknowledgments:
+    post:
+      operationId: matchCustomerReleaseAcknowledgment
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.acknowledge
+      summary: Bind dual-mode recipient acknowledgment evidence to a Customer Release batch
+      description: >-
+        Binds ready customer_dr_acknowledgment evidence uploaded via Stage 1
+        /evidence* supporting both Method A (on-device canvas_signature PNG +
+        optional non-empty stroke metadata) and Method B (signed_paper_scan
+        JPEG/PNG/PDF). Verifies exact SHA-256 bytes and canonical
+        CustomerReleaseEvidenceMaterial snapshot hash via checkEvidenceBinding;
+        rejects stale or material-edited mismatches with 409 evidence_mismatch.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchCustomerReleaseAcknowledgmentRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/CustomerReleaseMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CustomerReleaseMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/CustomerReleaseMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/post:
+    post:
+      operationId: postCustomerRelease
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.post
+      summary: Atomically post a covered, acknowledged Customer Release batch
+      description: >-
+        Revalidates authority, DR reference policy, dual-mode acknowledgment
+        binding (via checkEvidenceBinding), line release coverage (via
+        checkAndConsumeReleaseCoverage), protected SO reservations (via
+        consumeSoReservation), and physical stockroom deduction (via Efren
+        prepareCustomerReleaseInventory) inside one MySQL transaction,
+        updating SO fulfilled/remaining quantities, refreshing ROP visibility,
+        and appending immutable history, receipt, and outbox records.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostCustomerReleaseRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/CustomerReleaseMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CustomerReleaseMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/CustomerReleaseMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/reconciliation:
+    get:
+      operationId: readCustomerReleaseReconciliation
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.read
+      summary: Read post-handover reconciliation state for a Customer Release
+      description: >-
+        Returns current handover_fence and recorded reconciliation observations
+        for recovering uncertain Customer Release mutations without duplicate
+        physical handover.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+      responses:
+        '200':
+          description: Authorized Customer Release reconciliation summary.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReleaseReconciliationDetail'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/reconciliations:
+    post:
+      operationId: recordCustomerReleaseReconciliation
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.reconcile
+      summary: Record an authorized Customer Release reconciliation observation
+      description: >-
+        Records an evidence-linked reconciliation finding (no_handover,
+        handed_over_unposted, committed, or disputed) with zero inventory or
+        coverage delta. Committed and disputed findings never permit retry.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordCustomerReleaseReconciliationRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/CustomerReleaseMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/CustomerReleaseMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/CustomerReleaseMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/history:
+    get:
+      operationId: listCustomerReleaseHistory
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.read
+      summary: List immutable audit history entries for a Customer Release
+      description: >-
+        Returns chronological immutable audit entries (prepared, revised,
+        acknowledgment_matched, acknowledgment_invalidated, posted, canceled,
+        reconciled) under a 5-minute snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of Customer Release history entries.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReleaseHistoryList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/movements:
+    get:
+      operationId: listCustomerReleaseMovements
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.read
+      summary: List immutable stockroom movements posted by a Customer Release
+      description: >-
+        Returns immutable outbound stockroom movements generated when
+        postCustomerRelease committed (empty for unposted releases) under a
+        5-minute snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of Customer Release stockroom movements.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReleaseMovementList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/related:
+    get:
+      operationId: listCustomerReleaseRelatedRecords
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.read
+      summary: List records linked to a Customer Release
+      description: >-
+        Returns linked records (Sales Order, Sales Invoice, Verified Official
+        Receipts/Payments, Stock Lots, Evidence, and Stage 4 Financial
+        Resolution Obligations) under a 5-minute snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of records linked to the Customer Release.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReleaseRelatedList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/print:
+    get:
+      operationId: printCustomerRelease
+      tags:
+        - Customer Releases
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_releases.read
+      summary: Render escaped non-executable printable HTML for a Customer Release (Customer DR)
+      description: >-
+        Renders an escaped, non-executable printable HTML Customer DR showing
+        chapter, DR reference, SO reference, BuyerSnapshot, line quantities and
+        lot coordinates, verified release coverage summary, recipient
+        acknowledgment summary, and Asia/Manila formatted timestamps. Emits
+        Cache-Control: no-store, PrintCsp, and NoSniff while omitting raw
+        evidence URLs and signature images.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseId'
+      responses:
+        '200':
+          description: Escaped non-executable printable HTML Customer DR view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/PrintCsp'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+          content:
+            text/html:
+              schema:
+                type: string
+                minLength: 1
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-release-operations/by-key:
+    get:
+      operationId: findCustomerReleaseOperationByKey
+      tags:
+        - Customer Release Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_release_operations.read
+      summary: Recover a committed Customer Release operation receipt by operation name and action key
+      description: >-
+        Recovers the immutable committed action receipt for an uncertain Stage 3
+        Customer Release mutation. Strictly limited to the original immutable
+        actor who still holds current chapter membership,
+        customer_release_operations.read, and the originating mutation's
+        current required action duty. Unknown, in-flight, foreign-chapter, or
+        other-actor receipts return uniform 404 operation_not_found. Never log
+        query strings containing action_key.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseOperationNameParam'
+        - $ref: '#/components/parameters/CustomerReleaseActionKeyLookup'
+      responses:
+        '200':
+          description: Authorized immutable committed Customer Release action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReleaseOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/customer-release-operations/{operation_id}:
+    get:
+      operationId: readCustomerReleaseOperation
+      tags:
+        - Customer Release Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: customer_release_operations.read
+      summary: Read a committed Customer Release operation receipt by operation ID
+      description: >-
+        Reads the immutable committed action receipt by its server-assigned
+        operation_id for Customer Release mutations. Strictly limited to the
+        original immutable actor who still holds current chapter membership,
+        customer_release_operations.read, and the originating mutation's
+        current required action duty. Unknown, in-flight, foreign-chapter, or
+        other-actor receipts return uniform 404 operation_not_found.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/CustomerReleaseOperationId'
+      responses:
+        '200':
+          description: Authorized immutable committed Customer Release action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerReleaseOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
 components:
   securitySchemes:
     browserSession:
@@ -2825,6 +3612,60 @@ components:
       schema:
         $ref: '#/components/schemas/Uuid'
       example: 4c000000-0000-4000-8000-000000000001
+
+    CustomerReleaseId:
+      in: path
+      name: release_id
+      required: true
+      description: Chapter-scoped Customer Release (Customer DR) UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: c3000000-0000-4000-8000-000000000001
+    CustomerReleaseStatusFilter:
+      in: query
+      name: status
+      required: false
+      description: Filter Customer Releases by lifecycle status.
+      schema:
+        $ref: '#/components/schemas/CustomerReleaseStatus'
+    CustomerReleaseEligibleForFilter:
+      in: query
+      name: eligible_for
+      required: false
+      description: Workflow-scoped server picker filter returning only Customer Releases eligible for the named next step.
+      schema:
+        type: string
+        enum:
+          - revise
+          - acknowledge
+          - post
+          - cancel
+          - reconcile
+          - print
+    CustomerReleaseOperationNameParam:
+      in: query
+      name: operation_name
+      required: true
+      description: Exact Stage 3 Customer Release mutation operationId whose committed receipt is being recovered.
+      schema:
+        $ref: '#/components/schemas/CustomerReleaseOperationName'
+      example: postCustomerRelease
+    CustomerReleaseActionKeyLookup:
+      in: query
+      name: action_key
+      required: true
+      description: Original actor X-Action-Key UUID for recovery lookup; sensitive selector, never log query strings.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 41000000-0000-4000-8000-000000000501
+    CustomerReleaseOperationId:
+      in: path
+      name: operation_id
+      required: true
+      description: Server-assigned immutable Customer Release operation receipt UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 4e000000-0000-4000-8000-000000000001
 
   responses:
     InvalidSelector:
@@ -3195,6 +4036,55 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/BackorderCostDecisionDetail'
+    CustomerReleaseMutationCreated:
+      description: Customer Release (Customer DR) batch prepared and action receipt recorded.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CustomerReleaseDetail'
+    CustomerReleaseMutationOk:
+      description: Customer Release updated, acknowledged, posted, canceled, or reconciled and action receipt persisted.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CustomerReleaseDetail'
+    CustomerReleaseMutationDenied:
+      description: Current session, MFA, duty, or exact Origin requirement failed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - mfa_incomplete
+                          - duty_denied
+                          - origin_denied
+    CustomerReleaseMutationConflict:
+      description: Optimistic version conflict, action-key conflict, invalid transition, missing DR series policy, insufficient release coverage, evidence mismatch, reservation conflict, already posted, or unresolved handover with zero mutation committed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CustomerReleaseConflict'
     ValidationFailed:
       description: Request validation failed with RFC 6901 request-relative field pointers.
       headers:
@@ -3502,19 +4392,28 @@ components:
       type: string
       enum:
         - version_conflict
+        - material_version_conflict
+        - so_version_conflict
         - action_key_conflict
         - snapshot_stale
         - invalid_transition
         - target_locked
         - setup_blocked
+        - evidence_missing
+        - evidence_invalid
         - evidence_mismatch
+        - acknowledgment_missing
         - reservation_ineligible
+        - reservation_conflict
+        - stock_held
         - discount_policy_exceeded
         - duplicate_payment_reference
         - allocation_exceeds_credit
         - insufficient_release_coverage
         - so_funding_gate_unmet
         - backorder_cost_review_required
+        - already_posted
+        - handover_unresolved
     Stage3Conflict:
       type: object
       additionalProperties: false
@@ -10393,6 +11292,1483 @@ components:
               - stage2.purchase-order.changed.v1
               - stage3.sales-order.changed.v1
 
+    PositiveStockQuantity:
+      allOf:
+        - $ref: '#/components/schemas/StockQuantity'
+        - not:
+            pattern: ^0(?:\.0+)?$
+      description: Strictly positive exact variant-scale decimal quantity (> 0).
+    CustomerReleaseStatus:
+      type: string
+      enum:
+        - prepared
+        - acknowledged
+        - invalidated
+        - posted
+        - canceled
+    CustomerReleaseHandoverFence:
+      type: string
+      enum:
+        - none
+        - unresolved
+        - retry_authorized
+        - committed
+    CustomerReleaseAcknowledgmentMode:
+      type: string
+      enum:
+        - canvas_signature
+        - signed_paper_scan
+    CustomerReleaseAttachmentMediaType:
+      type: string
+      enum:
+        - image/png
+        - image/jpeg
+        - application/pdf
+    CustomerReleaseRecipientRelationship:
+      type: string
+      enum:
+        - buyer_self
+        - authorized_representative
+    CustomerReleaseCanvasStrokeMetadata:
+      type: object
+      additionalProperties: false
+      required:
+        - stroke_count
+        - point_count
+        - canvas_width_px
+        - canvas_height_px
+        - captured_duration_ms
+        - ink_coverage_ratio
+      properties:
+        stroke_count:
+          type: integer
+          minimum: 1
+          maximum: 5000
+        point_count:
+          type: integer
+          minimum: 2
+          maximum: 200000
+        canvas_width_px:
+          type: integer
+          minimum: 64
+          maximum: 4096
+        canvas_height_px:
+          type: integer
+          minimum: 32
+          maximum: 2048
+        captured_duration_ms:
+          type: integer
+          minimum: 1
+          maximum: 3600000
+        ink_coverage_ratio:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1
+    CustomerReleaseLineSelectionInput:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - reservation_id
+        - release_quantity
+        - intervals
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        reservation_id:
+          $ref: '#/components/schemas/Uuid'
+        release_quantity:
+          $ref: '#/components/schemas/PositiveStockQuantity'
+        intervals:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SoReservationLotInterval'
+    PrepareCustomerReleaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_so_version
+        - expected_so_material_version
+        - recipient_name
+        - recipient_relationship
+        - recipient_id_presented
+        - handed_over_at
+        - acknowledged_at
+        - recipient_accepts_partial
+        - lines
+        - notes
+      properties:
+        expected_so_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_so_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        recipient_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        recipient_relationship:
+          $ref: '#/components/schemas/CustomerReleaseRecipientRelationship'
+        recipient_id_presented:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        handed_over_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        acknowledged_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        recipient_accepts_partial:
+          type: boolean
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseLineSelectionInput'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    ReviseCustomerReleaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - expected_so_version
+        - expected_so_material_version
+        - recipient_name
+        - recipient_relationship
+        - recipient_id_presented
+        - handed_over_at
+        - acknowledged_at
+        - recipient_accepts_partial
+        - lines
+        - reason
+        - notes
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_so_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_so_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        recipient_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        recipient_relationship:
+          $ref: '#/components/schemas/CustomerReleaseRecipientRelationship'
+        recipient_id_presented:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        handed_over_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        acknowledged_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        recipient_accepts_partial:
+          type: boolean
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseLineSelectionInput'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    CancelCustomerReleaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - reason
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    MatchCustomerReleaseAcknowledgmentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - expected_snapshot
+        - evidence
+        - capture_mode
+        - attachment_media_type
+        - canvas_stroke_metadata
+        - handed_over_at
+        - acknowledged_at
+        - matches_recipient_proof
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        evidence:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+        capture_mode:
+          $ref: '#/components/schemas/CustomerReleaseAcknowledgmentMode'
+        attachment_media_type:
+          $ref: '#/components/schemas/CustomerReleaseAttachmentMediaType'
+        canvas_stroke_metadata:
+          anyOf:
+            - $ref: '#/components/schemas/CustomerReleaseCanvasStrokeMetadata'
+            - type: 'null'
+        handed_over_at:
+          $ref: '#/components/schemas/UtcInstant'
+        acknowledged_at:
+          $ref: '#/components/schemas/UtcInstant'
+        matches_recipient_proof:
+          const: true
+      allOf:
+        - properties:
+            expected_snapshot:
+              properties:
+                target:
+                  properties:
+                    purpose:
+                      const: customer_dr_acknowledgment
+        - if:
+            properties:
+              capture_mode:
+                const: canvas_signature
+          then:
+            properties:
+              attachment_media_type:
+                const: image/png
+        - if:
+            properties:
+              capture_mode:
+                const: signed_paper_scan
+          then:
+            properties:
+              canvas_stroke_metadata:
+                type: 'null'
+    PostCustomerReleaseRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - expected_so_version
+        - expected_so_material_version
+        - acknowledgment_id
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_so_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_so_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        acknowledgment_id:
+          $ref: '#/components/schemas/Uuid'
+    CustomerReleaseMaterialLine:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - reservation_id
+        - reservation_status
+        - variant_id
+        - unit_id
+        - quantity_scale
+        - historical_variant_label
+        - location_id
+        - intervals
+        - release_quantity
+        - effective_unit_price_php
+        - batch_line_merchandise_value_php
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        reservation_id:
+          $ref: '#/components/schemas/Uuid'
+        reservation_status:
+          enum:
+            - reserved_paid_protected
+            - backorder_replenished_protected
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        historical_variant_label:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        location_id:
+          $ref: '#/components/schemas/Uuid'
+        intervals:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SoReservationLotInterval'
+        release_quantity:
+          $ref: '#/components/schemas/PositiveStockQuantity'
+        effective_unit_price_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        batch_line_merchandise_value_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+    CustomerReleaseEvidenceMaterial:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - release_id
+        - dr_reference
+        - dr_reference_policy_id
+        - dr_reference_policy_version
+        - so_id
+        - so_reference
+        - so_material_version
+        - buyer_snapshot
+        - issuing_officer
+        - recipient_name
+        - recipient_relationship
+        - recipient_id_presented
+        - lines
+        - total_merchandise_value_php
+        - recipient_accepts_partial
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        release_id:
+          $ref: '#/components/schemas/Uuid'
+        dr_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        dr_reference_policy_id:
+          $ref: '#/components/schemas/Uuid'
+        dr_reference_policy_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        so_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        buyer_snapshot:
+          $ref: '#/components/schemas/BuyerSnapshot'
+        issuing_officer:
+          $ref: '#/components/schemas/ActorSummary'
+        recipient_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        recipient_relationship:
+          $ref: '#/components/schemas/CustomerReleaseRecipientRelationship'
+        recipient_id_presented:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseMaterialLine'
+        total_merchandise_value_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        recipient_accepts_partial:
+          type: boolean
+    CustomerReleaseAcknowledgment:
+      type: object
+      additionalProperties: false
+      required:
+        - acknowledgment_id
+        - capture_mode
+        - attachment_media_type
+        - evidence_binding
+        - canvas_stroke_metadata
+        - recipient_name
+        - handed_over_at
+        - acknowledged_at
+      properties:
+        acknowledgment_id:
+          $ref: '#/components/schemas/Uuid'
+        capture_mode:
+          $ref: '#/components/schemas/CustomerReleaseAcknowledgmentMode'
+        attachment_media_type:
+          $ref: '#/components/schemas/CustomerReleaseAttachmentMediaType'
+        evidence_binding:
+          $ref: '#/components/schemas/EvidenceMatchAcknowledgment'
+        canvas_stroke_metadata:
+          anyOf:
+            - $ref: '#/components/schemas/CustomerReleaseCanvasStrokeMetadata'
+            - type: 'null'
+        recipient_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        handed_over_at:
+          $ref: '#/components/schemas/UtcInstant'
+        acknowledged_at:
+          $ref: '#/components/schemas/UtcInstant'
+      allOf:
+        - properties:
+            evidence_binding:
+              properties:
+                snapshot:
+                  properties:
+                    target:
+                      properties:
+                        purpose:
+                          const: customer_dr_acknowledgment
+        - if:
+            properties:
+              capture_mode:
+                const: canvas_signature
+          then:
+            properties:
+              attachment_media_type:
+                const: image/png
+        - if:
+            properties:
+              capture_mode:
+                const: signed_paper_scan
+          then:
+            properties:
+              canvas_stroke_metadata:
+                type: 'null'
+    CustomerReleaseLineCoverage:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - batch_line_merchandise_value_php
+        - unconsumed_allocated_credit_php
+        - consumed_coverage_php
+        - source_allocation_ids
+        - includes_procurement_funding_credit
+        - double_charged
+        - cross_line_credit_used
+        - invoice_or_unverified_only
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        batch_line_merchandise_value_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        unconsumed_allocated_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
+        consumed_coverage_php:
+          $ref: '#/components/schemas/PhpAmount'
+        source_allocation_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Uuid'
+        includes_procurement_funding_credit:
+          type: boolean
+        double_charged:
+          const: false
+        cross_line_credit_used:
+          const: false
+        invoice_or_unverified_only:
+          const: false
+    CustomerReleaseMovement:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chapter_id
+        - release_id
+        - dr_reference
+        - release_material_version
+        - so_id
+        - so_line_id
+        - reservation_id
+        - kind
+        - direction
+        - variant_id
+        - unit_id
+        - location_id
+        - intervals
+        - quantity
+        - handed_over_at
+        - posted_at
+        - posted_by
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        release_id:
+          $ref: '#/components/schemas/Uuid'
+        dr_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        release_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        reservation_id:
+          $ref: '#/components/schemas/Uuid'
+        kind:
+          const: customer_release
+        direction:
+          const: out
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        location_id:
+          $ref: '#/components/schemas/Uuid'
+        intervals:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SoReservationLotInterval'
+        quantity:
+          $ref: '#/components/schemas/PositiveStockQuantity'
+        handed_over_at:
+          $ref: '#/components/schemas/UtcInstant'
+        posted_at:
+          $ref: '#/components/schemas/UtcInstant'
+        posted_by:
+          $ref: '#/components/schemas/ActorSummary'
+    CustomerReleaseLineOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - reservation_id
+        - variant_id
+        - released_quantity
+        - so_line_fulfilled_quantity_after
+        - so_line_remaining_quantity_after
+        - from_demand_state
+        - to_demand_state
+        - consumed_coverage_php
+        - remaining_line_coverage_php
+        - stock_lot_ids
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        reservation_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        released_quantity:
+          $ref: '#/components/schemas/PositiveStockQuantity'
+        so_line_fulfilled_quantity_after:
+          $ref: '#/components/schemas/StockQuantity'
+        so_line_remaining_quantity_after:
+          $ref: '#/components/schemas/StockQuantity'
+        from_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        to_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        consumed_coverage_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        remaining_line_coverage_php:
+          $ref: '#/components/schemas/PhpAmount'
+        stock_lot_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Uuid'
+    CustomerReleaseRopRefresh:
+      type: object
+      additionalProperties: false
+      required:
+        - variant_id
+        - on_hand_after
+        - available_to_allocate_after
+        - rop_threshold
+        - below_rop_after
+      properties:
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        on_hand_after:
+          $ref: '#/components/schemas/StockQuantity'
+        available_to_allocate_after:
+          $ref: '#/components/schemas/StockQuantity'
+        rop_threshold:
+          anyOf:
+            - $ref: '#/components/schemas/StockQuantity'
+            - type: 'null'
+        below_rop_after:
+          type: boolean
+    CustomerReleasePostingOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - posting_id
+        - release_id
+        - so_id
+        - so_status_before
+        - so_status_after
+        - so_version_after
+        - acknowledgment_id
+        - posted_at
+        - posted_by
+        - rop_visibility_refreshed
+        - movements
+        - line_outcomes
+        - rop_snapshots
+      properties:
+        posting_id:
+          $ref: '#/components/schemas/Uuid'
+        release_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_status_before:
+          $ref: '#/components/schemas/SalesOrderStatus'
+        so_status_after:
+          $ref: '#/components/schemas/SalesOrderStatus'
+        so_version_after:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        acknowledgment_id:
+          $ref: '#/components/schemas/Uuid'
+        posted_at:
+          $ref: '#/components/schemas/UtcInstant'
+        posted_by:
+          $ref: '#/components/schemas/ActorSummary'
+        rop_visibility_refreshed:
+          const: true
+        movements:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseMovement'
+        line_outcomes:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseLineOutcome'
+        rop_snapshots:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseRopRefresh'
+    CustomerReleaseReconciliationFinding:
+      type: string
+      enum:
+        - no_handover
+        - handed_over_unposted
+        - committed
+        - disputed
+    CustomerReleaseReconciliation:
+      type: object
+      additionalProperties: false
+      required:
+        - reconciliation_id
+        - release_id
+        - observed_by
+        - observed_at
+        - finding
+        - reason
+        - evidence
+        - accepted_post_operation_id
+        - retry_permitted
+        - inventory_delta
+      properties:
+        reconciliation_id:
+          $ref: '#/components/schemas/Uuid'
+        release_id:
+          $ref: '#/components/schemas/Uuid'
+        observed_by:
+          $ref: '#/components/schemas/ActorSummary'
+        observed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        finding:
+          $ref: '#/components/schemas/CustomerReleaseReconciliationFinding'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        evidence:
+          anyOf:
+            - $ref: '#/components/schemas/EvidenceByteBinding'
+            - type: 'null'
+        accepted_post_operation_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        retry_permitted:
+          type: boolean
+        inventory_delta:
+          const: none
+      allOf:
+        - if:
+            properties:
+              finding:
+                enum:
+                  - committed
+                  - disputed
+          then:
+            properties:
+              retry_permitted:
+                const: false
+    RecordCustomerReleaseReconciliationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - finding
+        - reason
+        - evidence
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        finding:
+          $ref: '#/components/schemas/CustomerReleaseReconciliationFinding'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        evidence:
+          anyOf:
+            - $ref: '#/components/schemas/EvidenceByteBinding'
+            - type: 'null'
+    CustomerReleaseReconciliationView:
+      type: object
+      additionalProperties: false
+      required:
+        - release_id
+        - dr_reference
+        - status
+        - handover_fence
+        - latest_reconciliation
+        - entries
+      properties:
+        release_id:
+          $ref: '#/components/schemas/Uuid'
+        dr_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        status:
+          $ref: '#/components/schemas/CustomerReleaseStatus'
+        handover_fence:
+          $ref: '#/components/schemas/CustomerReleaseHandoverFence'
+        latest_reconciliation:
+          anyOf:
+            - $ref: '#/components/schemas/CustomerReleaseReconciliation'
+            - type: 'null'
+        entries:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseReconciliation'
+    CustomerReleaseReconciliationDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/CustomerReleaseReconciliationView'
+    CustomerRelease:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chapter_id
+        - so_id
+        - so_reference
+        - dr_reference
+        - version
+        - material_version
+        - status
+        - handover_fence
+        - buyer_snapshot
+        - material
+        - snapshot
+        - handed_over_at
+        - acknowledged_at
+        - acknowledgment
+        - line_coverages
+        - total_merchandise_value_php
+        - total_consumed_coverage_php
+        - posting
+        - reconciliation
+        - canceled_by
+        - canceled_at
+        - cancellation_reason
+        - notes
+        - created_by
+        - created_at
+        - updated_at
+        - setup_blockers
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        dr_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status:
+          $ref: '#/components/schemas/CustomerReleaseStatus'
+        handover_fence:
+          $ref: '#/components/schemas/CustomerReleaseHandoverFence'
+        buyer_snapshot:
+          $ref: '#/components/schemas/BuyerSnapshot'
+        material:
+          $ref: '#/components/schemas/CustomerReleaseEvidenceMaterial'
+        snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        handed_over_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        acknowledged_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        acknowledgment:
+          anyOf:
+            - $ref: '#/components/schemas/CustomerReleaseAcknowledgment'
+            - type: 'null'
+        line_coverages:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseLineCoverage'
+        total_merchandise_value_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        total_consumed_coverage_php:
+          $ref: '#/components/schemas/PhpAmount'
+        posting:
+          anyOf:
+            - $ref: '#/components/schemas/CustomerReleasePostingOutcome'
+            - type: 'null'
+        reconciliation:
+          anyOf:
+            - $ref: '#/components/schemas/CustomerReleaseReconciliation'
+            - type: 'null'
+        canceled_by:
+          anyOf:
+            - $ref: '#/components/schemas/ActorSummary'
+            - type: 'null'
+        canceled_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        cancellation_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        created_by:
+          $ref: '#/components/schemas/ActorSummary'
+        created_at:
+          $ref: '#/components/schemas/UtcInstant'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        setup_blockers:
+          type: array
+          minItems: 0
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/SetupBlocker'
+      allOf:
+        - if:
+            properties:
+              status:
+                enum:
+                  - acknowledged
+                  - posted
+          then:
+            properties:
+              acknowledgment:
+                $ref: '#/components/schemas/CustomerReleaseAcknowledgment'
+              handed_over_at:
+                $ref: '#/components/schemas/UtcInstant'
+              acknowledged_at:
+                $ref: '#/components/schemas/UtcInstant'
+        - if:
+            properties:
+              status:
+                enum:
+                  - prepared
+                  - invalidated
+                  - canceled
+          then:
+            properties:
+              acknowledgment:
+                type: 'null'
+              posting:
+                type: 'null'
+        - if:
+            properties:
+              status:
+                enum:
+                  - prepared
+                  - acknowledged
+                  - invalidated
+                  - canceled
+          then:
+            properties:
+              total_consumed_coverage_php:
+                const: '0.00'
+              line_coverages:
+                items:
+                  properties:
+                    consumed_coverage_php:
+                      const: '0.00'
+        - if:
+            properties:
+              status:
+                const: posted
+          then:
+            properties:
+              posting:
+                $ref: '#/components/schemas/CustomerReleasePostingOutcome'
+              handover_fence:
+                const: committed
+        - if:
+            properties:
+              status:
+                const: canceled
+          then:
+            properties:
+              canceled_by:
+                $ref: '#/components/schemas/ActorSummary'
+              canceled_at:
+                $ref: '#/components/schemas/UtcInstant'
+              cancellation_reason:
+                type: string
+                minLength: 1
+                maxLength: 500
+                pattern: \S
+    CustomerReleaseDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/CustomerRelease'
+    CustomerReleaseList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerRelease'
+        page:
+          $ref: '#/components/schemas/Page'
+    CustomerReleaseConflictCode:
+      type: string
+      enum:
+        - version_conflict
+        - material_version_conflict
+        - so_version_conflict
+        - action_key_conflict
+        - snapshot_stale
+        - invalid_transition
+        - target_locked
+        - setup_blocked
+        - insufficient_release_coverage
+        - evidence_missing
+        - evidence_invalid
+        - evidence_mismatch
+        - acknowledgment_missing
+        - reservation_conflict
+        - stock_held
+        - already_posted
+        - handover_unresolved
+    CustomerReleaseConflict:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - error
+        - failed_intent_committed
+        - current
+        - setup_blockers
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          properties:
+            code:
+              $ref: '#/components/schemas/CustomerReleaseConflictCode'
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+        failed_intent_committed:
+          const: false
+        current:
+          anyOf:
+            - $ref: '#/components/schemas/CustomerRelease'
+            - type: 'null'
+        setup_blockers:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SetupBlocker'
+      allOf:
+        - if:
+            properties:
+              error:
+                properties:
+                  code:
+                    const: setup_blocked
+          then:
+            properties:
+              setup_blockers:
+                minItems: 1
+    CustomerReleaseHistoryAction:
+      type: string
+      enum:
+        - prepared
+        - revised
+        - acknowledgment_matched
+        - acknowledgment_invalidated
+        - posted
+        - canceled
+        - reconciled
+    CustomerReleaseHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - version
+        - material_version
+        - action
+        - from_status
+        - to_status
+        - actor
+        - reason
+        - dr_reference
+        - occurred_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        action:
+          $ref: '#/components/schemas/CustomerReleaseHistoryAction'
+        from_status:
+          anyOf:
+            - $ref: '#/components/schemas/CustomerReleaseStatus'
+            - type: 'null'
+        to_status:
+          $ref: '#/components/schemas/CustomerReleaseStatus'
+        actor:
+          $ref: '#/components/schemas/ActorSummary'
+        reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        dr_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        occurred_at:
+          $ref: '#/components/schemas/UtcInstant'
+    CustomerReleaseHistoryList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseHistoryEntry'
+        page:
+          $ref: '#/components/schemas/Page'
+    CustomerReleaseMovementList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseMovement'
+        page:
+          $ref: '#/components/schemas/Page'
+    CustomerReleaseRelatedRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - id
+        - reference
+        - material_version
+        - state
+      properties:
+        kind:
+          type: string
+          enum:
+            - sales_order
+            - sales_invoice
+            - payment
+            - stock_lot
+            - evidence
+            - financial_resolution_obligation
+        id:
+          $ref: '#/components/schemas/Uuid'
+        reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        state:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+    CustomerReleaseRelatedList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseRelatedRecord'
+        page:
+          $ref: '#/components/schemas/Page'
+    CustomerReleaseOperationName:
+      type: string
+      enum:
+        - prepareCustomerRelease
+        - reviseCustomerRelease
+        - cancelCustomerRelease
+        - matchCustomerReleaseAcknowledgment
+        - postCustomerRelease
+        - recordCustomerReleaseReconciliation
+      description: Unsafe Stage 3 Customer Release operations recoverable through /customer-release-operations/*.
+    CustomerReleaseOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          $ref: '#/components/schemas/CustomerReleaseOperationName'
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          const: customer_release
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status_code:
+          type: integer
+          enum:
+            - 200
+            - 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/CustomerRelease'
+    CustomerReleaseOperationResult:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/CustomerReleaseOperationReceipt'
+    CustomerReleaseInventoryLineInput:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - reservation_id
+        - variant_id
+        - unit_id
+        - location_id
+        - quantity
+        - intervals
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        reservation_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        location_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity:
+          $ref: '#/components/schemas/PositiveStockQuantity'
+        intervals:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SoReservationLotInterval'
+    PrepareCustomerReleaseInventoryInput:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - actor_id
+        - operation_id
+        - release
+        - commit_request
+        - evidence_check
+        - coverage_check
+        - reservation_check
+        - lines
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        release:
+          $ref: '#/components/schemas/CustomerRelease'
+        commit_request:
+          $ref: '#/components/schemas/PostCustomerReleaseRequest'
+        evidence_check:
+          $ref: '#/components/schemas/CheckEvidenceBindingResult'
+        coverage_check:
+          $ref: '#/components/schemas/CheckAndConsumeReleaseCoverageResult'
+        reservation_check:
+          $ref: '#/components/schemas/ConsumeSoReservationResult'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CustomerReleaseInventoryLineInput'
+    PrepareCustomerReleaseInventoryResult:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - posting
+          properties:
+            outcome:
+              const: ready
+            posting:
+              $ref: '#/components/schemas/CustomerReleasePostingOutcome'
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - reason
+          properties:
+            outcome:
+              const: rejected
+            reason:
+              enum:
+                - authority_denied
+                - version_conflict
+                - reservation_conflict
+                - stock_held
+                - stock_ineligible
+                - insufficient_release_coverage
+                - evidence_mismatch
+                - already_posted
+                - handover_unresolved
+
 x-stage3-supersession:
   status: full_supersession_of_legacy_placeholders
   legacy_routes_superseded:
@@ -10546,6 +12922,35 @@ x-stage3-action-duties:
     - SALES_OFFICER
     - SALES_REVIEWER
     - FINANCE
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  customer_releases.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - INVENTORY
+    - DISPATCH
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  customer_releases.prepare:
+    - DISPATCH
+    - INVENTORY
+    - CHAPTER_HEAD
+  customer_releases.acknowledge:
+    - DISPATCH
+    - CHAPTER_HEAD
+  customer_releases.post:
+    - DISPATCH
+    - INVENTORY
+    - CHAPTER_HEAD
+  customer_releases.reconcile:
+    - DISPATCH
+    - INVENTORY
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  customer_release_operations.read:
+    - DISPATCH
+    - INVENTORY
     - INDEPENDENT_REVIEWER
     - CHAPTER_HEAD
 x-stage3-policy-values:
@@ -10945,6 +13350,7 @@ x-stage3-finance-participants:
   checkAndConsumeReleaseCoverage:
     owner: Efren
     callers:
+      - Efren prepareCustomerRelease (Ticket 05 preview coverage gate)
       - Efren postCustomerRelease (Ticket 05 covered signed handover)
     input:
       $ref: '#/components/schemas/CheckAndConsumeReleaseCoverageInput'
@@ -11071,3 +13477,112 @@ x-stage2-compatibility:
       entry without bumping material_version, creates read-only
       funded_so_cancellation FinancialResolutionObligation records, preserves
       supplier commitments and buyer funds, and emits Stage 2/3 change events.
+x-stage3-customer-release-transitions:
+  prepareCustomerRelease:
+    absent:
+      - prepared
+  reviseCustomerRelease:
+    prepared:
+      - prepared
+    acknowledged:
+      - invalidated
+    invalidated:
+      - invalidated
+  matchCustomerReleaseAcknowledgment:
+    prepared:
+      - acknowledged
+    invalidated:
+      - acknowledged
+    acknowledged:
+      - acknowledged
+  cancelCustomerRelease:
+    prepared:
+      - canceled
+    acknowledged:
+      - canceled
+    invalidated:
+      - canceled
+  postCustomerRelease:
+    acknowledged:
+      - posted
+  recordCustomerReleaseReconciliation:
+    prepared:
+      - prepared
+    acknowledged:
+      - acknowledged
+    invalidated:
+      - invalidated
+    posted:
+      - posted
+    canceled:
+      - canceled
+x-stage3-inventory-participants:
+  prepareCustomerReleaseInventory:
+    owner: Efren
+    callers:
+      - Efren postCustomerRelease coordinating Leader checkEvidenceBinding, Efren checkAndConsumeReleaseCoverage, and Glenn consumeSoReservation
+    public_http_route_permitted: false
+    source_free_posting_permitted: false
+    input:
+      $ref: '#/components/schemas/PrepareCustomerReleaseInventoryInput'
+    output:
+      $ref: '#/components/schemas/PrepareCustomerReleaseInventoryResult'
+    transaction_lock_sequence:
+      - step: 1
+        lock: idempotency_action_receipt_and_actor_authority
+        detail: >-
+          Verify current session/MFA, chapter membership, customer_releases.post
+          duty, Origin/CSRF, and X-Action-Key replay/conflict before mutating.
+      - step: 2
+        lock: customer_release_for_update
+        detail: >-
+          SELECT ... FOR UPDATE on customer_releases row; verify expected_version,
+          expected_material_version, status == acknowledged, non-null
+          acknowledgment_id matching request, and handover_fence not committed/disputed.
+      - step: 3
+        lock: dr_reference_series_policy
+        detail: >-
+          Verify CHAPTER_HEAD-approved DR reference_series policy validity at
+          commit time (already allocated once-only on prepareCustomerRelease).
+      - step: 4
+        lock: check_evidence_binding
+        detail: >-
+          Invoke Leader checkEvidenceBinding synchronously verifying ready
+          customer_dr_acknowledgment evidence bytes SHA-256 and exact
+          CustomerReleaseEvidenceMaterial snapshot hash (409 evidence_mismatch on drift).
+      - step: 5
+        lock: sales_order_and_lines_for_update
+        detail: >-
+          SELECT ... FOR UPDATE on sales_orders and ordered sales_order_lines
+          (expected_so_version, expected_so_material_version, order not canceled).
+      - step: 6
+        lock: check_and_consume_release_coverage
+        detail: >-
+          Invoke Efren checkAndConsumeReleaseCoverage locking line credit
+          allocations FOR UPDATE; reject with 409 insufficient_release_coverage on
+          SI-only, unverified payment, cross-line credit, or insufficient
+          unconsumed credit; consume exact batch_line_merchandise_value_php once.
+      - step: 7
+        lock: consume_so_reservation
+        detail: >-
+          Invoke Glenn consumeSoReservation locking so_stock_reservations and
+          lot intervals FOR UPDATE; verify protected status (reserved_paid_protected
+          or backorder_replenished_protected) and consume exact intervals.
+      - step: 8
+        lock: stockroom_lots_and_movements
+        detail: >-
+          Lock stockroom lots FOR UPDATE, verify usable/stockroom/zero active
+          StockHold on exact intervals, append immutable negative stockroom
+          movements (kind: customer_release, direction: out), update SO
+          fulfilled/remaining quantities and status, and refresh ROP visibility.
+      - step: 9
+        lock: commit_receipt_history_and_outbox
+        detail: >-
+          Persist CustomerReleasePostingOutcome, immutable CustomerReleaseHistory,
+          CustomerReleaseOperationReceipt, and committed WebSocket outbox records
+          (stage3.customer-release.changed.v1, stage3.sales-order.changed.v1,
+          stage1.stock-lot.changed.v1) inside the same MySQL commit.
+    description: >-
+      Efren's internal synchronous physical inventory deduction participant for
+      covered signed Customer Releases. Executes inside postCustomerRelease's
+      single MySQL transaction with zero source-free public posting routes.
