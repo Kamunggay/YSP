@@ -323,6 +323,228 @@ def collect_probe_rejections(probes, rejections):
             raise ValueError(f"Invalid-example probe unexpectedly passed: {desc}")
 
 
+def validate_notifications(root, document, examples, operations, participants, dereference):
+    events = read_anchor_free_yaml(root / "events.yaml")
+    schema = read_anchor_free_yaml(root / "events.schema.yaml")
+    stage2_schema = read_anchor_free_yaml(root.parent / "stage2/events.schema.yaml")
+    stage2_events = read_anchor_free_yaml(root.parent / "stage2/events.yaml")
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    channels = events["channel_conventions"]
+    if (
+        schema["$schema"] != stage2_schema["$schema"]
+        or channels != stage2_events["channel_conventions"]
+        or channels["synthetic_alert_events_allowed"] is not False
+    ):
+        raise ValueError("Stage 3 notification dialect or inherited channels drifted")
+
+    methods = {name: pointer.rsplit("/", 1)[-1] for name, (pointer, _) in operations.items()}
+    inherited_definitions = {}
+    evidence_operations = set()
+    for stage in (1, 2):
+        stage_root = root.parent / f"stage{stage}"
+        with (stage_root / "openapi.yaml").open(encoding="utf-8") as source:
+            paths = yaml.load(source, Loader=UniqueKeysLoader)["paths"]
+        for path, item in paths.items():
+            for method, operation in item.items():
+                if isinstance(operation, dict) and "operationId" in operation:
+                    name = operation["operationId"]
+                    methods.setdefault(name, method)
+                    if stage == 1 and path.split("/{chapter_id}/", 1)[-1].split("/", 1)[0] == "evidence":
+                        evidence_operations.add(name)
+        inherited_definitions[stage] = (
+            stage2_events if stage == 2 else read_anchor_free_yaml(stage_root / "events.yaml")
+        )["definitions"]
+
+    definitions = events["definitions"]
+    subjects = {
+        "buyer": ("Buyer", "Glenn", "readBuyer"),
+        "sales-order": ("SalesOrder", "Glenn", "readSalesOrder"),
+        "sales-invoice": ("SalesInvoice", "Efren", "readSalesInvoice"),
+        "payment": ("Payment", "Efren", "readPayment"),
+        "customer-release": ("CustomerRelease", "Efren", "readCustomerRelease"),
+    }
+    if definitions.keys() != {f"stage3.{slug}.changed.v1" for slug in subjects}:
+        raise ValueError("Stage 3 must define exactly its five domain event names")
+    inherited = events["inherited_events"]
+    for name, definition in (definitions | inherited).items():
+        refresh = definition["refresh_operations"]
+        if not refresh or any(methods.get(operation_id) != "get" for operation_id in refresh):
+            raise ValueError(f"{name}: refresh_operations must reference canonical safe GETs")
+    for name, definition in inherited.items():
+        if name not in inherited_definitions[definition["source_stage"]]:
+            raise ValueError(f"{name}: inherited event must reference its owning registry")
+
+    envelope = stage2_schema["$defs"]["repf"]
+    primitives = {name: value for name, value in stage2_schema["$defs"].items()
+                  if value.get("type") != "object"}
+    if schema["$defs"].keys() != primitives.keys() | subjects.keys() or any(
+        schema["$defs"][name] != value for name, value in primitives.items()
+    ):
+        raise ValueError("Stage 3 event schema definitions differ from inherited primitives or subjects")
+    schema_refs = [{"$ref": f"#/$defs/{slug}"} for slug in subjects]
+    if len(schema["oneOf"]) != len(schema_refs) or any(ref not in schema["oneOf"] for ref in schema_refs):
+        raise ValueError("Stage 3 event union must contain each Stage 3 subject exactly once")
+
+    field_bindings = {
+        "id_field": ("id", "resource_id"),
+        "resource_version_field": ("version", "resource_version"),
+        "material_version_field": ("material_version", "material_version"),
+    }
+    for slug, (subject, owner, read_operation) in subjects.items():
+        name = f"stage3.{slug}.changed.v1"
+        definition = definitions[name]
+        props = envelope["properties"] | {
+            "event_name": {"const": name}, "resource_kind": {"const": slug.replace("-", "_")},
+        }
+        if schema["$defs"][slug] != envelope | {"properties": props}:
+            raise ValueError(f"{name}: event must match the inherited closed eight-field envelope")
+        if (
+            definition["schema"] != f"#/$defs/{slug}"
+            or definition["subject_schema"] != subject
+            or definition["owner"] != owner
+            or definition["channel"] != "chapter"
+            or definition["logical_channel"] != channels["logical_chapter_channel"]
+            or definition["delivery_channel"] != channels["delivery_chapter_channel"]
+            or definition["read_operation"] != read_operation
+            or definition["read_action"] != operations[read_operation][1]["x-required-action"]
+            or read_operation not in definition["refresh_operations"]
+        ):
+            raise ValueError(f"{name}: subject, owner, channels or read authorization drifted")
+
+        subject_pointer = f"#/components/schemas/{subject}"
+        _, subject_schema = dereference(subject_pointer)
+        for binding, (field, payload_key) in field_bindings.items():
+            if definition[binding] != field or field not in subject_schema["required"]:
+                raise ValueError(f"{name}: invalid required HTTP field binding {binding}")
+            _, http_field = dereference(f"{subject_pointer}/properties/{field}")
+            wire_field = schema["$defs"][props[payload_key]["$ref"].removeprefix("#/$defs/")]
+            parity_keys = ("type", "format") if field == "id" else ("type", "minimum", "maximum")
+            if any(http_field.get(key) != wire_field[key] for key in parity_keys):
+                raise ValueError(f"{name}: HTTP and event field definitions differ for {field}")
+
+    dispositions = events["operation_disposition"]
+    procedures = events["procedure_disposition"]
+    internal = events["participant_disposition"]
+    compatibility = events["compatibility_disposition"]
+    cli_participants = {name for name, participant in participants.items()
+                        if "durable_cli_scheduled_catch_up" in participant.get("execution_modes", [])}
+    expected_compatibility = {
+        name: set(extension["operations"])
+        for name, extension in document["x-stage2-compatibility"].items()
+    } | {
+        "paperEvidencePurposes": evidence_operations,
+        "evidenceCandidatesPurposes": {"listEvidenceCandidates"},
+        "derivedOfficerAlerts": {"listOfficerAlerts"},
+    }
+    for disposition, expected, label in (
+        (dispositions, operations.keys(), "HTTP operations"),
+        (procedures, document["x-controlled-procedures"].keys() | cli_participants, "CLI procedures"),
+        (internal, participants.keys(), "internal participants"),
+        (compatibility, expected_compatibility.keys(), "compatibility extensions"),
+        *((compatibility[name], expected, name) for name, expected in expected_compatibility.items()
+          if name in compatibility),
+    ):
+        if disposition.keys() != expected:
+            raise ValueError(
+                f"Notification disposition must cover {label}: "
+                f"missing={sorted(expected - disposition.keys())}, extra={sorted(disposition.keys() - expected)}"
+            )
+
+    emitted = set()
+    for scope in (dispositions, procedures, internal, *compatibility.values()):
+        for operation_id, disposition in scope.items():
+            notices = disposition["events"]
+            if set(notices) - (definitions.keys() | inherited.keys()) or len(notices) != len(set(notices)):
+                raise ValueError(f"{operation_id}: unknown or duplicate notification disposition")
+            if methods.get(operation_id) == "get" and notices:
+                raise ValueError(f"{operation_id}: safe GET cannot emit committed notices")
+            if operation_id in operations and methods[operation_id] != "get" and not notices:
+                raise ValueError(f"{operation_id}: missing committed event")
+            if not notices and not disposition.get("reason"):
+                raise ValueError(f"{operation_id}: missing no-event reason")
+            emitted.update(notices)
+    if emitted != definitions.keys() | inherited.keys():
+        raise ValueError("Notification registry contains events without a disposition")
+
+    so = "stage3.sales-order.changed.v1"
+    si = "stage3.sales-invoice.changed.v1"
+    release = "stage3.customer-release.changed.v1"
+    release_events = {release, so, "stage1.stock-lot.changed.v1"}
+    cancel_events = {so, "stage2.repf.changed.v1", "stage2.purchase-order.changed.v1"}
+    for disposition, expected, label in (
+        (dispositions["postCustomerRelease"], release_events, "postCustomerRelease"),
+        (internal["prepareCustomerReleaseInventory"], release_events, "prepareCustomerReleaseInventory"),
+        (dispositions["cancelSalesOrder"], cancel_events, "cancelSalesOrder"),
+        (compatibility["cancelSalesOrderFundedProcurementCompatibility"]["cancelSalesOrder"],
+         cancel_events, "funded cancellation"),
+        (compatibility["postReceivingReportFundedSoProtection"]["postReceivingReport"], {so}, "funded receiving"),
+        (internal["processDueSoDeadlines"], {so, si}, "inline deadline processing"),
+        (procedures["processDueSoDeadlines"], {so, si}, "CLI deadline processing"),
+    ):
+        if set(disposition["events"]) != expected:
+            raise ValueError(f"{label}: required co-emissions differ from the contract")
+
+    def check_event(payload, label, expected_valid=True):
+        if validator.is_valid(payload) != expected_valid:
+            detail = "does not match the event schema" if expected_valid else "expected schema rejection"
+            raise ValueError(f"{label}: {detail}")
+
+    cases = {case["name"]: case for case in examples["cases"]}
+    positive, negative, names = set(), set(), set()
+    for sample in events["examples"]:
+        name, payload = sample["definition"], sample["payload"]
+        label = sample["name"]
+        if name not in definitions or name != payload["event_name"] or label in names:
+            raise ValueError(f"{label}: unknown event, mismatched event name or duplicate example")
+        names.add(label)
+        check_event(payload, label, sample["valid"])
+        if not sample["valid"]:
+            negative.add(name)
+            continue
+        positive.add(name)
+        definition = definitions[name]
+        operation_id = sample["operation"]
+        if name not in dispositions[operation_id]["events"]:
+            raise ValueError(f"{label}: event is outside its HTTP operation disposition")
+        current = cases[sample["current_http_case"]]
+        response = current["response"]
+        data = response["body"]["data"]
+        if (not 200 <= int(response["status"]) < 300
+                or payload["chapter_id"] != data["chapter_id"]
+                or any(payload[payload_key] != data[definition[binding]]
+                       for binding, (_, payload_key) in field_bindings.items())):
+            raise ValueError(f"{label}: event differs from the canonical HTTP subject identity or versions")
+        if operation_id == "recordSalesOrderCommunication":
+            communication = cases[sample["committed_http_case"]]
+            child = communication["response"]["body"]["data"]
+            if (communication["operationId"] != operation_id or child["so_id"] != payload["resource_id"]
+                    or child["chapter_id"] != payload["chapter_id"]
+                    or payload["committed_at"] != child["created_at"]
+                    or payload["committed_at"] <= data["updated_at"]):
+                raise ValueError(f"{label}: equal-version notice must bind a later committed SO communication")
+        elif current["operationId"] != operation_id:
+            raise ValueError(f"{label}: worked HTTP case must match the event's committing operation")
+    if positive != definitions.keys() or negative != definitions.keys():
+        raise ValueError("Every Stage 3 event requires positive and negative examples")
+
+    sample = next(case["payload"] for case in events["examples"] if case["valid"])
+    invalid_envelopes = {
+        "missing material_version": {key: value for key, value in sample.items() if key != "material_version"},
+        "private buyer phone": sample | {"phone": "09123456789"},
+        "synthetic alert event": sample | {"event_name": "stage3.alert.changed.v1", "resource_kind": "officer_alert"},
+        "non-v4 event ID": sample | {"event_id": "f3000000-0000-7000-8000-000000000001"},
+        "non-UTC commit timestamp": sample | {"committed_at": "2026-11-29T12:05:00.000000+08:00"},
+        "null resource version": sample | {"resource_version": None},
+        "material version overflow": sample | {"material_version": 2147483648},
+    }
+    probes = []
+    for defect, payload in invalid_envelopes.items():
+        label = f"deliberately invalid event envelope ({defect})"
+        probes.append((lambda payload=payload, label=label: check_event(payload, label), label))
+    return len(definitions), len(names), probes
+
+
 def check_process_due_so_deadlines_invariants(case_input, case_output, so_transitions, label):
     if case_input.get("public_http_bypass_used") is not False:
         raise ValueError(f"{label}: public_http_bypass_used must be false")
@@ -1329,6 +1551,9 @@ def main():
     if compatibility_coverage != stage2_compat.keys():
         raise ValueError(f"Missing worked compatibility case: {sorted(stage2_compat.keys() - compatibility_coverage)}")
 
+    notification_count, event_case_count, notification_probes = validate_notifications(
+        root, document, examples, operations, participants, dereference
+    )
     print(
         "Versions: "
         + ", ".join(
@@ -1339,7 +1564,8 @@ def main():
         f"PASS OpenAPI 3.1.1; local references; {len(operations)} operations; "
         f"{len(procedures)} controlled procedures; {len(stage3_policies)} Stage 3 policies; "
         f"{len(participants)} internal participants; {len(names)} worked cases; "
-        f"{checked} schema/example checks"
+        f"{checked} schema/example checks; {notification_count} committed event definitions; "
+        f"{event_case_count} worked event cases"
     )
     if args.invalid_example:
         finance_case = next(case for case in examples["cases"] if case["name"] == "stage3-06-finance-json")
@@ -2775,6 +3001,7 @@ def main():
             rejections,
         )
         collect_probe_rejections(finance_invariant_probes + clock_and_deadline_probes + customer_release_invariant_probes, rejections)
+        collect_probe_rejections(notification_probes, rejections)
         raise ValueError("; ".join(rejections))
 
 
