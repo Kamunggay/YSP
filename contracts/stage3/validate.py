@@ -257,7 +257,11 @@ def main():
                 for header in response.get("headers", {}):
                     header_pointer, _ = dereference(response_pointer + "/headers/" + pointer_part(header))
                     check_inline_examples(header_pointer)
-            if method in {"post", "put", "patch", "delete"}:
+            sec_list = operation.get("security", [])
+            if method == "get":
+                if not sec_list or not all("browserSession" in sec for sec in sec_list):
+                    raise ValueError(f"Safe GET operation {operation_id} must require browserSession on every security branch")
+            elif method in {"post", "put", "patch", "delete"}:
                 unsafe_operations.add(operation_id)
                 required_headers = {
                     param["name"]
@@ -267,9 +271,14 @@ def main():
                 }
                 if not {"Origin", "X-Action-Key"} <= required_headers:
                     raise ValueError(f"Unsafe operation {operation_id} must require Origin and X-Action-Key headers")
-                sec_list = operation.get("security", [])
                 if not sec_list or not all("browserSession" in sec and "csrfProof" in sec for sec in sec_list):
                     raise ValueError(f"Unsafe operation {operation_id} must require browserSession and csrfProof on every security branch")
+                if "419" not in operation["responses"]:
+                    raise ValueError(f"Unsafe operation {operation_id} missing 419 CsrfMismatch response")
+                if "requestBody" in operation:
+                    _, body = dereference(pointer + "/requestBody")
+                    if "application/json" in body.get("content", {}) and "415" not in operation["responses"]:
+                        raise ValueError(f"Unsafe JSON operation {operation_id} missing 415 UnsupportedMedia response")
                 for status in operation["responses"]:
                     if status.startswith("2"):
                         _, resp = dereference(pointer + "/responses/" + status)
@@ -348,6 +357,17 @@ def main():
                 response["body"],
                 name + " response",
             )
+            if case["operationId"] in {"findSalesOperationByKey", "readSalesOperation"} and status == "200":
+                receipt = response["body"]["data"]
+                result = receipt["result"]
+                if receipt["resource_id"] != result["id"] or receipt["committed_version"] != result["version"] or receipt["committed_material_version"] != result["material_version"]:
+                    raise ValueError(f"{name}: sales operation receipt metadata diverges from result")
+                expected_status = 201 if receipt["operation_name"] == "createBuyer" else 200
+                if receipt["status_code"] != expected_status:
+                    raise ValueError(f"{name}: sales operation receipt status_code mismatch")
+                if case["operationId"] == "findSalesOperationByKey":
+                    if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
+                        raise ValueError(f"{name}: findSalesOperationByKey receipt diverges from query selectors")
         elif "body" in response:
             raise ValueError(f"{name}: bodyless status contains a body")
         response_headers = {
@@ -386,9 +406,10 @@ def main():
     # Validate controlled CLI-only Stage 3 policy procedures
     procedures = document.get("x-controlled-procedures", {})
     stage3_policies = document.get("x-stage3-policy-values", {})
+    reused_policies = document.get("x-stage1-reused-policy-values", {})
     policy_lookup = {
         (entry.get("setting_key", key), entry["schema"]["$ref"]): (key, entry)
-        for key, entry in stage3_policies.items()
+        for key, entry in (stage3_policies | reused_policies).items()
     }
     procedure_coverage = set()
     stage3_policy_coverage = set()
@@ -602,11 +623,121 @@ def main():
                 },
                 "deliberately invalid 422 ValidationError non-RFC-6901 pointer and bad code",
             ),
+            (
+                "#/components/schemas/RecordPolicyProcedure",
+                {
+                    "procedure_id": "recordPolicy",
+                    "action_key": "41000000-0000-4000-8000-000000000998",
+                    "operator_id": "10000000-0000-4000-8000-000000000001",
+                    "chapter_id": "60000000-0000-4000-8000-000000000001",
+                    "target_id": "73000000-0000-4000-8000-000000000098",
+                    "expected_version": 0,
+                    "reason": "Financial SI series with only CHAPTER_HEAD approval",
+                    "approvals": [
+                        {
+                            "id": "73100000-0000-4000-8000-000000000098",
+                            "approver_id": "10000000-0000-4000-8000-000000000002",
+                            "authority": "CHAPTER_HEAD",
+                            "approved_at": "2026-11-29T02:00:00.000000Z",
+                            "evidence_reference": "HEAD-MEMO-998",
+                        }
+                    ],
+                    "input": {
+                        "setting_key": "reference_series",
+                        "subject_id": None,
+                        "ownership": "financial",
+                        "value": "{\"document_kind\":\"SI\",\"prefix\":\"BADSI\",\"sequence_width\":6,\"year_basis\":\"Asia/Manila\"}",
+                        "value_schema_reference": "#/components/schemas/SiReferenceSeriesPolicyValue",
+                        "effective_from": "2026-11-29T02:05:00.000000Z",
+                        "effective_until": None,
+                    },
+                },
+                "deliberately invalid financial SI series lacking FINANCE approval",
+            ),
+            (
+                "#/components/schemas/Stage3Conflict",
+                {
+                    "request_id": "55000000-0000-4000-8000-000000000998",
+                    "error": {
+                        "code": "version_conflict",
+                        "message": "Conflict claiming intent committed.",
+                    },
+                    "failed_intent_committed": True,
+                    "current": None,
+                    "setup_blockers": [],
+                },
+                "deliberately invalid Stage3Conflict claiming failed_intent_committed: true",
+            ),
+            (
+                "#/components/schemas/BuyerSnapshot",
+                {
+                    "buyer_id": "a1000000-0000-4000-8000-000000000001",
+                    "buyer_material_version": 1,
+                    "buyer_type": "external",
+                    "display_name": "Invalid Login Snapshot",
+                    "organization_name": None,
+                    "contact_person": None,
+                    "phone": None,
+                    "email": None,
+                    "address": None,
+                    "member_reference": None,
+                    "login_account_supported": True,
+                },
+                "deliberately invalid BuyerSnapshot claiming login_account_supported: true",
+            ),
         ]
         rejections = []
         for schema_ptr, payload, probe_label in probes:
             try:
                 check_value(schema_ptr, payload, probe_label)
+            except ValueError as err:
+                rejections.append(str(err))
+            else:
+                raise ValueError(f"Invalid-example probe unexpectedly passed: {probe_label}")
+        invariant_probes = [
+            (
+                "so_sales_policy",
+                {
+                    "max_preparer_discount_percent": "20.00",
+                    "max_reviewer_discount_percent": "10.00",
+                    "require_reason_above_discount_percent": "0.00",
+                    "default_pickup_window_days": 7,
+                    "allow_custom_pickup_deadline": True,
+                    "require_independent_so_review": True,
+                    "allow_unapproved_price_override": False,
+                },
+                "deliberately invalid so_sales_policy with preparer discount exceeding reviewer discount",
+            ),
+            (
+                "payment_accounts",
+                {
+                    "accounts": [
+                        {
+                            "payment_account_id": "b2000000-0000-4000-8000-000000000001",
+                            "channel": "cash",
+                            "account_code": "DUP_1",
+                            "label": "Cash 1",
+                            "treasury_or_account_holder": "Treasury",
+                            "masked_account_number": None,
+                            "active": True,
+                        },
+                        {
+                            "payment_account_id": "b2000000-0000-4000-8000-000000000001",
+                            "channel": "gcash",
+                            "account_code": "DUP_2",
+                            "label": "GCash 2",
+                            "treasury_or_account_holder": "Chapter",
+                            "masked_account_number": "****-***-0001",
+                            "active": True,
+                        },
+                    ]
+                },
+                "deliberately invalid payment_accounts with duplicate payment_account_id",
+            ),
+        ]
+        for policy_name, decoded, probe_label in invariant_probes:
+            try:
+                check_policy_value_invariants(policy_name, decoded, probe_label)
             except ValueError as err:
                 rejections.append(str(err))
             else:
