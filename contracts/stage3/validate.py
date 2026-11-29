@@ -3,7 +3,7 @@
 import argparse
 import json
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_FLOOR, Decimal
 from importlib.metadata import version
 from pathlib import Path
 
@@ -39,6 +39,8 @@ REQUIRED_STAGE3_ACTIONS = {
     "sales_orders.review",
     "sales_orders.reserve",
     "sales_orders.cancel",
+    "sales_orders.approve_backorder_cost",
+    "sales_orders.resolve_backorder_cost",
     "sales_operations.read",
     "sales_invoices.read",
     "sales_invoices.manage",
@@ -64,7 +66,9 @@ FORBIDDEN_PUBLIC_PATH_FRAGMENTS = (
     "/test-clock",
     "/set-clock",
     "/advance-clock",
+    "/clock",
     "/process-deadlines",
+    "/process-due-so-deadlines",
     "/handovers",
     "/operations/by-idempotency-key",
     "/buyer-auth",
@@ -189,6 +193,181 @@ def check_payment_invariants(payment, label):
                 or payment["independent_reconciliation_required"] is not True
             ):
                 raise ValueError(f"{label}: GOV-07 self-verified payment allowed only for direct Finance cash with independent_reconciliation_required: true")
+
+
+def assert_public_path_allowed(path):
+    lowered = path.lower()
+    for fragment in FORBIDDEN_PUBLIC_PATH_FRAGMENTS:
+        if fragment in lowered:
+            raise ValueError(f"Forbidden public policy/participant/legacy/Stage4 path: {path}")
+    if lowered.endswith("/adj") or ("/adjustments" in lowered and "/sales-invoices/" not in lowered):
+        raise ValueError(f"Forbidden non-SI /adjustments or Stage 4 /adj path: {path}")
+
+
+def floor_to_scale(numerator, denominator, scale):
+    quantum = Decimal("1") if scale == 0 else Decimal("1." + ("0" * scale))
+    return (numerator / denominator).quantize(quantum, rounding=ROUND_FLOOR)
+
+
+def check_backorder_cost_decision_invariants(decision, so_transitions, op_id, label):
+    expected_op = "resolveBackorderCostExceedance" if decision["resolution_action"] is not None else "approveBackorderProcurementCost"
+    if op_id != expected_op:
+        raise ValueError(f"{label}: {op_id} disagrees with BackorderCostDecision resolution_action ({decision['resolution_action']})")
+    from_state = decision["from_demand_state"]
+    to_state = decision["to_demand_state"]
+    allowed = so_transitions["line_demand_states"][op_id].get(from_state, [])
+    if to_state not in allowed:
+        raise ValueError(f"{label}: {op_id} transition {from_state} -> {to_state} violates x-stage3-so-transitions")
+    agreed = Decimal(decision["agreed_selling_amount_php"])
+    estimated = Decimal(decision["estimated_procurement_cost_php"])
+    if decision["cost_exceeds_agreed_selling_amount"] != (estimated > agreed):
+        raise ValueError(f"{label}: cost_exceeds_agreed_selling_amount disagrees with estimated vs agreed amounts")
+    if to_state == "backorder_awaiting_deposit":
+        if decision["rsv_04_funding_expires_at"] is None:
+            raise ValueError(f"{label}: backorder_awaiting_deposit requires rsv_04_funding_expires_at")
+        assert_48h_elapsed(decision["approved_at"], decision["rsv_04_funding_expires_at"], f"{label} RSV-04")
+    elif decision["rsv_04_funding_expires_at"] is not None:
+        raise ValueError(f"{label}: {to_state} must keep rsv_04_funding_expires_at null")
+    if decision["resolution_action"] is None:
+        if decision["cost_exceeds_agreed_selling_amount"] and (
+            decision["deposit_request_permitted"] or decision["repf_funding_gate_eligible"]
+        ):
+            raise ValueError(f"{label}: RSV-06 exceedance must block deposit_request_permitted and repf_funding_gate_eligible")
+    else:
+        if decision["resolved_by"] is None or decision["resolved_by"]["user_id"] == decision["so_preparer_user_id"]:
+            raise ValueError(f"{label}: GOV-07 resolveBackorderCostExceedance must be independent of so_preparer_user_id")
+
+
+def check_operation_receipt_invariants(receipt, request, is_by_key, created_ops, resource_label, label):
+    result = receipt["result"]
+    if receipt["resource_id"] != result["id"] or receipt["committed_version"] != result["version"] or receipt["committed_material_version"] != result["material_version"]:
+        raise ValueError(f"{label}: {resource_label} receipt metadata diverges from result")
+    expected_status = 201 if receipt["operation_name"] in created_ops else 200
+    if receipt["status_code"] != expected_status:
+        raise ValueError(f"{label}: {resource_label} receipt status_code mismatch")
+    if is_by_key:
+        if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
+            raise ValueError(f"{label}: by-key receipt diverges from query selectors")
+
+
+def collect_probe_rejections(probes, rejections):
+    for fn, desc in probes:
+        try:
+            fn()
+        except ValueError as err:
+            rejections.append(str(err))
+        else:
+            raise ValueError(f"Invalid-example probe unexpectedly passed: {desc}")
+
+
+def check_process_due_so_deadlines_invariants(case_input, case_output, so_transitions, label):
+    if case_input.get("public_http_bypass_used") is not False:
+        raise ValueError(f"{label}: public_http_bypass_used must be false")
+    if case_output.get("boundary_rule_applied") != "now >= expires_at":
+        raise ValueError(f"{label}: boundary_rule_applied must be 'now >= expires_at'")
+    evaluated_at = datetime.fromisoformat(case_input["evaluated_at"].replace("Z", "+00:00"))
+    commitments_by_line = {c["line_id"]: c for c in case_input["candidate_commitments"]}
+    deadline_transitions = so_transitions["line_demand_states"]["processDueSoDeadlines"]
+
+    for outcome in case_output["rsv_01_outcomes"]:
+        line_id = outcome["so_line_id"]
+        commitment = commitments_by_line.get(line_id)
+        if commitment is None or commitment["commitment_kind"] != "so_unpaid_available_reservation":
+            raise ValueError(f"{label}: RSV-01 outcome references missing/invalid commitment {line_id}")
+        if outcome["to_demand_state"] not in deadline_transitions.get(outcome["from_demand_state"], []):
+            raise ValueError(f"{label}: RSV-01 transition {outcome['from_demand_state']} -> {outcome['to_demand_state']} violates x-stage3-so-transitions")
+        orig = Decimal(outcome["original_reserved_quantity"])
+        prot = Decimal(outcome["protected_paid_quantity"])
+        rel = Decimal(outcome["released_unpaid_quantity"])
+        if prot + rel != orig:
+            raise ValueError(f"{label}: protected_paid_quantity + released_unpaid_quantity != original_reserved_quantity")
+        if outcome["credit_forfeited_php"] != "0.00" or outcome["protected_reservation_expires_at"] is not None:
+            raise ValueError(f"{label}: RSV-01 outcome forfeited credit or kept expires_at on protected units")
+        expires_at = datetime.fromisoformat(commitment["expires_at"].replace("Z", "+00:00"))
+        action = outcome["action"]
+        if action in {"expired_full_unpaid", "partial_floor_protected_and_unpaid_released", "race_won_by_expiry_enter_rsv09"}:
+            if evaluated_at < expires_at:
+                raise ValueError(f"{label}: {action} requires evaluated_at >= expires_at")
+        elif action == "race_won_by_timely_payment":
+            if evaluated_at >= expires_at:
+                raise ValueError(f"{label}: race_won_by_timely_payment forbidden when evaluated_at >= expires_at")
+        if action == "partial_floor_protected_and_unpaid_released":
+            unit_price = Decimal(commitment["effective_unit_price_php"])
+            alloc_credit = Decimal(outcome["allocated_line_credit_php"])
+            expected_floor = floor_to_scale(alloc_credit, unit_price, outcome["quantity_scale"])
+            if prot != expected_floor:
+                raise ValueError(f"{label}: partial protection {prot} != exact variant-scale floor {expected_floor}")
+            expected_retained = (alloc_credit - (prot * unit_price)).quantize(Decimal("0.01"))
+            if Decimal(outcome["retained_fractional_credit_php"]) != expected_retained:
+                raise ValueError(f"{label}: retained_fractional_credit_php != expected {expected_retained}")
+
+    for outcome in case_output["rsv_04_outcomes"]:
+        line_id = outcome["so_line_id"]
+        commitment = commitments_by_line.get(line_id)
+        if commitment is None or commitment["commitment_kind"] != "so_accepted_backorder_unfunded":
+            raise ValueError(f"{label}: RSV-04 outcome references missing/invalid commitment {line_id}")
+        if outcome["to_demand_state"] not in deadline_transitions.get(outcome["from_demand_state"], []):
+            raise ValueError(f"{label}: RSV-04 transition {outcome['from_demand_state']} -> {outcome['to_demand_state']} violates x-stage3-so-transitions")
+        expires_at = datetime.fromisoformat(commitment["expires_at"].replace("Z", "+00:00"))
+        cost = Decimal(outcome["approved_procurement_cost_php"])
+        funding = Decimal(outcome["verified_designated_funding_php"])
+        action = outcome["action"]
+        if action in {"lapsed_unfunded", "lapsed_with_partial_deposit_obligation", "race_won_by_lapse"}:
+            if evaluated_at < expires_at:
+                raise ValueError(f"{label}: {action} requires evaluated_at >= expires_at")
+            if funding >= cost:
+                raise ValueError(f"{label}: {action} requires verified_designated_funding_php < approved_procurement_cost_php")
+            if commitment["has_issued_si"] and (not outcome["automatic_si_adjustment_posted"] or Decimal(outcome["si_adjustment_amount_php"]) >= Decimal("0.00")):
+                raise ValueError(f"{label}: lapsed backorder with issued SI must post negative SI adjustment")
+            if funding > Decimal("0.00") and (
+                outcome["stage4_obligation"] is None or outcome["stage4_obligation"]["kind"] != "partial_deposit_unfunded_lapse"
+            ):
+                raise ValueError(f"{label}: insufficient partial deposit must create partial_deposit_unfunded_lapse obligation")
+        elif action == "race_won_by_timely_funding":
+            if evaluated_at >= expires_at or funding < cost:
+                raise ValueError(f"{label}: race_won_by_timely_funding requires evaluated_at < expires_at and funding >= cost")
+        if outcome["credit_forfeited_php"] != "0.00":
+            raise ValueError(f"{label}: RSV-04 outcome forfeited credit")
+
+    for untouched in case_output["untouched_commitments"]:
+        if Decimal(untouched["released_quantity"]) != Decimal("0") or untouched["credit_forfeited_php"] != "0.00":
+            raise ValueError(f"{label}: untouched commitment {untouched['commitment_kind']} released stock or forfeited credit")
+
+    for route in case_output["rsv_09_late_payment_routes"]:
+        verified_at = datetime.fromisoformat(route["verified_at"].replace("Z", "+00:00"))
+        expired_at = datetime.fromisoformat(route["expired_at"].replace("Z", "+00:00"))
+        if verified_at < expired_at:
+            raise ValueError(f"{label}: RSV-09 late payment route requires verified_at >= expired_at")
+
+
+def check_compatibility_case_invariants(compat_key, value, label):
+    if compat_key == "repfSoShortageExtension":
+        chap_sum = sum((Decimal(l["estimated_line_total_php"]) for l in value["lines"] if l["funding_source"] == "chapter_funds"), Decimal("0.00"))
+        so_sum = sum((Decimal(l["estimated_line_total_php"]) for l in value["lines"] if l["funding_source"] == "buyer_or_deposit"), Decimal("0.00"))
+        if chap_sum != Decimal(value["chapter_funds_total_php"]) or so_sum != Decimal(value["buyer_or_deposit_total_php"]):
+            raise ValueError(f"{label}: RepF funding split totals diverge from line totals")
+        if chap_sum + so_sum != Decimal(value["estimated_total_php"]):
+            raise ValueError(f"{label}: RepF estimated_total_php != chapter_funds_total_php + buyer_or_deposit_total_php")
+        for line in value["lines"]:
+            if line["trigger_kind"] == "so_shortage":
+                attr = line["so_funding_attribution"]
+                if Decimal(attr["verified_designated_funding_php"]) < Decimal(attr["approved_procurement_cost_php"]):
+                    raise ValueError(f"{label}: so_shortage line {line['id']} funding < approved cost")
+    elif compat_key == "replenishmentNeedsSoShortageExtension":
+        gross = Decimal(value["gross_rf_shortage_need"]) + Decimal(value["gross_rop_replenishment_need"]) + Decimal(value["gross_funded_so_shortage_need"])
+        if gross != Decimal(value["gross_combined_need"]):
+            raise ValueError(f"{label}: gross_combined_need diverges from non-overlapping trigger sums")
+        uncov = Decimal(value["uncovered_rf_shortage_quantity"]) + Decimal(value["uncovered_rop_replenishment_quantity"]) + Decimal(value["uncovered_funded_so_shortage_quantity"])
+        if uncov != Decimal(value["proposed_uncovered_quantity"]):
+            raise ValueError(f"{label}: proposed_uncovered_quantity diverges from uncovered trigger sums")
+    elif compat_key == "postReceivingReportFundedSoProtection":
+        for alloc in value["allocations"]:
+            accepted = Decimal(alloc["accepted_usable_quantity"])
+            open_bo = Decimal(alloc["open_funded_backorder_quantity"])
+            prot = Decimal(alloc["protected_so_quantity"])
+            excess = Decimal(alloc["excess_to_unrestricted_stockroom_quantity"])
+            if prot > min(accepted, open_bo) or prot + excess != accepted:
+                raise ValueError(f"{label}: funded-SO receiving protection split violates accepted/open backorder bounds")
 
 
 def check_financial_summary_invariants(summary, label):
@@ -327,8 +506,28 @@ def main():
         or clocks.get("rsv_04_backorder_funding_hours") != 48
         or clocks.get("configurable_via_policy") is not False
         or clocks.get("public_clock_bypass_permitted") is not False
+        or clocks.get("automatic_extension_from_screenshots_permitted") is not False
+        or clocks.get("automatic_extension_from_staff_delay_permitted") is not False
+        or clocks.get("backdating_permitted") is not False
+        or clocks.get("fractional_credit_forfeiture_permitted") is not False
+        or clocks.get("overdue_pickup_auto_expiry_permitted") is not False
+        or clocks.get("late_payment_recheck_operation") != "reserveSalesOrderStock"
+        or clocks.get("enforcement_modes") != ["inline_commit_time_row_lock", "durable_cli_scheduled_catch_up"]
     ):
-        raise ValueError("Stage 3 clock invariants must lock fixed 48-hour clocks with zero policy/public bypass")
+        raise ValueError("Stage 3 clock invariants must lock fixed 48-hour clocks with zero policy/public bypass or forfeiture")
+    stage2_compat = document.get("x-stage2-compatibility", {})
+    expected_compat_keys = {
+        "repfSoShortageExtension",
+        "replenishmentNeedsSoShortageExtension",
+        "postReceivingReportFundedSoProtection",
+        "cancelSalesOrderFundedProcurementCompatibility",
+    }
+    if stage2_compat.keys() != expected_compat_keys:
+        raise ValueError(f"x-stage2-compatibility must define {sorted(expected_compat_keys)}")
+    for compat_key, compat_entry in stage2_compat.items():
+        at(compat_entry["schema"]["$ref"])
+        if "line_schema" in compat_entry:
+            at(compat_entry["line_schema"]["$ref"])
 
     # Verify action duties use canonical 14-duty vocabulary and cover required Ticket 01 actions
     valid_duties = set(document["components"]["schemas"]["Duty"]["enum"])
@@ -343,12 +542,7 @@ def main():
     operations = {}
     unsafe_operations = set()
     for path, path_item in document["paths"].items():
-        lowered = path.lower()
-        for fragment in FORBIDDEN_PUBLIC_PATH_FRAGMENTS:
-            if fragment in lowered:
-                raise ValueError(f"Forbidden public policy/participant/legacy/Stage4 path: {path}")
-        if lowered.endswith("/adj") or ("/adjustments" in lowered and "/sales-invoices/" not in lowered):
-            raise ValueError(f"Forbidden non-SI /adjustments or Stage 4 /adj path: {path}")
+        assert_public_path_allowed(path)
         for method, operation in path_item.items():
             if method not in {"get", "post", "put", "patch", "delete", "options", "head", "trace"}:
                 continue
@@ -449,7 +643,7 @@ def main():
         _, print_resp = dereference(operations[print_op][0] + "/responses/200")
         if not {"Cache-Control", "Content-Security-Policy", "X-Content-Type-Options"} <= set(print_resp.get("headers", {})):
             raise ValueError(f"{print_op} 200 missing PrintCsp/NoSniff/NoStore headers")
-    for indep_op in ("reviewSalesOrder", "verifyPaymentAndIssueOr"):
+    for indep_op in ("reviewSalesOrder", "verifyPaymentAndIssueOr", "resolveBackorderCostExceedance"):
         _, indep_403 = dereference(operations[indep_op][0] + "/responses/403")
         indep_codes = indep_403["content"]["application/json"]["schema"]["allOf"][1]["properties"]["error"]["properties"]["code"]["enum"]
         if "independence_required" not in indep_codes:
@@ -527,29 +721,23 @@ def main():
                 name + " response",
             )
             if case["operationId"] in {"findSalesOperationByKey", "readSalesOperation"} and status == "200":
-                receipt = response["body"]["data"]
-                result = receipt["result"]
-                if receipt["resource_id"] != result["id"] or receipt["committed_version"] != result["version"] or receipt["committed_material_version"] != result["material_version"]:
-                    raise ValueError(f"{name}: sales operation receipt metadata diverges from result")
-                created_ops = {"createBuyer", "createSalesOrder", "recordSalesOrderCommunication"}
-                expected_status = 201 if receipt["operation_name"] in created_ops else 200
-                if receipt["status_code"] != expected_status:
-                    raise ValueError(f"{name}: sales operation receipt status_code mismatch")
-                if case["operationId"] == "findSalesOperationByKey":
-                    if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
-                        raise ValueError(f"{name}: findSalesOperationByKey receipt diverges from query selectors")
+                check_operation_receipt_invariants(
+                    response["body"]["data"],
+                    request,
+                    case["operationId"] == "findSalesOperationByKey",
+                    {"createBuyer", "createSalesOrder", "recordSalesOrderCommunication"},
+                    "sales operation",
+                    name,
+                )
             if case["operationId"] in {"findFinanceOperationByKey", "readFinanceOperation"} and status == "200":
-                receipt = response["body"]["data"]
-                result = receipt["result"]
-                if receipt["resource_id"] != result["id"] or receipt["committed_version"] != result["version"] or receipt["committed_material_version"] != result["material_version"]:
-                    raise ValueError(f"{name}: finance operation receipt metadata diverges from result")
-                created_ops = {"issueSalesInvoice", "recordPaymentSubmission"}
-                expected_status = 201 if receipt["operation_name"] in created_ops else 200
-                if receipt["status_code"] != expected_status:
-                    raise ValueError(f"{name}: finance operation receipt status_code mismatch")
-                if case["operationId"] == "findFinanceOperationByKey":
-                    if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
-                        raise ValueError(f"{name}: findFinanceOperationByKey receipt diverges from query selectors")
+                check_operation_receipt_invariants(
+                    response["body"]["data"],
+                    request,
+                    case["operationId"] == "findFinanceOperationByKey",
+                    {"issueSalesInvoice", "recordPaymentSubmission"},
+                    "finance operation",
+                    name,
+                )
             if case["operationId"] in {"issueSalesInvoice", "readSalesInvoice", "recordSalesInvoiceAdjustment"} and status.startswith("2"):
                 si = response["body"]["data"]
                 check_sales_invoice_invariants(si, name)
@@ -608,6 +796,8 @@ def main():
                     }
             if case["operationId"] == "readSalesOrderFinancialSummary" and status == "200":
                 check_financial_summary_invariants(response["body"]["data"], name)
+            if case["operationId"] in {"approveBackorderProcurementCost", "resolveBackorderCostExceedance"} and status == "200":
+                check_backorder_cost_decision_invariants(response["body"]["data"], so_transitions, case["operationId"], name)
             if case["operationId"] == "reserveSalesOrderStock" and status == "200":
                 so = response["body"]["data"]
                 for rsv in so["reservations"]:
@@ -777,10 +967,30 @@ def main():
             for item in case["output"]["consumed_items"]:
                 if Decimal(item["consumed_coverage_php"]) != req_by_line.get(item["so_line_id"]):
                     raise ValueError(f"{name}: consumed_coverage_php diverges from required_merchandise_value_php")
+        if participant_id == "processDueSoDeadlines" and case["output"]["outcome"] == "ready":
+            check_process_due_so_deadlines_invariants(case["input"], case["output"], so_transitions, name)
         if case["output"]["outcome"] == "ready" and case.get("input_valid", True):
             participant_coverage.add(participant_id)
     if participant_coverage != participants.keys():
         raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
+
+    compatibility_coverage = set()
+    for case in examples.get("compatibility_cases", []):
+        name = case["name"]
+        if name in names:
+            raise ValueError(f"Duplicate example case: {name}")
+        names.add(name)
+        compat_key = case["compatibilityKey"]
+        if compat_key not in stage2_compat:
+            raise ValueError(f"{name}: unknown compatibilityKey {compat_key}")
+        expected_schema = stage2_compat[compat_key]["schema"]["$ref"]
+        if case["schema"] != expected_schema:
+            raise ValueError(f"{name}: compatibility case schema {case['schema']} != {expected_schema}")
+        check_value(case["schema"], case["value"], name)
+        check_compatibility_case_invariants(compat_key, case["value"], name)
+        compatibility_coverage.add(compat_key)
+    if compatibility_coverage != stage2_compat.keys():
+        raise ValueError(f"Missing worked compatibility case: {sorted(stage2_compat.keys() - compatibility_coverage)}")
 
     print(
         "Versions: "
@@ -1432,6 +1642,204 @@ def main():
                 },
                 "deliberately invalid duplicate_payment_reference conflict leaking foreign current payment",
             ),
+            (
+                "#/components/schemas/Stage3RepfLineExtension",
+                {
+                    "id": "e8100000-0000-4000-8000-000000000099",
+                    "line_number": 1,
+                    "trigger_kind": "so_shortage",
+                    "funding_source": "chapter_funds",
+                    "variant_id": "e1000000-0000-4000-8000-000000000001",
+                    "unit_id": "e2000000-0000-4000-8000-000000000001",
+                    "quantity_scale": 0,
+                    "requested_quantity": "3",
+                    "estimated_unit_cost_php": "150.00",
+                    "estimated_line_total_php": "450.00",
+                    "rf_id": None,
+                    "rf_line_id": None,
+                    "so_id": "d1000000-0000-4000-8000-000000000001",
+                    "so_line_id": "d2000000-0000-4000-8000-000000000001",
+                    "funding_designation_ids": [],
+                    "so_funding_attribution": None,
+                    "linked_demand_canceled": False,
+                    "linked_demand_canceled_at": None,
+                },
+                "deliberately invalid unfunded so_shortage RepF line without buyer OR funding",
+            ),
+            (
+                "#/components/schemas/Stage3RepfLineExtension",
+                {
+                    "id": "e8100000-0000-4000-8000-000000000098",
+                    "line_number": 1,
+                    "trigger_kind": "rf_shortage",
+                    "funding_source": "buyer_or_deposit",
+                    "variant_id": "e1000000-0000-4000-8000-000000000001",
+                    "unit_id": "e2000000-0000-4000-8000-000000000001",
+                    "quantity_scale": 0,
+                    "requested_quantity": "2",
+                    "estimated_unit_cost_php": "100.00",
+                    "estimated_line_total_php": "200.00",
+                    "rf_id": "c1000000-0000-4000-8000-000000000001",
+                    "rf_line_id": "c2000000-0000-4000-8000-000000000001",
+                    "so_id": "d1000000-0000-4000-8000-000000000003",
+                    "so_line_id": None,
+                    "funding_designation_ids": [],
+                    "so_funding_attribution": None,
+                    "linked_demand_canceled": False,
+                    "linked_demand_canceled_at": None,
+                },
+                "deliberately invalid rf_shortage RepF line mislabeled with buyer_or_deposit/so_id (ADD-AC-11)",
+            ),
+            (
+                "#/components/schemas/BackorderCostDecision",
+                {
+                    "id": "d8000000-0000-4000-8000-000000000099",
+                    "chapter_id": "60000000-0000-4000-8000-000000000001",
+                    "so_id": "d1000000-0000-4000-8000-000000000004",
+                    "so_reference": "CEBSO-2026-000004",
+                    "so_line_id": "d2000000-0000-4000-8000-000000000014",
+                    "so_status": "approved",
+                    "so_preparer_user_id": "10000000-0000-4000-8000-000000000010",
+                    "from_demand_state": "backorder_pending_cost",
+                    "to_demand_state": "backorder_awaiting_deposit",
+                    "agreed_selling_amount_php": "750.00",
+                    "estimated_procurement_cost_php": "900.00",
+                    "cost_exceeds_agreed_selling_amount": True,
+                    "deposit_request_permitted": True,
+                    "repf_funding_gate_eligible": False,
+                    "resolution_action": None,
+                    "revised_unit_price_php": None,
+                    "revised_line_net_php": None,
+                    "requires_fresh_buyer_acceptance": False,
+                    "rsv_04_funding_expires_at": "2026-12-01T04:21:00.000000Z",
+                    "cost_basis_notes": "Exceeds selling price.",
+                    "supplier_quote_reference": None,
+                    "resolution_reason": None,
+                    "approved_by": {"user_id": "10000000-0000-4000-8000-000000000013", "display_name": "Efren Finance"},
+                    "approved_at": "2026-11-29T04:21:00.000000Z",
+                    "resolved_by": None,
+                    "resolved_at": None,
+                    "version": 6,
+                    "material_version": 6,
+                },
+                "deliberately invalid BackorderCostDecision permitting deposit despite RSV-06 cost exceedance",
+            ),
+            (
+                "#/components/schemas/ResolveBackorderCostExceedanceRequest",
+                {
+                    "expected_version": 6,
+                    "expected_material_version": 6,
+                    "so_line_id": "d2000000-0000-4000-8000-000000000014",
+                    "decision": "revise_terms_require_fresh_buyer_acceptance",
+                    "revised_unit_price_php": None,
+                    "revised_price_policy_id": None,
+                    "revised_price_policy_version": None,
+                    "reason": "Missing revised unit price.",
+                },
+                "deliberately invalid ResolveBackorderCostExceedanceRequest omitting revised_unit_price_php",
+            ),
+            (
+                "#/components/schemas/ProcessDueSoDeadlinesInput",
+                {
+                    "chapter_id": "60000000-0000-4000-8000-000000000001",
+                    "trigger_mode": "cli_verification_seam",
+                    "evaluated_at": "2026-12-01T04:15:00.000000Z",
+                    "target_so_ids": None,
+                    "public_http_bypass_used": True,
+                    "candidate_commitments": [],
+                },
+                "deliberately invalid ProcessDueSoDeadlinesInput claiming public_http_bypass_used: true",
+            ),
+            (
+                "#/components/schemas/FundedSoReceivingProtectionOutcome",
+                {
+                    "rm_id": "e9000000-0000-4000-8000-000000000001",
+                    "rm_reference": "CEBRM-2026-000021",
+                    "po_id": "ea000000-0000-4000-8000-000000000001",
+                    "committed_at": "2026-11-30T08:00:00.000000Z",
+                    "atomic_same_mysql_commit": True,
+                    "reservation_participant": "reserveSoStock",
+                    "co_emitted_event": "stage3.sales-order.changed.v1",
+                    "allocations": [
+                        {
+                            "so_id": "d1000000-0000-4000-8000-000000000003",
+                            "so_reference": "CEBSO-2026-000003",
+                            "so_line_id": "d2000000-0000-4000-8000-000000000003",
+                            "po_id": "ea000000-0000-4000-8000-000000000001",
+                            "po_line_id": "ea100000-0000-4000-8000-000000000001",
+                            "variant_id": "e1000000-0000-4000-8000-000000000001",
+                            "quantity_scale": 0,
+                            "accepted_usable_quantity": "4",
+                            "open_funded_backorder_quantity": "4",
+                            "protected_so_quantity": "4",
+                            "excess_to_unrestricted_stockroom_quantity": "0",
+                            "from_demand_state": "backorder_funded",
+                            "to_demand_state": "backorder_replenished_protected",
+                            "reservation": {
+                                "reservation_id": "d3000000-0000-4000-8000-000000000040",
+                                "so_id": "d1000000-0000-4000-8000-000000000003",
+                                "so_line_id": "d2000000-0000-4000-8000-000000000003",
+                                "variant_id": "e1000000-0000-4000-8000-000000000001",
+                                "unit_id": "e2000000-0000-4000-8000-000000000001",
+                                "quantity_scale": 0,
+                                "status": "backorder_replenished_protected",
+                                "quantity": "4",
+                                "consumed_quantity": "0",
+                                "released_quantity": "0",
+                                "intervals": [
+                                    {
+                                        "lot_id": "f1000000-0000-4000-8000-000000000040",
+                                        "basis_segment_id": "f2000000-0000-4000-8000-000000000040",
+                                        "offset_quantity": "0",
+                                        "quantity": "4",
+                                    }
+                                ],
+                                "source_lot_condition": "usable",
+                                "source_lot_custody": "stockroom",
+                                "excluded_non_saleable_lot_ids": [],
+                                "rsv_01_expires_at": "2026-12-02T08:00:00.000000Z",
+                                "created_at": "2026-11-30T08:00:00.000000Z",
+                                "updated_at": "2026-11-30T08:00:00.000000Z",
+                            },
+                        }
+                    ],
+                },
+                "deliberately invalid FundedSoReceivingProtectionOutcome setting non-null expiry on protected replenishment",
+            ),
+            (
+                "#/components/schemas/FundedSoCancellationCompatibilityOutcome",
+                {
+                    "so_id": "d1000000-0000-4000-8000-000000000003",
+                    "so_reference": "CEBSO-2026-000003",
+                    "committed_at": "2026-11-30T09:00:00.000000Z",
+                    "flagged_open_repfs": [],
+                    "flagged_open_pos": [],
+                    "financial_resolution_obligations": [
+                        {
+                            "obligation_id": "d5000000-0000-4000-8000-000000000499",
+                            "chapter_id": "60000000-0000-4000-8000-000000000001",
+                            "so_id": "d1000000-0000-4000-8000-000000000003",
+                            "so_line_id": None,
+                            "status": "pending_stage4_resolution",
+                            "kind": "funded_so_cancellation",
+                            "amount_php": "400.00",
+                            "or_ids": [],
+                            "repf_id": None,
+                            "po_id": None,
+                            "linked_demand_canceled": True,
+                            "blocks_so_closure": True,
+                            "read_only_in_stage3": True,
+                            "reason": "Forfeiture check.",
+                            "created_at": "2026-11-30T09:00:00.000000Z",
+                        }
+                    ],
+                    "paid_stock_auto_released": False,
+                    "buyer_funds_forfeited": True,
+                    "supplier_commitments_preserved": True,
+                    "co_emitted_events": ["stage3.sales-order.changed.v1"],
+                },
+                "deliberately invalid FundedSoCancellationCompatibilityOutcome claiming buyer_funds_forfeited: true (AC-20)",
+            ),
         ]
         rejections = []
         for schema_ptr, payload, probe_label in probes:
@@ -1482,49 +1890,49 @@ def main():
                 "deliberately invalid payment_accounts with duplicate payment_account_id",
             ),
         ]
-        for policy_name, decoded, probe_label in invariant_probes:
-            try:
-                check_policy_value_invariants(policy_name, decoded, probe_label)
-            except ValueError as err:
-                rejections.append(str(err))
-            else:
-                raise ValueError(f"Invalid-example probe unexpectedly passed: {probe_label}")
-        try:
-            check_reserve_so_stock_invariants(
-                {
-                    "committed_at": "2026-11-29T04:15:00.000000Z",
-                    "candidate_lots": [
+        collect_probe_rejections(
+            [
+                (lambda p=p, d=d, l=l: check_policy_value_invariants(p, d, l), l)
+                for p, d, l in invariant_probes
+            ]
+            + [
+                (
+                    lambda: check_reserve_so_stock_invariants(
                         {
-                            "lot_id": "f1000000-0000-4000-8000-000000000003",
-                            "lot_condition": "usable",
-                            "custody": "stockroom",
-                            "restriction": {"state": "bounded", "allowed_uses": ["internal_use"]},
-                        }
-                    ],
-                },
-                {
-                    "reservations": [
-                        {
-                            "status": "reserved_unpaid",
-                            "excluded_non_saleable_lot_ids": [],
-                            "rsv_01_expires_at": "2026-12-01T04:15:00.000000Z",
-                            "intervals": [
+                            "committed_at": "2026-11-29T04:15:00.000000Z",
+                            "candidate_lots": [
                                 {
                                     "lot_id": "f1000000-0000-4000-8000-000000000003",
-                                    "basis_segment_id": "f2000000-0000-4000-8000-000000000003",
-                                    "offset_quantity": "0",
-                                    "quantity": "2",
+                                    "lot_condition": "usable",
+                                    "custody": "stockroom",
+                                    "restriction": {"state": "bounded", "allowed_uses": ["internal_use"]},
                                 }
                             ],
-                        }
-                    ]
-                },
-                "deliberately invalid reserveSoStock reserving bounded non-saleable donation lot (AC-12)",
-            )
-        except ValueError as err:
-            rejections.append(str(err))
-        else:
-            raise ValueError("Invalid-example probe unexpectedly passed: AC-12 bounded non-saleable lot reservation")
+                        },
+                        {
+                            "reservations": [
+                                {
+                                    "status": "reserved_unpaid",
+                                    "excluded_non_saleable_lot_ids": [],
+                                    "rsv_01_expires_at": "2026-12-01T04:15:00.000000Z",
+                                    "intervals": [
+                                        {
+                                            "lot_id": "f1000000-0000-4000-8000-000000000003",
+                                            "basis_segment_id": "f2000000-0000-4000-8000-000000000003",
+                                            "offset_quantity": "0",
+                                            "quantity": "2",
+                                        }
+                                    ],
+                                }
+                            ]
+                        },
+                        "deliberately invalid reserveSoStock reserving bounded non-saleable donation lot (AC-12)",
+                    ),
+                    "AC-12 bounded non-saleable lot reservation",
+                )
+            ],
+            rejections,
+        )
         finance_invariant_probes = [
             (
                 lambda: check_sales_invoice_invariants(
@@ -1582,13 +1990,99 @@ def main():
                 "GOV-07 self-verified GCash payment",
             ),
         ]
-        for fn, desc in finance_invariant_probes:
-            try:
-                fn()
-            except ValueError as err:
-                rejections.append(str(err))
-            else:
-                raise ValueError(f"Invalid-example probe unexpectedly passed: {desc}")
+        clock_and_deadline_probes = [
+            (
+                lambda: assert_public_path_allowed("/api/v1/chapters/{chapter_id}/test-clock"),
+                "public /test-clock endpoint",
+            ),
+            (
+                lambda: assert_public_path_allowed("/api/v1/chapters/{chapter_id}/process-deadlines"),
+                "public /process-deadlines endpoint",
+            ),
+            (
+                lambda: check_process_due_so_deadlines_invariants(
+                    {
+                        "evaluated_at": "2026-12-01T04:15:00.000000Z",
+                        "public_http_bypass_used": False,
+                        "candidate_commitments": [
+                            {
+                                "commitment_kind": "so_unpaid_available_reservation",
+                                "line_id": "d2000000-0000-4000-8000-000000000001",
+                                "effective_unit_price_php": "250.00",
+                                "expires_at": "2026-12-01T04:15:00.000000Z",
+                            }
+                        ],
+                    },
+                    {
+                        "boundary_rule_applied": "now >= expires_at",
+                        "rsv_01_outcomes": [
+                            {
+                                "so_line_id": "d2000000-0000-4000-8000-000000000001",
+                                "quantity_scale": 0,
+                                "action": "partial_floor_protected_and_unpaid_released",
+                                "from_demand_state": "reserved_unpaid",
+                                "to_demand_state": "payment_hold_reservation_expired",
+                                "original_reserved_quantity": "5",
+                                "protected_paid_quantity": "3",
+                                "released_unpaid_quantity": "2",
+                                "allocated_line_credit_php": "600.00",
+                                "retained_fractional_credit_php": "0.00",
+                                "credit_forfeited_php": "0.00",
+                                "protected_reservation_expires_at": None,
+                            }
+                        ],
+                        "rsv_04_outcomes": [],
+                        "untouched_commitments": [],
+                        "rsv_09_late_payment_routes": [],
+                    },
+                    so_transitions,
+                    "deliberately invalid partial protection rounding up to 3 instead of floor 2",
+                ),
+                "wrong partial floor protection",
+            ),
+            (
+                lambda: check_process_due_so_deadlines_invariants(
+                    {
+                        "evaluated_at": "2026-12-01T04:15:00.000000Z",
+                        "public_http_bypass_used": False,
+                        "candidate_commitments": [
+                            {
+                                "commitment_kind": "so_unpaid_available_reservation",
+                                "line_id": "d2000000-0000-4000-8000-000000000021",
+                                "effective_unit_price_php": "250.00",
+                                "expires_at": "2026-12-01T04:15:00.000000Z",
+                            }
+                        ],
+                    },
+                    {
+                        "boundary_rule_applied": "now >= expires_at",
+                        "rsv_01_outcomes": [
+                            {
+                                "so_line_id": "d2000000-0000-4000-8000-000000000021",
+                                "quantity_scale": 0,
+                                "action": "race_won_by_timely_payment",
+                                "from_demand_state": "reserved_unpaid",
+                                "to_demand_state": "reserved_paid_protected",
+                                "original_reserved_quantity": "2",
+                                "protected_paid_quantity": "2",
+                                "released_unpaid_quantity": "0",
+                                "allocated_line_credit_php": "500.00",
+                                "retained_fractional_credit_php": "0.00",
+                                "credit_forfeited_php": "0.00",
+                                "protected_reservation_expires_at": None,
+                            }
+                        ],
+                        "rsv_04_outcomes": [],
+                        "untouched_commitments": [],
+                        "rsv_09_late_payment_routes": [],
+                    },
+                    so_transitions,
+                    "deliberately invalid exact-boundary evaluated_at == expires_at treated as timely payment",
+                ),
+                "exact equality boundary treated as timely payment",
+            ),
+        ]
+        collect_probe_rejections(finance_invariant_probes + clock_and_deadline_probes, rejections)
         raise ValueError("; ".join(rejections))
 
 

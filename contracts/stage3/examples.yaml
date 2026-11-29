@@ -4632,6 +4632,439 @@ cases:
             notes: Full-order SI separating 5 available and 3 backordered units.
             updated_at: '2026-11-29T04:22:00.000000Z'
 
+  - name: stage3-04-approve-backorder-cost-ok
+    operationId: approveBackorderProcurementCost
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000401
+      body:
+        expected_version: 8
+        expected_material_version: 8
+        so_line_id: d2000000-0000-4000-8000-000000000001
+        estimated_procurement_cost_php: '450.00'
+        cost_basis_notes: Approved supplier quote for 3 backordered units at PHP 150.00 each.
+        supplier_quote_reference: QUO-CEB-2026-0401
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d8000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          so_line_id: d2000000-0000-4000-8000-000000000001
+          so_status: approved
+          so_preparer_user_id: 10000000-0000-4000-8000-000000000010
+          from_demand_state: backorder_pending_cost
+          to_demand_state: backorder_awaiting_deposit
+          agreed_selling_amount_php: '750.00'
+          estimated_procurement_cost_php: '450.00'
+          cost_exceeds_agreed_selling_amount: false
+          deposit_request_permitted: true
+          repf_funding_gate_eligible: false
+          resolution_action: null
+          revised_unit_price_php: null
+          revised_line_net_php: null
+          requires_fresh_buyer_acceptance: false
+          rsv_04_funding_expires_at: '2026-12-01T04:20:00.000000Z'
+          cost_basis_notes: Approved supplier quote for 3 backordered units at PHP 150.00 each.
+          supplier_quote_reference: QUO-CEB-2026-0401
+          resolution_reason: null
+          approved_by:
+            user_id: 10000000-0000-4000-8000-000000000013
+            display_name: Efren Finance
+          approved_at: '2026-11-29T04:20:00.000000Z'
+          resolved_by: null
+          resolved_at: null
+          version: 9
+          material_version: 9
+
+  - name: stage3-04-approve-backorder-cost-replay
+    operationId: approveBackorderProcurementCost
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000401
+      body:
+        expected_version: 8
+        expected_material_version: 8
+        so_line_id: d2000000-0000-4000-8000-000000000001
+        estimated_procurement_cost_php: '450.00'
+        cost_basis_notes: Approved supplier quote for 3 backordered units at PHP 150.00 each.
+        supplier_quote_reference: QUO-CEB-2026-0401
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'true'
+      body:
+        data:
+          id: d8000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          so_line_id: d2000000-0000-4000-8000-000000000001
+          so_status: approved
+          so_preparer_user_id: 10000000-0000-4000-8000-000000000010
+          from_demand_state: backorder_pending_cost
+          to_demand_state: backorder_awaiting_deposit
+          agreed_selling_amount_php: '750.00'
+          estimated_procurement_cost_php: '450.00'
+          cost_exceeds_agreed_selling_amount: false
+          deposit_request_permitted: true
+          repf_funding_gate_eligible: false
+          resolution_action: null
+          revised_unit_price_php: null
+          revised_line_net_php: null
+          requires_fresh_buyer_acceptance: false
+          rsv_04_funding_expires_at: '2026-12-01T04:20:00.000000Z'
+          cost_basis_notes: Approved supplier quote for 3 backordered units at PHP 150.00 each.
+          supplier_quote_reference: QUO-CEB-2026-0401
+          resolution_reason: null
+          approved_by:
+            user_id: 10000000-0000-4000-8000-000000000013
+            display_name: Efren Finance
+          approved_at: '2026-11-29T04:20:00.000000Z'
+          resolved_by: null
+          resolved_at: null
+          version: 9
+          material_version: 9
+
+  - name: stage3-04-approve-backorder-cost-exceedance-rsv06
+    operationId: approveBackorderProcurementCost
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000004
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000402
+      body:
+        expected_version: 5
+        expected_material_version: 5
+        so_line_id: d2000000-0000-4000-8000-000000000014
+        estimated_procurement_cost_php: '900.00'
+        cost_basis_notes: Supplier price spike exceeds agreed selling amount of PHP 750.00 (RSV-06).
+        supplier_quote_reference: QUO-CEB-2026-0402
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d8000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000004
+          so_reference: CEBSO-2026-000004
+          so_line_id: d2000000-0000-4000-8000-000000000014
+          so_status: approved
+          so_preparer_user_id: 10000000-0000-4000-8000-000000000010
+          from_demand_state: backorder_pending_cost
+          to_demand_state: backorder_cost_review_required
+          agreed_selling_amount_php: '750.00'
+          estimated_procurement_cost_php: '900.00'
+          cost_exceeds_agreed_selling_amount: true
+          deposit_request_permitted: false
+          repf_funding_gate_eligible: false
+          resolution_action: null
+          revised_unit_price_php: null
+          revised_line_net_php: null
+          requires_fresh_buyer_acceptance: false
+          rsv_04_funding_expires_at: null
+          cost_basis_notes: Supplier price spike exceeds agreed selling amount of PHP 750.00 (RSV-06).
+          supplier_quote_reference: QUO-CEB-2026-0402
+          resolution_reason: null
+          approved_by:
+            user_id: 10000000-0000-4000-8000-000000000013
+            display_name: Efren Finance
+          approved_at: '2026-11-29T04:21:00.000000Z'
+          resolved_by: null
+          resolved_at: null
+          version: 6
+          material_version: 6
+
+  - name: stage3-04-approve-backorder-cost-invalid-transition-409
+    operationId: approveBackorderProcurementCost
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000004
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000403
+      body:
+        expected_version: 6
+        expected_material_version: 6
+        so_line_id: d2000000-0000-4000-8000-000000000014
+        estimated_procurement_cost_php: '900.00'
+        cost_basis_notes: Duplicate cost approval while line is awaiting RSV-06 resolution.
+        supplier_quote_reference: null
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000401
+        error:
+          code: backorder_cost_review_required
+          message: Line requires independent RSV-06 cost exceedance resolution before deposit or further approval.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+
+  - name: stage3-04-approve-backorder-cost-invalid-input-422
+    operationId: approveBackorderProcurementCost
+    request_valid: false
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000004
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000404
+      body:
+        expected_version: 5
+        expected_material_version: 5
+        so_line_id: d2000000-0000-4000-8000-000000000014
+        estimated_procurement_cost_php: '0.00'
+        cost_basis_notes: Zero procurement cost is invalid.
+        supplier_quote_reference: null
+    response:
+      status: '422'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000402
+        error:
+          code: invalid_input
+          message: Validation failed for backorder procurement cost approval.
+          fields:
+            - pointer: /estimated_procurement_cost_php
+              code: invalid_format
+              message: Estimated procurement cost must be greater than 0.00.
+
+  - name: stage3-04-resolve-backorder-cost-revise-terms-ok
+    operationId: resolveBackorderCostExceedance
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000004
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000405
+      body:
+        expected_version: 6
+        expected_material_version: 6
+        so_line_id: d2000000-0000-4000-8000-000000000014
+        decision: revise_terms_require_fresh_buyer_acceptance
+        revised_unit_price_php: '350.00'
+        revised_price_policy_id: 73000000-0000-4000-8000-000000000011
+        revised_price_policy_version: 2
+        reason: Revised Stage-1 approved selling price adopted; require fresh buyer acceptance before deposit request.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d8000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000004
+          so_reference: CEBSO-2026-000004
+          so_line_id: d2000000-0000-4000-8000-000000000014
+          so_status: approved
+          so_preparer_user_id: 10000000-0000-4000-8000-000000000010
+          from_demand_state: backorder_cost_review_required
+          to_demand_state: backorder_awaiting_acceptance
+          agreed_selling_amount_php: '750.00'
+          estimated_procurement_cost_php: '900.00'
+          cost_exceeds_agreed_selling_amount: true
+          deposit_request_permitted: false
+          repf_funding_gate_eligible: false
+          resolution_action: revise_terms_require_fresh_buyer_acceptance
+          revised_unit_price_php: '350.00'
+          revised_line_net_php: '1050.00'
+          requires_fresh_buyer_acceptance: true
+          rsv_04_funding_expires_at: null
+          cost_basis_notes: Supplier price spike exceeds agreed selling amount of PHP 750.00 (RSV-06).
+          supplier_quote_reference: QUO-CEB-2026-0402
+          resolution_reason: Revised Stage-1 approved selling price adopted; require fresh buyer acceptance before deposit request.
+          approved_by:
+            user_id: 10000000-0000-4000-8000-000000000013
+            display_name: Efren Finance
+          approved_at: '2026-11-29T04:21:00.000000Z'
+          resolved_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          resolved_at: '2026-11-29T04:23:00.000000Z'
+          version: 7
+          material_version: 7
+
+  - name: stage3-04-resolve-backorder-cost-cancel-line-ok
+    operationId: resolveBackorderCostExceedance
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000005
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000406
+      body:
+        expected_version: 5
+        expected_material_version: 5
+        so_line_id: d2000000-0000-4000-8000-000000000015
+        decision: cancel_backorder_line
+        revised_unit_price_php: null
+        revised_price_policy_id: null
+        revised_price_policy_version: null
+        reason: Procurement cost exceeds selling price with no revised price policy; cancel backorder line.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d8000000-0000-4000-8000-000000000003
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000005
+          so_reference: CEBSO-2026-000005
+          so_line_id: d2000000-0000-4000-8000-000000000015
+          so_status: approved
+          so_preparer_user_id: 10000000-0000-4000-8000-000000000010
+          from_demand_state: backorder_cost_review_required
+          to_demand_state: canceled
+          agreed_selling_amount_php: '500.00'
+          estimated_procurement_cost_php: '620.00'
+          cost_exceeds_agreed_selling_amount: true
+          deposit_request_permitted: false
+          repf_funding_gate_eligible: false
+          resolution_action: cancel_backorder_line
+          revised_unit_price_php: null
+          revised_line_net_php: null
+          requires_fresh_buyer_acceptance: false
+          rsv_04_funding_expires_at: null
+          cost_basis_notes: Supplier cost PHP 620.00 exceeds agreed PHP 500.00.
+          supplier_quote_reference: QUO-CEB-2026-0403
+          resolution_reason: Procurement cost exceeds selling price with no revised price policy; cancel backorder line.
+          approved_by:
+            user_id: 10000000-0000-4000-8000-000000000013
+            display_name: Efren Finance
+          approved_at: '2026-11-29T04:22:00.000000Z'
+          resolved_by:
+            user_id: 10000000-0000-4000-8000-000000000002
+            display_name: Carla ChapterHead
+          resolved_at: '2026-11-29T04:24:00.000000Z'
+          version: 6
+          material_version: 6
+
+  - name: stage3-04-resolve-backorder-cost-self-review-denied-403
+    operationId: resolveBackorderCostExceedance
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000004
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000407
+      body:
+        expected_version: 6
+        expected_material_version: 6
+        so_line_id: d2000000-0000-4000-8000-000000000014
+        decision: cancel_backorder_line
+        revised_unit_price_php: null
+        revised_price_policy_id: null
+        revised_price_policy_version: null
+        reason: Self-resolution attempt by SO preparer rejected under GOV-07.
+    response:
+      status: '403'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000403
+        error:
+          code: independence_required
+          message: Backorder cost exceedance resolution requires an actor independent of the Sales Order preparer.
+
+  - name: stage3-04-resolve-backorder-cost-missing-price-422
+    operationId: resolveBackorderCostExceedance
+    request_valid: false
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000004
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000408
+      body:
+        expected_version: 6
+        expected_material_version: 6
+        so_line_id: d2000000-0000-4000-8000-000000000014
+        decision: revise_terms_require_fresh_buyer_acceptance
+        revised_unit_price_php: null
+        revised_price_policy_id: null
+        revised_price_policy_version: null
+        reason: Missing revised unit price policy fields.
+    response:
+      status: '422'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000404
+        error:
+          code: invalid_input
+          message: Revised unit price and Stage 1 price policy reference are required when revising terms.
+          fields:
+            - pointer: /revised_unit_price_php
+              code: required
+              message: Revised unit price is required for revise_terms_require_fresh_buyer_acceptance.
+
+  - name: stage3-04-find-finance-op-backorder-cost-ok
+    operationId: findFinanceOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: approveBackorderProcurementCost
+        action_key: 41000000-0000-4000-8000-000000000401
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4c000000-0000-4000-8000-000000000401
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000013
+          operation_name: approveBackorderProcurementCost
+          action_key: 41000000-0000-4000-8000-000000000401
+          resource_kind: backorder_cost_decision
+          resource_id: d8000000-0000-4000-8000-000000000001
+          committed_version: 9
+          committed_material_version: 9
+          status_code: 200
+          committed_at: '2026-11-29T04:20:00.000000Z'
+          outcome: committed
+          result:
+            id: d8000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000001
+            so_reference: CEBSO-2026-000001
+            so_line_id: d2000000-0000-4000-8000-000000000001
+            so_status: approved
+            so_preparer_user_id: 10000000-0000-4000-8000-000000000010
+            from_demand_state: backorder_pending_cost
+            to_demand_state: backorder_awaiting_deposit
+            agreed_selling_amount_php: '750.00'
+            estimated_procurement_cost_php: '450.00'
+            cost_exceeds_agreed_selling_amount: false
+            deposit_request_permitted: true
+            repf_funding_gate_eligible: false
+            resolution_action: null
+            revised_unit_price_php: null
+            revised_line_net_php: null
+            requires_fresh_buyer_acceptance: false
+            rsv_04_funding_expires_at: '2026-12-01T04:20:00.000000Z'
+            cost_basis_notes: Approved supplier quote for 3 backordered units at PHP 150.00 each.
+            supplier_quote_reference: QUO-CEB-2026-0401
+            resolution_reason: null
+            approved_by:
+              user_id: 10000000-0000-4000-8000-000000000013
+              display_name: Efren Finance
+            approved_at: '2026-11-29T04:20:00.000000Z'
+            resolved_by: null
+            resolved_at: null
+            version: 9
+            material_version: 9
+
 procedure_cases:
   - name: stage3-01-record-policy-so-series
     procedureId: recordPolicy
@@ -5341,3 +5774,865 @@ participant_cases:
       outcome: rejected
       rejection_code: unverified_payment_only
       verified_lines: []
+
+  - name: stage3-04-process-deadlines-ac08-addac02-partial-floor-and-overdue-pickup
+    participantId: processDueSoDeadlines
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      trigger_mode: cli_verification_seam
+      evaluated_at: '2026-12-01T04:15:00.000000Z'
+      target_so_ids: null
+      public_http_bypass_used: false
+      candidate_commitments:
+        - commitment_kind: rf_reservation
+          resource_id: c1000000-0000-4000-8000-000000000001
+          line_id: c2000000-0000-4000-8000-000000000001
+          reservation_id: c3000000-0000-4000-8000-000000000091
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          quantity: '4'
+          effective_unit_price_php: null
+          approved_procurement_cost_php: null
+          allocated_line_credit_php: '0.00'
+          designated_procurement_funding_php: '0.00'
+          unverified_pending_payment_php: '0.00'
+          clock_started_at: '2026-11-29T04:10:00.000000Z'
+          expires_at: null
+          pickup_deadline_at: null
+          has_issued_si: false
+          si_id: null
+          verified_or_ids: []
+        - commitment_kind: so_unpaid_available_reservation
+          resource_id: d1000000-0000-4000-8000-000000000001
+          line_id: d2000000-0000-4000-8000-000000000001
+          reservation_id: d3000000-0000-4000-8000-000000000001
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          quantity: '5'
+          effective_unit_price_php: '250.00'
+          approved_procurement_cost_php: null
+          allocated_line_credit_php: '600.00'
+          designated_procurement_funding_php: '0.00'
+          unverified_pending_payment_php: '650.00'
+          clock_started_at: '2026-11-29T04:15:00.000000Z'
+          expires_at: '2026-12-01T04:15:00.000000Z'
+          pickup_deadline_at: null
+          has_issued_si: true
+          si_id: d6000000-0000-4000-8000-000000000001
+          verified_or_ids:
+            - d7000000-0000-4000-8000-000000000002
+        - commitment_kind: so_unpaid_available_reservation
+          resource_id: d1000000-0000-4000-8000-000000000006
+          line_id: d2000000-0000-4000-8000-000000000016
+          reservation_id: d3000000-0000-4000-8000-000000000016
+          variant_id: e1000000-0000-4000-8000-000000000002
+          quantity_scale: 3
+          quantity: '2.500'
+          effective_unit_price_php: '100.00'
+          approved_procurement_cost_php: null
+          allocated_line_credit_php: '0.00'
+          designated_procurement_funding_php: '0.00'
+          unverified_pending_payment_php: '250.00'
+          clock_started_at: '2026-11-29T04:10:00.000000Z'
+          expires_at: '2026-12-01T04:10:00.000000Z'
+          pickup_deadline_at: null
+          has_issued_si: true
+          si_id: d6000000-0000-4000-8000-000000000006
+          verified_or_ids: []
+        - commitment_kind: so_paid_available_reservation
+          resource_id: d1000000-0000-4000-8000-000000000007
+          line_id: d2000000-0000-4000-8000-000000000017
+          reservation_id: d3000000-0000-4000-8000-000000000017
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          quantity: '3'
+          effective_unit_price_php: '250.00'
+          approved_procurement_cost_php: null
+          allocated_line_credit_php: '750.00'
+          designated_procurement_funding_php: '0.00'
+          unverified_pending_payment_php: '0.00'
+          clock_started_at: '2026-11-29T04:00:00.000000Z'
+          expires_at: null
+          pickup_deadline_at: '2026-12-05T04:00:00.000000Z'
+          has_issued_si: true
+          si_id: d6000000-0000-4000-8000-000000000007
+          verified_or_ids:
+            - d7000000-0000-4000-8000-000000000017
+        - commitment_kind: so_funded_backorder
+          resource_id: d1000000-0000-4000-8000-000000000003
+          line_id: d2000000-0000-4000-8000-000000000003
+          reservation_id: null
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          quantity: '4'
+          effective_unit_price_php: '250.00'
+          approved_procurement_cost_php: '400.00'
+          allocated_line_credit_php: '400.00'
+          designated_procurement_funding_php: '400.00'
+          unverified_pending_payment_php: '0.00'
+          clock_started_at: '2026-11-29T04:12:00.000000Z'
+          expires_at: null
+          pickup_deadline_at: null
+          has_issued_si: true
+          si_id: d6000000-0000-4000-8000-000000000003
+          verified_or_ids:
+            - d7000000-0000-4000-8000-000000000001
+        - commitment_kind: so_paid_overdue_pickup
+          resource_id: d1000000-0000-4000-8000-000000000008
+          line_id: d2000000-0000-4000-8000-000000000018
+          reservation_id: d3000000-0000-4000-8000-000000000018
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          quantity: '2'
+          effective_unit_price_php: '250.00'
+          approved_procurement_cost_php: null
+          allocated_line_credit_php: '500.00'
+          designated_procurement_funding_php: '0.00'
+          unverified_pending_payment_php: '0.00'
+          clock_started_at: '2026-11-20T04:00:00.000000Z'
+          expires_at: null
+          pickup_deadline_at: '2026-11-28T04:00:00.000000Z'
+          has_issued_si: true
+          si_id: d6000000-0000-4000-8000-000000000008
+          verified_or_ids:
+            - d7000000-0000-4000-8000-000000000018
+    output:
+      outcome: ready
+      evaluated_at: '2026-12-01T04:15:00.000000Z'
+      boundary_rule_applied: 'now >= expires_at'
+      rsv_01_outcomes:
+        - so_id: d1000000-0000-4000-8000-000000000001
+          so_line_id: d2000000-0000-4000-8000-000000000001
+          reservation_id: d3000000-0000-4000-8000-000000000001
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          action: partial_floor_protected_and_unpaid_released
+          from_demand_state: reserved_unpaid
+          to_demand_state: payment_hold_reservation_expired
+          original_reserved_quantity: '5'
+          protected_paid_quantity: '2'
+          released_unpaid_quantity: '3'
+          allocated_line_credit_php: '600.00'
+          retained_fractional_credit_php: '100.00'
+          credit_forfeited_php: '0.00'
+          protected_reservation_expires_at: null
+          expiry_alert_active: true
+        - so_id: d1000000-0000-4000-8000-000000000006
+          so_line_id: d2000000-0000-4000-8000-000000000016
+          reservation_id: d3000000-0000-4000-8000-000000000016
+          variant_id: e1000000-0000-4000-8000-000000000002
+          quantity_scale: 3
+          action: expired_full_unpaid
+          from_demand_state: reserved_unpaid
+          to_demand_state: payment_hold_reservation_expired
+          original_reserved_quantity: '2.500'
+          protected_paid_quantity: '0.000'
+          released_unpaid_quantity: '2.500'
+          allocated_line_credit_php: '0.00'
+          retained_fractional_credit_php: '0.00'
+          credit_forfeited_php: '0.00'
+          protected_reservation_expires_at: null
+          expiry_alert_active: true
+      rsv_04_outcomes: []
+      untouched_commitments:
+        - commitment_kind: rf_reservation
+          resource_id: c1000000-0000-4000-8000-000000000001
+          line_id: c2000000-0000-4000-8000-000000000001
+          released_quantity: '0'
+          credit_forfeited_php: '0.00'
+          pickup_overdue_alert_active: false
+          reason: Internal RF reservations do not expire on SO 48-hour payment clocks (AC-08).
+        - commitment_kind: so_paid_available_reservation
+          resource_id: d1000000-0000-4000-8000-000000000007
+          line_id: d2000000-0000-4000-8000-000000000017
+          released_quantity: '0'
+          credit_forfeited_php: '0.00'
+          pickup_overdue_alert_active: false
+          reason: Fully paid available SO reservation is protected with null expiry.
+        - commitment_kind: so_funded_backorder
+          resource_id: d1000000-0000-4000-8000-000000000003
+          line_id: d2000000-0000-4000-8000-000000000003
+          released_quantity: '0'
+          credit_forfeited_php: '0.00'
+          pickup_overdue_alert_active: false
+          reason: Funded SO backorder commitment remains protected.
+        - commitment_kind: so_paid_overdue_pickup
+          resource_id: d1000000-0000-4000-8000-000000000008
+          line_id: d2000000-0000-4000-8000-000000000018
+          released_quantity: '0'
+          credit_forfeited_php: '0.00'
+          pickup_overdue_alert_active: true
+          reason: Paid overdue pickup surfaces so_pickup_overdue alert without auto-expiry or forfeiture (SO-11/RSV-10).
+      rsv_09_late_payment_routes: []
+      emitted_events_planned:
+        - stage3.sales-order.changed.v1
+
+  - name: stage3-04-process-deadlines-ac09-rsv04-unfunded-lapse
+    participantId: processDueSoDeadlines
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      trigger_mode: scheduled_catch_up
+      evaluated_at: '2026-12-01T04:20:00.000000Z'
+      target_so_ids:
+        - d1000000-0000-4000-8000-000000000001
+      public_http_bypass_used: false
+      candidate_commitments:
+        - commitment_kind: so_accepted_backorder_unfunded
+          resource_id: d1000000-0000-4000-8000-000000000001
+          line_id: d2000000-0000-4000-8000-000000000001
+          reservation_id: null
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          quantity: '3'
+          effective_unit_price_php: '250.00'
+          approved_procurement_cost_php: '450.00'
+          allocated_line_credit_php: '200.00'
+          designated_procurement_funding_php: '200.00'
+          unverified_pending_payment_php: '250.00'
+          clock_started_at: '2026-11-29T04:20:00.000000Z'
+          expires_at: '2026-12-01T04:20:00.000000Z'
+          pickup_deadline_at: null
+          has_issued_si: true
+          si_id: d6000000-0000-4000-8000-000000000001
+          verified_or_ids:
+            - d7000000-0000-4000-8000-000000000019
+    output:
+      outcome: ready
+      evaluated_at: '2026-12-01T04:20:00.000000Z'
+      boundary_rule_applied: 'now >= expires_at'
+      rsv_01_outcomes: []
+      rsv_04_outcomes:
+        - so_id: d1000000-0000-4000-8000-000000000001
+          so_line_id: d2000000-0000-4000-8000-000000000001
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          action: lapsed_with_partial_deposit_obligation
+          from_demand_state: backorder_awaiting_deposit
+          to_demand_state: backorder_unfunded_lapsed
+          lapsed_backorder_quantity: '3'
+          approved_procurement_cost_php: '450.00'
+          verified_designated_funding_php: '200.00'
+          automatic_si_adjustment_posted: true
+          si_adjustment_amount_php: '-750.00'
+          stage4_obligation:
+            obligation_id: d5000000-0000-4000-8000-000000000401
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000001
+            so_line_id: d2000000-0000-4000-8000-000000000001
+            status: pending_stage4_resolution
+            kind: partial_deposit_unfunded_lapse
+            amount_php: '200.00'
+            or_ids:
+              - d7000000-0000-4000-8000-000000000019
+            repf_id: null
+            po_id: null
+            linked_demand_canceled: false
+            blocks_so_closure: true
+            read_only_in_stage3: true
+            reason: Unfunded backorder lapsed at RSV-04 expiry; partial deposit PHP 200.00 retained for Stage 4 resolution without forfeiture (AC-09).
+            created_at: '2026-12-01T04:20:00.000000Z'
+          credit_forfeited_php: '0.00'
+      untouched_commitments: []
+      rsv_09_late_payment_routes: []
+      emitted_events_planned:
+        - stage3.sales-order.changed.v1
+        - stage3.sales-invoice.changed.v1
+
+  - name: stage3-04-process-deadlines-timely-payment-wins-race
+    participantId: processDueSoDeadlines
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      trigger_mode: inline_commit_time_lock
+      evaluated_at: '2026-12-01T04:14:59.000000Z'
+      target_so_ids:
+        - d1000000-0000-4000-8000-000000000009
+      public_http_bypass_used: false
+      candidate_commitments:
+        - commitment_kind: so_unpaid_available_reservation
+          resource_id: d1000000-0000-4000-8000-000000000009
+          line_id: d2000000-0000-4000-8000-000000000019
+          reservation_id: d3000000-0000-4000-8000-000000000019
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          quantity: '2'
+          effective_unit_price_php: '250.00'
+          approved_procurement_cost_php: null
+          allocated_line_credit_php: '500.00'
+          designated_procurement_funding_php: '0.00'
+          unverified_pending_payment_php: '0.00'
+          clock_started_at: '2026-11-29T04:15:00.000000Z'
+          expires_at: '2026-12-01T04:15:00.000000Z'
+          pickup_deadline_at: null
+          has_issued_si: true
+          si_id: d6000000-0000-4000-8000-000000000009
+          verified_or_ids:
+            - d7000000-0000-4000-8000-000000000020
+        - commitment_kind: so_accepted_backorder_unfunded
+          resource_id: d1000000-0000-4000-8000-000000000009
+          line_id: d2000000-0000-4000-8000-000000000020
+          reservation_id: null
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          quantity: '3'
+          effective_unit_price_php: '250.00'
+          approved_procurement_cost_php: '450.00'
+          allocated_line_credit_php: '450.00'
+          designated_procurement_funding_php: '450.00'
+          unverified_pending_payment_php: '0.00'
+          clock_started_at: '2026-11-29T04:15:00.000000Z'
+          expires_at: '2026-12-01T04:15:00.000000Z'
+          pickup_deadline_at: null
+          has_issued_si: true
+          si_id: d6000000-0000-4000-8000-000000000009
+          verified_or_ids:
+            - d7000000-0000-4000-8000-000000000021
+    output:
+      outcome: ready
+      evaluated_at: '2026-12-01T04:14:59.000000Z'
+      boundary_rule_applied: 'now >= expires_at'
+      rsv_01_outcomes:
+        - so_id: d1000000-0000-4000-8000-000000000009
+          so_line_id: d2000000-0000-4000-8000-000000000019
+          reservation_id: d3000000-0000-4000-8000-000000000019
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          action: race_won_by_timely_payment
+          from_demand_state: reserved_unpaid
+          to_demand_state: reserved_paid_protected
+          original_reserved_quantity: '2'
+          protected_paid_quantity: '2'
+          released_unpaid_quantity: '0'
+          allocated_line_credit_php: '500.00'
+          retained_fractional_credit_php: '0.00'
+          credit_forfeited_php: '0.00'
+          protected_reservation_expires_at: null
+          expiry_alert_active: false
+      rsv_04_outcomes:
+        - so_id: d1000000-0000-4000-8000-000000000009
+          so_line_id: d2000000-0000-4000-8000-000000000020
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          action: race_won_by_timely_funding
+          from_demand_state: backorder_awaiting_deposit
+          to_demand_state: backorder_funded
+          lapsed_backorder_quantity: '0'
+          approved_procurement_cost_php: '450.00'
+          verified_designated_funding_php: '450.00'
+          automatic_si_adjustment_posted: false
+          si_adjustment_amount_php: null
+          stage4_obligation: null
+          credit_forfeited_php: '0.00'
+      untouched_commitments: []
+      rsv_09_late_payment_routes: []
+      emitted_events_planned:
+        - stage3.sales-order.changed.v1
+
+  - name: stage3-04-process-deadlines-expiry-wins-race-and-rsv09-recheck
+    participantId: processDueSoDeadlines
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      trigger_mode: inline_commit_time_lock
+      evaluated_at: '2026-12-01T04:15:00.000000Z'
+      target_so_ids:
+        - d1000000-0000-4000-8000-000000000010
+      public_http_bypass_used: false
+      candidate_commitments:
+        - commitment_kind: so_unpaid_available_reservation
+          resource_id: d1000000-0000-4000-8000-000000000010
+          line_id: d2000000-0000-4000-8000-000000000021
+          reservation_id: d3000000-0000-4000-8000-000000000021
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          quantity: '2'
+          effective_unit_price_php: '250.00'
+          approved_procurement_cost_php: null
+          allocated_line_credit_php: '0.00'
+          designated_procurement_funding_php: '0.00'
+          unverified_pending_payment_php: '500.00'
+          clock_started_at: '2026-11-29T04:15:00.000000Z'
+          expires_at: '2026-12-01T04:15:00.000000Z'
+          pickup_deadline_at: null
+          has_issued_si: true
+          si_id: d6000000-0000-4000-8000-000000000010
+          verified_or_ids: []
+    output:
+      outcome: ready
+      evaluated_at: '2026-12-01T04:15:00.000000Z'
+      boundary_rule_applied: 'now >= expires_at'
+      rsv_01_outcomes:
+        - so_id: d1000000-0000-4000-8000-000000000010
+          so_line_id: d2000000-0000-4000-8000-000000000021
+          reservation_id: d3000000-0000-4000-8000-000000000021
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          action: race_won_by_expiry_enter_rsv09
+          from_demand_state: reserved_unpaid
+          to_demand_state: payment_hold_reservation_expired
+          original_reserved_quantity: '2'
+          protected_paid_quantity: '0'
+          released_unpaid_quantity: '2'
+          allocated_line_credit_php: '0.00'
+          retained_fractional_credit_php: '0.00'
+          credit_forfeited_php: '0.00'
+          protected_reservation_expires_at: null
+          expiry_alert_active: true
+      rsv_04_outcomes: []
+      untouched_commitments: []
+      rsv_09_late_payment_routes:
+        - so_id: d1000000-0000-4000-8000-000000000010
+          so_line_id: d2000000-0000-4000-8000-000000000021
+          payment_id: d7000000-0000-4000-8000-000000000022
+          or_reference: CEBOR-2026-000022
+          verified_at: '2026-12-01T04:15:00.000000Z'
+          expired_at: '2026-12-01T04:15:00.000000Z'
+          recheck_participant: reserveSalesOrderStock
+          route_taken: new_reserved_paid_protected
+          preserved_expiry_history: true
+          stage4_obligation: null
+        - so_id: d1000000-0000-4000-8000-000000000011
+          so_line_id: d2000000-0000-4000-8000-000000000022
+          payment_id: d7000000-0000-4000-8000-000000000023
+          or_reference: CEBOR-2026-000023
+          verified_at: '2026-12-01T04:20:00.000000Z'
+          expired_at: '2026-12-01T04:15:00.000000Z'
+          recheck_participant: reserveSalesOrderStock
+          route_taken: stage4_late_payment_no_stock
+          preserved_expiry_history: true
+          stage4_obligation:
+            obligation_id: d5000000-0000-4000-8000-000000000402
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000011
+            so_line_id: d2000000-0000-4000-8000-000000000022
+            status: pending_stage4_resolution
+            kind: late_payment_no_stock
+            amount_php: '500.00'
+            or_ids:
+              - d7000000-0000-4000-8000-000000000023
+            repf_id: null
+            po_id: null
+            linked_demand_canceled: false
+            blocks_so_closure: true
+            read_only_in_stage3: true
+            reason: Late verified payment after RSV-01 expiry found zero sale-eligible stock and buyer declined backorder (AC-10/RSV-09).
+            created_at: '2026-12-01T04:20:00.000000Z'
+      emitted_events_planned:
+        - stage3.sales-order.changed.v1
+
+  - name: stage3-04-reserve-so-stock-funded-receiving-protected-ready
+    participantId: reserveSoStock
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000015
+      so_id: d1000000-0000-4000-8000-000000000003
+      committed_at: '2026-11-30T08:00:00.000000Z'
+      lines:
+        - so_line_id: d2000000-0000-4000-8000-000000000003
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          requested_quantity: '4'
+          protection_mode: replenished_backorder_protected
+          preferred_lot_ids:
+            - f1000000-0000-4000-8000-000000000040
+      candidate_lots:
+        - lot_id: f1000000-0000-4000-8000-000000000040
+          variant_id: e1000000-0000-4000-8000-000000000001
+          basis_segment_id: f2000000-0000-4000-8000-000000000040
+          lot_condition: usable
+          custody: stockroom
+          total_quantity: '6'
+          held_quantity: '0'
+          reserved_quantity: '0'
+          available_quantity: '6'
+          restriction:
+            state: unrestricted
+            allowed_uses:
+              - internal_use
+              - sale
+              - booth_custody
+            event_ids: []
+            requesting_unit_ids: []
+            effective_from: null
+            effective_until: null
+            interpretation_id: null
+            source_condition_reference: null
+    output:
+      outcome: ready
+      rejection_code: null
+      line_outcomes:
+        - so_line_id: d2000000-0000-4000-8000-000000000003
+          reserved_quantity: '4'
+          unmet_shortage_quantity: '0'
+          demand_state: backorder_replenished_protected
+          rsv_01_expires_at: null
+      reservations:
+        - reservation_id: d3000000-0000-4000-8000-000000000040
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_line_id: d2000000-0000-4000-8000-000000000003
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          status: backorder_replenished_protected
+          quantity: '4'
+          consumed_quantity: '0'
+          released_quantity: '0'
+          intervals:
+            - lot_id: f1000000-0000-4000-8000-000000000040
+              basis_segment_id: f2000000-0000-4000-8000-000000000040
+              offset_quantity: '0'
+              quantity: '4'
+          source_lot_condition: usable
+          source_lot_custody: stockroom
+          excluded_non_saleable_lot_ids: []
+          rsv_01_expires_at: null
+          created_at: '2026-11-30T08:00:00.000000Z'
+          updated_at: '2026-11-30T08:00:00.000000Z'
+      excluded_lots: []
+
+  - name: stage3-04-verify-funding-gate-cost-exceeded-rejected
+    participantId: verifySoProcurementFundingGate
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000014
+      repf_id: e8000000-0000-4000-8000-000000000004
+      evaluated_at: '2026-11-29T04:22:00.000000Z'
+      lines:
+        - so_id: d1000000-0000-4000-8000-000000000004
+          so_line_id: d2000000-0000-4000-8000-000000000014
+          required_quantity: '3'
+          funding_designation_ids: []
+    output:
+      outcome: rejected
+      rejection_code: backorder_cost_review_required
+      verified_lines: []
+
+  - name: stage3-04-verify-funding-gate-rsv04-lapsed-rejected
+    participantId: verifySoProcurementFundingGate
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000014
+      repf_id: e8000000-0000-4000-8000-000000000005
+      evaluated_at: '2026-12-01T04:20:00.000000Z'
+      lines:
+        - so_id: d1000000-0000-4000-8000-000000000001
+          so_line_id: d2000000-0000-4000-8000-000000000001
+          required_quantity: '3'
+          funding_designation_ids:
+            - d7100000-0000-4000-8000-000000000019
+    output:
+      outcome: rejected
+      rejection_code: funding_clock_expired
+      verified_lines: []
+
+compatibility_cases:
+  - name: stage3-04-repf-dedicated-so-shortage-buyer-or-deposit
+    compatibilityKey: repfSoShortageExtension
+    schema: '#/components/schemas/Stage3RepfExtension'
+    value:
+      id: e8000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      repf_reference: CEBREPF-2026-000011
+      status: approved
+      version: 3
+      material_version: 2
+      funding_source: buyer_or_deposit
+      trigger_kinds:
+        - so_shortage
+      estimated_total_php: '400.00'
+      chapter_funds_total_php: '0.00'
+      buyer_or_deposit_total_php: '400.00'
+      so_funding_gate_verified: true
+      linked_demand_canceled: false
+      lines:
+        - id: e8100000-0000-4000-8000-000000000001
+          line_number: 1
+          trigger_kind: so_shortage
+          funding_source: buyer_or_deposit
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          requested_quantity: '4'
+          estimated_unit_cost_php: '100.00'
+          estimated_line_total_php: '400.00'
+          rf_id: null
+          rf_line_id: null
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_line_id: d2000000-0000-4000-8000-000000000003
+          funding_designation_ids:
+            - d7100000-0000-4000-8000-000000000001
+          so_funding_attribution:
+            funding_source: buyer_or_deposit
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            approved_procurement_cost_php: '400.00'
+            verified_designated_funding_php: '400.00'
+            funding_designation_ids:
+              - d7100000-0000-4000-8000-000000000001
+            verified_or_references:
+              - CEBOR-2026-000001
+          linked_demand_canceled: false
+          linked_demand_canceled_at: null
+
+  - name: stage3-04-repf-mixed-rf-and-so-shortage-addac11
+    compatibilityKey: repfSoShortageExtension
+    schema: '#/components/schemas/Stage3RepfExtension'
+    value:
+      id: e8000000-0000-4000-8000-000000000010
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      repf_reference: CEBREPF-2026-000012
+      status: pending_budget_review
+      version: 2
+      material_version: 1
+      funding_source: mixed
+      trigger_kinds:
+        - rf_shortage
+        - so_shortage
+      estimated_total_php: '900.00'
+      chapter_funds_total_php: '500.00'
+      buyer_or_deposit_total_php: '400.00'
+      so_funding_gate_verified: true
+      linked_demand_canceled: false
+      lines:
+        - id: e8100000-0000-4000-8000-000000000011
+          line_number: 1
+          trigger_kind: rf_shortage
+          funding_source: chapter_funds
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          requested_quantity: '5'
+          estimated_unit_cost_php: '100.00'
+          estimated_line_total_php: '500.00'
+          rf_id: c1000000-0000-4000-8000-000000000001
+          rf_line_id: c2000000-0000-4000-8000-000000000001
+          so_id: null
+          so_line_id: null
+          funding_designation_ids: []
+          so_funding_attribution: null
+          linked_demand_canceled: false
+          linked_demand_canceled_at: null
+        - id: e8100000-0000-4000-8000-000000000012
+          line_number: 2
+          trigger_kind: so_shortage
+          funding_source: buyer_or_deposit
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          requested_quantity: '4'
+          estimated_unit_cost_php: '100.00'
+          estimated_line_total_php: '400.00'
+          rf_id: null
+          rf_line_id: null
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_line_id: d2000000-0000-4000-8000-000000000003
+          funding_designation_ids:
+            - d7100000-0000-4000-8000-000000000001
+          so_funding_attribution:
+            funding_source: buyer_or_deposit
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            approved_procurement_cost_php: '400.00'
+            verified_designated_funding_php: '400.00'
+            funding_designation_ids:
+              - d7100000-0000-4000-8000-000000000001
+            verified_or_references:
+              - CEBOR-2026-000001
+          linked_demand_canceled: false
+          linked_demand_canceled_at: null
+
+  - name: stage3-04-repf-chapter-funds-without-buyer-or-addac11
+    compatibilityKey: repfSoShortageExtension
+    schema: '#/components/schemas/Stage3RepfExtension'
+    value:
+      id: e8000000-0000-4000-8000-000000000011
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      repf_reference: CEBREPF-2026-000013
+      status: approved
+      version: 3
+      material_version: 1
+      funding_source: chapter_funds
+      trigger_kinds:
+        - rf_shortage
+        - rop_replenishment
+      estimated_total_php: '800.00'
+      chapter_funds_total_php: '800.00'
+      buyer_or_deposit_total_php: '0.00'
+      so_funding_gate_verified: false
+      linked_demand_canceled: false
+      lines:
+        - id: e8100000-0000-4000-8000-000000000013
+          line_number: 1
+          trigger_kind: rf_shortage
+          funding_source: chapter_funds
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          requested_quantity: '5'
+          estimated_unit_cost_php: '100.00'
+          estimated_line_total_php: '500.00'
+          rf_id: c1000000-0000-4000-8000-000000000002
+          rf_line_id: c2000000-0000-4000-8000-000000000002
+          so_id: null
+          so_line_id: null
+          funding_designation_ids: []
+          so_funding_attribution: null
+          linked_demand_canceled: false
+          linked_demand_canceled_at: null
+        - id: e8100000-0000-4000-8000-000000000014
+          line_number: 2
+          trigger_kind: rop_replenishment
+          funding_source: chapter_funds
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          requested_quantity: '3'
+          estimated_unit_cost_php: '100.00'
+          estimated_line_total_php: '300.00'
+          rf_id: null
+          rf_line_id: null
+          so_id: null
+          so_line_id: null
+          funding_designation_ids: []
+          so_funding_attribution: null
+          linked_demand_canceled: false
+          linked_demand_canceled_at: null
+
+  - name: stage3-04-replenishment-needs-non-overlapping-so-shortage
+    compatibilityKey: replenishmentNeedsSoShortageExtension
+    schema: '#/components/schemas/Stage3ReplenishmentNeedExtension'
+    value:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      variant_id: e1000000-0000-4000-8000-000000000001
+      quantity_scale: 0
+      usable_stockroom_on_hand: '12'
+      eligible_usable_stockroom_on_hand: '12'
+      active_rf_reservations: '4'
+      active_so_reservations: '5'
+      eligible_available_to_allocate: '3'
+      gross_rf_shortage_need: '5'
+      gross_rop_replenishment_need: '3'
+      gross_funded_so_shortage_need: '4'
+      gross_combined_need: '12'
+      open_chapter_inbound_coverage: '2'
+      open_so_funded_inbound_coverage: '4'
+      total_open_inbound_coverage: '6'
+      uncovered_rf_shortage_quantity: '3'
+      uncovered_rop_replenishment_quantity: '3'
+      uncovered_funded_so_shortage_quantity: '0'
+      proposed_uncovered_quantity: '6'
+      contributing_funded_so_lines:
+        - so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          so_line_id: d2000000-0000-4000-8000-000000000003
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          funded_backorder_quantity: '4'
+          verified_designated_funding_php: '400.00'
+          approved_procurement_cost_php: '400.00'
+          funding_designation_ids:
+            - d7100000-0000-4000-8000-000000000001
+      unfunded_so_shortage_excluded: true
+      so_funded_inbound_isolated_from_chapter_inbound: true
+      observed_at: '2026-11-29T04:30:00.000000Z'
+
+  - name: stage3-04-post-receiving-report-funded-so-protection
+    compatibilityKey: postReceivingReportFundedSoProtection
+    schema: '#/components/schemas/FundedSoReceivingProtectionOutcome'
+    value:
+      rm_id: e9000000-0000-4000-8000-000000000001
+      rm_reference: CEBRM-2026-000021
+      po_id: ea000000-0000-4000-8000-000000000001
+      committed_at: '2026-11-30T08:00:00.000000Z'
+      atomic_same_mysql_commit: true
+      reservation_participant: reserveSoStock
+      co_emitted_event: stage3.sales-order.changed.v1
+      allocations:
+        - so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          so_line_id: d2000000-0000-4000-8000-000000000003
+          po_id: ea000000-0000-4000-8000-000000000001
+          po_line_id: ea100000-0000-4000-8000-000000000001
+          variant_id: e1000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          accepted_usable_quantity: '6'
+          open_funded_backorder_quantity: '4'
+          protected_so_quantity: '4'
+          excess_to_unrestricted_stockroom_quantity: '2'
+          from_demand_state: backorder_funded
+          to_demand_state: backorder_replenished_protected
+          reservation:
+            reservation_id: d3000000-0000-4000-8000-000000000040
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            variant_id: e1000000-0000-4000-8000-000000000001
+            unit_id: e2000000-0000-4000-8000-000000000001
+            quantity_scale: 0
+            status: backorder_replenished_protected
+            quantity: '4'
+            consumed_quantity: '0'
+            released_quantity: '0'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000040
+                basis_segment_id: f2000000-0000-4000-8000-000000000040
+                offset_quantity: '0'
+                quantity: '4'
+            source_lot_condition: usable
+            source_lot_custody: stockroom
+            excluded_non_saleable_lot_ids: []
+            rsv_01_expires_at: null
+            created_at: '2026-11-30T08:00:00.000000Z'
+            updated_at: '2026-11-30T08:00:00.000000Z'
+
+  - name: stage3-04-cancel-funded-so-ac20-open-repf-po-compatibility
+    compatibilityKey: cancelSalesOrderFundedProcurementCompatibility
+    schema: '#/components/schemas/FundedSoCancellationCompatibilityOutcome'
+    value:
+      so_id: d1000000-0000-4000-8000-000000000003
+      so_reference: CEBSO-2026-000003
+      committed_at: '2026-11-30T09:00:00.000000Z'
+      flagged_open_repfs:
+        - document_kind: repf
+          document_id: e8000000-0000-4000-8000-000000000001
+          document_reference: CEBREPF-2026-000011
+          line_id: e8100000-0000-4000-8000-000000000001
+          linked_demand_canceled: true
+          linked_demand_canceled_at: '2026-11-30T09:00:00.000000Z'
+          history_action: linked_demand_canceled
+          version_incremented: true
+          material_version_incremented: false
+      flagged_open_pos:
+        - document_kind: purchase_order
+          document_id: ea000000-0000-4000-8000-000000000001
+          document_reference: CEBPO-2026-000009
+          line_id: ea100000-0000-4000-8000-000000000001
+          linked_demand_canceled: true
+          linked_demand_canceled_at: '2026-11-30T09:00:00.000000Z'
+          history_action: linked_demand_canceled
+          version_incremented: true
+          material_version_incremented: false
+      financial_resolution_obligations:
+        - obligation_id: d5000000-0000-4000-8000-000000000403
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_line_id: d2000000-0000-4000-8000-000000000003
+          status: pending_stage4_resolution
+          kind: funded_so_cancellation
+          amount_php: '400.00'
+          or_ids:
+            - d7000000-0000-4000-8000-000000000001
+          repf_id: e8000000-0000-4000-8000-000000000001
+          po_id: ea000000-0000-4000-8000-000000000001
+          linked_demand_canceled: true
+          blocks_so_closure: true
+          read_only_in_stage3: true
+          reason: Funded SO canceled while linked RepF/PO remain open; buyer funds and supplier commitments preserved for Stage 4 resolution (AC-20).
+          created_at: '2026-11-30T09:00:00.000000Z'
+      paid_stock_auto_released: false
+      buyer_funds_forfeited: false
+      supplier_commitments_preserved: true
+      co_emitted_events:
+        - stage2.repf.changed.v1
+        - stage2.purchase-order.changed.v1
+        - stage3.sales-order.changed.v1

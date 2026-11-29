@@ -2,24 +2,26 @@ openapi: 3.1.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: YSP Stage 3 canonical HTTP agreement
-  version: 0.3.0
+  version: 0.4.0
   description: >-
-    Specification #38 canonical Stage 3 contract package (Tickets 01-03).
+    Specification #38 canonical Stage 3 contract package (Tickets 01-04).
     Reuses Stage 1 and Stage 2 transport, cookie/CSRF security, X-Action-Key
     idempotency, 5-minute snapshot-bound cursor pagination, scalar quantity/PHP/UTC
     formats, error/blocker envelopes, and BoundedRestriction verbatim while
     declaring explicit supersession of legacy non-canonical buyer, sales-order,
     and handover placeholder routes. Defines controlled CLI-only Stage 3 policies,
-    fixed 48-hour RSV-01/RSV-04 invariants, additive Stage 3 EvidencePurpose
-    values, chapter-scoped Buyers, Sales Order lifecycle/review/reservations/
-    acceptance/communications/cancellation, full-order Sales Invoices and
-    immutable linked adjustments, verified payments and once-only OR issuance
-    with global cross-chapter duplicate reference protection, exact PAY-06 credit
-    allocation, live SO financial summaries, read-only Stage 4 financial-resolution
-    obligations, /sales-operations/* and /finance-operations/* recovery,
-    x-stage3-finance-participants, and server-restricted searchable candidate
-    pickers. agreement.md defines normative ownership, locking, authority, and UI
-    consumer rules.
+    fixed 48-hour RSV-01/RSV-04 invariants, two-clock inline and CLI/scheduled
+    deadline catch-up (processDueSoDeadlines), backorder cost gate (RSV-05/RSV-06),
+    additive Stage 3 EvidencePurpose values, chapter-scoped Buyers, Sales Order
+    lifecycle/review/reservations/acceptance/communications/cancellation, full-order
+    Sales Invoices and immutable linked adjustments, verified payments and
+    once-only OR issuance with global cross-chapter duplicate reference protection,
+    exact PAY-06 credit allocation, live SO financial summaries, read-only Stage 4
+    financial-resolution obligations, /sales-operations/* and /finance-operations/*
+    recovery, x-stage3-finance-participants, additive Stage 2 so_shortage RepF/
+    receiving/cancellation compatibility, and server-restricted searchable
+    candidate pickers. agreement.md defines normative ownership, locking,
+    authority, and UI consumer rules.
 servers:
   - url: /
     description: Same origin as the browser; HTTPS required except isolated loopback development.
@@ -29,6 +31,8 @@ tags:
     description: Chapter-scoped external and member buyer records owned by Glenn (zero buyer login accounts; snapshotted onto SO/SI/OR/DR).
   - name: Sales Orders
     description: Track 1 Sales Order intake, independent GOV-07 review, lot-interval stock reservations, buyer acceptance/communications, formal cancellation, and read-only Stage 4 resolution obligations owned by Glenn.
+  - name: Backorder Cost Gate
+    description: Finance backorder procurement cost approval (RSV-05) and independent RSV-06 exceedance resolution owned by Efren.
   - name: Sales Invoices
     description: Immutable full-order Sales Invoices and linked SalesInvoiceAdjustment records owned by Efren (SI is never proof of payment and never authorizes release).
   - name: Payments & Official Receipts
@@ -2289,11 +2293,11 @@ paths:
       summary: Recover a committed finance operation receipt by operation name and action key
       description: >-
         Recovers the immutable committed action receipt for an uncertain Stage 3
-        Sales Invoice, Payment, Official Receipt, or Credit Allocation mutation.
-        Strictly limited to the original immutable actor who still holds
-        current chapter membership, finance_operations.read, and the
-        originating mutation's current required action duty. Unknown, in-flight,
-        foreign-chapter, or other-actor receipts return uniform 404
+        Sales Invoice, Payment, Official Receipt, Credit Allocation, or
+        Backorder Cost Gate mutation. Strictly limited to the original immutable
+        actor who still holds current chapter membership, finance_operations.read,
+        and the originating mutation's current required action duty. Unknown,
+        in-flight, foreign-chapter, or other-actor receipts return uniform 404
         operation_not_found. Never log query strings containing action_key.
       security:
         - browserSession: []
@@ -2324,6 +2328,128 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/backorder-cost-approvals:
+    post:
+      operationId: approveBackorderProcurementCost
+      tags:
+        - Backorder Cost Gate
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.approve_backorder_cost
+      summary: Approve estimated procurement cost for an SO backorder line (RSV-05/RSV-06)
+      description: >-
+        Finance-gated RSV-05 backorder procurement cost approval prior to
+        requesting buyer deposit or opening so_shortage RepFs. Evaluates inline
+        commit-time deadlines first. When estimated_procurement_cost_php <=
+        agreed_selling_amount_php, clears the cost gate (moving
+        backorder_pending_cost -> backorder_awaiting_acceptance or
+        backorder_awaiting_deposit with a 48-hour RSV-04 deadline once buyer
+        acceptance is recorded). When estimated_procurement_cost_php >
+        agreed_selling_amount_php (RSV-06), routes the line to
+        backorder_cost_review_required with deposit_request_permitted false and
+        repf_funding_gate_eligible false until resolveBackorderCostExceedance
+        resolves it.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveBackorderProcurementCostRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/BackorderCostGateMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/FinanceMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/backorder-cost-reviews:
+    post:
+      operationId: resolveBackorderCostExceedance
+      tags:
+        - Backorder Cost Gate
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.resolve_backorder_cost
+      summary: Resolve an RSV-06 backorder procurement cost exceedance independently
+      description: >-
+        Independent SALES_REVIEWER, BUDGET_APPROVER, or CHAPTER_HEAD resolution
+        (actor != so.prepared_by.user_id, 403 independence_required) for a line
+        in backorder_cost_review_required where Finance's approved procurement
+        cost exceeded agreed selling amount (RSV-06). Either approves revised
+        Stage-1-price-backed terms requiring fresh buyer acceptance
+        (backorder_awaiting_acceptance) or cancels the backorder line
+        (canceled).
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveBackorderCostExceedanceRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/BackorderCostGateMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderReviewDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
   /api/v1/chapters/{chapter_id}/finance-operations/{operation_id}:
     get:
       operationId: readFinanceOperation
@@ -2339,12 +2465,12 @@ paths:
       summary: Read a committed finance operation receipt by operation ID
       description: >-
         Reads the immutable committed action receipt by its server-assigned
-        operation_id for Sales Invoice, Payment, Official Receipt, and Credit
-        Allocation mutations. Strictly limited to the original immutable actor
-        who still holds current chapter membership, finance_operations.read,
-        and the originating mutation's current required action duty. Unknown,
-        in-flight, foreign-chapter, or other-actor receipts return uniform 404
-        operation_not_found.
+        operation_id for Sales Invoice, Payment, Official Receipt, Credit
+        Allocation, and Backorder Cost Gate mutations. Strictly limited to the
+        original immutable actor who still holds current chapter membership,
+        finance_operations.read, and the originating mutation's current required
+        action duty. Unknown, in-flight, foreign-chapter, or other-actor
+        receipts return uniform 404 operation_not_found.
       security:
         - browserSession: []
       parameters:
@@ -3058,6 +3184,17 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/PaymentConflict'
+    BackorderCostGateMutationOk:
+      description: Backorder procurement cost approval or RSV-06 exceedance resolution committed and action receipt persisted.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BackorderCostDecisionDetail'
     ValidationFailed:
       description: Request validation failed with RFC 6901 request-relative field pointers.
       headers:
@@ -3377,6 +3514,7 @@ components:
         - allocation_exceeds_credit
         - insufficient_release_coverage
         - so_funding_gate_unmet
+        - backorder_cost_review_required
     Stage3Conflict:
       type: object
       additionalProperties: false
@@ -8419,7 +8557,9 @@ components:
         - verifyPaymentAndIssueOr
         - rejectPaymentSubmission
         - allocatePaymentCredit
-      description: Unsafe Stage 3 Sales Invoice, Payment, OR, and Credit Allocation operations recoverable through /finance-operations/*.
+        - approveBackorderProcurementCost
+        - resolveBackorderCostExceedance
+      description: Unsafe Stage 3 Sales Invoice, Payment, OR, Credit Allocation, and Backorder Cost Gate operations recoverable through /finance-operations/*.
     SalesInvoiceOperationReceipt:
       type: object
       additionalProperties: false
@@ -8530,10 +8670,64 @@ components:
           const: committed
         result:
           $ref: '#/components/schemas/Payment'
+    BackorderCostOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          type: string
+          enum:
+            - approveBackorderProcurementCost
+            - resolveBackorderCostExceedance
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          const: backorder_cost_decision
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status_code:
+          type: integer
+          enum:
+            - 200
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/BackorderCostDecision'
     FinanceOperationReceipt:
       oneOf:
         - $ref: '#/components/schemas/SalesInvoiceOperationReceipt'
         - $ref: '#/components/schemas/PaymentOperationReceipt'
+        - $ref: '#/components/schemas/BackorderCostOperationReceipt'
       description: Polymorphic committed finance action receipt discriminated by resource_kind.
     FinanceOperationResult:
       type: object
@@ -8803,6 +8997,1401 @@ components:
                 type: string
               verified_lines:
                 maxItems: 0
+    ApproveBackorderProcurementCostRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - so_line_id
+        - estimated_procurement_cost_php
+        - cost_basis_notes
+        - supplier_quote_reference
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        estimated_procurement_cost_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        cost_basis_notes:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        supplier_quote_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+    BackorderCostExceedanceDecision:
+      type: string
+      enum:
+        - revise_terms_require_fresh_buyer_acceptance
+        - cancel_backorder_line
+    ResolveBackorderCostExceedanceRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - so_line_id
+        - decision
+        - revised_unit_price_php
+        - revised_price_policy_id
+        - revised_price_policy_version
+        - reason
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        decision:
+          $ref: '#/components/schemas/BackorderCostExceedanceDecision'
+        revised_unit_price_php:
+          anyOf:
+            - $ref: '#/components/schemas/PositivePhpAmount'
+            - type: 'null'
+        revised_price_policy_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        revised_price_policy_version:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 2147483647
+            - type: 'null'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+      allOf:
+        - if:
+            properties:
+              decision:
+                const: revise_terms_require_fresh_buyer_acceptance
+          then:
+            properties:
+              revised_unit_price_php:
+                $ref: '#/components/schemas/PositivePhpAmount'
+              revised_price_policy_id:
+                $ref: '#/components/schemas/Uuid'
+              revised_price_policy_version:
+                type: integer
+                minimum: 1
+                maximum: 2147483647
+        - if:
+            properties:
+              decision:
+                const: cancel_backorder_line
+          then:
+            properties:
+              revised_unit_price_php:
+                type: 'null'
+              revised_price_policy_id:
+                type: 'null'
+              revised_price_policy_version:
+                type: 'null'
+    BackorderCostDecision:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chapter_id
+        - so_id
+        - so_reference
+        - so_line_id
+        - so_status
+        - so_preparer_user_id
+        - from_demand_state
+        - to_demand_state
+        - agreed_selling_amount_php
+        - estimated_procurement_cost_php
+        - cost_exceeds_agreed_selling_amount
+        - deposit_request_permitted
+        - repf_funding_gate_eligible
+        - resolution_action
+        - revised_unit_price_php
+        - revised_line_net_php
+        - requires_fresh_buyer_acceptance
+        - rsv_04_funding_expires_at
+        - cost_basis_notes
+        - supplier_quote_reference
+        - resolution_reason
+        - approved_by
+        - approved_at
+        - resolved_by
+        - resolved_at
+        - version
+        - material_version
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        so_status:
+          $ref: '#/components/schemas/SalesOrderStatus'
+        so_preparer_user_id:
+          $ref: '#/components/schemas/Uuid'
+        from_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        to_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        agreed_selling_amount_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        estimated_procurement_cost_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        cost_exceeds_agreed_selling_amount:
+          type: boolean
+        deposit_request_permitted:
+          type: boolean
+        repf_funding_gate_eligible:
+          type: boolean
+        resolution_action:
+          anyOf:
+            - $ref: '#/components/schemas/BackorderCostExceedanceDecision'
+            - type: 'null'
+        revised_unit_price_php:
+          anyOf:
+            - $ref: '#/components/schemas/PositivePhpAmount'
+            - type: 'null'
+        revised_line_net_php:
+          anyOf:
+            - $ref: '#/components/schemas/PhpAmount'
+            - type: 'null'
+        requires_fresh_buyer_acceptance:
+          type: boolean
+        rsv_04_funding_expires_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        cost_basis_notes:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        supplier_quote_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        resolution_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        approved_by:
+          $ref: '#/components/schemas/ActorSummary'
+        approved_at:
+          $ref: '#/components/schemas/UtcInstant'
+        resolved_by:
+          anyOf:
+            - $ref: '#/components/schemas/ActorSummary'
+            - type: 'null'
+        resolved_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+      allOf:
+        - if:
+            properties:
+              cost_exceeds_agreed_selling_amount:
+                const: true
+              resolution_action:
+                type: 'null'
+          then:
+            properties:
+              to_demand_state:
+                const: backorder_cost_review_required
+              deposit_request_permitted:
+                const: false
+              repf_funding_gate_eligible:
+                const: false
+              rsv_04_funding_expires_at:
+                type: 'null'
+              resolved_by:
+                type: 'null'
+              resolved_at:
+                type: 'null'
+        - if:
+            properties:
+              cost_exceeds_agreed_selling_amount:
+                const: false
+              resolution_action:
+                type: 'null'
+          then:
+            properties:
+              to_demand_state:
+                enum:
+                  - backorder_awaiting_acceptance
+                  - backorder_awaiting_deposit
+              deposit_request_permitted:
+                const: true
+              resolved_by:
+                type: 'null'
+              resolved_at:
+                type: 'null'
+        - if:
+            properties:
+              to_demand_state:
+                const: backorder_awaiting_acceptance
+          then:
+            properties:
+              rsv_04_funding_expires_at:
+                type: 'null'
+        - if:
+            properties:
+              resolution_action:
+                const: revise_terms_require_fresh_buyer_acceptance
+          then:
+            properties:
+              to_demand_state:
+                const: backorder_awaiting_acceptance
+              requires_fresh_buyer_acceptance:
+                const: true
+              deposit_request_permitted:
+                const: false
+              repf_funding_gate_eligible:
+                const: false
+              revised_unit_price_php:
+                $ref: '#/components/schemas/PositivePhpAmount'
+              rsv_04_funding_expires_at:
+                type: 'null'
+              resolved_by:
+                $ref: '#/components/schemas/ActorSummary'
+              resolved_at:
+                $ref: '#/components/schemas/UtcInstant'
+              resolution_reason:
+                type: string
+                minLength: 1
+                maxLength: 500
+                pattern: \S
+        - if:
+            properties:
+              resolution_action:
+                const: cancel_backorder_line
+          then:
+            properties:
+              to_demand_state:
+                const: canceled
+              requires_fresh_buyer_acceptance:
+                const: false
+              deposit_request_permitted:
+                const: false
+              repf_funding_gate_eligible:
+                const: false
+              rsv_04_funding_expires_at:
+                type: 'null'
+              resolved_by:
+                $ref: '#/components/schemas/ActorSummary'
+              resolved_at:
+                $ref: '#/components/schemas/UtcInstant'
+              resolution_reason:
+                type: string
+                minLength: 1
+                maxLength: 500
+                pattern: \S
+    BackorderCostDecisionDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/BackorderCostDecision'
+    DueDeadlineCommitmentSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - commitment_kind
+        - resource_id
+        - line_id
+        - reservation_id
+        - variant_id
+        - quantity_scale
+        - quantity
+        - effective_unit_price_php
+        - approved_procurement_cost_php
+        - allocated_line_credit_php
+        - designated_procurement_funding_php
+        - unverified_pending_payment_php
+        - clock_started_at
+        - expires_at
+        - pickup_deadline_at
+        - has_issued_si
+        - si_id
+        - verified_or_ids
+      properties:
+        commitment_kind:
+          enum:
+            - rf_reservation
+            - so_unpaid_available_reservation
+            - so_paid_available_reservation
+            - so_accepted_backorder_unfunded
+            - so_funded_backorder
+            - so_paid_overdue_pickup
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        line_id:
+          $ref: '#/components/schemas/Uuid'
+        reservation_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        effective_unit_price_php:
+          anyOf:
+            - $ref: '#/components/schemas/PositivePhpAmount'
+            - type: 'null'
+        approved_procurement_cost_php:
+          anyOf:
+            - $ref: '#/components/schemas/PositivePhpAmount'
+            - type: 'null'
+        allocated_line_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
+        designated_procurement_funding_php:
+          $ref: '#/components/schemas/PhpAmount'
+        unverified_pending_payment_php:
+          $ref: '#/components/schemas/PhpAmount'
+        clock_started_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        expires_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        pickup_deadline_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        has_issued_si:
+          type: boolean
+        si_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        verified_or_ids:
+          type: array
+          minItems: 0
+          maxItems: 50
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+    ProcessDueSoDeadlinesInput:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - trigger_mode
+        - evaluated_at
+        - target_so_ids
+        - public_http_bypass_used
+        - candidate_commitments
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        trigger_mode:
+          enum:
+            - inline_commit_time_lock
+            - scheduled_catch_up
+            - cli_verification_seam
+        evaluated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        target_so_ids:
+          anyOf:
+            - type: array
+              minItems: 1
+              maxItems: 100
+              uniqueItems: true
+              items:
+                $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        public_http_bypass_used:
+          const: false
+        candidate_commitments:
+          type: array
+          minItems: 0
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/DueDeadlineCommitmentSnapshot'
+    Rsv01DeadlineLineOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - so_line_id
+        - reservation_id
+        - variant_id
+        - quantity_scale
+        - action
+        - from_demand_state
+        - to_demand_state
+        - original_reserved_quantity
+        - protected_paid_quantity
+        - released_unpaid_quantity
+        - allocated_line_credit_php
+        - retained_fractional_credit_php
+        - credit_forfeited_php
+        - protected_reservation_expires_at
+        - expiry_alert_active
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        reservation_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        action:
+          enum:
+            - protected_unchanged
+            - expired_full_unpaid
+            - partial_floor_protected_and_unpaid_released
+            - race_won_by_timely_payment
+            - race_won_by_expiry_enter_rsv09
+        from_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        to_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        original_reserved_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        protected_paid_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        released_unpaid_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        allocated_line_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
+        retained_fractional_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
+        credit_forfeited_php:
+          const: '0.00'
+        protected_reservation_expires_at:
+          type: 'null'
+        expiry_alert_active:
+          type: boolean
+    Rsv04DeadlineLineOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - so_line_id
+        - variant_id
+        - quantity_scale
+        - action
+        - from_demand_state
+        - to_demand_state
+        - lapsed_backorder_quantity
+        - approved_procurement_cost_php
+        - verified_designated_funding_php
+        - automatic_si_adjustment_posted
+        - si_adjustment_amount_php
+        - stage4_obligation
+        - credit_forfeited_php
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        action:
+          enum:
+            - protected_funded_unchanged
+            - lapsed_unfunded
+            - lapsed_with_partial_deposit_obligation
+            - race_won_by_timely_funding
+            - race_won_by_lapse
+        from_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        to_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        lapsed_backorder_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        approved_procurement_cost_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        verified_designated_funding_php:
+          $ref: '#/components/schemas/PhpAmount'
+        automatic_si_adjustment_posted:
+          type: boolean
+        si_adjustment_amount_php:
+          anyOf:
+            - $ref: '#/components/schemas/SignedPhpAmount'
+            - type: 'null'
+        stage4_obligation:
+          anyOf:
+            - $ref: '#/components/schemas/FinancialResolutionObligation'
+            - type: 'null'
+        credit_forfeited_php:
+          const: '0.00'
+      allOf:
+        - if:
+            properties:
+              action:
+                const: lapsed_with_partial_deposit_obligation
+          then:
+            properties:
+              stage4_obligation:
+                $ref: '#/components/schemas/FinancialResolutionObligation'
+                properties:
+                  kind:
+                    const: partial_deposit_unfunded_lapse
+    UntouchedCommitmentOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - commitment_kind
+        - resource_id
+        - line_id
+        - released_quantity
+        - credit_forfeited_php
+        - pickup_overdue_alert_active
+        - reason
+      properties:
+        commitment_kind:
+          enum:
+            - rf_reservation
+            - so_paid_available_reservation
+            - so_funded_backorder
+            - so_paid_overdue_pickup
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        line_id:
+          $ref: '#/components/schemas/Uuid'
+        released_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        credit_forfeited_php:
+          const: '0.00'
+        pickup_overdue_alert_active:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+      allOf:
+        - if:
+            properties:
+              commitment_kind:
+                const: so_paid_overdue_pickup
+          then:
+            properties:
+              pickup_overdue_alert_active:
+                const: true
+    Rsv09LatePaymentRouteOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - so_line_id
+        - payment_id
+        - or_reference
+        - verified_at
+        - expired_at
+        - recheck_participant
+        - route_taken
+        - preserved_expiry_history
+        - stage4_obligation
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        payment_id:
+          $ref: '#/components/schemas/Uuid'
+        or_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        verified_at:
+          $ref: '#/components/schemas/UtcInstant'
+        expired_at:
+          $ref: '#/components/schemas/UtcInstant'
+        recheck_participant:
+          const: reserveSalesOrderStock
+        route_taken:
+          enum:
+            - new_reserved_paid_protected
+            - routed_to_backorder_acceptance
+            - stage4_late_payment_no_stock
+        preserved_expiry_history:
+          const: true
+        stage4_obligation:
+          anyOf:
+            - $ref: '#/components/schemas/FinancialResolutionObligation'
+            - type: 'null'
+      allOf:
+        - if:
+            properties:
+              route_taken:
+                const: stage4_late_payment_no_stock
+          then:
+            properties:
+              stage4_obligation:
+                $ref: '#/components/schemas/FinancialResolutionObligation'
+                properties:
+                  kind:
+                    const: late_payment_no_stock
+    ProcessDueSoDeadlinesResult:
+      type: object
+      additionalProperties: false
+      required:
+        - outcome
+        - evaluated_at
+        - boundary_rule_applied
+        - rsv_01_outcomes
+        - rsv_04_outcomes
+        - untouched_commitments
+        - rsv_09_late_payment_routes
+        - emitted_events_planned
+      properties:
+        outcome:
+          enum:
+            - ready
+        evaluated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        boundary_rule_applied:
+          const: 'now >= expires_at'
+        rsv_01_outcomes:
+          type: array
+          minItems: 0
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/Rsv01DeadlineLineOutcome'
+        rsv_04_outcomes:
+          type: array
+          minItems: 0
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/Rsv04DeadlineLineOutcome'
+        untouched_commitments:
+          type: array
+          minItems: 0
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/UntouchedCommitmentOutcome'
+        rsv_09_late_payment_routes:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Rsv09LatePaymentRouteOutcome'
+        emitted_events_planned:
+          type: array
+          minItems: 0
+          maxItems: 100
+          uniqueItems: true
+          items:
+            enum:
+              - stage3.sales-order.changed.v1
+              - stage3.sales-invoice.changed.v1
+    Stage3RepfTriggerKind:
+      type: string
+      enum:
+        - rf_shortage
+        - rop_replenishment
+        - so_shortage
+    Stage3RepfFundingSource:
+      type: string
+      enum:
+        - chapter_funds
+        - buyer_or_deposit
+        - mixed
+    Stage3RepfLineFundingAttribution:
+      type: object
+      additionalProperties: false
+      required:
+        - funding_source
+        - so_id
+        - so_reference
+        - so_line_id
+        - approved_procurement_cost_php
+        - verified_designated_funding_php
+        - funding_designation_ids
+        - verified_or_references
+      properties:
+        funding_source:
+          const: buyer_or_deposit
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        approved_procurement_cost_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        verified_designated_funding_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        funding_designation_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+        verified_or_references:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+            pattern: \S
+    Stage3RepfLineExtension:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - line_number
+        - trigger_kind
+        - funding_source
+        - variant_id
+        - unit_id
+        - quantity_scale
+        - requested_quantity
+        - estimated_unit_cost_php
+        - estimated_line_total_php
+        - rf_id
+        - rf_line_id
+        - so_id
+        - so_line_id
+        - funding_designation_ids
+        - so_funding_attribution
+        - linked_demand_canceled
+        - linked_demand_canceled_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        line_number:
+          type: integer
+          minimum: 1
+          maximum: 100
+        trigger_kind:
+          $ref: '#/components/schemas/Stage3RepfTriggerKind'
+        funding_source:
+          enum:
+            - chapter_funds
+            - buyer_or_deposit
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        requested_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        estimated_unit_cost_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        estimated_line_total_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        rf_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        rf_line_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        so_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        so_line_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        funding_designation_ids:
+          type: array
+          minItems: 0
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+        so_funding_attribution:
+          anyOf:
+            - $ref: '#/components/schemas/Stage3RepfLineFundingAttribution'
+            - type: 'null'
+        linked_demand_canceled:
+          type: boolean
+        linked_demand_canceled_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+      allOf:
+        - if:
+            properties:
+              trigger_kind:
+                const: so_shortage
+          then:
+            properties:
+              funding_source:
+                const: buyer_or_deposit
+              rf_id:
+                type: 'null'
+              rf_line_id:
+                type: 'null'
+              so_id:
+                $ref: '#/components/schemas/Uuid'
+              so_line_id:
+                $ref: '#/components/schemas/Uuid'
+              funding_designation_ids:
+                minItems: 1
+              so_funding_attribution:
+                $ref: '#/components/schemas/Stage3RepfLineFundingAttribution'
+        - if:
+            properties:
+              trigger_kind:
+                const: rf_shortage
+          then:
+            properties:
+              funding_source:
+                const: chapter_funds
+              rf_id:
+                $ref: '#/components/schemas/Uuid'
+              rf_line_id:
+                $ref: '#/components/schemas/Uuid'
+              so_id:
+                type: 'null'
+              so_line_id:
+                type: 'null'
+              funding_designation_ids:
+                maxItems: 0
+              so_funding_attribution:
+                type: 'null'
+        - if:
+            properties:
+              trigger_kind:
+                const: rop_replenishment
+          then:
+            properties:
+              funding_source:
+                const: chapter_funds
+              rf_id:
+                type: 'null'
+              rf_line_id:
+                type: 'null'
+              so_id:
+                type: 'null'
+              so_line_id:
+                type: 'null'
+              funding_designation_ids:
+                maxItems: 0
+              so_funding_attribution:
+                type: 'null'
+              linked_demand_canceled:
+                const: false
+              linked_demand_canceled_at:
+                type: 'null'
+        - if:
+            properties:
+              linked_demand_canceled:
+                const: true
+          then:
+            properties:
+              linked_demand_canceled_at:
+                $ref: '#/components/schemas/UtcInstant'
+          else:
+            properties:
+              linked_demand_canceled_at:
+                type: 'null'
+    Stage3RepfExtension:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chapter_id
+        - repf_reference
+        - status
+        - version
+        - material_version
+        - funding_source
+        - trigger_kinds
+        - estimated_total_php
+        - chapter_funds_total_php
+        - buyer_or_deposit_total_php
+        - so_funding_gate_verified
+        - linked_demand_canceled
+        - lines
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        repf_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        status:
+          enum:
+            - draft
+            - pending_budget_review
+            - held
+            - returned_for_revision
+            - rejected
+            - approved
+            - partially_ordered
+            - ordered
+            - canceled
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        funding_source:
+          $ref: '#/components/schemas/Stage3RepfFundingSource'
+        trigger_kinds:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Stage3RepfTriggerKind'
+        estimated_total_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        chapter_funds_total_php:
+          $ref: '#/components/schemas/PhpAmount'
+        buyer_or_deposit_total_php:
+          $ref: '#/components/schemas/PhpAmount'
+        so_funding_gate_verified:
+          type: boolean
+        linked_demand_canceled:
+          type: boolean
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Stage3RepfLineExtension'
+      allOf:
+        - if:
+            properties:
+              funding_source:
+                const: chapter_funds
+          then:
+            properties:
+              buyer_or_deposit_total_php:
+                const: '0.00'
+              trigger_kinds:
+                items:
+                  enum:
+                    - rf_shortage
+                    - rop_replenishment
+        - if:
+            properties:
+              funding_source:
+                const: buyer_or_deposit
+          then:
+            properties:
+              chapter_funds_total_php:
+                const: '0.00'
+              so_funding_gate_verified:
+                const: true
+              trigger_kinds:
+                contains:
+                  const: so_shortage
+                maxItems: 1
+        - if:
+            properties:
+              funding_source:
+                const: mixed
+          then:
+            properties:
+              chapter_funds_total_php:
+                $ref: '#/components/schemas/PositivePhpAmount'
+              buyer_or_deposit_total_php:
+                $ref: '#/components/schemas/PositivePhpAmount'
+              so_funding_gate_verified:
+                const: true
+              trigger_kinds:
+                minItems: 2
+                contains:
+                  const: so_shortage
+    Stage3ContributingFundedSoLine:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - so_reference
+        - so_line_id
+        - variant_id
+        - quantity_scale
+        - funded_backorder_quantity
+        - verified_designated_funding_php
+        - approved_procurement_cost_php
+        - funding_designation_ids
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        funded_backorder_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        verified_designated_funding_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        approved_procurement_cost_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        funding_designation_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+    Stage3ReplenishmentNeedExtension:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - variant_id
+        - quantity_scale
+        - usable_stockroom_on_hand
+        - eligible_usable_stockroom_on_hand
+        - active_rf_reservations
+        - active_so_reservations
+        - eligible_available_to_allocate
+        - gross_rf_shortage_need
+        - gross_rop_replenishment_need
+        - gross_funded_so_shortage_need
+        - gross_combined_need
+        - open_chapter_inbound_coverage
+        - open_so_funded_inbound_coverage
+        - total_open_inbound_coverage
+        - uncovered_rf_shortage_quantity
+        - uncovered_rop_replenishment_quantity
+        - uncovered_funded_so_shortage_quantity
+        - proposed_uncovered_quantity
+        - contributing_funded_so_lines
+        - unfunded_so_shortage_excluded
+        - so_funded_inbound_isolated_from_chapter_inbound
+        - observed_at
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        usable_stockroom_on_hand:
+          $ref: '#/components/schemas/StockQuantity'
+        eligible_usable_stockroom_on_hand:
+          $ref: '#/components/schemas/StockQuantity'
+        active_rf_reservations:
+          $ref: '#/components/schemas/StockQuantity'
+        active_so_reservations:
+          $ref: '#/components/schemas/StockQuantity'
+        eligible_available_to_allocate:
+          $ref: '#/components/schemas/StockQuantity'
+        gross_rf_shortage_need:
+          $ref: '#/components/schemas/StockQuantity'
+        gross_rop_replenishment_need:
+          $ref: '#/components/schemas/StockQuantity'
+        gross_funded_so_shortage_need:
+          $ref: '#/components/schemas/StockQuantity'
+        gross_combined_need:
+          $ref: '#/components/schemas/StockQuantity'
+        open_chapter_inbound_coverage:
+          $ref: '#/components/schemas/StockQuantity'
+        open_so_funded_inbound_coverage:
+          $ref: '#/components/schemas/StockQuantity'
+        total_open_inbound_coverage:
+          $ref: '#/components/schemas/StockQuantity'
+        uncovered_rf_shortage_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        uncovered_rop_replenishment_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        uncovered_funded_so_shortage_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        proposed_uncovered_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        contributing_funded_so_lines:
+          type: array
+          minItems: 0
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/Stage3ContributingFundedSoLine'
+        unfunded_so_shortage_excluded:
+          const: true
+        so_funded_inbound_isolated_from_chapter_inbound:
+          const: true
+        observed_at:
+          $ref: '#/components/schemas/UtcInstant'
+    FundedSoReceivingAllocation:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - so_reference
+        - so_line_id
+        - po_id
+        - po_line_id
+        - variant_id
+        - quantity_scale
+        - accepted_usable_quantity
+        - open_funded_backorder_quantity
+        - protected_so_quantity
+        - excess_to_unrestricted_stockroom_quantity
+        - from_demand_state
+        - to_demand_state
+        - reservation
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        po_id:
+          $ref: '#/components/schemas/Uuid'
+        po_line_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        accepted_usable_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        open_funded_backorder_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        protected_so_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        excess_to_unrestricted_stockroom_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        from_demand_state:
+          const: backorder_funded
+        to_demand_state:
+          const: backorder_replenished_protected
+        reservation:
+          $ref: '#/components/schemas/SoStockReservation'
+          properties:
+            status:
+              const: backorder_replenished_protected
+            rsv_01_expires_at:
+              type: 'null'
+    FundedSoReceivingProtectionOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - rm_id
+        - rm_reference
+        - po_id
+        - committed_at
+        - atomic_same_mysql_commit
+        - reservation_participant
+        - co_emitted_event
+        - allocations
+      properties:
+        rm_id:
+          $ref: '#/components/schemas/Uuid'
+        rm_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        po_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        atomic_same_mysql_commit:
+          const: true
+        reservation_participant:
+          const: reserveSoStock
+        co_emitted_event:
+          const: stage3.sales-order.changed.v1
+        allocations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/FundedSoReceivingAllocation'
+    LinkedOpenProcurementFlag:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - document_id
+        - document_reference
+        - line_id
+        - linked_demand_canceled
+        - linked_demand_canceled_at
+        - history_action
+        - version_incremented
+        - material_version_incremented
+      properties:
+        document_kind:
+          enum:
+            - repf
+            - purchase_order
+        document_id:
+          $ref: '#/components/schemas/Uuid'
+        document_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        line_id:
+          $ref: '#/components/schemas/Uuid'
+        linked_demand_canceled:
+          const: true
+        linked_demand_canceled_at:
+          $ref: '#/components/schemas/UtcInstant'
+        history_action:
+          const: linked_demand_canceled
+        version_incremented:
+          const: true
+        material_version_incremented:
+          const: false
+    FundedSoCancellationCompatibilityOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - so_reference
+        - committed_at
+        - flagged_open_repfs
+        - flagged_open_pos
+        - financial_resolution_obligations
+        - paid_stock_auto_released
+        - buyer_funds_forfeited
+        - supplier_commitments_preserved
+        - co_emitted_events
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        flagged_open_repfs:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/LinkedOpenProcurementFlag'
+        flagged_open_pos:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/LinkedOpenProcurementFlag'
+        financial_resolution_obligations:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/FinancialResolutionObligation'
+            properties:
+              kind:
+                const: funded_so_cancellation
+              linked_demand_canceled:
+                const: true
+              blocks_so_closure:
+                const: true
+              read_only_in_stage3:
+                const: true
+        paid_stock_auto_released:
+          const: false
+        buyer_funds_forfeited:
+          const: false
+        supplier_commitments_preserved:
+          const: true
+        co_emitted_events:
+          type: array
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+          items:
+            enum:
+              - stage2.repf.changed.v1
+              - stage2.purchase-order.changed.v1
+              - stage3.sales-order.changed.v1
 
 x-stage3-supersession:
   status: full_supersession_of_legacy_placeholders
@@ -8836,7 +10425,9 @@ x-stage1-stage2-compatibility:
   existing_operations_intact: true
   additive_extensions_only:
     - Stage 1 /evidence* and Stage 2 /candidates/evidence extended additively with 4 Stage 3 EvidencePurpose values.
-    - Future Stage 3 tickets extend Stage 2 RepF/PO/Receiving and GET /alerts additively without altering existing Stage 1/2 contracts.
+    - Stage 2 /repfs* and /replenishment/needs extended additively with so_shortage triggers, buyer_or_deposit/mixed funding attribution, and isolated SO-funded inbound math (x-stage2-compatibility).
+    - Stage 2 postReceivingReport atomically binds accepted PO-RM units for funded SO backorders via reserveSoStock; cancelSalesOrder flags linked open RepFs/POs with linked_demand_canceled true (AC-20).
+    - Future Stage 3 Ticket 06 extends Stage 2 GET /alerts additively without altering existing Stage 1/2 contracts.
 x-controlled-procedures:
   recordPolicy:
     input:
@@ -8903,6 +10494,12 @@ x-stage3-action-duties:
     - SALES_OFFICER
     - SALES_REVIEWER
     - FINANCE
+    - CHAPTER_HEAD
+  sales_orders.approve_backorder_cost:
+    - FINANCE
+  sales_orders.resolve_backorder_cost:
+    - SALES_REVIEWER
+    - BUDGET_APPROVER
     - CHAPTER_HEAD
   sales_operations.read:
     - SALES_OFFICER
@@ -9106,6 +10703,16 @@ x-stage3-clock-invariants:
   boundary_rule: 'now >= expires_at'
   configurable_via_policy: false
   public_clock_bypass_permitted: false
+  automatic_extension_from_screenshots_permitted: false
+  automatic_extension_from_staff_delay_permitted: false
+  backdating_permitted: false
+  partial_payment_protection_formula: floor_to_scale(unconsumed_allocated_credit_php / effective_unit_price_php, quantity_scale)
+  fractional_credit_forfeiture_permitted: false
+  overdue_pickup_auto_expiry_permitted: false
+  late_payment_recheck_operation: reserveSalesOrderStock
+  enforcement_modes:
+    - inline_commit_time_row_lock
+    - durable_cli_scheduled_catch_up
   description: >-
     Both 48-elapsed-hour UTC clocks (RSV-01 unpaid available stock reservation
     and RSV-04 accepted backorder funding) are fixed domain invariants enforced
@@ -9220,6 +10827,10 @@ x-stage3-so-transitions:
         - backorder_pending_cost
         - backorder_awaiting_deposit
         - canceled
+      payment_hold_reservation_expired:
+        - backorder_pending_cost
+        - backorder_awaiting_deposit
+        - canceled
     approveBackorderProcurementCost:
       backorder_pending_cost:
         - backorder_awaiting_acceptance
@@ -9233,6 +10844,8 @@ x-stage3-so-transitions:
       reserved_unpaid:
         - reserved_unpaid
         - reserved_paid_protected
+      payment_hold_reservation_expired:
+        - payment_hold_reservation_expired
       backorder_awaiting_deposit:
         - backorder_awaiting_deposit
         - backorder_funded
@@ -9241,6 +10854,7 @@ x-stage3-so-transitions:
         - reserved_paid_protected
         - payment_hold_reservation_expired
       backorder_awaiting_deposit:
+        - backorder_funded
         - backorder_unfunded_lapsed
     postReceivingReport:
       backorder_funded:
@@ -9248,6 +10862,9 @@ x-stage3-so-transitions:
     postCustomerRelease:
       reserved_paid_protected:
         - reserved_paid_protected
+        - fulfilled
+      payment_hold_reservation_expired:
+        - payment_hold_reservation_expired
         - fulfilled
       backorder_replenished_protected:
         - backorder_replenished_protected
@@ -9359,3 +10976,98 @@ x-stage3-finance-participants:
       approved cost (409 so_funding_gate_unmet otherwise) while preserving
       PAY-06 customer credit without creating a second payment, with zero public
       HTTP routes.
+x-stage3-deadline-participants:
+  processDueSoDeadlines:
+    owners:
+      - Efren
+      - Glenn
+    owner: 'Efren + Glenn'
+    transport: internal-synchronous-and-cli-scheduled-catch-up; zero public HTTP routes; zero public test-clock or bypass endpoints
+    execution_modes:
+      - inline_commit_time_row_lock
+      - durable_cli_scheduled_catch_up
+    verification_seam: internal evaluated_at UTC timestamp accepted only by CLI/scheduled harness; zero public HTTP exposure
+    lock_order:
+      - sales_orders
+      - sales_order_lines
+      - so_stock_reservations
+      - payments
+      - payment_credit_allocations
+      - sales_invoices
+      - financial_resolution_obligations
+    input:
+      $ref: '#/components/schemas/ProcessDueSoDeadlinesInput'
+    output:
+      $ref: '#/components/schemas/ProcessDueSoDeadlinesResult'
+    description: >-
+      Evaluates due RSV-01 unpaid available-stock reservations and RSV-04
+      accepted-backorder funding clocks under commit-time row locks and durable
+      CLI/scheduled catch-up with strict UTC now >= expires_at equality, exact
+      variant-scale floor partial-payment protection without forfeiture, automatic
+      SI adjustments and Stage 4 obligations on unfunded lapses, untouched RF/
+      paid/funded/overdue-pickup commitments, and RSV-09 late-payment rechecks.
+x-stage2-compatibility:
+  repfSoShortageExtension:
+    owner: Leader
+    finance_gate_owner: Efren
+    net_shortage_owner: Glenn
+    operations:
+      - createRepf
+      - replaceRepf
+      - submitRepf
+      - reviewRepfBudget
+      - listRepfs
+    funding_gate_participant: verifySoProcurementFundingGate
+    funding_gate_error_code: so_funding_gate_unmet
+    schema:
+      $ref: '#/components/schemas/Stage3RepfExtension'
+    line_schema:
+      $ref: '#/components/schemas/Stage3RepfLineExtension'
+    description: >-
+      Additive Stage 2 RepF extension introducing RepfTriggerKind so_shortage and
+      funding_source buyer_or_deposit or mixed with strict per-line attribution,
+      verifySoProcurementFundingGate enforcement, and ADD-AC-11 anti-mislabeling
+      between RF/ROP chapter_funds and SO buyer_or_deposit lines.
+  replenishmentNeedsSoShortageExtension:
+    owner: Glenn
+    consumer: Leader
+    operations:
+      - listReplenishmentNeeds
+    path: /api/v1/chapters/{chapter_id}/replenishment/needs
+    schema:
+      $ref: '#/components/schemas/Stage3ReplenishmentNeedExtension'
+    description: >-
+      Additive Stage 2 computeNetShortageSnapshot extension isolating funded
+      so_shortage demand and SO-funded open inbound coverage from RF/ROP
+      chapter-funded net-shortage math without double-counting or leaking
+      unfunded SO shortages.
+  postReceivingReportFundedSoProtection:
+    owner: Leader
+    reservation_participant: reserveSoStock
+    reservation_participant_owner: Glenn
+    operations:
+      - postReceivingReport
+    path: /api/v1/chapters/{chapter_id}/receiving-reports/{rm_id}/post
+    schema:
+      $ref: '#/components/schemas/FundedSoReceivingProtectionOutcome'
+    description: >-
+      Stage 2 postReceivingReport atomically invokes reserveSoStock inside its
+      MySQL commit when accepting usable PO-RM units for a funded SO backorder,
+      immediately binding up to open funded backorder quantity as
+      backorder_replenished_protected (rsv_01_expires_at null) and routing any
+      excess to unrestricted stockroom availability.
+  cancelSalesOrderFundedProcurementCompatibility:
+    owner: Glenn
+    procurement_owner: Leader
+    finance_owner: Efren
+    operations:
+      - cancelSalesOrder
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/cancel
+    schema:
+      $ref: '#/components/schemas/FundedSoCancellationCompatibilityOutcome'
+    description: >-
+      Stage 3 cancelSalesOrder compatibility with Stage 2 RepFs and POs (AC-20):
+      flags linked open RepFs/POs with linked_demand_canceled true and history
+      entry without bumping material_version, creates read-only
+      funded_so_cancellation FinancialResolutionObligation records, preserves
+      supplier commitments and buyer funds, and emits Stage 2/3 change events.
