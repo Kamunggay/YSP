@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 from collections import defaultdict
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
@@ -205,13 +206,43 @@ def check_payment_invariants(payment, label):
                 raise ValueError(f"{label}: GOV-07 self-verified payment allowed only for direct Finance cash with independent_reconciliation_required: true")
 
 
-def assert_public_path_allowed(path):
+def assert_public_path_allowed(path, operation_id="", private_names=()):
     lowered = path.lower()
     for fragment in FORBIDDEN_PUBLIC_PATH_FRAGMENTS:
         if fragment in lowered:
             raise ValueError(f"Forbidden public policy/participant/legacy/Stage4 path: {path}")
     if lowered.endswith("/adj") or ("/adjustments" in lowered and "/sales-invoices/" not in lowered):
         raise ValueError(f"Forbidden non-SI /adjustments or Stage 4 /adj path: {path}")
+
+
+    names = [re.sub(r"([a-z])([A-Z])", r"\1-\2", name) for name in [operation_id, *path.split("/")]]
+    if any("adj" in re.split(r"[^a-z]+", name.lower()) for name in names):
+        raise ValueError(f"Stage 4 ADJ HTTP operation exposed: {operation_id} {path}")
+    normalized_identifiers = {
+        re.sub(r"[^a-z0-9]", "", name.lower()) for name in names
+    }
+    private_identifiers = {name.lower() for name in private_names}
+    if normalized_identifiers & private_identifiers:
+        raise ValueError(f"Private participant or CLI procedure exposed: {operation_id} {path}")
+    if any(re.search(r"booth|refund|testclock|clockoverride|setclock|advanceclock|returnslip|"
+                     r"(^adj$|stockadjustment)|unequalexchange|financeexchange|^returns?$|^exchanges?$", name)
+           for name in normalized_identifiers):
+        raise ValueError(f"Stage 4 or test-clock HTTP operation exposed: {operation_id} {path}")
+
+
+def assert_no_public_clock_input(node, at, seen):
+    if isinstance(node, list):
+        for item in node:
+            assert_no_public_clock_input(item, at, seen)
+    if isinstance(node, dict):
+        if "evaluated_at" in node.get("properties", {}) or node.get("name") == "evaluated_at":
+            raise ValueError("Internal evaluated_at clock override exposed as HTTP input")
+        if (reference := node.get("$ref")) and reference not in seen:
+            seen.add(reference)
+            assert_no_public_clock_input(at(reference), at, seen)
+        for key, value in node.items():
+            if key not in {"example", "examples"}:
+                assert_no_public_clock_input(value, at, seen)
 
 
 def check_customer_release_invariants(release, label):
@@ -323,8 +354,7 @@ def collect_probe_rejections(probes, rejections):
             raise ValueError(f"Invalid-example probe unexpectedly passed: {desc}")
 
 
-def validate_notifications(root, document, examples, operations, participants, dereference):
-    events = read_anchor_free_yaml(root / "events.yaml")
+def validate_notifications(root, document, events, examples, operations, participants, dereference):
     schema = read_anchor_free_yaml(root / "events.schema.yaml")
     stage2_schema = read_anchor_free_yaml(root.parent / "stage2/events.schema.yaml")
     stage2_events = read_anchor_free_yaml(root.parent / "stage2/events.yaml")
@@ -814,6 +844,207 @@ def check_finance_report(report, chapter_id, query, label):
             raise ValueError(f"{label}: {field} does not reconcile with period ORs")
 
 
+REQUIRED_HANDOFF_REQUIREMENTS = {
+    *(f"SO-{n:02}" for n in range(1, 13)),
+    *(f"PAY-{n:02}" for n in range(1, 13)),
+    *(f"RSV-{n:02}" for n in range(1, 11)),
+    *(f"TR-{n:02}" for n in range(10, 16)),
+    "PRC-01", "PRC-02", "PRC-03", "RPT-01", "RPT-05",
+    "AC-03", "AC-08", "AC-09", "AC-10", "AC-11", "AC-12", "AC-14", "AC-20",
+    "ADD-AC-02", "ADD-AC-05", "ADD-AC-06", "ADD-AC-11",
+}
+HANDOFF_SCENARIOS = {
+    "covered-signed-release", "unpaid-available-expiry", "unfunded-backorder-lapse",
+    "deadline-races", "late-payment", "installments-and-duplicate-reference",
+    "sale-eligible-stock-and-returned-order", "funded-procurement-and-receiving",
+    "funded-cancellation", "dual-mode-evidence-and-recovery", "connected-ui",
+}
+
+
+def handoff_inventory(document, events, agreement, operations, participants, counts):
+    owners = {}
+    ownership = agreement.split("## 3. Ownership and UI consumer obligations", 1)[1].split("\n## ", 1)[0]
+    for line in ownership.splitlines():
+        if not line.startswith("|"):
+            continue
+        identifiers, kind, owner, _, reviewers = [part.strip() for part in line.split("|")[1:-1]]
+        if not kind.startswith("Public"):
+            continue
+        for operation_id in re.findall(r"`(\w+)`", identifiers):
+            if operation_id in owners:
+                raise ValueError(f"Duplicate agreement ownership for {operation_id}")
+            owners[operation_id] = (owner, reviewers.split(", "))
+    if owners.keys() != operations.keys():
+        raise ValueError(f"Agreement operation coverage drift: {sorted(owners.keys() ^ operations.keys())}")
+
+    requirements = set()
+    requirement_rows = []
+    traceability = agreement.split("## 12. Requirement Traceability & Downstream Acceptance Obligations\n", 1)[1]
+    traceability = traceability.split("\n## ", 1)[0]
+    for row in traceability.splitlines():
+        if not row.startswith("|"):
+            continue
+        _, identifiers, coverage, _ = row.split("|", 3)
+        row_requirements = []
+        for match in re.finditer(r"([A-Z]+(?:-[A-Z]+)?)-(\d{2})(?:–([A-Z]+(?:-[A-Z]+)?)-(\d{2}))?", identifiers.replace("`", "")):
+            prefix, start, end_prefix, end = match.groups()
+            if end_prefix and (prefix != end_prefix or int(start) > int(end)):
+                raise ValueError(f"Invalid agreement requirement range: {match[0]}")
+            if not coverage.strip():
+                raise ValueError(f"Missing normative coverage for {match[0]}")
+            for number in range(int(start), int(end or start) + 1):
+                row_requirements.append(f"{prefix}-{number:02}")
+        if row_requirements:
+            requirements.update(row_requirements)
+            requirement_rows.append({"requirements": row_requirements, "coverage": coverage.strip()})
+    if missing := REQUIRED_HANDOFF_REQUIREMENTS - requirements:
+        raise ValueError(f"Missing normative agreement requirements: {sorted(missing)}")
+
+    public_operations = {}
+    for operation_id, (pointer, operation) in operations.items():
+        path, method = pointer.removeprefix("#/paths/").rsplit("/", 1)
+        path = path.replace("~1", "/").replace("~0", "~")
+        owner, reviewers = owners[operation_id]
+        public_operations[operation_id] = {
+            "method": method.upper(),
+            "path": path,
+            "owner": owner,
+            "ui_consumer": "Glenn",
+            "reviewers": reviewers,
+            "required_action": operation["x-required-action"],
+            "notification": events["operation_disposition"][operation_id],
+        }
+    return {
+        "counts": counts,
+        "http_operations": public_operations,
+        "action_duties": document["x-stage3-action-duties"],
+        "controlled_procedures": document["x-controlled-procedures"],
+        "stage3_cli_policies": document["x-stage3-policy-values"],
+        "reused_stage1_cli_policies": document["x-stage1-reused-policy-values"],
+        "additive_evidence_purposes": sorted(
+            set(document["components"]["schemas"]["EvidencePurpose"]["enum"])
+            - STAGE1_EVIDENCE_PURPOSES - STAGE2_EVIDENCE_PURPOSES
+        ),
+        "stage1_stage2_compatibility": {
+            "canonical_declaration": document["x-stage1-stage2-compatibility"],
+            "evidence": ["Stage 1 evidence routes", "listEvidenceCandidates", "checkEvidenceBinding"],
+            "alerts": "listOfficerAlerts",
+            "procurement": document["x-stage2-compatibility"],
+        },
+        "internal_participants": participants,
+        "committed_events": events["definitions"],
+        "inherited_events": events["inherited_events"],
+        "deferred_reporting": document["x-stage3-deferred-reporting"],
+        "stage4_exclusions": {
+            "excluded": ["event_booths", "stock_adjustment_and_return_slips",
+                         "return_and_exchange_execution", "finance_refund_execution"],
+            "read_only_seam": "FinancialResolutionObligation",
+        },
+        "requirement_coverage": requirement_rows,
+        "human_review": dict.fromkeys(("Efren", "Glenn", "Leader"), "Pending actual combined review"),
+    }
+
+
+def handoff_scenarios(agreement):
+    table = agreement.split("## 14. Downstream scenario traceability\n", 1)[1]
+    scenarios = {}
+    for line in table.splitlines():
+        if not line.startswith("|") or line.startswith(("| Scenario |", "| --- |")):
+            continue
+        _, name, requirements, worked_cases, runtime_check, _ = line.split("|")
+        name = name.strip()
+        if name in scenarios:
+            raise ValueError(f"Duplicate downstream scenario: {name}")
+        scenarios[name] = {
+            "requirements": requirements.strip().split(", "),
+            "worked_cases": worked_cases.strip().split(", "),
+            "runtime_check": runtime_check.strip(),
+        }
+    return scenarios
+
+
+def check_handoff_inventory(manifest, expected):
+    if manifest.keys() != expected.keys():
+        raise ValueError("Handoff manifest sections differ from the combined inventory")
+    for section, value in expected.items():
+        if manifest[section] != value:
+            raise ValueError(f"Handoff parity drift in {section}")
+
+
+def handoff_tables(manifest):
+    tables = [
+        "| Inventory | Count |",
+        "| --- | ---: |",
+        *(f"| {label} | {count} |" for label, count in manifest["counts"].items()),
+        "| Downstream scenario | Required runtime verification |",
+        "| --- | --- |",
+        *(f"| `{name}` | {entry['runtime_check']} |"
+          for name, entry in manifest["downstream_scenarios"].items()),
+        "| Reviewer | Status |",
+        "| --- | --- |",
+        *(f"| {person} | {status} |" for person, status in manifest["human_review"].items()),
+    ]
+    return tables
+
+
+def validate_handoff(root, document, events, examples, operations, participants, names, checked):
+    agreement = (root / "agreement.md").read_text(encoding="utf-8")
+    summary = (root / "handoff.md").read_text(encoding="utf-8")
+    manifest = read_anchor_free_yaml(root / "handoff.yaml")
+    counts = {
+        "HTTP operations": len(operations),
+        "Action duties": len(document["x-stage3-action-duties"]),
+        "Controlled CLI procedures": len(document["x-controlled-procedures"]),
+        "Stage 3 CLI policies": len(document["x-stage3-policy-values"]),
+        "Reused Stage 1 CLI policies": len(document["x-stage1-reused-policy-values"]),
+        "Additive evidence purposes": len(STAGE3_EVIDENCE_PURPOSES),
+        "Internal participants": len(participants),
+        "Stage 2 procurement compatibility extensions": len(document["x-stage2-compatibility"]),
+        "Stage 3 committed event definitions": len(events["definitions"]),
+        "Inherited event definitions": len(events["inherited_events"]),
+        "HTTP worked cases": len(examples["cases"]),
+        "CLI worked cases": len(examples["procedure_cases"]),
+        "Participant worked cases": len(examples["participant_cases"]),
+        "Compatibility worked cases": len(examples["compatibility_cases"]),
+        "Event worked cases": len(events["examples"]),
+        "Schema/example checks": checked,
+    }
+    expected = handoff_inventory(document, events, agreement, operations, participants, counts)
+    scenarios = handoff_scenarios(agreement)
+    expected["downstream_scenarios"] = scenarios
+    check_handoff_inventory(manifest, expected)
+
+    if scenarios.keys() != HANDOFF_SCENARIOS:
+        raise ValueError("Handoff downstream scenario coverage drift")
+    requirements = {requirement for row in expected["requirement_coverage"] for requirement in row["requirements"]}
+    case_names = names | {case["name"] for case in events["examples"]}
+    for name, scenario in scenarios.items():
+        if (not scenario["runtime_check"] or not scenario["requirements"] or not scenario["worked_cases"]
+                or set(scenario["requirements"]) - requirements
+                or set(scenario["worked_cases"]) - case_names):
+            raise ValueError(f"Missing runtime obligation or unresolved traceability in {name}")
+    if [line for line in summary.splitlines() if line.startswith("|")] != handoff_tables(manifest):
+        raise ValueError("Handoff Markdown inventory, scenarios or review status drift")
+
+    missing_race_case = deepcopy(manifest)
+    missing_race_case["downstream_scenarios"]["deadline-races"]["worked_cases"].pop()
+    return [
+        (lambda: check_handoff_inventory(missing_race_case, expected), "missing deadline-race case"),
+        *[
+            (lambda section=section: check_handoff_inventory(dict(manifest, **{section: {}}), expected),
+             f"missing handoff {section}")
+            for section in ("http_operations", "requirement_coverage", "human_review")
+        ],
+        (lambda: assert_public_path_allowed("/adj-slips", "executeAdj"), "public ADJ route"),
+        (lambda: assert_public_path_allowed("/testClock", "runTestClock"), "public clock route alias"),
+        (lambda: assert_public_path_allowed("/inventory-sync", "reserveSoStock", participants),
+         "public internal participant alias"),
+        (lambda: assert_no_public_clock_input(
+            {"$ref": "#/internal"}, lambda _: {"properties": {"evaluated_at": {}}}, set()
+        ), "public HTTP referenced clock override"),
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--invalid-example", action="store_true")
@@ -954,14 +1185,24 @@ def main():
         if not duties or not set(duties) <= valid_duties:
             raise ValueError(f"Action {action} references invalid or empty duties")
 
+    participants = {}
+    for ext_key, ext_val in document.items():
+        if ext_key.startswith("x-stage3-") and ext_key.endswith("-participants") and isinstance(ext_val, dict):
+            participants.update(ext_val)
+    private_names = participants.keys() | document["x-controlled-procedures"].keys()
     operations = {}
     unsafe_operations = set()
     for path, path_item in document["paths"].items():
-        assert_public_path_allowed(path)
+        if "$ref" in path_item:
+            raise ValueError(f"Public Path Item must declare its operations inline: {path}")
+        assert_public_path_allowed(path, private_names=private_names)
+        assert_no_public_clock_input(path_item.get("parameters", []), at, set())
         for method, operation in path_item.items():
             if method not in {"get", "post", "put", "patch", "delete", "options", "head", "trace"}:
                 continue
             operation_id = operation["operationId"]
+            assert_public_path_allowed("", operation_id, private_names)
+            assert_no_public_clock_input([operation.get("parameters", []), operation.get("requestBody", {})], at, set())
             if operation_id in operations:
                 raise ValueError(f"Duplicate operation ID: {operation_id}")
             required_action = operation.get("x-required-action")
@@ -1489,13 +1730,6 @@ def main():
     if stage3_policy_coverage != stage3_policies.keys():
         raise ValueError(f"Missing committed Stage 3 policy example: {sorted(stage3_policies.keys() - stage3_policy_coverage)}")
 
-    # Validate internal synchronous participants (zero public HTTP routes)
-    participants = {}
-    for ext_key, ext_val in document.items():
-        if ext_key.startswith("x-stage3-") and ext_key.endswith("-participants") and isinstance(ext_val, dict):
-            participants.update(ext_val)
-    if participants.keys() & operations.keys():
-        raise ValueError("Internal participant exposed as public HTTP operationId")
     participant_coverage = set()
     for case in examples.get("participant_cases", []):
         name = case["name"]
@@ -1555,9 +1789,11 @@ def main():
     if compatibility_coverage != stage2_compat.keys():
         raise ValueError(f"Missing worked compatibility case: {sorted(stage2_compat.keys() - compatibility_coverage)}")
 
+    events = read_anchor_free_yaml(root / "events.yaml")
     notification_count, event_case_count, notification_probes = validate_notifications(
-        root, document, examples, operations, participants, dereference
+        root, document, events, examples, operations, participants, dereference
     )
+    handoff_probes = validate_handoff(root, document, events, examples, operations, participants, names, checked)
     print(
         "Versions: "
         + ", ".join(
@@ -1569,7 +1805,7 @@ def main():
         f"{len(procedures)} controlled procedures; {len(stage3_policies)} Stage 3 policies; "
         f"{len(participants)} internal participants; {len(names)} worked cases; "
         f"{checked} schema/example checks; {notification_count} committed event definitions; "
-        f"{event_case_count} worked event cases"
+        f"{event_case_count} worked event cases; handoff manifest and summary parity"
     )
     if args.invalid_example:
         finance_case = next(case for case in examples["cases"] if case["name"] == "stage3-06-finance-json")
@@ -3005,7 +3241,7 @@ def main():
             rejections,
         )
         collect_probe_rejections(finance_invariant_probes + clock_and_deadline_probes + customer_release_invariant_probes, rejections)
-        collect_probe_rejections(notification_probes, rejections)
+        collect_probe_rejections(notification_probes + handoff_probes, rejections)
         raise ValueError("; ".join(rejections))
 
 
