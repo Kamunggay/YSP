@@ -4632,6 +4632,3491 @@ cases:
             notes: Full-order SI separating 5 available and 3 backordered units.
             updated_at: '2026-11-29T04:22:00.000000Z'
 
+  - name: stage3-05-prepare-customer-release-missing-dr-policy-409-setup-blocked
+    operationId: prepareCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000501
+      body:
+        expected_so_version: 5
+        expected_so_material_version: 5
+        recipient_name: Mara Santos
+        recipient_relationship: authorized_representative
+        recipient_id_presented: PRC-2026-8812
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: true
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            reservation_id: d3000000-0000-4000-8000-000000000003
+            release_quantity: '2'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '0'
+                quantity: '2'
+        notes: Blocked when CHAPTER_HEAD DR reference_series policy is missing.
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000501
+        error:
+          code: setup_blocked
+          message: Active CHAPTER_HEAD-approved DR reference_series policy is required before preparing Customer Releases.
+        failed_intent_committed: false
+        current: null
+        setup_blockers:
+          - setting_key: reference_series
+            subject_id: null
+            state: missing
+            approval_owner: CHAPTER_HEAD
+            message: CHAPTER_HEAD-approved DR reference_series policy is missing or expired.
+
+  - name: stage3-05-prepare-customer-release-ac03-si-only-blocked-409
+    operationId: prepareCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000002
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000502
+      body:
+        expected_so_version: 5
+        expected_so_material_version: 5
+        recipient_name: Mara Santos
+        recipient_relationship: authorized_representative
+        recipient_id_presented: PRC-2026-8812
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: false
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000002
+            reservation_id: d3000000-0000-4000-8000-000000000002
+            release_quantity: '2'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '5'
+                quantity: '2'
+        notes: AC-03 SI alone without verified OR credit must block Customer Release.
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000502
+        error:
+          code: insufficient_release_coverage
+          message: Sales Invoice alone grants zero release coverage (SO-08/PAY-05).
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+
+  - name: stage3-05-prepare-customer-release-ac03-screenshot-only-blocked-409
+    operationId: prepareCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000503
+      body:
+        expected_so_version: 5
+        expected_so_material_version: 5
+        recipient_name: Mara Santos
+        recipient_relationship: authorized_representative
+        recipient_id_presented: PRC-2026-8812
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: true
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000004
+            reservation_id: d3000000-0000-4000-8000-000000000004
+            release_quantity: '1'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '7'
+                quantity: '1'
+        notes: AC-03 unverified payment screenshot alone must block Customer Release.
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000503
+        error:
+          code: insufficient_release_coverage
+          message: Unverified payment submission grants zero release coverage (SO-08/PAY-05).
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+
+  - name: stage3-05-prepare-customer-release-ac03-under-covered-deposit-blocked-409
+    operationId: prepareCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000504
+      body:
+        expected_so_version: 5
+        expected_so_material_version: 5
+        recipient_name: Mara Santos
+        recipient_relationship: authorized_representative
+        recipient_id_presented: PRC-2026-8812
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: false
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000004
+            reservation_id: d3000000-0000-4000-8000-000000000004
+            release_quantity: '2'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '7'
+                quantity: '2'
+        notes: AC-03 insufficient deposit or unrelated line credit must not cover this line.
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000504
+        error:
+          code: insufficient_release_coverage
+          message: Unconsumed allocated credit on line is less than batch merchandise value PHP 500.00; cross-line credit is forbidden.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+
+  - name: stage3-05-prepare-customer-release-batch1-created
+    operationId: prepareCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000505
+      body:
+        expected_so_version: 5
+        expected_so_material_version: 5
+        recipient_name: Mara Santos
+        recipient_relationship: authorized_representative
+        recipient_id_presented: PRC-2026-8812
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: true
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            reservation_id: d3000000-0000-4000-8000-000000000003
+            release_quantity: '3'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '0'
+                quantity: '3'
+        notes: Prepare Batch 1 for 3 of 4 protected units (PHP 750.00 covered by PHP 1000.00 PAY-06 credit).
+    response:
+      status: '201'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000001
+          version: 1
+          material_version: 1
+          status: prepared
+          handover_fence: none
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '3'
+                release_quantity: '3'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '750.00'
+            total_merchandise_value_php: '750.00'
+            handed_over_at: null
+            acknowledged_at: null
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000001
+            material_version: 1
+            sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+          acknowledgment: null
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '750.00'
+              unconsumed_allocated_credit_php: '1000.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000001
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: true
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '750.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Prepare Batch 1 for 3 of 4 protected units (PHP 750.00 covered by PHP 1000.00 PAY-06 credit).
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:25:00.000000Z'
+          updated_at: '2026-11-29T05:25:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-prepare-customer-release-batch1-replay
+    operationId: prepareCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000505
+      body:
+        expected_so_version: 5
+        expected_so_material_version: 5
+        recipient_name: Mara Santos
+        recipient_relationship: authorized_representative
+        recipient_id_presented: PRC-2026-8812
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: true
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            reservation_id: d3000000-0000-4000-8000-000000000003
+            release_quantity: '3'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '0'
+                quantity: '3'
+        notes: Prepare Batch 1 for 3 of 4 protected units (PHP 750.00 covered by PHP 1000.00 PAY-06 credit).
+    response:
+      status: '201'
+      headers:
+        X-Action-Replayed: 'true'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000001
+          version: 1
+          material_version: 1
+          status: prepared
+          handover_fence: none
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '3'
+                release_quantity: '3'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '750.00'
+            total_merchandise_value_php: '750.00'
+            handed_over_at: null
+            acknowledged_at: null
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000001
+            material_version: 1
+            sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+          acknowledgment: null
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '750.00'
+              unconsumed_allocated_credit_php: '1000.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000001
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: true
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '750.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Prepare Batch 1 for 3 of 4 protected units (PHP 750.00 covered by PHP 1000.00 PAY-06 credit).
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:25:00.000000Z'
+          updated_at: '2026-11-29T05:25:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-match-customer-release-ack-canvas-v1-ok
+    operationId: matchCustomerReleaseAcknowledgment
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000506
+      body:
+        expected_version: 1
+        expected_material_version: 1
+        expected_snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000001
+          material_version: 1
+          sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+        evidence:
+          evidence_id: c4000000-0000-4000-8000-000000000501
+          version_id: c4000000-0000-4000-8000-000000000502
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000503
+              sha256: '5222222222222222222222222222222222222222222222222222222222222222'
+        capture_mode: canvas_signature
+        attachment_media_type: image/png
+        canvas_stroke_metadata:
+          stroke_count: 4
+          point_count: 96
+          canvas_width_px: 640
+          canvas_height_px: 220
+          captured_duration_ms: 2150
+          ink_coverage_ratio: 0.14
+        handed_over_at: '2026-11-29T05:26:00.000000Z'
+        acknowledged_at: '2026-11-29T05:26:10.000000Z'
+        matches_recipient_proof: true
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000001
+          version: 2
+          material_version: 1
+          status: acknowledged
+          handover_fence: unresolved
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '3'
+                release_quantity: '3'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '750.00'
+            total_merchandise_value_php: '750.00'
+            handed_over_at: '2026-11-29T05:26:00.000000Z'
+            acknowledged_at: '2026-11-29T05:26:10.000000Z'
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000001
+            material_version: 1
+            sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+          acknowledgment:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000501
+            capture_mode: canvas_signature
+            attachment_media_type: image/png
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000501
+              matched_by: 10000000-0000-4000-8000-000000000011
+              matched_at: '2026-11-29T05:26:20.000000Z'
+              recipient_id: null
+              acknowledged_at: '2026-11-29T05:26:10.000000Z'
+              snapshot:
+                target:
+                  purpose: customer_dr_acknowledgment
+                  record_id: c3000000-0000-4000-8000-000000000001
+                material_version: 1
+                sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000501
+                version_id: c4000000-0000-4000-8000-000000000502
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000503
+                    sha256: '5222222222222222222222222222222222222222222222222222222222222222'
+            canvas_stroke_metadata:
+              stroke_count: 4
+              point_count: 96
+              canvas_width_px: 640
+              canvas_height_px: 220
+              captured_duration_ms: 2150
+              ink_coverage_ratio: 0.14
+            recipient_name: Mara Santos
+            handed_over_at: '2026-11-29T05:26:00.000000Z'
+            acknowledged_at: '2026-11-29T05:26:10.000000Z'
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '750.00'
+              unconsumed_allocated_credit_php: '1000.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000001
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: true
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '750.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Prepare Batch 1 for 3 of 4 protected units (PHP 750.00 covered by PHP 1000.00 PAY-06 credit).
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:25:00.000000Z'
+          updated_at: '2026-11-29T05:26:20.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-revise-customer-release-batch1-invalidates-canvas-ok
+    operationId: reviseCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000507
+      body:
+        expected_version: 2
+        expected_material_version: 1
+        expected_so_version: 5
+        expected_so_material_version: 5
+        recipient_name: Mara Santos
+        recipient_relationship: authorized_representative
+        recipient_id_presented: PRC-2026-8812
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: true
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            reservation_id: d3000000-0000-4000-8000-000000000003
+            release_quantity: '2'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '0'
+                quantity: '2'
+        reason: Buyer picks up 2 units in Batch 1 and 2 units later (ADD-AC-05 invalidation).
+        notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000001
+          version: 3
+          material_version: 2
+          status: invalidated
+          handover_fence: none
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: null
+            acknowledged_at: null
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000001
+            material_version: 2
+            sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          acknowledgment: null
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '1000.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000001
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: true
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:25:00.000000Z'
+          updated_at: '2026-11-29T05:27:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-post-customer-release-stale-ack-409-evidence-mismatch
+    operationId: postCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000508
+      body:
+        expected_version: 3
+        expected_material_version: 2
+        expected_so_version: 5
+        expected_so_material_version: 5
+        acknowledgment_id: c5000000-0000-4000-8000-000000000501
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000508
+        error:
+          code: evidence_mismatch
+          message: Prior acknowledgment was invalidated by batch material revision; collect fresh recipient signature for material_version 2.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+
+  - name: stage3-05-match-customer-release-ack-empty-canvas-422
+    operationId: matchCustomerReleaseAcknowledgment
+    request_valid: false
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000509
+      body:
+        expected_version: 3
+        expected_material_version: 2
+        expected_snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000001
+          material_version: 2
+          sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+        evidence:
+          evidence_id: c4000000-0000-4000-8000-000000000504
+          version_id: c4000000-0000-4000-8000-000000000505
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000506
+              sha256: '5444444444444444444444444444444444444444444444444444444444444444'
+        capture_mode: canvas_signature
+        attachment_media_type: image/png
+        canvas_stroke_metadata:
+          stroke_count: 0
+          point_count: 0
+          canvas_width_px: 640
+          canvas_height_px: 220
+          captured_duration_ms: 0
+          ink_coverage_ratio: 0
+        handed_over_at: '2026-11-29T05:28:00.000000Z'
+        acknowledged_at: '2026-11-29T05:28:10.000000Z'
+        matches_recipient_proof: true
+    response:
+      status: '422'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000509
+        error:
+          code: invalid_input
+          message: Empty canvas signature cannot be bound as recipient acknowledgment (ADD-AC-06).
+          fields:
+            - pointer: /canvas_stroke_metadata/stroke_count
+              code: invalid_format
+              message: Canvas stroke_count must be at least 1.
+
+  - name: stage3-05-match-customer-release-ack-canvas-v2-ok
+    operationId: matchCustomerReleaseAcknowledgment
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000510
+      body:
+        expected_version: 3
+        expected_material_version: 2
+        expected_snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000001
+          material_version: 2
+          sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+        evidence:
+          evidence_id: c4000000-0000-4000-8000-000000000507
+          version_id: c4000000-0000-4000-8000-000000000508
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000509
+              sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+        capture_mode: canvas_signature
+        attachment_media_type: image/png
+        canvas_stroke_metadata:
+          stroke_count: 5
+          point_count: 112
+          canvas_width_px: 640
+          canvas_height_px: 220
+          captured_duration_ms: 2400
+          ink_coverage_ratio: 0.16
+        handed_over_at: '2026-11-29T05:29:00.000000Z'
+        acknowledged_at: '2026-11-29T05:29:10.000000Z'
+        matches_recipient_proof: true
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000001
+          version: 4
+          material_version: 2
+          status: acknowledged
+          handover_fence: unresolved
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000001
+            material_version: 2
+            sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          acknowledgment:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000502
+            capture_mode: canvas_signature
+            attachment_media_type: image/png
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000502
+              matched_by: 10000000-0000-4000-8000-000000000011
+              matched_at: '2026-11-29T05:29:20.000000Z'
+              recipient_id: null
+              acknowledged_at: '2026-11-29T05:29:10.000000Z'
+              snapshot:
+                target:
+                  purpose: customer_dr_acknowledgment
+                  record_id: c3000000-0000-4000-8000-000000000001
+                material_version: 2
+                sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000507
+                version_id: c4000000-0000-4000-8000-000000000508
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000509
+                    sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+            canvas_stroke_metadata:
+              stroke_count: 5
+              point_count: 112
+              canvas_width_px: 640
+              canvas_height_px: 220
+              captured_duration_ms: 2400
+              ink_coverage_ratio: 0.16
+            recipient_name: Mara Santos
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '1000.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000001
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: true
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:25:00.000000Z'
+          updated_at: '2026-11-29T05:29:20.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-post-customer-release-batch1-ok
+    operationId: postCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000511
+      body:
+        expected_version: 4
+        expected_material_version: 2
+        expected_so_version: 5
+        expected_so_material_version: 5
+        acknowledgment_id: c5000000-0000-4000-8000-000000000502
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000001
+          version: 5
+          material_version: 2
+          status: posted
+          handover_fence: committed
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000001
+            material_version: 2
+            sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          acknowledgment:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000502
+            capture_mode: canvas_signature
+            attachment_media_type: image/png
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000502
+              matched_by: 10000000-0000-4000-8000-000000000011
+              matched_at: '2026-11-29T05:29:20.000000Z'
+              recipient_id: null
+              acknowledged_at: '2026-11-29T05:29:10.000000Z'
+              snapshot:
+                target:
+                  purpose: customer_dr_acknowledgment
+                  record_id: c3000000-0000-4000-8000-000000000001
+                material_version: 2
+                sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000507
+                version_id: c4000000-0000-4000-8000-000000000508
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000509
+                    sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+            canvas_stroke_metadata:
+              stroke_count: 5
+              point_count: 112
+              canvas_width_px: 640
+              canvas_height_px: 220
+              captured_duration_ms: 2400
+              ink_coverage_ratio: 0.16
+            recipient_name: Mara Santos
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '500.00'
+              consumed_coverage_php: '500.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000001
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: true
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '500.00'
+          posting:
+            posting_id: c6000000-0000-4000-8000-000000000501
+            release_id: c3000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_status_before: approved
+            so_status_after: partially_fulfilled
+            so_version_after: 6
+            acknowledgment_id: c5000000-0000-4000-8000-000000000502
+            posted_at: '2026-11-29T05:30:00.000000Z'
+            posted_by:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            rop_visibility_refreshed: true
+            movements:
+              - id: c7000000-0000-4000-8000-000000000501
+                chapter_id: 60000000-0000-4000-8000-000000000001
+                release_id: c3000000-0000-4000-8000-000000000001
+                dr_reference: CEBDR-2026-000001
+                release_material_version: 2
+                so_id: d1000000-0000-4000-8000-000000000003
+                so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                kind: customer_release
+                direction: out
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '2'
+                quantity: '2'
+                handed_over_at: '2026-11-29T05:29:00.000000Z'
+                posted_at: '2026-11-29T05:30:00.000000Z'
+                posted_by:
+                  user_id: 10000000-0000-4000-8000-000000000011
+                  display_name: Diego Dispatch
+            line_outcomes:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                variant_id: e1000000-0000-4000-8000-000000000001
+                released_quantity: '2'
+                so_line_fulfilled_quantity_after: '2'
+                so_line_remaining_quantity_after: '2'
+                from_demand_state: backorder_replenished_protected
+                to_demand_state: backorder_replenished_protected
+                consumed_coverage_php: '500.00'
+                remaining_line_coverage_php: '500.00'
+                stock_lot_ids:
+                  - f1000000-0000-4000-8000-000000000001
+            rop_snapshots:
+              - variant_id: e1000000-0000-4000-8000-000000000001
+                on_hand_after: '8'
+                available_to_allocate_after: '4'
+                rop_threshold: '5'
+                below_rop_after: true
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:25:00.000000Z'
+          updated_at: '2026-11-29T05:30:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-prepare-customer-release-batch2-created
+    operationId: prepareCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000512
+      body:
+        expected_so_version: 6
+        expected_so_material_version: 5
+        recipient_name: Mara Santos
+        recipient_relationship: authorized_representative
+        recipient_id_presented: PRC-2026-8812
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: true
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            reservation_id: d3000000-0000-4000-8000-000000000003
+            release_quantity: '1'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '2'
+                quantity: '1'
+        notes: Prepare Batch 2 initially for 1 unit (PHP 250.00 of remaining PHP 500.00 coverage).
+    response:
+      status: '201'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000002
+          version: 1
+          material_version: 1
+          status: prepared
+          handover_fence: none
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000002
+            dr_reference: CEBDR-2026-000002
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '2'
+                    quantity: '1'
+                release_quantity: '1'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '250.00'
+            total_merchandise_value_php: '250.00'
+            handed_over_at: null
+            acknowledged_at: null
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: '5666666666666666666666666666666666666666666666666666666666666666'
+          acknowledgment: null
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '250.00'
+              unconsumed_allocated_credit_php: '500.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: false
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '250.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Prepare Batch 2 initially for 1 unit (PHP 250.00 of remaining PHP 500.00 coverage).
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:35:00.000000Z'
+          updated_at: '2026-11-29T05:35:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-match-customer-release-ack-paper-scan-v1-ok
+    operationId: matchCustomerReleaseAcknowledgment
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000002
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000513
+      body:
+        expected_version: 1
+        expected_material_version: 1
+        expected_snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000002
+          material_version: 1
+          sha256: '5666666666666666666666666666666666666666666666666666666666666666'
+        evidence:
+          evidence_id: c4000000-0000-4000-8000-000000000510
+          version_id: c4000000-0000-4000-8000-000000000511
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000512
+              sha256: '5777777777777777777777777777777777777777777777777777777777777777'
+        capture_mode: signed_paper_scan
+        attachment_media_type: application/pdf
+        canvas_stroke_metadata: null
+        handed_over_at: '2026-11-29T05:36:00.000000Z'
+        acknowledged_at: '2026-11-29T05:36:10.000000Z'
+        matches_recipient_proof: true
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000002
+          version: 2
+          material_version: 1
+          status: acknowledged
+          handover_fence: unresolved
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000002
+            dr_reference: CEBDR-2026-000002
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '2'
+                    quantity: '1'
+                release_quantity: '1'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '250.00'
+            total_merchandise_value_php: '250.00'
+            handed_over_at: '2026-11-29T05:36:00.000000Z'
+            acknowledged_at: '2026-11-29T05:36:10.000000Z'
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: '5666666666666666666666666666666666666666666666666666666666666666'
+          acknowledgment:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000503
+            capture_mode: signed_paper_scan
+            attachment_media_type: application/pdf
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000503
+              matched_by: 10000000-0000-4000-8000-000000000011
+              matched_at: '2026-11-29T05:36:20.000000Z'
+              recipient_id: null
+              acknowledged_at: '2026-11-29T05:36:10.000000Z'
+              snapshot:
+                target:
+                  purpose: customer_dr_acknowledgment
+                  record_id: c3000000-0000-4000-8000-000000000002
+                material_version: 1
+                sha256: '5666666666666666666666666666666666666666666666666666666666666666'
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000510
+                version_id: c4000000-0000-4000-8000-000000000511
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000512
+                    sha256: '5777777777777777777777777777777777777777777777777777777777777777'
+            canvas_stroke_metadata: null
+            recipient_name: Mara Santos
+            handed_over_at: '2026-11-29T05:36:00.000000Z'
+            acknowledged_at: '2026-11-29T05:36:10.000000Z'
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '250.00'
+              unconsumed_allocated_credit_php: '500.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: false
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '250.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Prepare Batch 2 initially for 1 unit (PHP 250.00 of remaining PHP 500.00 coverage).
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:35:00.000000Z'
+          updated_at: '2026-11-29T05:36:20.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-revise-customer-release-batch2-invalidates-paper-scan-ok
+    operationId: reviseCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000002
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000514
+      body:
+        expected_version: 2
+        expected_material_version: 1
+        expected_so_version: 6
+        expected_so_material_version: 5
+        recipient_name: Mara Santos
+        recipient_relationship: authorized_representative
+        recipient_id_presented: PRC-2026-8812
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: false
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            reservation_id: d3000000-0000-4000-8000-000000000003
+            release_quantity: '2'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '2'
+                quantity: '2'
+        reason: Buyer picks up all remaining 2 units in Batch 2 (ADD-AC-05 invalidation).
+        notes: Quantity increased from 1 to 2; invalidates prior signed paper scan until re-matched.
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000002
+          version: 3
+          material_version: 2
+          status: invalidated
+          handover_fence: none
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000002
+            dr_reference: CEBDR-2026-000002
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '2'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: null
+            acknowledged_at: null
+            recipient_accepts_partial: false
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000002
+            material_version: 2
+            sha256: '5888888888888888888888888888888888888888888888888888888888888888'
+          acknowledgment: null
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '500.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: false
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Quantity increased from 1 to 2; invalidates prior signed paper scan until re-matched.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:35:00.000000Z'
+          updated_at: '2026-11-29T05:37:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-match-customer-release-ack-paper-scan-v2-ok
+    operationId: matchCustomerReleaseAcknowledgment
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000002
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000515
+      body:
+        expected_version: 3
+        expected_material_version: 2
+        expected_snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000002
+          material_version: 2
+          sha256: '5888888888888888888888888888888888888888888888888888888888888888'
+        evidence:
+          evidence_id: c4000000-0000-4000-8000-000000000513
+          version_id: c4000000-0000-4000-8000-000000000514
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000515
+              sha256: '5999999999999999999999999999999999999999999999999999999999999999'
+        capture_mode: signed_paper_scan
+        attachment_media_type: image/jpeg
+        canvas_stroke_metadata: null
+        handed_over_at: '2026-11-29T05:38:00.000000Z'
+        acknowledged_at: '2026-11-29T05:38:10.000000Z'
+        matches_recipient_proof: true
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000002
+          version: 4
+          material_version: 2
+          status: acknowledged
+          handover_fence: unresolved
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000002
+            dr_reference: CEBDR-2026-000002
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '2'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: '2026-11-29T05:38:00.000000Z'
+            acknowledged_at: '2026-11-29T05:38:10.000000Z'
+            recipient_accepts_partial: false
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000002
+            material_version: 2
+            sha256: '5888888888888888888888888888888888888888888888888888888888888888'
+          acknowledgment:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000504
+            capture_mode: signed_paper_scan
+            attachment_media_type: image/jpeg
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000504
+              matched_by: 10000000-0000-4000-8000-000000000011
+              matched_at: '2026-11-29T05:38:20.000000Z'
+              recipient_id: null
+              acknowledged_at: '2026-11-29T05:38:10.000000Z'
+              snapshot:
+                target:
+                  purpose: customer_dr_acknowledgment
+                  record_id: c3000000-0000-4000-8000-000000000002
+                material_version: 2
+                sha256: '5888888888888888888888888888888888888888888888888888888888888888'
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000513
+                version_id: c4000000-0000-4000-8000-000000000514
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000515
+                    sha256: '5999999999999999999999999999999999999999999999999999999999999999'
+            canvas_stroke_metadata: null
+            recipient_name: Mara Santos
+            handed_over_at: '2026-11-29T05:38:00.000000Z'
+            acknowledged_at: '2026-11-29T05:38:10.000000Z'
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '500.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: false
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Quantity increased from 1 to 2; invalidates prior signed paper scan until re-matched.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:35:00.000000Z'
+          updated_at: '2026-11-29T05:38:20.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-post-customer-release-batch2-ok
+    operationId: postCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000002
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000516
+      body:
+        expected_version: 4
+        expected_material_version: 2
+        expected_so_version: 6
+        expected_so_material_version: 5
+        acknowledgment_id: c5000000-0000-4000-8000-000000000504
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000002
+          version: 5
+          material_version: 2
+          status: posted
+          handover_fence: committed
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000002
+            dr_reference: CEBDR-2026-000002
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '2'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: '2026-11-29T05:38:00.000000Z'
+            acknowledged_at: '2026-11-29T05:38:10.000000Z'
+            recipient_accepts_partial: false
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000002
+            material_version: 2
+            sha256: '5888888888888888888888888888888888888888888888888888888888888888'
+          acknowledgment:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000504
+            capture_mode: signed_paper_scan
+            attachment_media_type: image/jpeg
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000504
+              matched_by: 10000000-0000-4000-8000-000000000011
+              matched_at: '2026-11-29T05:38:20.000000Z'
+              recipient_id: null
+              acknowledged_at: '2026-11-29T05:38:10.000000Z'
+              snapshot:
+                target:
+                  purpose: customer_dr_acknowledgment
+                  record_id: c3000000-0000-4000-8000-000000000002
+                material_version: 2
+                sha256: '5888888888888888888888888888888888888888888888888888888888888888'
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000513
+                version_id: c4000000-0000-4000-8000-000000000514
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000515
+                    sha256: '5999999999999999999999999999999999999999999999999999999999999999'
+            canvas_stroke_metadata: null
+            recipient_name: Mara Santos
+            handed_over_at: '2026-11-29T05:38:00.000000Z'
+            acknowledged_at: '2026-11-29T05:38:10.000000Z'
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '0.00'
+              consumed_coverage_php: '500.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: false
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '500.00'
+          posting:
+            posting_id: c6000000-0000-4000-8000-000000000502
+            release_id: c3000000-0000-4000-8000-000000000002
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_status_before: partially_fulfilled
+            so_status_after: closed
+            so_version_after: 7
+            acknowledgment_id: c5000000-0000-4000-8000-000000000504
+            posted_at: '2026-11-29T05:39:00.000000Z'
+            posted_by:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            rop_visibility_refreshed: true
+            movements:
+              - id: c7000000-0000-4000-8000-000000000502
+                chapter_id: 60000000-0000-4000-8000-000000000001
+                release_id: c3000000-0000-4000-8000-000000000002
+                dr_reference: CEBDR-2026-000002
+                release_material_version: 2
+                so_id: d1000000-0000-4000-8000-000000000003
+                so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                kind: customer_release
+                direction: out
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '2'
+                    quantity: '2'
+                quantity: '2'
+                handed_over_at: '2026-11-29T05:38:00.000000Z'
+                posted_at: '2026-11-29T05:39:00.000000Z'
+                posted_by:
+                  user_id: 10000000-0000-4000-8000-000000000011
+                  display_name: Diego Dispatch
+            line_outcomes:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                variant_id: e1000000-0000-4000-8000-000000000001
+                released_quantity: '2'
+                so_line_fulfilled_quantity_after: '4'
+                so_line_remaining_quantity_after: '0'
+                from_demand_state: backorder_replenished_protected
+                to_demand_state: fulfilled
+                consumed_coverage_php: '500.00'
+                remaining_line_coverage_php: '0.00'
+                stock_lot_ids:
+                  - f1000000-0000-4000-8000-000000000001
+            rop_snapshots:
+              - variant_id: e1000000-0000-4000-8000-000000000001
+                on_hand_after: '6'
+                available_to_allocate_after: '4'
+                rop_threshold: '5'
+                below_rop_after: true
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Quantity increased from 1 to 2; invalidates prior signed paper scan until re-matched.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:35:00.000000Z'
+          updated_at: '2026-11-29T05:39:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-post-customer-release-ac11-post-time-coverage-exhausted-409
+    operationId: postCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000009
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000517
+      body:
+        expected_version: 2
+        expected_material_version: 1
+        expected_so_version: 7
+        expected_so_material_version: 5
+        acknowledgment_id: c5000000-0000-4000-8000-000000000509
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000517
+        error:
+          code: insufficient_release_coverage
+          message: Line release coverage already consumed by prior posted releases; duplicate release blocked (AC-11).
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+
+  - name: stage3-05-prepare-customer-release-batch3-for-cancel-created
+    operationId: prepareCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000518
+      body:
+        expected_so_version: 8
+        expected_so_material_version: 8
+        recipient_name: Mara Santos
+        recipient_relationship: buyer_self
+        recipient_id_presented: null
+        handed_over_at: null
+        acknowledged_at: null
+        recipient_accepts_partial: true
+        lines:
+          - so_line_id: d2000000-0000-4000-8000-000000000001
+            reservation_id: d3000000-0000-4000-8000-000000000001
+            release_quantity: '2'
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '4'
+                quantity: '2'
+        notes: Draft batch prepared before buyer rescheduled pickup.
+    response:
+      status: '201'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000003
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          dr_reference: CEBDR-2026-000003
+          version: 1
+          material_version: 1
+          status: prepared
+          handover_fence: none
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000003
+            dr_reference: CEBDR-2026-000003
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000001
+            so_reference: CEBSO-2026-000001
+            so_material_version: 8
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: buyer_self
+            recipient_id_presented: null
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000001
+                reservation_id: d3000000-0000-4000-8000-000000000001
+                reservation_status: reserved_paid_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '4'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: null
+            acknowledged_at: null
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000003
+            material_version: 1
+            sha256: 5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          acknowledgment: null
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000001
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '500.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000003
+              includes_procurement_funding_credit: false
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Draft batch prepared before buyer rescheduled pickup.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:40:00.000000Z'
+          updated_at: '2026-11-29T05:40:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-cancel-customer-release-pre-post-ok
+    operationId: cancelCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000003
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000519
+      body:
+        expected_version: 1
+        expected_material_version: 1
+        reason: Buyer postponed scheduled pickup window.
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000003
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          dr_reference: CEBDR-2026-000003
+          version: 2
+          material_version: 1
+          status: canceled
+          handover_fence: none
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000003
+            dr_reference: CEBDR-2026-000003
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000001
+            so_reference: CEBSO-2026-000001
+            so_material_version: 8
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: buyer_self
+            recipient_id_presented: null
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000001
+                reservation_id: d3000000-0000-4000-8000-000000000001
+                reservation_status: reserved_paid_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '4'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: null
+            acknowledged_at: null
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000003
+            material_version: 1
+            sha256: 5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          acknowledgment: null
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000001
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '500.00'
+              consumed_coverage_php: '0.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000003
+              includes_procurement_funding_credit: false
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '0.00'
+          posting: null
+          reconciliation: null
+          canceled_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          canceled_at: '2026-11-29T05:41:00.000000Z'
+          cancellation_reason: Buyer postponed scheduled pickup window.
+          notes: Draft batch prepared before buyer rescheduled pickup.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:40:00.000000Z'
+          updated_at: '2026-11-29T05:41:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-cancel-customer-release-posted-blocked-409
+    operationId: cancelCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000520
+      body:
+        expected_version: 5
+        expected_material_version: 2
+        reason: Attempt to cancel already posted Customer DR.
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000520
+        error:
+          code: already_posted
+          message: Posted Customer Releases cannot be revised or canceled; Stage 4 return/adjustment flows are out of scope.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+
+  - name: stage3-05-list-customer-releases-ok
+    operationId: listCustomerReleases
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+      query:
+        q: CEBDR-2026
+        status: posted
+        eligible_for: print
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - id: c3000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            dr_reference: CEBDR-2026-000001
+            version: 5
+            material_version: 2
+            status: posted
+            handover_fence: committed
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            material:
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              release_id: c3000000-0000-4000-8000-000000000001
+              dr_reference: CEBDR-2026-000001
+              dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+              dr_reference_policy_version: 1
+              so_id: d1000000-0000-4000-8000-000000000003
+              so_reference: CEBSO-2026-000003
+              so_material_version: 5
+              buyer_snapshot:
+                buyer_id: a1000000-0000-4000-8000-000000000001
+                buyer_material_version: 1
+                buyer_type: external
+                display_name: Cebu Youth Cooperative
+                organization_name: Cebu Youth Cooperative Inc.
+                contact_person: Mara Santos
+                phone: '+63-917-555-0142'
+                email: orders@cebuyouth.invalid
+                address: '12 Osmena Blvd, Cebu City'
+                member_reference: null
+                login_account_supported: false
+              issuing_officer:
+                user_id: 10000000-0000-4000-8000-000000000011
+                display_name: Diego Dispatch
+              recipient_name: Mara Santos
+              recipient_relationship: authorized_representative
+              recipient_id_presented: PRC-2026-8812
+              lines:
+                - so_line_id: d2000000-0000-4000-8000-000000000003
+                  reservation_id: d3000000-0000-4000-8000-000000000003
+                  reservation_status: backorder_replenished_protected
+                  variant_id: e1000000-0000-4000-8000-000000000001
+                  unit_id: e2000000-0000-4000-8000-000000000001
+                  quantity_scale: 0
+                  historical_variant_label: 'First Aid Kit Standard (Piece)'
+                  location_id: e3000000-0000-4000-8000-000000000001
+                  intervals:
+                    - lot_id: f1000000-0000-4000-8000-000000000001
+                      basis_segment_id: f2000000-0000-4000-8000-000000000001
+                      offset_quantity: '0'
+                      quantity: '2'
+                  release_quantity: '2'
+                  effective_unit_price_php: '250.00'
+                  batch_line_merchandise_value_php: '500.00'
+              total_merchandise_value_php: '500.00'
+              handed_over_at: '2026-11-29T05:29:00.000000Z'
+              acknowledged_at: '2026-11-29T05:29:10.000000Z'
+              recipient_accepts_partial: true
+            snapshot:
+              target:
+                purpose: customer_dr_acknowledgment
+                record_id: c3000000-0000-4000-8000-000000000001
+              material_version: 2
+              sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+            acknowledgment:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000502
+              capture_mode: canvas_signature
+              attachment_media_type: image/png
+              evidence_binding:
+                acknowledgment_id: c5000000-0000-4000-8000-000000000502
+                matched_by: 10000000-0000-4000-8000-000000000011
+                matched_at: '2026-11-29T05:29:20.000000Z'
+                recipient_id: null
+                acknowledged_at: '2026-11-29T05:29:10.000000Z'
+                snapshot:
+                  target:
+                    purpose: customer_dr_acknowledgment
+                    record_id: c3000000-0000-4000-8000-000000000001
+                  material_version: 2
+                  sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+                bytes:
+                  evidence_id: c4000000-0000-4000-8000-000000000507
+                  version_id: c4000000-0000-4000-8000-000000000508
+                  attachments:
+                    - attachment_id: c4000000-0000-4000-8000-000000000509
+                      sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+              canvas_stroke_metadata:
+                stroke_count: 5
+                point_count: 112
+                canvas_width_px: 640
+                canvas_height_px: 220
+                captured_duration_ms: 2400
+                ink_coverage_ratio: 0.16
+              recipient_name: Mara Santos
+              handed_over_at: '2026-11-29T05:29:00.000000Z'
+              acknowledged_at: '2026-11-29T05:29:10.000000Z'
+            line_coverages:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                batch_line_merchandise_value_php: '500.00'
+                unconsumed_allocated_credit_php: '500.00'
+                consumed_coverage_php: '500.00'
+                source_allocation_ids:
+                  - d7100000-0000-4000-8000-000000000001
+                  - d7100000-0000-4000-8000-000000000002
+                includes_procurement_funding_credit: true
+                double_charged: false
+                cross_line_credit_used: false
+                invoice_or_unverified_only: false
+            total_merchandise_value_php: '500.00'
+            total_consumed_coverage_php: '500.00'
+            posting:
+              posting_id: c6000000-0000-4000-8000-000000000501
+              release_id: c3000000-0000-4000-8000-000000000001
+              so_id: d1000000-0000-4000-8000-000000000003
+              so_status_before: approved
+              so_status_after: partially_fulfilled
+              so_version_after: 6
+              acknowledgment_id: c5000000-0000-4000-8000-000000000502
+              posted_at: '2026-11-29T05:30:00.000000Z'
+              posted_by:
+                user_id: 10000000-0000-4000-8000-000000000011
+                display_name: Diego Dispatch
+              rop_visibility_refreshed: true
+              movements:
+                - id: c7000000-0000-4000-8000-000000000501
+                  chapter_id: 60000000-0000-4000-8000-000000000001
+                  release_id: c3000000-0000-4000-8000-000000000001
+                  dr_reference: CEBDR-2026-000001
+                  release_material_version: 2
+                  so_id: d1000000-0000-4000-8000-000000000003
+                  so_line_id: d2000000-0000-4000-8000-000000000003
+                  reservation_id: d3000000-0000-4000-8000-000000000003
+                  kind: customer_release
+                  direction: out
+                  variant_id: e1000000-0000-4000-8000-000000000001
+                  unit_id: e2000000-0000-4000-8000-000000000001
+                  location_id: e3000000-0000-4000-8000-000000000001
+                  intervals:
+                    - lot_id: f1000000-0000-4000-8000-000000000001
+                      basis_segment_id: f2000000-0000-4000-8000-000000000001
+                      offset_quantity: '0'
+                      quantity: '2'
+                  quantity: '2'
+                  handed_over_at: '2026-11-29T05:29:00.000000Z'
+                  posted_at: '2026-11-29T05:30:00.000000Z'
+                  posted_by:
+                    user_id: 10000000-0000-4000-8000-000000000011
+                    display_name: Diego Dispatch
+              line_outcomes:
+                - so_line_id: d2000000-0000-4000-8000-000000000003
+                  reservation_id: d3000000-0000-4000-8000-000000000003
+                  variant_id: e1000000-0000-4000-8000-000000000001
+                  released_quantity: '2'
+                  so_line_fulfilled_quantity_after: '2'
+                  so_line_remaining_quantity_after: '2'
+                  from_demand_state: backorder_replenished_protected
+                  to_demand_state: backorder_replenished_protected
+                  consumed_coverage_php: '500.00'
+                  remaining_line_coverage_php: '500.00'
+                  stock_lot_ids:
+                    - f1000000-0000-4000-8000-000000000001
+              rop_snapshots:
+                - variant_id: e1000000-0000-4000-8000-000000000001
+                  on_hand_after: '8'
+                  available_to_allocate_after: '4'
+                  rop_threshold: '5'
+                  below_rop_after: true
+            reconciliation: null
+            canceled_by: null
+            canceled_at: null
+            cancellation_reason: null
+            notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+            created_by:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            created_at: '2026-11-29T05:25:00.000000Z'
+            updated_at: '2026-11-29T05:30:00.000000Z'
+            setup_blockers: []
+        page:
+          next_cursor: null
+          snapshot_version: 50
+
+  - name: stage3-05-read-customer-release-ok
+    operationId: readCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000001
+          version: 5
+          material_version: 2
+          status: posted
+          handover_fence: committed
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000001
+            material_version: 2
+            sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          acknowledgment:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000502
+            capture_mode: canvas_signature
+            attachment_media_type: image/png
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000502
+              matched_by: 10000000-0000-4000-8000-000000000011
+              matched_at: '2026-11-29T05:29:20.000000Z'
+              recipient_id: null
+              acknowledged_at: '2026-11-29T05:29:10.000000Z'
+              snapshot:
+                target:
+                  purpose: customer_dr_acknowledgment
+                  record_id: c3000000-0000-4000-8000-000000000001
+                material_version: 2
+                sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000507
+                version_id: c4000000-0000-4000-8000-000000000508
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000509
+                    sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+            canvas_stroke_metadata:
+              stroke_count: 5
+              point_count: 112
+              canvas_width_px: 640
+              canvas_height_px: 220
+              captured_duration_ms: 2400
+              ink_coverage_ratio: 0.16
+            recipient_name: Mara Santos
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '500.00'
+              consumed_coverage_php: '500.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000001
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: true
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '500.00'
+          posting:
+            posting_id: c6000000-0000-4000-8000-000000000501
+            release_id: c3000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_status_before: approved
+            so_status_after: partially_fulfilled
+            so_version_after: 6
+            acknowledgment_id: c5000000-0000-4000-8000-000000000502
+            posted_at: '2026-11-29T05:30:00.000000Z'
+            posted_by:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            rop_visibility_refreshed: true
+            movements:
+              - id: c7000000-0000-4000-8000-000000000501
+                chapter_id: 60000000-0000-4000-8000-000000000001
+                release_id: c3000000-0000-4000-8000-000000000001
+                dr_reference: CEBDR-2026-000001
+                release_material_version: 2
+                so_id: d1000000-0000-4000-8000-000000000003
+                so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                kind: customer_release
+                direction: out
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '2'
+                quantity: '2'
+                handed_over_at: '2026-11-29T05:29:00.000000Z'
+                posted_at: '2026-11-29T05:30:00.000000Z'
+                posted_by:
+                  user_id: 10000000-0000-4000-8000-000000000011
+                  display_name: Diego Dispatch
+            line_outcomes:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                variant_id: e1000000-0000-4000-8000-000000000001
+                released_quantity: '2'
+                so_line_fulfilled_quantity_after: '2'
+                so_line_remaining_quantity_after: '2'
+                from_demand_state: backorder_replenished_protected
+                to_demand_state: backorder_replenished_protected
+                consumed_coverage_php: '500.00'
+                remaining_line_coverage_php: '500.00'
+                stock_lot_ids:
+                  - f1000000-0000-4000-8000-000000000001
+            rop_snapshots:
+              - variant_id: e1000000-0000-4000-8000-000000000001
+                on_hand_after: '8'
+                available_to_allocate_after: '4'
+                rop_threshold: '5'
+                below_rop_after: true
+          reconciliation: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:25:00.000000Z'
+          updated_at: '2026-11-29T05:30:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-record-customer-release-reconciliation-ok
+    operationId: recordCustomerReleaseReconciliation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000521
+      body:
+        expected_version: 5
+        finding: committed
+        reason: Confirmed original postCustomerRelease committed cleanly after uncertain timeout (ADD-AC-06).
+        evidence: null
+    response:
+      status: '200'
+      body:
+        data:
+          id: c3000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          dr_reference: CEBDR-2026-000001
+          version: 6
+          material_version: 2
+          status: posted
+          handover_fence: committed
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+            dr_reference_policy_version: 1
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            so_material_version: 5
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            issuing_officer:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            recipient_name: Mara Santos
+            recipient_relationship: authorized_representative
+            recipient_id_presented: PRC-2026-8812
+            lines:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                reservation_status: backorder_replenished_protected
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                historical_variant_label: 'First Aid Kit Standard (Piece)'
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '2'
+                release_quantity: '2'
+                effective_unit_price_php: '250.00'
+                batch_line_merchandise_value_php: '500.00'
+            total_merchandise_value_php: '500.00'
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+            recipient_accepts_partial: true
+          snapshot:
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000001
+            material_version: 2
+            sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          acknowledgment:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000502
+            capture_mode: canvas_signature
+            attachment_media_type: image/png
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000502
+              matched_by: 10000000-0000-4000-8000-000000000011
+              matched_at: '2026-11-29T05:29:20.000000Z'
+              recipient_id: null
+              acknowledged_at: '2026-11-29T05:29:10.000000Z'
+              snapshot:
+                target:
+                  purpose: customer_dr_acknowledgment
+                  record_id: c3000000-0000-4000-8000-000000000001
+                material_version: 2
+                sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000507
+                version_id: c4000000-0000-4000-8000-000000000508
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000509
+                    sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+            canvas_stroke_metadata:
+              stroke_count: 5
+              point_count: 112
+              canvas_width_px: 640
+              canvas_height_px: 220
+              captured_duration_ms: 2400
+              ink_coverage_ratio: 0.16
+            recipient_name: Mara Santos
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+          line_coverages:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              batch_line_merchandise_value_php: '500.00'
+              unconsumed_allocated_credit_php: '500.00'
+              consumed_coverage_php: '500.00'
+              source_allocation_ids:
+                - d7100000-0000-4000-8000-000000000001
+                - d7100000-0000-4000-8000-000000000002
+              includes_procurement_funding_credit: true
+              double_charged: false
+              cross_line_credit_used: false
+              invoice_or_unverified_only: false
+          total_merchandise_value_php: '500.00'
+          total_consumed_coverage_php: '500.00'
+          posting:
+            posting_id: c6000000-0000-4000-8000-000000000501
+            release_id: c3000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_status_before: approved
+            so_status_after: partially_fulfilled
+            so_version_after: 6
+            acknowledgment_id: c5000000-0000-4000-8000-000000000502
+            posted_at: '2026-11-29T05:30:00.000000Z'
+            posted_by:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            rop_visibility_refreshed: true
+            movements:
+              - id: c7000000-0000-4000-8000-000000000501
+                chapter_id: 60000000-0000-4000-8000-000000000001
+                release_id: c3000000-0000-4000-8000-000000000001
+                dr_reference: CEBDR-2026-000001
+                release_material_version: 2
+                so_id: d1000000-0000-4000-8000-000000000003
+                so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                kind: customer_release
+                direction: out
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                location_id: e3000000-0000-4000-8000-000000000001
+                intervals:
+                  - lot_id: f1000000-0000-4000-8000-000000000001
+                    basis_segment_id: f2000000-0000-4000-8000-000000000001
+                    offset_quantity: '0'
+                    quantity: '2'
+                quantity: '2'
+                handed_over_at: '2026-11-29T05:29:00.000000Z'
+                posted_at: '2026-11-29T05:30:00.000000Z'
+                posted_by:
+                  user_id: 10000000-0000-4000-8000-000000000011
+                  display_name: Diego Dispatch
+            line_outcomes:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                reservation_id: d3000000-0000-4000-8000-000000000003
+                variant_id: e1000000-0000-4000-8000-000000000001
+                released_quantity: '2'
+                so_line_fulfilled_quantity_after: '2'
+                so_line_remaining_quantity_after: '2'
+                from_demand_state: backorder_replenished_protected
+                to_demand_state: backorder_replenished_protected
+                consumed_coverage_php: '500.00'
+                remaining_line_coverage_php: '500.00'
+                stock_lot_ids:
+                  - f1000000-0000-4000-8000-000000000001
+            rop_snapshots:
+              - variant_id: e1000000-0000-4000-8000-000000000001
+                on_hand_after: '8'
+                available_to_allocate_after: '4'
+                rop_threshold: '5'
+                below_rop_after: true
+          reconciliation:
+            reconciliation_id: c8000000-0000-4000-8000-000000000501
+            release_id: c3000000-0000-4000-8000-000000000001
+            observed_by:
+              user_id: 10000000-0000-4000-8000-000000000012
+              display_name: Nadia Reviewer
+            observed_at: '2026-11-29T05:31:00.000000Z'
+            finding: committed
+            reason: Confirmed original postCustomerRelease committed cleanly after uncertain timeout (ADD-AC-06).
+            evidence: null
+            accepted_post_operation_id: 4e000000-0000-4000-8000-000000000001
+            retry_permitted: false
+            inventory_delta: none
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          created_at: '2026-11-29T05:25:00.000000Z'
+          updated_at: '2026-11-29T05:31:00.000000Z'
+          setup_blockers: []
+
+  - name: stage3-05-read-customer-release-reconciliation-ok
+    operationId: readCustomerReleaseReconciliation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          release_id: c3000000-0000-4000-8000-000000000001
+          dr_reference: CEBDR-2026-000001
+          status: posted
+          handover_fence: committed
+          latest_reconciliation:
+            reconciliation_id: c8000000-0000-4000-8000-000000000501
+            release_id: c3000000-0000-4000-8000-000000000001
+            observed_by:
+              user_id: 10000000-0000-4000-8000-000000000012
+              display_name: Nadia Reviewer
+            observed_at: '2026-11-29T05:31:00.000000Z'
+            finding: committed
+            reason: Confirmed original postCustomerRelease committed cleanly after uncertain timeout (ADD-AC-06).
+            evidence: null
+            accepted_post_operation_id: 4e000000-0000-4000-8000-000000000001
+            retry_permitted: false
+            inventory_delta: none
+          entries:
+            - reconciliation_id: c8000000-0000-4000-8000-000000000501
+              release_id: c3000000-0000-4000-8000-000000000001
+              observed_by:
+                user_id: 10000000-0000-4000-8000-000000000012
+                display_name: Nadia Reviewer
+              observed_at: '2026-11-29T05:31:00.000000Z'
+              finding: committed
+              reason: Confirmed original postCustomerRelease committed cleanly after uncertain timeout (ADD-AC-06).
+              evidence: null
+              accepted_post_operation_id: 4e000000-0000-4000-8000-000000000001
+              retry_permitted: false
+              inventory_delta: none
+
+  - name: stage3-05-list-customer-release-history-ok
+    operationId: listCustomerReleaseHistory
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      query:
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - id: c9000000-0000-4000-8000-000000000501
+            version: 1
+            material_version: 1
+            action: prepared
+            from_status: null
+            to_status: prepared
+            actor:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            reason: Prepare Batch 1 for 3 of 4 protected units.
+            dr_reference: CEBDR-2026-000001
+            occurred_at: '2026-11-29T05:25:00.000000Z'
+          - id: c9000000-0000-4000-8000-000000000502
+            version: 2
+            material_version: 1
+            action: acknowledgment_matched
+            from_status: prepared
+            to_status: acknowledged
+            actor:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            reason: Matched canvas_signature PNG for material_version 1.
+            dr_reference: CEBDR-2026-000001
+            occurred_at: '2026-11-29T05:26:20.000000Z'
+          - id: c9000000-0000-4000-8000-000000000503
+            version: 3
+            material_version: 2
+            action: acknowledgment_invalidated
+            from_status: acknowledged
+            to_status: invalidated
+            actor:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            reason: Buyer picks up 2 units in Batch 1 and 2 units later (ADD-AC-05 invalidation).
+            dr_reference: CEBDR-2026-000001
+            occurred_at: '2026-11-29T05:27:00.000000Z'
+          - id: c9000000-0000-4000-8000-000000000504
+            version: 4
+            material_version: 2
+            action: acknowledgment_matched
+            from_status: invalidated
+            to_status: acknowledged
+            actor:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            reason: Matched canvas_signature PNG for material_version 2.
+            dr_reference: CEBDR-2026-000001
+            occurred_at: '2026-11-29T05:29:20.000000Z'
+          - id: c9000000-0000-4000-8000-000000000505
+            version: 5
+            material_version: 2
+            action: posted
+            from_status: acknowledged
+            to_status: posted
+            actor:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            reason: Atomic release coverage, reservation, and stockroom deduction committed.
+            dr_reference: CEBDR-2026-000001
+            occurred_at: '2026-11-29T05:30:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 51
+
+  - name: stage3-05-list-customer-release-movements-ok
+    operationId: listCustomerReleaseMovements
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      query:
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - id: c7000000-0000-4000-8000-000000000501
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            release_material_version: 2
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            reservation_id: d3000000-0000-4000-8000-000000000003
+            kind: customer_release
+            direction: out
+            variant_id: e1000000-0000-4000-8000-000000000001
+            unit_id: e2000000-0000-4000-8000-000000000001
+            location_id: e3000000-0000-4000-8000-000000000001
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '0'
+                quantity: '2'
+            quantity: '2'
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            posted_at: '2026-11-29T05:30:00.000000Z'
+            posted_by:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+        page:
+          next_cursor: null
+          snapshot_version: 52
+
+  - name: stage3-05-list-customer-release-related-ok
+    operationId: listCustomerReleaseRelatedRecords
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+      query:
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - kind: sales_order
+            id: d1000000-0000-4000-8000-000000000003
+            reference: CEBSO-2026-000003
+            material_version: 5
+            state: partially_fulfilled
+          - kind: sales_invoice
+            id: d6000000-0000-4000-8000-000000000002
+            reference: CEBSI-2026-000002
+            material_version: 1
+            state: issued
+          - kind: payment
+            id: d7000000-0000-4000-8000-000000000001
+            reference: CEBOR-2026-000001
+            material_version: 3
+            state: verified
+          - kind: stock_lot
+            id: f1000000-0000-4000-8000-000000000001
+            reference: null
+            material_version: 1
+            state: usable
+          - kind: evidence
+            id: c4000000-0000-4000-8000-000000000507
+            reference: null
+            material_version: 2
+            state: ready
+        page:
+          next_cursor: null
+          snapshot_version: 53
+
+  - name: stage3-05-print-customer-release-ok
+    operationId: printCustomerRelease
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        release_id: c3000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      media_type: text/html
+      headers:
+        Cache-Control: no-store
+        Content-Security-Policy: "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        X-Content-Type-Options: nosniff
+      body: '<!doctype html><html lang="en"><body><h1>Customer DR CEBDR-2026-000001</h1><p>SO: CEBSO-2026-000003 | Buyer: Cebu Youth Cooperative | Recipient: Mara Santos | Released: 2 pcs (PHP 500.00 covered) | Mode: canvas_signature | Acknowledged: 2026-11-29 13:29:10 Asia/Manila</p></body></html>'
+
+  - name: stage3-05-find-customer-release-operation-by-key-ok
+    operationId: findCustomerReleaseOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: postCustomerRelease
+        action_key: 41000000-0000-4000-8000-000000000511
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4e000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000011
+          operation_name: postCustomerRelease
+          action_key: 41000000-0000-4000-8000-000000000511
+          resource_kind: customer_release
+          resource_id: c3000000-0000-4000-8000-000000000001
+          committed_version: 5
+          committed_material_version: 2
+          status_code: 200
+          committed_at: '2026-11-29T05:30:00.000000Z'
+          outcome: committed
+          result:
+            id: c3000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            dr_reference: CEBDR-2026-000001
+            version: 5
+            material_version: 2
+            status: posted
+            handover_fence: committed
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            material:
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              release_id: c3000000-0000-4000-8000-000000000001
+              dr_reference: CEBDR-2026-000001
+              dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+              dr_reference_policy_version: 1
+              so_id: d1000000-0000-4000-8000-000000000003
+              so_reference: CEBSO-2026-000003
+              so_material_version: 5
+              buyer_snapshot:
+                buyer_id: a1000000-0000-4000-8000-000000000001
+                buyer_material_version: 1
+                buyer_type: external
+                display_name: Cebu Youth Cooperative
+                organization_name: Cebu Youth Cooperative Inc.
+                contact_person: Mara Santos
+                phone: '+63-917-555-0142'
+                email: orders@cebuyouth.invalid
+                address: '12 Osmena Blvd, Cebu City'
+                member_reference: null
+                login_account_supported: false
+              issuing_officer:
+                user_id: 10000000-0000-4000-8000-000000000011
+                display_name: Diego Dispatch
+              recipient_name: Mara Santos
+              recipient_relationship: authorized_representative
+              recipient_id_presented: PRC-2026-8812
+              lines:
+                - so_line_id: d2000000-0000-4000-8000-000000000003
+                  reservation_id: d3000000-0000-4000-8000-000000000003
+                  reservation_status: backorder_replenished_protected
+                  variant_id: e1000000-0000-4000-8000-000000000001
+                  unit_id: e2000000-0000-4000-8000-000000000001
+                  quantity_scale: 0
+                  historical_variant_label: 'First Aid Kit Standard (Piece)'
+                  location_id: e3000000-0000-4000-8000-000000000001
+                  intervals:
+                    - lot_id: f1000000-0000-4000-8000-000000000001
+                      basis_segment_id: f2000000-0000-4000-8000-000000000001
+                      offset_quantity: '0'
+                      quantity: '2'
+                  release_quantity: '2'
+                  effective_unit_price_php: '250.00'
+                  batch_line_merchandise_value_php: '500.00'
+              total_merchandise_value_php: '500.00'
+              handed_over_at: '2026-11-29T05:29:00.000000Z'
+              acknowledged_at: '2026-11-29T05:29:10.000000Z'
+              recipient_accepts_partial: true
+            snapshot:
+              target:
+                purpose: customer_dr_acknowledgment
+                record_id: c3000000-0000-4000-8000-000000000001
+              material_version: 2
+              sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+            acknowledgment:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000502
+              capture_mode: canvas_signature
+              attachment_media_type: image/png
+              evidence_binding:
+                acknowledgment_id: c5000000-0000-4000-8000-000000000502
+                matched_by: 10000000-0000-4000-8000-000000000011
+                matched_at: '2026-11-29T05:29:20.000000Z'
+                recipient_id: null
+                acknowledged_at: '2026-11-29T05:29:10.000000Z'
+                snapshot:
+                  target:
+                    purpose: customer_dr_acknowledgment
+                    record_id: c3000000-0000-4000-8000-000000000001
+                  material_version: 2
+                  sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+                bytes:
+                  evidence_id: c4000000-0000-4000-8000-000000000507
+                  version_id: c4000000-0000-4000-8000-000000000508
+                  attachments:
+                    - attachment_id: c4000000-0000-4000-8000-000000000509
+                      sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+              canvas_stroke_metadata:
+                stroke_count: 5
+                point_count: 112
+                canvas_width_px: 640
+                canvas_height_px: 220
+                captured_duration_ms: 2400
+                ink_coverage_ratio: 0.16
+              recipient_name: Mara Santos
+              handed_over_at: '2026-11-29T05:29:00.000000Z'
+              acknowledged_at: '2026-11-29T05:29:10.000000Z'
+            line_coverages:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                batch_line_merchandise_value_php: '500.00'
+                unconsumed_allocated_credit_php: '500.00'
+                consumed_coverage_php: '500.00'
+                source_allocation_ids:
+                  - d7100000-0000-4000-8000-000000000001
+                  - d7100000-0000-4000-8000-000000000002
+                includes_procurement_funding_credit: true
+                double_charged: false
+                cross_line_credit_used: false
+                invoice_or_unverified_only: false
+            total_merchandise_value_php: '500.00'
+            total_consumed_coverage_php: '500.00'
+            posting:
+              posting_id: c6000000-0000-4000-8000-000000000501
+              release_id: c3000000-0000-4000-8000-000000000001
+              so_id: d1000000-0000-4000-8000-000000000003
+              so_status_before: approved
+              so_status_after: partially_fulfilled
+              so_version_after: 6
+              acknowledgment_id: c5000000-0000-4000-8000-000000000502
+              posted_at: '2026-11-29T05:30:00.000000Z'
+              posted_by:
+                user_id: 10000000-0000-4000-8000-000000000011
+                display_name: Diego Dispatch
+              rop_visibility_refreshed: true
+              movements:
+                - id: c7000000-0000-4000-8000-000000000501
+                  chapter_id: 60000000-0000-4000-8000-000000000001
+                  release_id: c3000000-0000-4000-8000-000000000001
+                  dr_reference: CEBDR-2026-000001
+                  release_material_version: 2
+                  so_id: d1000000-0000-4000-8000-000000000003
+                  so_line_id: d2000000-0000-4000-8000-000000000003
+                  reservation_id: d3000000-0000-4000-8000-000000000003
+                  kind: customer_release
+                  direction: out
+                  variant_id: e1000000-0000-4000-8000-000000000001
+                  unit_id: e2000000-0000-4000-8000-000000000001
+                  location_id: e3000000-0000-4000-8000-000000000001
+                  intervals:
+                    - lot_id: f1000000-0000-4000-8000-000000000001
+                      basis_segment_id: f2000000-0000-4000-8000-000000000001
+                      offset_quantity: '0'
+                      quantity: '2'
+                  quantity: '2'
+                  handed_over_at: '2026-11-29T05:29:00.000000Z'
+                  posted_at: '2026-11-29T05:30:00.000000Z'
+                  posted_by:
+                    user_id: 10000000-0000-4000-8000-000000000011
+                    display_name: Diego Dispatch
+              line_outcomes:
+                - so_line_id: d2000000-0000-4000-8000-000000000003
+                  reservation_id: d3000000-0000-4000-8000-000000000003
+                  variant_id: e1000000-0000-4000-8000-000000000001
+                  released_quantity: '2'
+                  so_line_fulfilled_quantity_after: '2'
+                  so_line_remaining_quantity_after: '2'
+                  from_demand_state: backorder_replenished_protected
+                  to_demand_state: backorder_replenished_protected
+                  consumed_coverage_php: '500.00'
+                  remaining_line_coverage_php: '500.00'
+                  stock_lot_ids:
+                    - f1000000-0000-4000-8000-000000000001
+              rop_snapshots:
+                - variant_id: e1000000-0000-4000-8000-000000000001
+                  on_hand_after: '8'
+                  available_to_allocate_after: '4'
+                  rop_threshold: '5'
+                  below_rop_after: true
+            reconciliation: null
+            canceled_by: null
+            canceled_at: null
+            cancellation_reason: null
+            notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+            created_by:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            created_at: '2026-11-29T05:25:00.000000Z'
+            updated_at: '2026-11-29T05:30:00.000000Z'
+            setup_blockers: []
+
+  - name: stage3-05-find-customer-release-operation-by-key-not-found
+    operationId: findCustomerReleaseOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: postCustomerRelease
+        action_key: 41000000-0000-4000-8000-000000000599
+    response:
+      status: '404'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000522
+        error:
+          code: operation_not_found
+          message: Customer Release operation receipt was not found.
+
+  - name: stage3-05-read-customer-release-operation-ok
+    operationId: readCustomerReleaseOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 4e000000-0000-4000-8000-000000000002
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4e000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000011
+          operation_name: prepareCustomerRelease
+          action_key: 41000000-0000-4000-8000-000000000505
+          resource_kind: customer_release
+          resource_id: c3000000-0000-4000-8000-000000000001
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-11-29T05:25:00.000000Z'
+          outcome: committed
+          result:
+            id: c3000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_reference: CEBSO-2026-000003
+            dr_reference: CEBDR-2026-000001
+            version: 1
+            material_version: 1
+            status: prepared
+            handover_fence: none
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: '12 Osmena Blvd, Cebu City'
+              member_reference: null
+              login_account_supported: false
+            material:
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              release_id: c3000000-0000-4000-8000-000000000001
+              dr_reference: CEBDR-2026-000001
+              dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+              dr_reference_policy_version: 1
+              so_id: d1000000-0000-4000-8000-000000000003
+              so_reference: CEBSO-2026-000003
+              so_material_version: 5
+              buyer_snapshot:
+                buyer_id: a1000000-0000-4000-8000-000000000001
+                buyer_material_version: 1
+                buyer_type: external
+                display_name: Cebu Youth Cooperative
+                organization_name: Cebu Youth Cooperative Inc.
+                contact_person: Mara Santos
+                phone: '+63-917-555-0142'
+                email: orders@cebuyouth.invalid
+                address: '12 Osmena Blvd, Cebu City'
+                member_reference: null
+                login_account_supported: false
+              issuing_officer:
+                user_id: 10000000-0000-4000-8000-000000000011
+                display_name: Diego Dispatch
+              recipient_name: Mara Santos
+              recipient_relationship: authorized_representative
+              recipient_id_presented: PRC-2026-8812
+              lines:
+                - so_line_id: d2000000-0000-4000-8000-000000000003
+                  reservation_id: d3000000-0000-4000-8000-000000000003
+                  reservation_status: backorder_replenished_protected
+                  variant_id: e1000000-0000-4000-8000-000000000001
+                  unit_id: e2000000-0000-4000-8000-000000000001
+                  quantity_scale: 0
+                  historical_variant_label: 'First Aid Kit Standard (Piece)'
+                  location_id: e3000000-0000-4000-8000-000000000001
+                  intervals:
+                    - lot_id: f1000000-0000-4000-8000-000000000001
+                      basis_segment_id: f2000000-0000-4000-8000-000000000001
+                      offset_quantity: '0'
+                      quantity: '3'
+                  release_quantity: '3'
+                  effective_unit_price_php: '250.00'
+                  batch_line_merchandise_value_php: '750.00'
+              total_merchandise_value_php: '750.00'
+              handed_over_at: null
+              acknowledged_at: null
+              recipient_accepts_partial: true
+            snapshot:
+              target:
+                purpose: customer_dr_acknowledgment
+                record_id: c3000000-0000-4000-8000-000000000001
+              material_version: 1
+              sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+            acknowledgment: null
+            line_coverages:
+              - so_line_id: d2000000-0000-4000-8000-000000000003
+                batch_line_merchandise_value_php: '750.00'
+                unconsumed_allocated_credit_php: '1000.00'
+                consumed_coverage_php: '0.00'
+                source_allocation_ids:
+                  - d7100000-0000-4000-8000-000000000001
+                  - d7100000-0000-4000-8000-000000000002
+                includes_procurement_funding_credit: true
+                double_charged: false
+                cross_line_credit_used: false
+                invoice_or_unverified_only: false
+            total_merchandise_value_php: '750.00'
+            total_consumed_coverage_php: '0.00'
+            posting: null
+            reconciliation: null
+            canceled_by: null
+            canceled_at: null
+            cancellation_reason: null
+            notes: Prepare Batch 1 for 3 of 4 protected units (PHP 750.00 covered by PHP 1000.00 PAY-06 credit).
+            created_by:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+            created_at: '2026-11-29T05:25:00.000000Z'
+            updated_at: '2026-11-29T05:25:00.000000Z'
+            setup_blockers: []
+
 procedure_cases:
   - name: stage3-01-record-policy-so-series
     procedureId: recordPolicy
@@ -5341,3 +8826,457 @@ participant_cases:
       outcome: rejected
       rejection_code: unverified_payment_only
       verified_lines: []
+
+  - name: stage3-05-prepare-customer-release-inventory-ready
+    participantId: prepareCustomerReleaseInventory
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000011
+      operation_id: 4e000000-0000-4000-8000-000000000001
+      release:
+        id: c3000000-0000-4000-8000-000000000001
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+        so_reference: CEBSO-2026-000003
+        dr_reference: CEBDR-2026-000001
+        version: 4
+        material_version: 2
+        status: acknowledged
+        handover_fence: unresolved
+        buyer_snapshot:
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_material_version: 1
+          buyer_type: external
+          display_name: Cebu Youth Cooperative
+          organization_name: Cebu Youth Cooperative Inc.
+          contact_person: Mara Santos
+          phone: '+63-917-555-0142'
+          email: orders@cebuyouth.invalid
+          address: '12 Osmena Blvd, Cebu City'
+          member_reference: null
+          login_account_supported: false
+        material:
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          release_id: c3000000-0000-4000-8000-000000000001
+          dr_reference: CEBDR-2026-000001
+          dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+          dr_reference_policy_version: 1
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          so_material_version: 5
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          issuing_officer:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          recipient_name: Mara Santos
+          recipient_relationship: authorized_representative
+          recipient_id_presented: PRC-2026-8812
+          lines:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              reservation_id: d3000000-0000-4000-8000-000000000003
+              reservation_status: backorder_replenished_protected
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              historical_variant_label: 'First Aid Kit Standard (Piece)'
+              location_id: e3000000-0000-4000-8000-000000000001
+              intervals:
+                - lot_id: f1000000-0000-4000-8000-000000000001
+                  basis_segment_id: f2000000-0000-4000-8000-000000000001
+                  offset_quantity: '0'
+                  quantity: '2'
+              release_quantity: '2'
+              effective_unit_price_php: '250.00'
+              batch_line_merchandise_value_php: '500.00'
+          total_merchandise_value_php: '500.00'
+          handed_over_at: '2026-11-29T05:29:00.000000Z'
+          acknowledged_at: '2026-11-29T05:29:10.000000Z'
+          recipient_accepts_partial: true
+        snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000001
+          material_version: 2
+          sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+        acknowledgment:
+          acknowledgment_id: c5000000-0000-4000-8000-000000000502
+          capture_mode: canvas_signature
+          attachment_media_type: image/png
+          evidence_binding:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000502
+            matched_by: 10000000-0000-4000-8000-000000000011
+            matched_at: '2026-11-29T05:29:20.000000Z'
+            recipient_id: null
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+            snapshot:
+              target:
+                purpose: customer_dr_acknowledgment
+                record_id: c3000000-0000-4000-8000-000000000001
+              material_version: 2
+              sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+            bytes:
+              evidence_id: c4000000-0000-4000-8000-000000000507
+              version_id: c4000000-0000-4000-8000-000000000508
+              attachments:
+                - attachment_id: c4000000-0000-4000-8000-000000000509
+                  sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+          canvas_stroke_metadata:
+            stroke_count: 5
+            point_count: 112
+            canvas_width_px: 640
+            canvas_height_px: 220
+            captured_duration_ms: 2400
+            ink_coverage_ratio: 0.16
+          recipient_name: Mara Santos
+          handed_over_at: '2026-11-29T05:29:00.000000Z'
+          acknowledged_at: '2026-11-29T05:29:10.000000Z'
+        line_coverages:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            batch_line_merchandise_value_php: '500.00'
+            unconsumed_allocated_credit_php: '1000.00'
+            consumed_coverage_php: '0.00'
+            source_allocation_ids:
+              - d7100000-0000-4000-8000-000000000001
+              - d7100000-0000-4000-8000-000000000002
+            includes_procurement_funding_credit: true
+            double_charged: false
+            cross_line_credit_used: false
+            invoice_or_unverified_only: false
+        total_merchandise_value_php: '500.00'
+        total_consumed_coverage_php: '0.00'
+        posting: null
+        reconciliation: null
+        canceled_by: null
+        canceled_at: null
+        cancellation_reason: null
+        notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+        created_by:
+          user_id: 10000000-0000-4000-8000-000000000011
+          display_name: Diego Dispatch
+        created_at: '2026-11-29T05:25:00.000000Z'
+        updated_at: '2026-11-29T05:29:20.000000Z'
+        setup_blockers: []
+      commit_request:
+        expected_version: 4
+        expected_material_version: 2
+        expected_so_version: 5
+        expected_so_material_version: 5
+        acknowledgment_id: c5000000-0000-4000-8000-000000000502
+      evidence_check:
+        outcome: ready
+        binding:
+          evidence_id: c4000000-0000-4000-8000-000000000507
+          version_id: c4000000-0000-4000-8000-000000000508
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000509
+              sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+        snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000001
+          material_version: 2
+          sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+        acknowledgment_id: c5000000-0000-4000-8000-000000000502
+      coverage_check:
+        outcome: ready
+        rejection_code: null
+        consumed_items:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            consumed_coverage_php: '500.00'
+            remaining_line_coverage_php: '500.00'
+            source_allocation_ids:
+              - d7100000-0000-4000-8000-000000000001
+              - d7100000-0000-4000-8000-000000000002
+            includes_procurement_funding_credit: true
+            double_charged: false
+      reservation_check:
+        outcome: ready
+        rejection_code: null
+        consumed_items:
+          - reservation_id: d3000000-0000-4000-8000-000000000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            consumed_quantity: '2'
+            remaining_reserved_quantity: '2'
+            reservation_status_after: backorder_replenished_protected
+            line_demand_state_after: backorder_replenished_protected
+      lines:
+        - so_line_id: d2000000-0000-4000-8000-000000000003
+          reservation_id: d3000000-0000-4000-8000-000000000003
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          location_id: e3000000-0000-4000-8000-000000000001
+          quantity: '2'
+          intervals:
+            - lot_id: f1000000-0000-4000-8000-000000000001
+              basis_segment_id: f2000000-0000-4000-8000-000000000001
+              offset_quantity: '0'
+              quantity: '2'
+    output:
+      outcome: ready
+      posting:
+        posting_id: c6000000-0000-4000-8000-000000000501
+        release_id: c3000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+        so_status_before: approved
+        so_status_after: partially_fulfilled
+        so_version_after: 6
+        acknowledgment_id: c5000000-0000-4000-8000-000000000502
+        posted_at: '2026-11-29T05:30:00.000000Z'
+        posted_by:
+          user_id: 10000000-0000-4000-8000-000000000011
+          display_name: Diego Dispatch
+        rop_visibility_refreshed: true
+        movements:
+          - id: c7000000-0000-4000-8000-000000000501
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            release_id: c3000000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000001
+            release_material_version: 2
+            so_id: d1000000-0000-4000-8000-000000000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            reservation_id: d3000000-0000-4000-8000-000000000003
+            kind: customer_release
+            direction: out
+            variant_id: e1000000-0000-4000-8000-000000000001
+            unit_id: e2000000-0000-4000-8000-000000000001
+            location_id: e3000000-0000-4000-8000-000000000001
+            intervals:
+              - lot_id: f1000000-0000-4000-8000-000000000001
+                basis_segment_id: f2000000-0000-4000-8000-000000000001
+                offset_quantity: '0'
+                quantity: '2'
+            quantity: '2'
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            posted_at: '2026-11-29T05:30:00.000000Z'
+            posted_by:
+              user_id: 10000000-0000-4000-8000-000000000011
+              display_name: Diego Dispatch
+        line_outcomes:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            reservation_id: d3000000-0000-4000-8000-000000000003
+            variant_id: e1000000-0000-4000-8000-000000000001
+            released_quantity: '2'
+            so_line_fulfilled_quantity_after: '2'
+            so_line_remaining_quantity_after: '2'
+            from_demand_state: backorder_replenished_protected
+            to_demand_state: backorder_replenished_protected
+            consumed_coverage_php: '500.00'
+            remaining_line_coverage_php: '500.00'
+            stock_lot_ids:
+              - f1000000-0000-4000-8000-000000000001
+        rop_snapshots:
+          - variant_id: e1000000-0000-4000-8000-000000000001
+            on_hand_after: '8'
+            available_to_allocate_after: '4'
+            rop_threshold: '5'
+            below_rop_after: true
+
+  - name: stage3-05-prepare-customer-release-inventory-stock-held-rejected
+    participantId: prepareCustomerReleaseInventory
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000011
+      operation_id: 4e000000-0000-4000-8000-000000000009
+      release:
+        id: c3000000-0000-4000-8000-000000000001
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000003
+        so_reference: CEBSO-2026-000003
+        dr_reference: CEBDR-2026-000001
+        version: 4
+        material_version: 2
+        status: acknowledged
+        handover_fence: unresolved
+        buyer_snapshot:
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_material_version: 1
+          buyer_type: external
+          display_name: Cebu Youth Cooperative
+          organization_name: Cebu Youth Cooperative Inc.
+          contact_person: Mara Santos
+          phone: '+63-917-555-0142'
+          email: orders@cebuyouth.invalid
+          address: '12 Osmena Blvd, Cebu City'
+          member_reference: null
+          login_account_supported: false
+        material:
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          release_id: c3000000-0000-4000-8000-000000000001
+          dr_reference: CEBDR-2026-000001
+          dr_reference_policy_id: 73000000-0000-4000-8000-000000000002
+          dr_reference_policy_version: 1
+          so_id: d1000000-0000-4000-8000-000000000003
+          so_reference: CEBSO-2026-000003
+          so_material_version: 5
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            login_account_supported: false
+          issuing_officer:
+            user_id: 10000000-0000-4000-8000-000000000011
+            display_name: Diego Dispatch
+          recipient_name: Mara Santos
+          recipient_relationship: authorized_representative
+          recipient_id_presented: PRC-2026-8812
+          lines:
+            - so_line_id: d2000000-0000-4000-8000-000000000003
+              reservation_id: d3000000-0000-4000-8000-000000000003
+              reservation_status: backorder_replenished_protected
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              historical_variant_label: 'First Aid Kit Standard (Piece)'
+              location_id: e3000000-0000-4000-8000-000000000001
+              intervals:
+                - lot_id: f1000000-0000-4000-8000-000000000001
+                  basis_segment_id: f2000000-0000-4000-8000-000000000001
+                  offset_quantity: '0'
+                  quantity: '2'
+              release_quantity: '2'
+              effective_unit_price_php: '250.00'
+              batch_line_merchandise_value_php: '500.00'
+          total_merchandise_value_php: '500.00'
+          handed_over_at: '2026-11-29T05:29:00.000000Z'
+          acknowledged_at: '2026-11-29T05:29:10.000000Z'
+          recipient_accepts_partial: true
+        snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000001
+          material_version: 2
+          sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+        acknowledgment:
+          acknowledgment_id: c5000000-0000-4000-8000-000000000502
+          capture_mode: canvas_signature
+          attachment_media_type: image/png
+          evidence_binding:
+            acknowledgment_id: c5000000-0000-4000-8000-000000000502
+            matched_by: 10000000-0000-4000-8000-000000000011
+            matched_at: '2026-11-29T05:29:20.000000Z'
+            recipient_id: null
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
+            snapshot:
+              target:
+                purpose: customer_dr_acknowledgment
+                record_id: c3000000-0000-4000-8000-000000000001
+              material_version: 2
+              sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+            bytes:
+              evidence_id: c4000000-0000-4000-8000-000000000507
+              version_id: c4000000-0000-4000-8000-000000000508
+              attachments:
+                - attachment_id: c4000000-0000-4000-8000-000000000509
+                  sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+          canvas_stroke_metadata:
+            stroke_count: 5
+            point_count: 112
+            canvas_width_px: 640
+            canvas_height_px: 220
+            captured_duration_ms: 2400
+            ink_coverage_ratio: 0.16
+          recipient_name: Mara Santos
+          handed_over_at: '2026-11-29T05:29:00.000000Z'
+          acknowledged_at: '2026-11-29T05:29:10.000000Z'
+        line_coverages:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            batch_line_merchandise_value_php: '500.00'
+            unconsumed_allocated_credit_php: '1000.00'
+            consumed_coverage_php: '0.00'
+            source_allocation_ids:
+              - d7100000-0000-4000-8000-000000000001
+              - d7100000-0000-4000-8000-000000000002
+            includes_procurement_funding_credit: true
+            double_charged: false
+            cross_line_credit_used: false
+            invoice_or_unverified_only: false
+        total_merchandise_value_php: '500.00'
+        total_consumed_coverage_php: '0.00'
+        posting: null
+        reconciliation: null
+        canceled_by: null
+        canceled_at: null
+        cancellation_reason: null
+        notes: Quantity reduced from 3 to 2; bumps material_version to 2 and invalidates prior canvas signature.
+        created_by:
+          user_id: 10000000-0000-4000-8000-000000000011
+          display_name: Diego Dispatch
+        created_at: '2026-11-29T05:25:00.000000Z'
+        updated_at: '2026-11-29T05:29:20.000000Z'
+        setup_blockers: []
+      commit_request:
+        expected_version: 4
+        expected_material_version: 2
+        expected_so_version: 5
+        expected_so_material_version: 5
+        acknowledgment_id: c5000000-0000-4000-8000-000000000502
+      evidence_check:
+        outcome: ready
+        binding:
+          evidence_id: c4000000-0000-4000-8000-000000000507
+          version_id: c4000000-0000-4000-8000-000000000508
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000509
+              sha256: '5555555555555555555555555555555555555555555555555555555555555555'
+        snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000001
+          material_version: 2
+          sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+        acknowledgment_id: c5000000-0000-4000-8000-000000000502
+      coverage_check:
+        outcome: ready
+        rejection_code: null
+        consumed_items:
+          - so_line_id: d2000000-0000-4000-8000-000000000003
+            consumed_coverage_php: '500.00'
+            remaining_line_coverage_php: '500.00'
+            source_allocation_ids:
+              - d7100000-0000-4000-8000-000000000001
+              - d7100000-0000-4000-8000-000000000002
+            includes_procurement_funding_credit: true
+            double_charged: false
+      reservation_check:
+        outcome: ready
+        rejection_code: null
+        consumed_items:
+          - reservation_id: d3000000-0000-4000-8000-000000000003
+            so_line_id: d2000000-0000-4000-8000-000000000003
+            consumed_quantity: '2'
+            remaining_reserved_quantity: '2'
+            reservation_status_after: backorder_replenished_protected
+            line_demand_state_after: backorder_replenished_protected
+      lines:
+        - so_line_id: d2000000-0000-4000-8000-000000000003
+          reservation_id: d3000000-0000-4000-8000-000000000003
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          location_id: e3000000-0000-4000-8000-000000000001
+          quantity: '2'
+          intervals:
+            - lot_id: f1000000-0000-4000-8000-000000000001
+              basis_segment_id: f2000000-0000-4000-8000-000000000001
+              offset_quantity: '0'
+              quantity: '2'
+    output:
+      outcome: rejected
+      reason: stock_held
