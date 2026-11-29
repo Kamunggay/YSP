@@ -1,0 +1,1781 @@
+# Combined Stage 3 inventory for specification #38.
+counts:
+  HTTP operations: 64
+  Action duties: 28
+  Controlled CLI procedures: 1
+  Stage 3 CLI policies: 6
+  Reused Stage 1 CLI policies: 3
+  Additive evidence purposes: 4
+  Internal participants: 7
+  Stage 2 procurement compatibility extensions: 4
+  Stage 3 committed event definitions: 5
+  Inherited event definitions: 6
+  HTTP worked cases: 138
+  CLI worked cases: 7
+  Participant worked cases: 21
+  Compatibility worked cases: 6
+  Event worked cases: 10
+  Schema/example checks: 1817
+http_operations:
+  listBuyers:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/buyers
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: buyers.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  createBuyer:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/buyers
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: buyers.manage
+    notification:
+      events:
+      - stage3.buyer.changed.v1
+  readBuyer:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/buyers/{buyer_id}
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: buyers.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  replaceBuyer:
+    method: PUT
+    path: /api/v1/chapters/{chapter_id}/buyers/{buyer_id}
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: buyers.manage
+    notification:
+      events:
+      - stage3.buyer.changed.v1
+  findSalesOperationByKey:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-operations/by-key
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_operations.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  readSalesOperation:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-operations/{operation_id}
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_operations.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listSalesOrders:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-orders
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  createSalesOrder:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.manage
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+  readSalesOrder:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  replaceSalesOrder:
+    method: PUT
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.manage
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+  submitSalesOrder:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/submit
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.manage
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+  reviewSalesOrder:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/review
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.review
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+  reviseSalesOrder:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/revise
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.manage
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+  reserveSalesOrderStock:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/reservations
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.reserve
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+  recordSalesOrderAcceptance:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/acceptance
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.manage
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+  listSalesOrderCommunications:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/communications
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  recordSalesOrderCommunication:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/communications
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.manage
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+      when: A committed contact record invalidates its parent SO projections even
+        if the SO versions stay equal.
+  cancelSalesOrder:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/cancel
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.cancel
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+      - stage2.repf.changed.v1
+      - stage2.purchase-order.changed.v1
+      when: Co-emit once per linked open RepF or PO actually flagged linked_demand_canceled.
+        Preserve their material versions. An SI change follows its own committed adjustment
+        disposition.
+  listSalesOrderHistory:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/history
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  readSalesOrderVersion:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/versions/{version}
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listSalesOrderRelatedRecords:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/related
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  printSalesOrder:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/print
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: sales_orders.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listBuyerCandidates:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/candidates/buyers
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: buyers.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listPaymentAccountCandidates:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/candidates/payment-accounts
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payment_accounts.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listEvidenceCandidates:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/candidates/evidence
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: evidence.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listSalesInvoices:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-invoices
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: sales_invoices.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  issueSalesInvoice:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/sales-invoices
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: sales_invoices.manage
+    notification:
+      events:
+      - stage3.sales-invoice.changed.v1
+  readSalesInvoice:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: sales_invoices.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  recordSalesInvoiceAdjustment:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}/adjustments
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: sales_invoices.adjust
+    notification:
+      events:
+      - stage3.sales-invoice.changed.v1
+  listSalesInvoiceHistory:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}/history
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: sales_invoices.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listSalesInvoiceRelatedRecords:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}/related
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: sales_invoices.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  printSalesInvoice:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: sales_invoices.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listPayments:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/payments
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  recordPaymentSubmission:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/payments
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.submit
+    notification:
+      events:
+      - stage3.payment.changed.v1
+  readPayment:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/payments/{payment_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  verifyPaymentAndIssueOr:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/payments/{payment_id}/verify
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.verify
+    notification:
+      events:
+      - stage3.payment.changed.v1
+  rejectPaymentSubmission:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/payments/{payment_id}/reject
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.verify
+    notification:
+      events:
+      - stage3.payment.changed.v1
+  allocatePaymentCredit:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/payments/{payment_id}/allocations
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.allocate
+    notification:
+      events:
+      - stage3.payment.changed.v1
+      - stage3.sales-order.changed.v1
+      when: Co-emit SO only when allocation also changes its line demand, reservation
+        or other represented SO state.
+  readSalesOrderFinancialSummary:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/financial-summary
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listPaymentHistory:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/payments/{payment_id}/history
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listPaymentRelatedRecords:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/payments/{payment_id}/related
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  printPayment:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/payments/{payment_id}/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: payments.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  findFinanceOperationByKey:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/finance-operations/by-key
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: finance_operations.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  approveBackorderProcurementCost:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/backorder-cost-approvals
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: sales_orders.approve_backorder_cost
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+  resolveBackorderCostExceedance:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/backorder-cost-reviews
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: sales_orders.resolve_backorder_cost
+    notification:
+      events:
+      - stage3.sales-order.changed.v1
+  readFinanceOperation:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/finance-operations/{operation_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: finance_operations.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listCustomerReleases:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/customer-releases
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  prepareCustomerRelease:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/customer-releases
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.prepare
+    notification:
+      events:
+      - stage3.customer-release.changed.v1
+  readCustomerRelease:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  reviseCustomerRelease:
+    method: PUT
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.prepare
+    notification:
+      events:
+      - stage3.customer-release.changed.v1
+  cancelCustomerRelease:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/cancel
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.prepare
+    notification:
+      events:
+      - stage3.customer-release.changed.v1
+  matchCustomerReleaseAcknowledgment:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/acknowledgments
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.acknowledge
+    notification:
+      events:
+      - stage3.customer-release.changed.v1
+  postCustomerRelease:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/post
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.post
+    notification:
+      events:
+      - stage3.customer-release.changed.v1
+      - stage3.sales-order.changed.v1
+      - stage1.stock-lot.changed.v1
+      when: Co-emit SO and one Stage 1 stock-lot notice per physically changed lot
+        from the same covered release transaction.
+  readCustomerReleaseReconciliation:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/reconciliation
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  recordCustomerReleaseReconciliation:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/reconciliations
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.reconcile
+    notification:
+      events:
+      - stage3.customer-release.changed.v1
+  listCustomerReleaseHistory:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/history
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listCustomerReleaseMovements:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/movements
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listCustomerReleaseRelatedRecords:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/related
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  printCustomerRelease:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/customer-releases/{release_id}/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_releases.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  findCustomerReleaseOperationByKey:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/customer-release-operations/by-key
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_release_operations.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  readCustomerReleaseOperation:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/customer-release-operations/{operation_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: customer_release_operations.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  listOfficerAlerts:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/alerts
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: alerts.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  readFinanceReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/finance
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.finance.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+  printFinanceReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/finance/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.finance.read
+    notification:
+      events: []
+      reason: Safe GET reads current authorized state.
+action_duties:
+  alerts.read:
+  - INVENTORY
+  - DISPATCH
+  - PURCHASING
+  - BUDGET_APPROVER
+  - RECEIVING
+  - RF_APPROVER
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  reports.finance.read:
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  buyers.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - INVENTORY
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  buyers.manage:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - CHAPTER_HEAD
+  payment_accounts.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  evidence.read:
+  - INVENTORY
+  - RECEIVING
+  - DISPATCH
+  - RF_APPROVER
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - PURCHASING
+  - BUDGET_APPROVER
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  sales_orders.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - INVENTORY
+  - DISPATCH
+  - PURCHASING
+  - BUDGET_APPROVER
+  - RECEIVING
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  sales_orders.manage:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - CHAPTER_HEAD
+  sales_orders.review:
+  - SALES_REVIEWER
+  - FINANCE
+  sales_orders.reserve:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - INVENTORY
+  - CHAPTER_HEAD
+  sales_orders.cancel:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - CHAPTER_HEAD
+  sales_orders.approve_backorder_cost:
+  - FINANCE
+  sales_orders.resolve_backorder_cost:
+  - SALES_REVIEWER
+  - BUDGET_APPROVER
+  - CHAPTER_HEAD
+  sales_operations.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - INVENTORY
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  sales_invoices.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  sales_invoices.manage:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - CHAPTER_HEAD
+  sales_invoices.adjust:
+  - FINANCE
+  - CHAPTER_HEAD
+  payments.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - DISPATCH
+  - PURCHASING
+  - BUDGET_APPROVER
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  payments.submit:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - CHAPTER_HEAD
+  payments.verify:
+  - FINANCE
+  payments.allocate:
+  - FINANCE
+  finance_operations.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  customer_releases.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - INVENTORY
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  customer_releases.prepare:
+  - DISPATCH
+  - INVENTORY
+  - CHAPTER_HEAD
+  customer_releases.acknowledge:
+  - DISPATCH
+  - CHAPTER_HEAD
+  customer_releases.post:
+  - DISPATCH
+  - INVENTORY
+  - CHAPTER_HEAD
+  customer_releases.reconcile:
+  - DISPATCH
+  - INVENTORY
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  customer_release_operations.read:
+  - DISPATCH
+  - INVENTORY
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+controlled_procedures:
+  recordPolicy:
+    input:
+      $ref: '#/components/schemas/RecordPolicyProcedure'
+    output:
+      $ref: '#/components/schemas/ControlledSetupResult'
+    transport: controlled-command-only; no HTTP route; executable command syntax belongs
+      to later runtime implementation
+stage3_cli_policies:
+  reference_series_so:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/SoReferenceSeriesPolicyValue'
+  reference_series_dr:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/DrReferenceSeriesPolicyValue'
+  reference_series_si:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/SiReferenceSeriesPolicyValue'
+  reference_series_or:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/OrReferenceSeriesPolicyValue'
+  payment_accounts:
+    setting_key: payment_accounts
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/PaymentAccountsPolicyValue'
+  so_sales_policy:
+    setting_key: so_sales_policy
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/SoSalesPolicyValue'
+reused_stage1_cli_policies:
+  price:
+    subject_scope: variant
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/CataloguePricePolicyValue'
+  quantity_scale:
+    subject_scope: variant
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/CatalogueQuantityPolicyValue'
+  valuation_rounding:
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/OpeningValuationPolicyValue'
+additive_evidence_purposes:
+- customer_dr_acknowledgment
+- payment_submission_proof
+- payment_verification_proof
+- so_buyer_acceptance_evidence
+stage1_stage2_compatibility:
+  evidence:
+  - Stage 1 evidence routes
+  - listEvidenceCandidates
+  - checkEvidenceBinding
+  alerts: listOfficerAlerts
+  procurement:
+    repfSoShortageExtension:
+      owner: Leader
+      finance_gate_owner: Efren
+      net_shortage_owner: Glenn
+      operations:
+      - createRepf
+      - replaceRepf
+      - submitRepf
+      - reviewRepfBudget
+      - listRepfs
+      funding_gate_participant: verifySoProcurementFundingGate
+      funding_gate_error_code: so_funding_gate_unmet
+      schema:
+        $ref: '#/components/schemas/Stage3RepfExtension'
+      line_schema:
+        $ref: '#/components/schemas/Stage3RepfLineExtension'
+      description: Additive Stage 2 RepF extension introducing RepfTriggerKind so_shortage
+        and funding_source buyer_or_deposit or mixed with strict per-line attribution,
+        verifySoProcurementFundingGate enforcement, and ADD-AC-11 anti-mislabeling
+        between RF/ROP chapter_funds and SO buyer_or_deposit lines.
+    replenishmentNeedsSoShortageExtension:
+      owner: Glenn
+      consumer: Leader
+      operations:
+      - listReplenishmentNeeds
+      path: /api/v1/chapters/{chapter_id}/replenishment/needs
+      schema:
+        $ref: '#/components/schemas/Stage3ReplenishmentNeedExtension'
+      description: Additive Stage 2 computeNetShortageSnapshot extension isolating
+        funded so_shortage demand and SO-funded open inbound coverage from RF/ROP
+        chapter-funded net-shortage math without double-counting or leaking unfunded
+        SO shortages.
+    postReceivingReportFundedSoProtection:
+      owner: Leader
+      reservation_participant: reserveSoStock
+      reservation_participant_owner: Glenn
+      operations:
+      - postReceivingReport
+      path: /api/v1/chapters/{chapter_id}/receiving-reports/{rm_id}/post
+      schema:
+        $ref: '#/components/schemas/FundedSoReceivingProtectionOutcome'
+      description: Stage 2 postReceivingReport atomically invokes reserveSoStock inside
+        its MySQL commit when accepting usable PO-RM units for a funded SO backorder,
+        immediately binding up to open funded backorder quantity as backorder_replenished_protected
+        (rsv_01_expires_at null) and routing any excess to unrestricted stockroom
+        availability.
+    cancelSalesOrderFundedProcurementCompatibility:
+      owner: Glenn
+      procurement_owner: Leader
+      finance_owner: Efren
+      operations:
+      - cancelSalesOrder
+      path: /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/cancel
+      schema:
+        $ref: '#/components/schemas/FundedSoCancellationCompatibilityOutcome'
+      description: 'Stage 3 cancelSalesOrder compatibility with Stage 2 RepFs and
+        POs (AC-20): flags linked open RepFs/POs with linked_demand_canceled true
+        and history entry without bumping material_version, creates read-only funded_so_cancellation
+        FinancialResolutionObligation records, preserves supplier commitments and
+        buyer funds, and emits Stage 2/3 change events.'
+internal_participants:
+  checkEvidenceBinding:
+    owner: Leader
+    consumers:
+    - Glenn so_buyer_acceptance_evidence binding (Ticket 02)
+    - Efren payment_submission_proof and payment_verification_proof binding (Ticket
+      03)
+    - Efren customer_dr_acknowledgment dual-mode binding (Ticket 05)
+    input:
+      $ref: '#/components/schemas/CheckEvidenceBindingInput'
+    output:
+      $ref: '#/components/schemas/CheckEvidenceBindingResult'
+    description: Reused verbatim from Stage 1 and Stage 2. Internal synchronous participant
+      with zero public HTTP readiness-token routes.
+  reserveSoStock:
+    owner: Glenn
+    callers:
+    - Glenn reserveSalesOrderStock (initial split and RSV-09 late payment)
+    - Leader postReceivingReport (Ticket 04 funded-SO replenishment protection)
+    input:
+      $ref: '#/components/schemas/ReserveSoStockInput'
+    output:
+      $ref: '#/components/schemas/ReserveSoStockResult'
+    description: Synchronous transaction-local SO lot-interval reservation participant.
+      Evaluates only usable stockroom lots permitting sale (excluding active StockHold
+      intervals, existing RF/SO reservation intervals, ADR 0004 uninterpreted lots,
+      and bounded lots not permitting sale per AC-12) and commits exact (lot_id, basis_segment_id,
+      offset_quantity, quantity) intervals with zero public HTTP routes.
+  consumeSoReservation:
+    owner: Glenn
+    callers:
+    - Efren postCustomerRelease (Ticket 05 covered signed handover)
+    input:
+      $ref: '#/components/schemas/ConsumeSoReservationInput'
+    output:
+      $ref: '#/components/schemas/ConsumeSoReservationResult'
+    description: Synchronous transaction-local SO reservation consumption participant
+      called inside Efren's postCustomerRelease commit transaction with zero public
+      HTTP routes.
+  checkAndConsumeReleaseCoverage:
+    owner: Efren
+    callers:
+    - Efren prepareCustomerRelease (Ticket 05 preview coverage gate)
+    - Efren postCustomerRelease (Ticket 05 covered signed handover)
+    input:
+      $ref: '#/components/schemas/CheckAndConsumeReleaseCoverageInput'
+    output:
+      $ref: '#/components/schemas/CheckAndConsumeReleaseCoverageResult'
+    description: Synchronous transaction-local release coverage gate and consumption
+      participant called inside Efren's postCustomerRelease commit transaction. Rejects
+      SI-only or unverified payment claims, isolates line-level credit (cross-line
+      credit forbidden), and enforces PAY-06 so procurement_funding credit counts
+      once toward that exact line's received merchandise value with zero public HTTP
+      routes.
+  verifySoProcurementFundingGate:
+    owner: Efren
+    callers:
+    - Leader createRepf (Ticket 04 so_shortage RepF)
+    - Leader replaceRepf (Ticket 04 so_shortage RepF)
+    - Leader submitRepf (Ticket 04 so_shortage RepF)
+    - Leader reviewRepfBudget (Ticket 04 so_shortage RepF)
+    input:
+      $ref: '#/components/schemas/VerifySoProcurementFundingGateInput'
+    output:
+      $ref: '#/components/schemas/VerifySoProcurementFundingGateResult'
+    description: Synchronous transaction-local SO procurement funding gate called
+      inside Leader's Stage 2 RepF write transactions for so_shortage lines. Verifies
+      FINANCE-approved procurement cost, recorded buyer acceptance, active RSV-04
+      window, and verified OR procurement_funding credit meeting approved cost (409
+      so_funding_gate_unmet otherwise) while preserving PAY-06 customer credit without
+      creating a second payment, with zero public HTTP routes.
+  processDueSoDeadlines:
+    owners:
+    - Efren
+    - Glenn
+    owner: Efren + Glenn
+    transport: internal-synchronous-and-cli-scheduled-catch-up; zero public HTTP routes;
+      zero public test-clock or bypass endpoints
+    execution_modes:
+    - inline_commit_time_row_lock
+    - durable_cli_scheduled_catch_up
+    verification_seam: internal evaluated_at UTC timestamp accepted only by CLI/scheduled
+      harness; zero public HTTP exposure
+    lock_order:
+    - sales_orders
+    - sales_order_lines
+    - so_stock_reservations
+    - payments
+    - payment_credit_allocations
+    - sales_invoices
+    - financial_resolution_obligations
+    input:
+      $ref: '#/components/schemas/ProcessDueSoDeadlinesInput'
+    output:
+      $ref: '#/components/schemas/ProcessDueSoDeadlinesResult'
+    description: Evaluates due RSV-01 unpaid available-stock reservations and RSV-04
+      accepted-backorder funding clocks under commit-time row locks and durable CLI/scheduled
+      catch-up with strict UTC now >= expires_at equality, exact variant-scale floor
+      partial-payment protection without forfeiture, automatic SI adjustments and
+      Stage 4 obligations on unfunded lapses, untouched RF/ paid/funded/overdue-pickup
+      commitments, and RSV-09 late-payment rechecks.
+  prepareCustomerReleaseInventory:
+    owner: Efren
+    callers:
+    - Efren postCustomerRelease coordinating Leader checkEvidenceBinding, Efren checkAndConsumeReleaseCoverage,
+      and Glenn consumeSoReservation
+    public_http_route_permitted: false
+    source_free_posting_permitted: false
+    input:
+      $ref: '#/components/schemas/PrepareCustomerReleaseInventoryInput'
+    output:
+      $ref: '#/components/schemas/PrepareCustomerReleaseInventoryResult'
+    transaction_lock_sequence:
+    - step: 1
+      lock: idempotency_action_receipt_and_actor_authority
+      detail: Verify current session/MFA, chapter membership, customer_releases.post
+        duty, Origin/CSRF, and X-Action-Key replay/conflict before mutating.
+    - step: 2
+      lock: customer_release_for_update
+      detail: SELECT ... FOR UPDATE on customer_releases row; verify expected_version,
+        expected_material_version, status == acknowledged, non-null acknowledgment_id
+        matching request, and handover_fence not committed/disputed.
+    - step: 3
+      lock: dr_reference_series_policy
+      detail: Verify CHAPTER_HEAD-approved DR reference_series policy validity at
+        commit time (already allocated once-only on prepareCustomerRelease).
+    - step: 4
+      lock: check_evidence_binding
+      detail: Invoke Leader checkEvidenceBinding synchronously verifying ready customer_dr_acknowledgment
+        evidence bytes SHA-256 and exact CustomerReleaseEvidenceMaterial snapshot
+        hash (409 evidence_mismatch on drift).
+    - step: 5
+      lock: sales_order_and_lines_for_update
+      detail: SELECT ... FOR UPDATE on sales_orders and ordered sales_order_lines
+        (expected_so_version, expected_so_material_version, order not canceled).
+    - step: 6
+      lock: check_and_consume_release_coverage
+      detail: Invoke Efren checkAndConsumeReleaseCoverage locking line credit allocations
+        FOR UPDATE; reject with 409 insufficient_release_coverage on SI-only, unverified
+        payment, cross-line credit, or insufficient unconsumed credit; consume exact
+        batch_line_merchandise_value_php once.
+    - step: 7
+      lock: consume_so_reservation
+      detail: Invoke Glenn consumeSoReservation locking so_stock_reservations and
+        lot intervals FOR UPDATE; verify protected status (reserved_paid_protected
+        or backorder_replenished_protected) and consume exact intervals.
+    - step: 8
+      lock: stockroom_lots_and_movements
+      detail: 'Lock stockroom lots FOR UPDATE, verify usable/stockroom/zero active
+        StockHold on exact intervals, append immutable negative stockroom movements
+        (kind: customer_release, direction: out), update SO fulfilled/remaining quantities
+        and status, and refresh ROP visibility.'
+    - step: 9
+      lock: commit_receipt_history_and_outbox
+      detail: Persist CustomerReleasePostingOutcome, immutable CustomerReleaseHistory,
+        CustomerReleaseOperationReceipt, and committed WebSocket outbox records (stage3.customer-release.changed.v1,
+        stage3.sales-order.changed.v1, stage1.stock-lot.changed.v1) inside the same
+        MySQL commit.
+    description: Efren's internal synchronous physical inventory deduction participant
+      for covered signed Customer Releases. Executes inside postCustomerRelease's
+      single MySQL transaction with zero source-free public posting routes.
+committed_events:
+  stage3.buyer.changed.v1:
+    schema: '#/$defs/buyer'
+    subject_schema: Buyer
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Glenn
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readBuyer
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership,
+      and current subject-level buyers.read authorization before dispatch. Each refresh
+      requires its own GET authorization.
+    refresh_operations:
+    - readBuyer
+    - listBuyers
+    - listBuyerCandidates
+    read_action: buyers.read
+  stage3.sales-order.changed.v1:
+    schema: '#/$defs/sales-order'
+    subject_schema: SalesOrder
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Glenn
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readSalesOrder
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership,
+      and current subject-level sales_orders.read authorization before dispatch. Each
+      refresh requires its own GET authorization.
+    refresh_operations:
+    - readSalesOrder
+    - listSalesOrders
+    - listSalesOrderCommunications
+    - listSalesOrderHistory
+    - listSalesOrderRelatedRecords
+    - listSalesInvoiceRelatedRecords
+    - listPaymentRelatedRecords
+    - listCustomerReleaseRelatedRecords
+    - printSalesOrder
+    - listReplenishmentNeeds
+    - readPayment
+    - listPayments
+    - printPayment
+    - listStockLots
+    - readStockEligibility
+    - readVariantStock
+    - listStockSummaries
+    - readSalesOrderFinancialSummary
+    - readFinanceReport
+    - printFinanceReport
+    - listOfficerAlerts
+    dependent_refresh_rule: recordSalesOrderCommunication records a child and can
+      clear an expiry alert at the current parent version. An unseen event_id refreshes
+      the communications and other affected mounted projections at equal version.
+    read_action: sales_orders.read
+  stage3.sales-invoice.changed.v1:
+    schema: '#/$defs/sales-invoice'
+    subject_schema: SalesInvoice
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readSalesInvoice
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership,
+      and current subject-level sales_invoices.read authorization before dispatch.
+      Each refresh requires its own GET authorization.
+    refresh_operations:
+    - readSalesInvoice
+    - listSalesInvoices
+    - listSalesInvoiceHistory
+    - listSalesInvoiceRelatedRecords
+    - printSalesInvoice
+    - listSalesOrderRelatedRecords
+    - listPaymentRelatedRecords
+    - listCustomerReleaseRelatedRecords
+    - readSalesOrderFinancialSummary
+    - readFinanceReport
+    - printFinanceReport
+    dependent_refresh_rule: When a committed linked adjustment changes a projection
+      at the same parent version, refresh on the unseen event_id.
+    read_action: sales_invoices.read
+  stage3.payment.changed.v1:
+    schema: '#/$defs/payment'
+    subject_schema: Payment
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readPayment
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership,
+      and current subject-level payments.read authorization before dispatch. Each
+      refresh requires its own GET authorization.
+    refresh_operations:
+    - readPayment
+    - listPayments
+    - listPaymentHistory
+    - listPaymentRelatedRecords
+    - printPayment
+    - listSalesOrderRelatedRecords
+    - listSalesInvoiceRelatedRecords
+    - listCustomerReleaseRelatedRecords
+    - listReplenishmentNeeds
+    - readSalesOrderFinancialSummary
+    - readFinanceReport
+    - printFinanceReport
+    - listOfficerAlerts
+    dependent_refresh_rule: When a committed child allocation changes a projection
+      at the same parent version, refresh on the unseen event_id.
+    read_action: payments.read
+  stage3.customer-release.changed.v1:
+    schema: '#/$defs/customer-release'
+    subject_schema: CustomerRelease
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readCustomerRelease
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership,
+      and current subject-level customer_releases.read authorization before dispatch.
+      Each refresh requires its own GET authorization.
+    refresh_operations:
+    - readCustomerRelease
+    - listCustomerReleases
+    - readCustomerReleaseReconciliation
+    - listCustomerReleaseHistory
+    - listCustomerReleaseMovements
+    - listCustomerReleaseRelatedRecords
+    - printCustomerRelease
+    - listSalesOrderRelatedRecords
+    - listPaymentRelatedRecords
+    - readSalesOrderFinancialSummary
+    - readFinanceReport
+    - printFinanceReport
+    - listOfficerAlerts
+    dependent_refresh_rule: When a committed reconciliation child changes a projection
+      at the same parent version, refresh on the unseen event_id.
+    read_action: customer_releases.read
+inherited_events:
+  stage1.stock-lot.changed.v1:
+    source_stage: 1
+    refresh_operations:
+    - listCustomerReleaseRelatedRecords
+  stage1.chapter-setup.changed.v1:
+    source_stage: 1
+    refresh_operations:
+    - listPaymentAccountCandidates
+    - listEvidenceCandidates
+    - readSalesOrder
+    - readCustomerRelease
+  stage1.authority.changed.v1:
+    source_stage: 1
+    refresh_operations: []
+  stage1.paper-evidence.changed.v1:
+    source_stage: 1
+    refresh_operations:
+    - listEvidenceCandidates
+    - listCustomerReleaseRelatedRecords
+  stage2.repf.changed.v1:
+    source_stage: 2
+    refresh_operations:
+    - listSalesOrderRelatedRecords
+    - listPaymentRelatedRecords
+  stage2.purchase-order.changed.v1:
+    source_stage: 2
+    refresh_operations:
+    - listSalesOrderRelatedRecords
+deferred_reporting:
+  stage4:
+    booth_reconciliation: deferred
+    booth_remittance: deferred
+    adj_reporting: deferred
+  RPT-07:
+    binary_pdf: deferred
+    csv_export: deferred
+stage4_exclusions:
+  excluded:
+  - event_booths
+  - stock_adjustment_and_return_slips
+  - return_and_exchange_execution
+  - finance_refund_execution
+  read_only_seam: FinancialResolutionObligation
+requirement_coverage:
+  AC-03:
+  - SO-06–SO-08, AC-03, AC-11
+  AC-08:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  AC-09:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  AC-10:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  AC-11:
+  - SO-06–SO-08, AC-03, AC-11
+  AC-12:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  AC-14:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  AC-20:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  ADD-04:
+  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
+  ADD-AC-02:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  ADD-AC-05:
+  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
+  ADD-AC-06:
+  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
+  ADD-AC-11:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  DOC-01:
+  - DOC-01–DOC-11
+  DOC-02:
+  - DOC-01–DOC-11
+  DOC-03:
+  - DOC-01–DOC-11
+  DOC-04:
+  - DOC-01–DOC-11
+  DOC-05:
+  - DOC-01–DOC-11
+  DOC-06:
+  - DOC-01–DOC-11
+  DOC-07:
+  - DOC-01–DOC-11
+  DOC-08:
+  - DOC-01–DOC-11
+  DOC-09:
+  - DOC-01–DOC-11
+  DOC-10:
+  - DOC-01–DOC-11
+  DOC-11:
+  - DOC-01–DOC-11
+  GOV-01:
+  - GOV-01–GOV-09
+  GOV-02:
+  - GOV-01–GOV-09
+  GOV-03:
+  - GOV-01–GOV-09
+  GOV-04:
+  - GOV-01–GOV-09
+  GOV-05:
+  - GOV-01–GOV-09
+  GOV-06:
+  - GOV-01–GOV-09
+  GOV-07:
+  - RPT-05, GOV-07, PAY-09
+  - GOV-01–GOV-09
+  GOV-08:
+  - GOV-01–GOV-09
+  GOV-09:
+  - GOV-01–GOV-09
+  PAY-01:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  PAY-02:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  PAY-03:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  PAY-04:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  PAY-05:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  PAY-06:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  PAY-07:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  PAY-08:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  PAY-09:
+  - RPT-05, GOV-07, PAY-09
+  PAY-10:
+  - PAY-10
+  PAY-11:
+  - PAY-11
+  PAY-12:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  PRC-01:
+  - PRC-01–PRC-03, TR-14
+  PRC-02:
+  - PRC-01–PRC-03, TR-14
+  PRC-03:
+  - PRC-01–PRC-03, TR-14
+  RPT-01:
+  - RPT-01, RSV-03, RSV-10
+  RPT-05:
+  - RPT-05, GOV-07, PAY-09
+  RPT-07:
+  - RPT-07
+  RSV-01:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  RSV-02:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  RSV-03:
+  - RPT-01, RSV-03, RSV-10
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  RSV-04:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  RSV-05:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  RSV-06:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  RSV-07:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  RSV-08:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  RSV-09:
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  RSV-10:
+  - RPT-01, RSV-03, RSV-10
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  SEC-01:
+  - SEC-01–SEC-03
+  SEC-02:
+  - SEC-01–SEC-03
+  SEC-03:
+  - SEC-01–SEC-03
+  SO-01:
+  - SO-01
+  SO-02:
+  - SO-02–SO-05, SO-11, SO-12
+  SO-03:
+  - SO-02–SO-05, SO-11, SO-12
+  SO-04:
+  - SO-02–SO-05, SO-11, SO-12
+  SO-05:
+  - SO-02–SO-05, SO-11, SO-12
+  SO-06:
+  - SO-06–SO-08, AC-03, AC-11
+  SO-07:
+  - SO-06–SO-08, AC-03, AC-11
+  SO-08:
+  - SO-06–SO-08, AC-03, AC-11
+  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
+  SO-09:
+  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
+  SO-10:
+  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
+  SO-11:
+  - SO-02–SO-05, SO-11, SO-12
+  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
+  SO-12:
+  - SO-02–SO-05, SO-11, SO-12
+  TR-10:
+  - TR-10
+  TR-11:
+  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
+  TR-12:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  TR-13:
+  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
+  TR-14:
+  - PRC-01–PRC-03, TR-14
+  TR-15:
+  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
+human_review:
+  Efren: Pending actual combined review
+  Glenn: Pending actual combined review
+  Leader: Pending actual combined review
+downstream_scenarios:
+  covered-signed-release:
+    runtime_check: Reject SI-only, unverified screenshot-only and under-covered deposit
+      releases with `409 insufficient_release_coverage`. Post a fully covered signed
+      Customer DR.
+    requirements:
+    - AC-03
+    - SO-08
+    - PAY-06
+    worked_cases:
+    - stage3-05-prepare-customer-release-ac03-si-only-blocked-409
+    - stage3-05-prepare-customer-release-ac03-screenshot-only-blocked-409
+    - stage3-05-prepare-customer-release-ac03-under-covered-deposit-blocked-409
+    - stage3-05-post-customer-release-batch1-ok
+  unpaid-available-expiry:
+    runtime_check: At 48 elapsed hours release only unpaid available SO units. Preserve
+      RF, paid and funded reservations, use the exact variant-scale floor for partial
+      credit, retain fractional credit, and reject drawing deposit coverage from another
+      line.
+    requirements:
+    - AC-08
+    - ADD-AC-02
+    - RSV-01
+    - RSV-02
+    - PAY-06
+    worked_cases:
+    - stage3-04-process-deadlines-ac08-addac02-partial-floor-and-overdue-pickup
+    - stage3-03-check-release-coverage-cross-line-rejected
+  unfunded-backorder-lapse:
+    runtime_check: At 48 hours lapse unfunded accepted backorder quantities, write
+      a linked SI adjustment, block SO-funded RepF/PO with `409 so_funding_gate_unmet`,
+      and retain the partial payment as a pending Stage 4 obligation.
+    requirements:
+    - AC-09
+    - RSV-04
+    - RSV-07
+    - PAY-12
+    worked_cases:
+    - stage3-04-process-deadlines-ac09-rsv04-unfunded-lapse
+    - stage3-04-verify-funding-gate-rsv04-lapsed-rejected
+  deadline-races:
+    runtime_check: Exercise both MySQL row-lock winners. Verification committed before
+      expiry protects covered stock or funded backorder. At or after the boundary,
+      expiry still applies and verified credit follows the late-payment flow.
+    requirements:
+    - TR-10
+    - TR-13
+    - RSV-01
+    - RSV-04
+    - RSV-09
+    worked_cases:
+    - stage3-04-process-deadlines-timely-payment-wins-race
+    - stage3-04-process-deadlines-expiry-wins-race-and-rsv09-recheck
+  late-payment:
+    runtime_check: Verify real late credit after stock was allocated elsewhere. Recheck
+      availability for a fresh paid reservation with expiry history, new buyer backorder
+      acceptance, or a pending `late_payment_no_stock` obligation.
+    requirements:
+    - AC-10
+    - RSV-09
+    - PAY-12
+    worked_cases:
+    - stage3-04-process-deadlines-expiry-wins-race-and-rsv09-recheck
+  installments-and-duplicate-reference:
+    runtime_check: Reconcile a PHP 400 deposit plus PHP 600 later payment as exactly
+      PHP 1,000. Consume coverage once across partial releases and reject a duplicate
+      account/channel reference across chapters without disclosing the other record.
+    requirements:
+    - AC-11
+    - PAY-06
+    - PAY-07
+    - TR-12
+    worked_cases:
+    - stage3-03-read-so-financial-summary-pay06-ok
+    - stage3-03-verify-payment-cross-chapter-duplicate-409
+    - stage3-05-post-customer-release-batch1-ok
+    - stage3-05-post-customer-release-batch2-ok
+    - stage3-05-post-customer-release-ac11-post-time-coverage-exhausted-409
+  sale-eligible-stock-and-returned-order:
+    runtime_check: Exclude restricted distribution-only and uninterpreted same-SKU
+      stock. Preserve returned SO history and release unneeded reservations. Block
+      deposit and procurement on cost exceedance until independent resolution.
+    requirements:
+    - AC-12
+    - AC-14
+    - RSV-06
+    worked_cases:
+    - stage3-02-reserve-so-stock-ac12-mixed-sku-ready
+    - stage3-02-reserve-so-stock-targeted-restricted-rejected
+    - stage3-02-review-sales-order-return-ac14
+    - stage3-02-record-sales-order-acceptance-decline-releases-reservations
+    - stage3-04-verify-funding-gate-cost-exceeded-rejected
+  funded-procurement-and-receiving:
+    runtime_check: Allow chapter-funded RF/ROP without a buyer OR. Require approved
+      cost and verified OR funding for SO shortages, isolate mixed demand, and atomically
+      protect accepted PO-RM units for the funded SO.
+    requirements:
+    - ADD-AC-11
+    - PRC-01
+    - PRC-02
+    - PRC-03
+    - TR-14
+    worked_cases:
+    - stage3-04-repf-chapter-funds-without-buyer-or-addac11
+    - stage3-04-repf-mixed-rf-and-so-shortage-addac11
+    - stage3-04-replenishment-needs-non-overlapping-so-shortage
+    - stage3-04-post-receiving-report-funded-so-protection
+  funded-cancellation:
+    runtime_check: 'Flag open linked RepFs/POs with `linked_demand_canceled: true`,
+      preserve supplier commitments and buyer funds, and block SO closure without
+      releasing paid stock or forfeiting credit.'
+    requirements:
+    - AC-20
+    - SO-12
+    - PAY-11
+    - PAY-12
+    worked_cases:
+    - stage3-02-cancel-sales-order-with-stage4-seam-ac20
+    - stage3-04-cancel-funded-so-ac20-open-repf-po-compatibility
+  dual-mode-evidence-and-recovery:
+    runtime_check: Match canvas PNG and signed paper scans, invalidate the proof on
+      material revision, and use Sales, Finance and Customer Release action receipts
+      after uncertain responses without posting a second handover or OR.
+    requirements:
+    - ADD-AC-05
+    - ADD-AC-06
+    - TR-15
+    worked_cases:
+    - stage3-05-match-customer-release-ack-canvas-v1-ok
+    - stage3-05-match-customer-release-ack-paper-scan-v1-ok
+    - stage3-05-post-customer-release-stale-ack-409-evidence-mismatch
+    - stage3-05-revise-customer-release-batch2-invalidates-paper-scan-ok
+    - stage3-02-find-sales-operation-by-key-so-ok
+    - stage3-03-find-finance-operation-by-key-ok
+    - stage3-05-find-customer-release-operation-by-key-ok
+  connected-ui:
+    runtime_check: On three laptops over the real HTTPS/WSS gateway, exercise authorized
+      searchable pickers without manual UUID, version or evidence copying, both DR
+      signature modes, and live refresh and reconnect without double posting or losing
+      unsaved edits.
+    requirements:
+    - SO-01
+    - TR-15
+    - ADD-AC-05
+    - ADD-AC-06
+    worked_cases:
+    - stage3-01-list-buyer-candidates-ok
+    - stage3-01-list-payment-account-candidates-ok
+    - stage3-01-list-evidence-candidates-stage3-purpose-ok
+    - customer_release-committed
