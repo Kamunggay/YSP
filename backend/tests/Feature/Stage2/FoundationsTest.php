@@ -2,7 +2,6 @@
 
 namespace Tests\Feature\Stage2;
 
-use App\Exceptions\ContractException;
 use App\Models\Chapter;
 use App\Models\DomainNotificationOutbox;
 use App\Models\Stage2RecordHistory;
