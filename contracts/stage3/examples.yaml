@@ -1,0 +1,1002 @@
+# Schema-checked Stage 3 contract examples (Ticket 01 baseline).
+# Synthetic fixtures only; IDs, values, and approvals are illustrative, never approved setup.
+context:
+  chapter_id: 60000000-0000-4000-8000-000000000001
+  actor: 10000000-0000-4000-8000-000000000010
+  clock: '2026-11-29T04:00:00.000000Z'
+request_defaults:
+  headers:
+    Origin: https://ysp.example.invalid
+    X-Action-Key: 41000000-0000-4000-8000-000000000001
+    Cookie: ysp_session=synthetic; XSRF-TOKEN=synthetic-xsrf
+    X-XSRF-TOKEN: synthetic-xsrf
+    Accept: application/json
+    Content-Type: application/json
+response_defaults:
+  headers:
+    Cache-Control: no-store
+    X-Action-Replayed: 'false'
+
+cases:
+  - name: stage3-01-create-buyer-created
+    operationId: createBuyer
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000101
+      body:
+        buyer_type: external
+        display_name: Cebu Youth Cooperative
+        organization_name: Cebu Youth Cooperative Inc.
+        contact_person: Mara Santos
+        phone: '+63-917-555-0142'
+        email: orders@cebuyouth.invalid
+        address: '12 Osmena Blvd, Cebu City'
+        member_reference: null
+        notes: Prefers weekday afternoon pickup.
+    response:
+      status: '201'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: a1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          status: active
+          buyer_type: external
+          display_name: Cebu Youth Cooperative
+          organization_name: Cebu Youth Cooperative Inc.
+          contact_person: Mara Santos
+          phone: '+63-917-555-0142'
+          email: orders@cebuyouth.invalid
+          address: '12 Osmena Blvd, Cebu City'
+          member_reference: null
+          notes: Prefers weekday afternoon pickup.
+          login_account_supported: false
+          snapshot_on_downstream_records: true
+          version: 1
+          material_version: 1
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          updated_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          created_at: '2026-11-29T04:00:00.000000Z'
+          updated_at: '2026-11-29T04:00:00.000000Z'
+
+  - name: stage3-01-create-buyer-replay
+    operationId: createBuyer
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000101
+      body:
+        buyer_type: external
+        display_name: Cebu Youth Cooperative
+        organization_name: Cebu Youth Cooperative Inc.
+        contact_person: Mara Santos
+        phone: '+63-917-555-0142'
+        email: orders@cebuyouth.invalid
+        address: '12 Osmena Blvd, Cebu City'
+        member_reference: null
+        notes: Prefers weekday afternoon pickup.
+    response:
+      status: '201'
+      headers:
+        X-Action-Replayed: 'true'
+      body:
+        data:
+          id: a1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          status: active
+          buyer_type: external
+          display_name: Cebu Youth Cooperative
+          organization_name: Cebu Youth Cooperative Inc.
+          contact_person: Mara Santos
+          phone: '+63-917-555-0142'
+          email: orders@cebuyouth.invalid
+          address: '12 Osmena Blvd, Cebu City'
+          member_reference: null
+          notes: Prefers weekday afternoon pickup.
+          login_account_supported: false
+          snapshot_on_downstream_records: true
+          version: 1
+          material_version: 1
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          updated_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          created_at: '2026-11-29T04:00:00.000000Z'
+          updated_at: '2026-11-29T04:00:00.000000Z'
+
+  - name: stage3-01-create-buyer-action-key-conflict
+    operationId: createBuyer
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000101
+      body:
+        buyer_type: member
+        display_name: Different Buyer Payload
+        organization_name: null
+        contact_person: null
+        phone: '+63-917-555-0199'
+        email: null
+        address: null
+        member_reference: YSP-CEB-042
+        notes: null
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000101
+        error:
+          code: action_key_conflict
+          message: X-Action-Key was already committed with a different canonical payload.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+
+  - name: stage3-01-create-buyer-validation-422
+    operationId: createBuyer
+    request_valid: false
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000102
+      body:
+        buyer_type: external
+        display_name: '   '
+        organization_name: null
+        contact_person: null
+        phone: null
+        email: not-an-email
+        address: null
+        member_reference: null
+        notes: null
+    response:
+      status: '422'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000102
+        error:
+          code: invalid_input
+          message: Buyer payload validation failed.
+          fields:
+            - pointer: /display_name
+              code: required
+              message: display_name must contain non-whitespace characters.
+            - pointer: /email
+              code: invalid_format
+              message: email must be a valid email address or null.
+
+  - name: stage3-01-list-buyers-ok
+    operationId: listBuyers
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        limit: 25
+        q: Cebu
+        buyer_type: external
+        status: active
+    response:
+      status: '200'
+      body:
+        data:
+          - id: a1000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            status: active
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            notes: Prefers weekday afternoon pickup.
+            login_account_supported: false
+            snapshot_on_downstream_records: true
+            version: 1
+            material_version: 1
+            created_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            updated_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            created_at: '2026-11-29T04:00:00.000000Z'
+            updated_at: '2026-11-29T04:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+
+  - name: stage3-01-list-buyers-invalid-selector
+    operationId: listBuyers
+    invalid_parameters:
+      - query.buyer_type
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        buyer_type: vip_guest
+    response:
+      status: '400'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000103
+        error:
+          code: invalid_selector
+          message: Unsupported buyer_type selector.
+
+  - name: stage3-01-list-buyers-snapshot-stale
+    operationId: listBuyers
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        cursor: eyJzbmFwc2hvdF92ZXJzaW9uIjoxLCJleHBpcmVzX2F0IjoiMjAyNi0xMS0yOVQwNDowNTowMFoifQ
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000104
+        error:
+          code: snapshot_stale
+          message: Snapshot cursor expired or buyer list mutated; restart from page 1.
+
+  - name: stage3-01-read-buyer-ok
+    operationId: readBuyer
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        buyer_id: a1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          id: a1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          status: active
+          buyer_type: external
+          display_name: Cebu Youth Cooperative
+          organization_name: Cebu Youth Cooperative Inc.
+          contact_person: Mara Santos
+          phone: '+63-917-555-0142'
+          email: orders@cebuyouth.invalid
+          address: '12 Osmena Blvd, Cebu City'
+          member_reference: null
+          notes: Prefers weekday afternoon pickup.
+          login_account_supported: false
+          snapshot_on_downstream_records: true
+          version: 1
+          material_version: 1
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          updated_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          created_at: '2026-11-29T04:00:00.000000Z'
+          updated_at: '2026-11-29T04:00:00.000000Z'
+
+  - name: stage3-01-replace-buyer-ok
+    operationId: replaceBuyer
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        buyer_id: a1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000103
+      body:
+        expected_version: 1
+        expected_material_version: 1
+        status: active
+        buyer_type: external
+        display_name: Cebu Youth Cooperative
+        organization_name: Cebu Youth Cooperative Inc.
+        contact_person: Mara Santos
+        phone: '+63-917-555-0143'
+        email: orders@cebuyouth.invalid
+        address: '12 Osmena Blvd, Cebu City'
+        member_reference: null
+        notes: Updated phone number; existing SO snapshots unchanged.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: a1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          status: active
+          buyer_type: external
+          display_name: Cebu Youth Cooperative
+          organization_name: Cebu Youth Cooperative Inc.
+          contact_person: Mara Santos
+          phone: '+63-917-555-0143'
+          email: orders@cebuyouth.invalid
+          address: '12 Osmena Blvd, Cebu City'
+          member_reference: null
+          notes: Updated phone number; existing SO snapshots unchanged.
+          login_account_supported: false
+          snapshot_on_downstream_records: true
+          version: 2
+          material_version: 2
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          updated_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          created_at: '2026-11-29T04:00:00.000000Z'
+          updated_at: '2026-11-29T04:05:00.000000Z'
+
+  - name: stage3-01-replace-buyer-version-conflict
+    operationId: replaceBuyer
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        buyer_id: a1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000104
+      body:
+        expected_version: 1
+        expected_material_version: 1
+        status: active
+        buyer_type: external
+        display_name: Stale Update
+        organization_name: null
+        contact_person: null
+        phone: '+63-917-555-0190'
+        email: null
+        address: null
+        member_reference: null
+        notes: null
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000105
+        error:
+          code: version_conflict
+          message: Buyer was modified by a newer version; reload current record before retrying.
+        failed_intent_committed: false
+        current:
+          id: a1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          status: active
+          buyer_type: external
+          display_name: Cebu Youth Cooperative
+          organization_name: Cebu Youth Cooperative Inc.
+          contact_person: Mara Santos
+          phone: '+63-917-555-0143'
+          email: orders@cebuyouth.invalid
+          address: '12 Osmena Blvd, Cebu City'
+          member_reference: null
+          notes: Updated phone number; existing SO snapshots unchanged.
+          login_account_supported: false
+          snapshot_on_downstream_records: true
+          version: 2
+          material_version: 2
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          updated_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          created_at: '2026-11-29T04:00:00.000000Z'
+          updated_at: '2026-11-29T04:05:00.000000Z'
+        setup_blockers: []
+
+  - name: stage3-01-find-sales-operation-by-key-ok
+    operationId: findSalesOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: replaceBuyer
+        action_key: 41000000-0000-4000-8000-000000000103
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4a000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000010
+          operation_name: replaceBuyer
+          action_key: 41000000-0000-4000-8000-000000000103
+          resource_kind: buyer
+          resource_id: a1000000-0000-4000-8000-000000000001
+          committed_version: 2
+          committed_material_version: 2
+          status_code: 200
+          committed_at: '2026-11-29T04:05:00.000000Z'
+          outcome: committed
+          result:
+            id: a1000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            status: active
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0143'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            notes: Updated phone number; existing SO snapshots unchanged.
+            login_account_supported: false
+            snapshot_on_downstream_records: true
+            version: 2
+            material_version: 2
+            created_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            updated_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            created_at: '2026-11-29T04:00:00.000000Z'
+            updated_at: '2026-11-29T04:05:00.000000Z'
+
+  - name: stage3-01-read-sales-operation-ok
+    operationId: readSalesOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 4a000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4a000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000010
+          operation_name: createBuyer
+          action_key: 41000000-0000-4000-8000-000000000101
+          resource_kind: buyer
+          resource_id: a1000000-0000-4000-8000-000000000001
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-11-29T04:00:00.000000Z'
+          outcome: committed
+          result:
+            id: a1000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            status: active
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: '12 Osmena Blvd, Cebu City'
+            member_reference: null
+            notes: Prefers weekday afternoon pickup.
+            login_account_supported: false
+            snapshot_on_downstream_records: true
+            version: 1
+            material_version: 1
+            created_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            updated_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            created_at: '2026-11-29T04:00:00.000000Z'
+            updated_at: '2026-11-29T04:00:00.000000Z'
+
+  - name: stage3-01-read-sales-operation-not-found
+    operationId: readSalesOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 4a000000-0000-4000-8000-000000000999
+    response:
+      status: '404'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000106
+        error:
+          code: operation_not_found
+          message: Operation receipt was not found for this actor and chapter.
+
+  - name: stage3-01-list-buyer-candidates-ok
+    operationId: listBuyerCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        q: Cebu
+        buyer_type: all
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - buyer_id: a1000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0143'
+            email: orders@cebuyouth.invalid
+            member_reference: null
+            material_version: 2
+            login_account_supported: false
+        page:
+          next_cursor: null
+          snapshot_version: 2
+
+  - name: stage3-01-list-buyer-candidates-invalid-selector
+    operationId: listBuyerCandidates
+    invalid_parameters:
+      - query.q
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        q: '   '
+    response:
+      status: '400'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000107
+        error:
+          code: invalid_selector
+          message: Search query q must not be blank.
+
+  - name: stage3-01-list-buyer-candidates-snapshot-stale
+    operationId: listBuyerCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        cursor: eyJzbmFwc2hvdF92ZXJzaW9uIjoxLCJzZWxlY3RvciI6ImJ1eWVycyJ9
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000108
+        error:
+          code: snapshot_stale
+          message: Buyer candidate snapshot expired; reload page 1.
+
+  - name: stage3-01-list-payment-account-candidates-ok
+    operationId: listPaymentAccountCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        channel: all
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - payment_account_id: b2000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            policy_id: 73000000-0000-4000-8000-000000000005
+            policy_version: 1
+            channel: cash
+            account_code: CEB_CASH_TREASURY
+            label: Cebu Chapter Cash Treasury
+            treasury_or_account_holder: YSP Cebu Chapter Treasury
+            masked_account_number: null
+            active: true
+          - payment_account_id: b2000000-0000-4000-8000-000000000002
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            policy_id: 73000000-0000-4000-8000-000000000005
+            policy_version: 1
+            channel: gcash
+            account_code: CEB_GCASH_OFFICIAL
+            label: Cebu Chapter Official GCash
+            treasury_or_account_holder: Youth Service Philippines Cebu Chapter
+            masked_account_number: '****-***-0188'
+            active: true
+        page:
+          next_cursor: null
+          snapshot_version: 5
+
+  - name: stage3-01-list-payment-account-candidates-setup-blocked
+    operationId: listPaymentAccountCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        channel: gcash
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000109
+        error:
+          code: setup_blocked
+          message: Approved payment_accounts policy is missing for this chapter.
+          blockers:
+            - setting_key: payment_accounts
+              subject_id: null
+              state: missing
+              approval_owner: FINANCE
+              message: FINANCE-approved payment_accounts policy is required before selecting payment accounts.
+
+  - name: stage3-01-list-payment-account-candidates-snapshot-stale
+    operationId: listPaymentAccountCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        cursor: eyJzbmFwc2hvdF92ZXJzaW9uIjo0LCJzZWxlY3RvciI6InBheW1lbnRfYWNjb3VudHMifQ
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000110
+        error:
+          code: snapshot_stale
+          message: Payment account candidate snapshot expired; reload page 1.
+
+  - name: stage3-01-list-evidence-candidates-stage3-purpose-ok
+    operationId: listEvidenceCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        purpose: customer_dr_acknowledgment
+        record_id: c3000000-0000-4000-8000-000000000001
+        q: signature
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - evidence_id: c4000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            target:
+              purpose: customer_dr_acknowledgment
+              record_id: c3000000-0000-4000-8000-000000000001
+            version_id: c4000000-0000-4000-8000-000000000002
+            version: 1
+            technical_state: ready
+            uploaded_by: 10000000-0000-4000-8000-000000000011
+            uploaded_by_name: Efren Dispatch
+            uploaded_by_public_id: efren.dispatch@ysp.invalid
+            uploaded_at: '2026-11-29T04:10:00.000000Z'
+            replacement_reason: null
+            attachments:
+              - attachment_id: c4000000-0000-4000-8000-000000000003
+                position: 1
+                media_type: image/png
+                byte_length: 18420
+                sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        page:
+          next_cursor: null
+          snapshot_version: 3
+
+procedure_cases:
+  - name: stage3-01-record-policy-so-series
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000201
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 73000000-0000-4000-8000-000000000001
+      expected_version: 0
+      reason: Initialize Cebu chapter Sales Order reference series.
+      approvals:
+        - id: 73100000-0000-4000-8000-000000000001
+          approver_id: 10000000-0000-4000-8000-000000000002
+          authority: CHAPTER_HEAD
+          approved_at: '2026-11-29T02:00:00.000000Z'
+          evidence_reference: HEAD-MEMO-2026-301
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: operational
+        value: '{"document_kind":"SO","prefix":"CEBSO","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/SoReferenceSeriesPolicyValue'
+        effective_from: '2026-11-29T02:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000201
+      target_id: 73000000-0000-4000-8000-000000000001
+      version: 1
+      audit_id: 73200000-0000-4000-8000-000000000001
+      committed_at: '2026-11-29T02:05:00.000000Z'
+      session_effect: none
+
+  - name: stage3-01-record-policy-dr-series
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000202
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 73000000-0000-4000-8000-000000000002
+      expected_version: 0
+      reason: Initialize Cebu chapter Customer DR reference series.
+      approvals:
+        - id: 73100000-0000-4000-8000-000000000002
+          approver_id: 10000000-0000-4000-8000-000000000002
+          authority: CHAPTER_HEAD
+          approved_at: '2026-11-29T02:00:00.000000Z'
+          evidence_reference: HEAD-MEMO-2026-302
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: operational
+        value: '{"document_kind":"DR","prefix":"CEBDR","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/DrReferenceSeriesPolicyValue'
+        effective_from: '2026-11-29T02:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000202
+      target_id: 73000000-0000-4000-8000-000000000002
+      version: 1
+      audit_id: 73200000-0000-4000-8000-000000000002
+      committed_at: '2026-11-29T02:05:00.000000Z'
+      session_effect: none
+
+  - name: stage3-01-record-policy-si-series
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000203
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 73000000-0000-4000-8000-000000000003
+      expected_version: 0
+      reason: Initialize Cebu chapter Sales Invoice reference series under FINANCE authority.
+      approvals:
+        - id: 73100000-0000-4000-8000-000000000003
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-11-29T02:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-303
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: financial
+        value: '{"document_kind":"SI","prefix":"CEBSI","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/SiReferenceSeriesPolicyValue'
+        effective_from: '2026-11-29T02:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000203
+      target_id: 73000000-0000-4000-8000-000000000003
+      version: 1
+      audit_id: 73200000-0000-4000-8000-000000000003
+      committed_at: '2026-11-29T02:05:00.000000Z'
+      session_effect: none
+
+  - name: stage3-01-record-policy-or-series
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000204
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 73000000-0000-4000-8000-000000000004
+      expected_version: 0
+      reason: Initialize Cebu chapter Official Receipt reference series under FINANCE authority.
+      approvals:
+        - id: 73100000-0000-4000-8000-000000000004
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-11-29T02:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-304
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: financial
+        value: '{"document_kind":"OR","prefix":"CEBOR","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/OrReferenceSeriesPolicyValue'
+        effective_from: '2026-11-29T02:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000204
+      target_id: 73000000-0000-4000-8000-000000000004
+      version: 1
+      audit_id: 73200000-0000-4000-8000-000000000004
+      committed_at: '2026-11-29T02:05:00.000000Z'
+      session_effect: none
+
+  - name: stage3-01-record-policy-payment-accounts
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000205
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 73000000-0000-4000-8000-000000000005
+      expected_version: 0
+      reason: Approve Cebu chapter cash treasury and official chapter GCash account.
+      approvals:
+        - id: 73100000-0000-4000-8000-000000000005
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-11-29T02:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-305
+      input:
+        setting_key: payment_accounts
+        subject_id: null
+        ownership: financial
+        value: '{"accounts":[{"account_code":"CEB_CASH_TREASURY","active":true,"channel":"cash","label":"Cebu Chapter Cash Treasury","masked_account_number":null,"payment_account_id":"b2000000-0000-4000-8000-000000000001","treasury_or_account_holder":"YSP Cebu Chapter Treasury"},{"account_code":"CEB_GCASH_OFFICIAL","active":true,"channel":"gcash","label":"Cebu Chapter Official GCash","masked_account_number":"****-***-0188","payment_account_id":"b2000000-0000-4000-8000-000000000002","treasury_or_account_holder":"Youth Service Philippines Cebu Chapter"}]}'
+        value_schema_reference: '#/components/schemas/PaymentAccountsPolicyValue'
+        effective_from: '2026-11-29T02:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000205
+      target_id: 73000000-0000-4000-8000-000000000005
+      version: 1
+      audit_id: 73200000-0000-4000-8000-000000000005
+      committed_at: '2026-11-29T02:05:00.000000Z'
+      session_effect: none
+
+  - name: stage3-01-record-policy-so-sales-policy
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000206
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 73000000-0000-4000-8000-000000000006
+      expected_version: 0
+      reason: Approve Cebu chapter Sales Order discount gates and default pickup window.
+      approvals:
+        - id: 73100000-0000-4000-8000-000000000006
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-11-29T02:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-306
+      input:
+        setting_key: so_sales_policy
+        subject_id: null
+        ownership: financial
+        value: '{"allow_custom_pickup_deadline":true,"allow_unapproved_price_override":false,"default_pickup_window_days":7,"max_preparer_discount_percent":"5.00","max_reviewer_discount_percent":"15.00","require_independent_so_review":true,"require_reason_above_discount_percent":"0.00"}'
+        value_schema_reference: '#/components/schemas/SoSalesPolicyValue'
+        effective_from: '2026-11-29T02:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000206
+      target_id: 73000000-0000-4000-8000-000000000006
+      version: 1
+      audit_id: 73200000-0000-4000-8000-000000000006
+      committed_at: '2026-11-29T02:05:00.000000Z'
+      session_effect: none
+
+  - name: stage3-01-record-policy-si-wrong-ownership-rejected
+    procedureId: recordPolicy
+    input_valid: false
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000207
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 73000000-0000-4000-8000-000000000007
+      expected_version: 0
+      reason: Attempted operational ownership for financial SI reference series.
+      approvals:
+        - id: 73100000-0000-4000-8000-000000000007
+          approver_id: 10000000-0000-4000-8000-000000000002
+          authority: CHAPTER_HEAD
+          approved_at: '2026-11-29T02:00:00.000000Z'
+          evidence_reference: HEAD-MEMO-2026-999
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: operational
+        value: '{"document_kind":"SI","prefix":"CEBSI","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/SiReferenceSeriesPolicyValue'
+        effective_from: '2026-11-29T02:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: rejected
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000207
+      code: approval_required
+      audit_id: 73200000-0000-4000-8000-000000000007
+
+participant_cases:
+  - name: stage3-01-check-evidence-binding-ready
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000011
+      snapshot:
+        target:
+          purpose: customer_dr_acknowledgment
+          record_id: c3000000-0000-4000-8000-000000000001
+        material_version: 1
+        sha256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      required_bytes:
+        evidence_id: c4000000-0000-4000-8000-000000000001
+        version_id: c4000000-0000-4000-8000-000000000002
+        attachments:
+          - attachment_id: c4000000-0000-4000-8000-000000000003
+            sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      acknowledgment:
+        acknowledgment_id: c5000000-0000-4000-8000-000000000001
+        matched_by: 10000000-0000-4000-8000-000000000011
+        matched_at: '2026-11-29T04:12:00.000000Z'
+        recipient_id: a1000000-0000-4000-8000-000000000001
+        acknowledged_at: '2026-11-29T04:11:30.000000Z'
+        snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000001
+          material_version: 1
+          sha256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+        bytes:
+          evidence_id: c4000000-0000-4000-8000-000000000001
+          version_id: c4000000-0000-4000-8000-000000000002
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000003
+              sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    output:
+      outcome: ready
+      binding:
+        evidence_id: c4000000-0000-4000-8000-000000000001
+        version_id: c4000000-0000-4000-8000-000000000002
+        attachments:
+          - attachment_id: c4000000-0000-4000-8000-000000000003
+            sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      snapshot:
+        target:
+          purpose: customer_dr_acknowledgment
+          record_id: c3000000-0000-4000-8000-000000000001
+        material_version: 1
+        sha256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      acknowledgment_id: c5000000-0000-4000-8000-000000000001
+
+  - name: stage3-01-check-evidence-binding-snapshot-changed
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000011
+      snapshot:
+        target:
+          purpose: customer_dr_acknowledgment
+          record_id: c3000000-0000-4000-8000-000000000001
+        material_version: 2
+        sha256: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+      required_bytes:
+        evidence_id: c4000000-0000-4000-8000-000000000001
+        version_id: c4000000-0000-4000-8000-000000000002
+        attachments:
+          - attachment_id: c4000000-0000-4000-8000-000000000003
+            sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      acknowledgment:
+        acknowledgment_id: c5000000-0000-4000-8000-000000000001
+        matched_by: 10000000-0000-4000-8000-000000000011
+        matched_at: '2026-11-29T04:12:00.000000Z'
+        recipient_id: a1000000-0000-4000-8000-000000000001
+        acknowledged_at: '2026-11-29T04:11:30.000000Z'
+        snapshot:
+          target:
+            purpose: customer_dr_acknowledgment
+            record_id: c3000000-0000-4000-8000-000000000001
+          material_version: 1
+          sha256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+        bytes:
+          evidence_id: c4000000-0000-4000-8000-000000000001
+          version_id: c4000000-0000-4000-8000-000000000002
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000003
+              sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    output:
+      outcome: mismatched
+      reason: snapshot_changed
