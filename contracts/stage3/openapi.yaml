@@ -2,9 +2,9 @@ openapi: 3.1.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: YSP Stage 3 canonical HTTP agreement
-  version: 0.2.0
+  version: 0.3.0
   description: >-
-    Specification #38 canonical Stage 3 contract package (Tickets 01-02).
+    Specification #38 canonical Stage 3 contract package (Tickets 01-03).
     Reuses Stage 1 and Stage 2 transport, cookie/CSRF security, X-Action-Key
     idempotency, 5-minute snapshot-bound cursor pagination, scalar quantity/PHP/UTC
     formats, error/blocker envelopes, and BoundedRestriction verbatim while
@@ -12,10 +12,14 @@ info:
     and handover placeholder routes. Defines controlled CLI-only Stage 3 policies,
     fixed 48-hour RSV-01/RSV-04 invariants, additive Stage 3 EvidencePurpose
     values, chapter-scoped Buyers, Sales Order lifecycle/review/reservations/
-    acceptance/communications/cancellation, read-only Stage 4 financial-resolution
-    obligations, /sales-operations/* recovery, and server-restricted searchable
-    candidate pickers. agreement.md defines normative ownership, locking,
-    authority, and UI consumer rules.
+    acceptance/communications/cancellation, full-order Sales Invoices and
+    immutable linked adjustments, verified payments and once-only OR issuance
+    with global cross-chapter duplicate reference protection, exact PAY-06 credit
+    allocation, live SO financial summaries, read-only Stage 4 financial-resolution
+    obligations, /sales-operations/* and /finance-operations/* recovery,
+    x-stage3-finance-participants, and server-restricted searchable candidate
+    pickers. agreement.md defines normative ownership, locking, authority, and UI
+    consumer rules.
 servers:
   - url: /
     description: Same origin as the browser; HTTPS required except isolated loopback development.
@@ -25,8 +29,14 @@ tags:
     description: Chapter-scoped external and member buyer records owned by Glenn (zero buyer login accounts; snapshotted onto SO/SI/OR/DR).
   - name: Sales Orders
     description: Track 1 Sales Order intake, independent GOV-07 review, lot-interval stock reservations, buyer acceptance/communications, formal cancellation, and read-only Stage 4 resolution obligations owned by Glenn.
+  - name: Sales Invoices
+    description: Immutable full-order Sales Invoices and linked SalesInvoiceAdjustment records owned by Efren (SI is never proof of payment and never authorizes release).
+  - name: Payments & Official Receipts
+    description: Unverified payment submissions, atomic Finance verification and once-only OR issuance with global cross-chapter duplicate reference protection, exact PAY-06 line credit allocation, and live SO financial summaries owned by Efren.
   - name: Sales Operations
     description: Action-receipt recovery lookups for uncertain Stage 3 Buyer and Sales Order mutations owned by Glenn.
+  - name: Finance Operations
+    description: Action-receipt recovery lookups for uncertain Stage 3 Sales Invoice, Payment, Official Receipt, and Credit Allocation mutations owned by Efren.
   - name: Candidates
     description: Server-restricted searchable candidate pickers for Buyers (Glenn), approved payment accounts (Efren), and ready evidence manifests (Leader additive extension).
 
@@ -1363,6 +1373,1006 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 
+  /api/v1/chapters/{chapter_id}/sales-invoices:
+    get:
+      operationId: listSalesInvoices
+      tags:
+        - Sales Invoices
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: sales_invoices.read
+      summary: List chapter-scoped Sales Invoices with q and workflow-scoped eligible_for filters
+      description: >-
+        Returns chapter-scoped full-order Sales Invoices under a 5-minute
+        snapshot-bound cursor ordered by issued_at descending then id
+        ascending. Supports server-side q substring search (si_reference,
+        so_reference, buyer display_name, notes) and optional so_id, status,
+        and eligible_for filters.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+        - $ref: '#/components/parameters/CandidateSearchQuery'
+        - $ref: '#/components/parameters/SalesInvoiceSoIdFilter'
+        - $ref: '#/components/parameters/SalesInvoiceStatusFilter'
+        - $ref: '#/components/parameters/SalesInvoiceEligibleForFilter'
+      responses:
+        '200':
+          description: Current authorized page of chapter-scoped Sales Invoices.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesInvoiceList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/sales-invoices:
+    post:
+      operationId: issueSalesInvoice
+      tags:
+        - Sales Invoices
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: sales_invoices.manage
+      summary: Issue one immutable full-order Sales Invoice for an approved Sales Order
+      description: >-
+        Issues the single immutable full-order Sales Invoice for an approved
+        Sales Order after stock split / buyer acceptance, allocating a
+        once-only yearly Asia/Manila SI reference from FINANCE-approved
+        reference_series (409 setup_blocked when missing, unapproved, not yet
+        effective, or expired). Visibly separates available vs. backordered
+        quantities, approved unit prices, discounts, and total due while
+        preserving BuyerSnapshot. An issued SI is never proof of payment and
+        never authorizes merchandise release.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueSalesInvoiceRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/SalesInvoiceMutationCreated'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/FinanceMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesInvoiceMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}:
+    get:
+      operationId: readSalesInvoice
+      tags:
+        - Sales Invoices
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: sales_invoices.read
+      summary: Read a single chapter-scoped Sales Invoice and its linked adjustments
+      description: >-
+        Returns full Sales Invoice detail including BuyerSnapshot, separated
+        available vs. backordered line quantities, original_invoice_total_php,
+        immutable linked SalesInvoiceAdjustment records, and reconciled
+        net_invoice_due_php.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesInvoiceId'
+      responses:
+        '200':
+          description: Current authorized chapter-scoped Sales Invoice.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesInvoiceDetail'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}/adjustments:
+    post:
+      operationId: recordSalesInvoiceAdjustment
+      tags:
+        - Sales Invoices
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: sales_invoices.adjust
+      summary: Record an immutable linked SalesInvoiceAdjustment for unfunded lapse or cancellation
+      description: >-
+        Appends an immutable linked SalesInvoiceAdjustment to an issued Sales
+        Invoice for unfunded backorder lapse (RSV-07) or authorized partial/full
+        SO cancellation (SO-12), preserving original_invoice_total_php while
+        updating adjustments_total_php and net_invoice_due_php.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesInvoiceId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordSalesInvoiceAdjustmentRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/SalesInvoiceMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/FinanceMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesInvoiceMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}/history:
+    get:
+      operationId: listSalesInvoiceHistory
+      tags:
+        - Sales Invoices
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: sales_invoices.read
+      summary: List immutable audit history entries for a Sales Invoice
+      description: >-
+        Returns chronological immutable audit entries (issuance and linked
+        adjustments) for the Sales Invoice under a 5-minute snapshot-bound
+        cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesInvoiceId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of Sales Invoice history entries.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesInvoiceHistoryList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}/related:
+    get:
+      operationId: listSalesInvoiceRelatedRecords
+      tags:
+        - Sales Invoices
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: sales_invoices.read
+      summary: List records linked to a Sales Invoice
+      description: >-
+        Returns linked records (parent Sales Order, payment submissions,
+        verified Official Receipts, and Stage 4 financial resolution obligations)
+        under a 5-minute snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesInvoiceId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of records linked to the Sales Invoice.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesInvoiceRelatedList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-invoices/{si_id}/print:
+    get:
+      operationId: printSalesInvoice
+      tags:
+        - Sales Invoices
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: sales_invoices.read
+      summary: Render escaped non-executable printable HTML for a Sales Invoice
+      description: >-
+        Renders an escaped, non-executable printable HTML Sales Invoice showing
+        chapter, SI reference, SO reference, BuyerSnapshot, separated available
+        vs. backordered quantities, unit prices, discounts, original total,
+        linked adjustments, net due, and explicit notice that the SI is not
+        proof of payment or release authority. Emits Cache-Control: no-store,
+        PrintCsp, and NoSniff.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesInvoiceId'
+      responses:
+        '200':
+          description: Escaped non-executable printable HTML Sales Invoice view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/PrintCsp'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+          content:
+            text/html:
+              schema:
+                type: string
+                minLength: 1
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/payments:
+    get:
+      operationId: listPayments
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.read
+      summary: List chapter-scoped payment submissions and verified Official Receipts
+      description: >-
+        Returns chapter-scoped payments under a 5-minute snapshot-bound cursor
+        ordered by submitted_at descending then id ascending. Supports
+        server-side q substring search (or_reference,
+        channel_transaction_reference, so_reference, buyer display_name),
+        optional so_id, status, channel, and workflow-scoped eligible_for
+        filters.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+        - $ref: '#/components/parameters/CandidateSearchQuery'
+        - $ref: '#/components/parameters/PaymentSoIdFilter'
+        - $ref: '#/components/parameters/PaymentStatusFilter'
+        - $ref: '#/components/parameters/PaymentAccountChannelFilter'
+        - $ref: '#/components/parameters/PaymentEligibleForFilter'
+      responses:
+        '200':
+          description: Current authorized page of chapter-scoped payments.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: recordPaymentSubmission
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.submit
+      summary: Record an unverified pending payment submission with zero release authority
+      description: >-
+        Records an unverified payment claim (status: pending_verification,
+        or_reference: null, grants_credit_authority: false,
+        grants_funding_authority: false, grants_release_authority: false)
+        against an active account from FINANCE-approved payment_accounts
+        (409 setup_blocked when missing, unapproved, not yet effective, or
+        expired). Optionally binds ready payment_submission_proof evidence via
+        checkEvidenceBinding; evidence re-uploads never create a second payment
+        submission.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordPaymentSubmissionRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/PaymentMutationCreated'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/FinanceMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/PaymentMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/payments/{payment_id}:
+    get:
+      operationId: readPayment
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.read
+      summary: Read a single chapter-scoped payment or verified Official Receipt
+      description: >-
+        Returns full payment state including PaymentAccountSnapshot,
+        or_reference (null until verified), authority flags, evidence bindings,
+        and explicit line-level PaymentCreditAllocation records.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200':
+          description: Current authorized chapter-scoped payment.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentDetail'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/payments/{payment_id}/verify:
+    post:
+      operationId: verifyPaymentAndIssueOr
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.verify
+      summary: Atomically verify cash or official chapter GCash receipt and issue once-only OR
+      description: >-
+        Atomically verifies an actual cash receipt or official chapter GCash
+        credit against FINANCE-approved payment_accounts, enforces global
+        cross-chapter uniqueness on (payment_account_id,
+        channel_transaction_reference) returning uniform 409
+        duplicate_payment_reference with current: null (never disclosing
+        foreign-chapter records), allocates a once-only yearly Asia/Manila OR
+        reference from FINANCE-approved reference_series, and enforces strict
+        GOV-07 independence (actor_id != payment.submitted_by.user_id returning
+        403 independence_required, except direct Finance-recorded cash
+        collections which set independent_reconciliation_required: true).
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyPaymentAndIssueOrRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PaymentMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PaymentVerifyDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/PaymentMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/payments/{payment_id}/reject:
+    post:
+      operationId: rejectPaymentSubmission
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.verify
+      summary: Reject an unverified pending payment submission with mandatory reason
+      description: >-
+        Transitions pending_verification -> rejected with a mandatory non-blank
+        reason, keeping or_reference: null and zero credit/funding/release
+        authority while preserving full submission history.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectPaymentSubmissionRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PaymentMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/FinanceMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/PaymentMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/payments/{payment_id}/allocations:
+    post:
+      operationId: allocatePaymentCredit
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.allocate
+      summary: Allocate verified Official Receipt credit explicitly to Sales Order lines
+      description: >-
+        Explicitly allocates unallocated verified OR credit to specific Sales
+        Order lines for release_coverage or backorder procurement_funding.
+        Enforces PAY-06: credit designated to procurement_funding remains
+        customer credit on that exact SO line (never creating a second payment
+        or double-charging), counts once toward release coverage of that exact
+        line's received merchandise value, and never leaks to unrelated lines.
+        Rejects over-allocation with 409 allocation_exceeds_credit.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AllocatePaymentCreditRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PaymentMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/FinanceMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/PaymentMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/financial-summary:
+    get:
+      operationId: readSalesOrderFinancialSummary
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.read
+      summary: Read live Sales Order financial summary under PAY-06 accounting invariants
+      description: >-
+        Returns the live financial summary for a Sales Order: issued Sales
+        Invoice and adjustments, verified Official Receipts, pending unverified
+        submissions (contributing zero verified or release authority),
+        line-isolated PAY-06 credit allocations and procurement-funding
+        designations, consumed and available release coverage, remaining balance
+        due, and read-only Stage 4 financial resolution obligations.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+      responses:
+        '200':
+          description: Live Sales Order financial summary.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesOrderFinancialSummaryDetail'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/payments/{payment_id}/history:
+    get:
+      operationId: listPaymentHistory
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.read
+      summary: List immutable audit history entries for a payment or Official Receipt
+      description: >-
+        Returns chronological immutable audit entries (submission, evidence
+        re-uploads without creating duplicate payments, verification/OR
+        issuance, rejection, and credit allocations) under a 5-minute
+        snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of payment history entries.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentHistoryList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/payments/{payment_id}/related:
+    get:
+      operationId: listPaymentRelatedRecords
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.read
+      summary: List records linked to a payment or Official Receipt
+      description: >-
+        Returns linked records (Sales Order, Sales Invoice, Customer Releases,
+        SO-funded RepFs, and Stage 4 financial resolution obligations) under a
+        5-minute snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of records linked to the payment.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentRelatedList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/payments/{payment_id}/print:
+    get:
+      operationId: printPayment
+      tags:
+        - Payments & Official Receipts
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payments.read
+      summary: Render escaped non-executable printable HTML for a payment or Official Receipt
+      description: >-
+        Renders an escaped, non-executable printable HTML view showing chapter,
+        OR reference (or UNVERIFIED SUBMISSION watermark when
+        pending_verification), BuyerSnapshot, payment account snapshot,
+        amount, verifier/submitter independence metadata, and line allocations.
+        Emits Cache-Control: no-store, PrintCsp, and NoSniff while omitting raw
+        evidence URLs.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200':
+          description: Escaped non-executable printable HTML payment / Official Receipt view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/PrintCsp'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+          content:
+            text/html:
+              schema:
+                type: string
+                minLength: 1
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/finance-operations/by-key:
+    get:
+      operationId: findFinanceOperationByKey
+      tags:
+        - Finance Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: finance_operations.read
+      summary: Recover a committed finance operation receipt by operation name and action key
+      description: >-
+        Recovers the immutable committed action receipt for an uncertain Stage 3
+        Sales Invoice, Payment, Official Receipt, or Credit Allocation mutation.
+        Strictly limited to the original immutable actor who still holds
+        current chapter membership, finance_operations.read, and the
+        originating mutation's current required action duty. Unknown, in-flight,
+        foreign-chapter, or other-actor receipts return uniform 404
+        operation_not_found. Never log query strings containing action_key.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/FinanceOperationNameParam'
+        - $ref: '#/components/parameters/FinanceActionKeyLookup'
+      responses:
+        '200':
+          description: Authorized immutable committed finance action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/finance-operations/{operation_id}:
+    get:
+      operationId: readFinanceOperation
+      tags:
+        - Finance Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: finance_operations.read
+      summary: Read a committed finance operation receipt by operation ID
+      description: >-
+        Reads the immutable committed action receipt by its server-assigned
+        operation_id for Sales Invoice, Payment, Official Receipt, and Credit
+        Allocation mutations. Strictly limited to the original immutable actor
+        who still holds current chapter membership, finance_operations.read,
+        and the originating mutation's current required action duty. Unknown,
+        in-flight, foreign-chapter, or other-actor receipts return uniform 404
+        operation_not_found.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/FinanceOperationId'
+      responses:
+        '200':
+          description: Authorized immutable committed finance action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
 components:
   securitySchemes:
     browserSession:
@@ -1598,6 +2608,97 @@ components:
           - payment
           - customer_release
           - cancel
+    SalesInvoiceId:
+      in: path
+      name: si_id
+      required: true
+      description: Chapter-scoped Sales Invoice UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: d6000000-0000-4000-8000-000000000001
+    SalesInvoiceSoIdFilter:
+      in: query
+      name: so_id
+      required: false
+      description: Filter Sales Invoices to a single chapter-scoped Sales Order UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    SalesInvoiceStatusFilter:
+      in: query
+      name: status
+      required: false
+      description: Filter Sales Invoices by status.
+      schema:
+        $ref: '#/components/schemas/SalesInvoiceStatus'
+    SalesInvoiceEligibleForFilter:
+      in: query
+      name: eligible_for
+      required: false
+      description: Workflow-scoped server picker filter returning only Sales Invoices eligible for the named next step.
+      schema:
+        type: string
+        enum:
+          - payment
+          - adjust
+          - print
+    PaymentId:
+      in: path
+      name: payment_id
+      required: true
+      description: Chapter-scoped Payment or Official Receipt UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: d7000000-0000-4000-8000-000000000001
+    PaymentSoIdFilter:
+      in: query
+      name: so_id
+      required: false
+      description: Filter payments to a single chapter-scoped Sales Order UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    PaymentStatusFilter:
+      in: query
+      name: status
+      required: false
+      description: Filter payments by verification status.
+      schema:
+        $ref: '#/components/schemas/PaymentStatus'
+    PaymentEligibleForFilter:
+      in: query
+      name: eligible_for
+      required: false
+      description: Workflow-scoped server picker filter returning only payments eligible for the named next step.
+      schema:
+        type: string
+        enum:
+          - verify
+          - reject
+          - allocate
+          - print
+    FinanceOperationNameParam:
+      in: query
+      name: operation_name
+      required: true
+      description: Exact Stage 3 finance mutation operationId whose committed receipt is being recovered.
+      schema:
+        $ref: '#/components/schemas/FinanceOperationName'
+      example: verifyPaymentAndIssueOr
+    FinanceActionKeyLookup:
+      in: query
+      name: action_key
+      required: true
+      description: Original actor X-Action-Key UUID for recovery lookup; sensitive selector, never log query strings.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 41000000-0000-4000-8000-000000000302
+    FinanceOperationId:
+      in: path
+      name: operation_id
+      required: true
+      description: Server-assigned immutable finance operation receipt UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 4c000000-0000-4000-8000-000000000001
 
   responses:
     InvalidSelector:
@@ -1858,6 +2959,105 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/SalesOrderConflict'
+    FinanceMutationDenied:
+      description: Current session, MFA, duty, or exact Origin requirement failed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - mfa_incomplete
+                          - duty_denied
+                          - origin_denied
+    PaymentVerifyDenied:
+      description: Current session, MFA, duty, exact Origin, or GOV-07 verifier-submitter independence requirement failed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - mfa_incomplete
+                          - duty_denied
+                          - origin_denied
+                          - independence_required
+    SalesInvoiceMutationCreated:
+      description: Full-order Sales Invoice issued and action receipt recorded.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SalesInvoiceDetail'
+    SalesInvoiceMutationOk:
+      description: Sales Invoice adjustment recorded and action receipt persisted.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SalesInvoiceDetail'
+    SalesInvoiceMutationConflict:
+      description: Optimistic version conflict, action-key conflict, invalid transition, missing controlled SI reference series policy, or target lock contention with zero mutation committed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SalesInvoiceConflict'
+    PaymentMutationCreated:
+      description: Unverified pending payment submission recorded and action receipt persisted.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PaymentDetail'
+    PaymentMutationOk:
+      description: Payment verified/OR issued, rejected, or credit allocated and action receipt persisted.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PaymentDetail'
+    PaymentMutationConflict:
+      description: Optimistic version conflict, action-key conflict, invalid transition, missing controlled setup policy, evidence mismatch, global cross-chapter duplicate payment reference (current null), or allocation exceeding credit with zero mutation committed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PaymentConflict'
     ValidationFailed:
       description: Request validation failed with RFC 6901 request-relative field pointers.
       headers:
@@ -1949,6 +3149,18 @@ components:
       type: string
       pattern: ^(0|[1-9][0-9]{0,11})\.[0-9]{2}$
       description: Canonical nonnegative PHP monetary string with exact two decimal places.
+    PositivePhpAmount:
+      type: string
+      pattern: ^(0\.(0[1-9]|[1-9][0-9])|[1-9][0-9]{0,11}\.[0-9]{2})$
+      description: Canonical strictly positive PHP monetary string (> 0.00) with exact two decimal places.
+    SignedPhpAmount:
+      type: string
+      pattern: ^-?(0|[1-9][0-9]{0,11})\.[0-9]{2}$
+      description: Canonical signed PHP monetary string with exact two decimal places.
+    NegativePhpAmount:
+      type: string
+      pattern: ^-(0\.(0[1-9]|[1-9][0-9])|[1-9][0-9]{0,11}\.[0-9]{2})$
+      description: Canonical strictly negative PHP monetary string (< 0.00) with exact two decimal places.
     PercentDecimal:
       type: string
       pattern: ^(100\.00|(0|[1-9][0-9]?)\.[0-9]{2})$
@@ -2161,6 +3373,10 @@ components:
         - evidence_mismatch
         - reservation_ineligible
         - discount_policy_exceeded
+        - duplicate_payment_reference
+        - allocation_exceeds_credit
+        - insufficient_release_coverage
+        - so_funding_gate_unmet
     Stage3Conflict:
       type: object
       additionalProperties: false
@@ -5663,6 +6879,1930 @@ components:
                 type: string
               consumed_items:
                 maxItems: 0
+    SalesInvoiceStatus:
+      type: string
+      enum:
+        - issued
+        - adjusted
+    SalesInvoiceAdjustmentKind:
+      type: string
+      enum:
+        - unfunded_backorder_lapse
+        - partial_cancellation
+        - full_cancellation
+    SalesInvoiceLine:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - so_line_id
+        - line_number
+        - variant_id
+        - unit_id
+        - quantity_scale
+        - ordered_quantity
+        - available_quantity
+        - backordered_quantity
+        - approved_unit_price_php
+        - discount_percent
+        - discount_amount_php
+        - effective_unit_price_php
+        - line_gross_php
+        - line_net_php
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        line_number:
+          type: integer
+          minimum: 1
+          maximum: 100
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        ordered_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        available_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        backordered_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        approved_unit_price_php:
+          $ref: '#/components/schemas/PhpAmount'
+        discount_percent:
+          $ref: '#/components/schemas/PercentDecimal'
+        discount_amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        effective_unit_price_php:
+          $ref: '#/components/schemas/PhpAmount'
+        line_gross_php:
+          $ref: '#/components/schemas/PhpAmount'
+        line_net_php:
+          $ref: '#/components/schemas/PhpAmount'
+    SalesInvoiceAdjustmentLine:
+      type: object
+      additionalProperties: false
+      required:
+        - si_line_id
+        - so_line_id
+        - quantity_reduced
+        - adjustment_amount_php
+      properties:
+        si_line_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_reduced:
+          $ref: '#/components/schemas/StockQuantity'
+        adjustment_amount_php:
+          $ref: '#/components/schemas/NegativePhpAmount'
+    SalesInvoiceAdjustment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - si_id
+        - adjustment_number
+        - kind
+        - reason
+        - adjustment_amount_php
+        - lines
+        - recorded_by
+        - recorded_at
+        - immutable
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        si_id:
+          $ref: '#/components/schemas/Uuid'
+        adjustment_number:
+          type: integer
+          minimum: 1
+          maximum: 100
+        kind:
+          $ref: '#/components/schemas/SalesInvoiceAdjustmentKind'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        adjustment_amount_php:
+          $ref: '#/components/schemas/NegativePhpAmount'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesInvoiceAdjustmentLine'
+        recorded_by:
+          $ref: '#/components/schemas/ActorSummary'
+        recorded_at:
+          $ref: '#/components/schemas/UtcInstant'
+        immutable:
+          const: true
+    SalesInvoice:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chapter_id
+        - so_id
+        - so_reference
+        - si_reference
+        - status
+        - version
+        - material_version
+        - currency
+        - buyer_snapshot
+        - original_invoice_total_php
+        - adjustments_total_php
+        - net_invoice_due_php
+        - is_proof_of_payment
+        - authorizes_release
+        - lines
+        - adjustments
+        - issued_by
+        - issued_at
+        - notes
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        si_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        status:
+          $ref: '#/components/schemas/SalesInvoiceStatus'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        currency:
+          const: PHP
+        buyer_snapshot:
+          $ref: '#/components/schemas/BuyerSnapshot'
+        original_invoice_total_php:
+          $ref: '#/components/schemas/PhpAmount'
+        adjustments_total_php:
+          $ref: '#/components/schemas/SignedPhpAmount'
+        net_invoice_due_php:
+          $ref: '#/components/schemas/PhpAmount'
+        is_proof_of_payment:
+          const: false
+        authorizes_release:
+          const: false
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesInvoiceLine'
+        adjustments:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesInvoiceAdjustment'
+        issued_by:
+          $ref: '#/components/schemas/ActorSummary'
+        issued_at:
+          $ref: '#/components/schemas/UtcInstant'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+      allOf:
+        - if:
+            properties:
+              status:
+                const: issued
+          then:
+            properties:
+              adjustments:
+                maxItems: 0
+              adjustments_total_php:
+                const: '0.00'
+        - if:
+            properties:
+              status:
+                const: adjusted
+          then:
+            properties:
+              adjustments:
+                minItems: 1
+    IssueSalesInvoiceRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_so_version
+        - expected_so_material_version
+        - notes
+      properties:
+        expected_so_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_so_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    RecordSalesInvoiceAdjustmentLineInput:
+      type: object
+      additionalProperties: false
+      required:
+        - si_line_id
+        - quantity_reduced
+        - adjustment_amount_php
+      properties:
+        si_line_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_reduced:
+          $ref: '#/components/schemas/StockQuantity'
+        adjustment_amount_php:
+          $ref: '#/components/schemas/NegativePhpAmount'
+    RecordSalesInvoiceAdjustmentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - kind
+        - reason
+        - lines
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        kind:
+          $ref: '#/components/schemas/SalesInvoiceAdjustmentKind'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RecordSalesInvoiceAdjustmentLineInput'
+    SalesInvoiceDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/SalesInvoice'
+    SalesInvoiceList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesInvoice'
+        page:
+          $ref: '#/components/schemas/Page'
+    SalesInvoiceConflict:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - error
+        - failed_intent_committed
+        - current
+        - setup_blockers
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          properties:
+            code:
+              $ref: '#/components/schemas/Stage3ConflictCode'
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+        failed_intent_committed:
+          const: false
+        current:
+          anyOf:
+            - $ref: '#/components/schemas/SalesInvoice'
+            - type: 'null'
+        setup_blockers:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SetupBlocker'
+    SalesInvoiceHistoryAction:
+      type: string
+      enum:
+        - issued
+        - adjustment_recorded
+    SalesInvoiceHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - version
+        - material_version
+        - action
+        - from_status
+        - to_status
+        - actor
+        - reason
+        - si_reference
+        - occurred_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        action:
+          $ref: '#/components/schemas/SalesInvoiceHistoryAction'
+        from_status:
+          anyOf:
+            - $ref: '#/components/schemas/SalesInvoiceStatus'
+            - type: 'null'
+        to_status:
+          $ref: '#/components/schemas/SalesInvoiceStatus'
+        actor:
+          $ref: '#/components/schemas/ActorSummary'
+        reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        si_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        occurred_at:
+          $ref: '#/components/schemas/UtcInstant'
+    SalesInvoiceHistoryList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesInvoiceHistoryEntry'
+        page:
+          $ref: '#/components/schemas/Page'
+    SalesInvoiceRelatedRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - id
+        - reference
+        - material_version
+        - state
+      properties:
+        kind:
+          type: string
+          enum:
+            - sales_order
+            - payment
+            - official_receipt
+            - financial_resolution_obligation
+        id:
+          $ref: '#/components/schemas/Uuid'
+        reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        state:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+    SalesInvoiceRelatedList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesInvoiceRelatedRecord'
+        page:
+          $ref: '#/components/schemas/Page'
+    PaymentStatus:
+      type: string
+      enum:
+        - pending_verification
+        - verified
+        - rejected
+    PaymentAllocationPurpose:
+      type: string
+      enum:
+        - release_coverage
+        - procurement_funding
+    PaymentAccountSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - payment_account_id
+        - policy_id
+        - policy_version
+        - channel
+        - account_code
+        - label
+        - treasury_or_account_holder
+        - masked_account_number
+      properties:
+        payment_account_id:
+          $ref: '#/components/schemas/Uuid'
+        policy_id:
+          $ref: '#/components/schemas/Uuid'
+        policy_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        channel:
+          $ref: '#/components/schemas/PaymentChannel'
+        account_code:
+          type: string
+          minLength: 1
+          maxLength: 40
+          pattern: ^[A-Z0-9_-]{1,40}$
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        treasury_or_account_holder:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        masked_account_number:
+          anyOf:
+            - type: string
+              minLength: 4
+              maxLength: 40
+              pattern: \S
+            - type: 'null'
+      allOf:
+        - if:
+            properties:
+              channel:
+                const: cash
+          then:
+            properties:
+              masked_account_number:
+                type: 'null'
+        - if:
+            properties:
+              channel:
+                const: gcash
+          then:
+            properties:
+              masked_account_number:
+                type: string
+    PaymentCreditAllocation:
+      type: object
+      additionalProperties: false
+      required:
+        - allocation_id
+        - payment_id
+        - or_reference
+        - so_id
+        - so_line_id
+        - purpose
+        - amount_php
+        - consumed_release_coverage_php
+        - unconsumed_release_coverage_php
+        - counts_once_for_line_release_coverage
+        - creates_second_payment
+        - shared_with_other_lines
+        - allocated_by
+        - allocated_at
+        - notes
+      properties:
+        allocation_id:
+          $ref: '#/components/schemas/Uuid'
+        payment_id:
+          $ref: '#/components/schemas/Uuid'
+        or_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        purpose:
+          $ref: '#/components/schemas/PaymentAllocationPurpose'
+        amount_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        consumed_release_coverage_php:
+          $ref: '#/components/schemas/PhpAmount'
+        unconsumed_release_coverage_php:
+          $ref: '#/components/schemas/PhpAmount'
+        counts_once_for_line_release_coverage:
+          const: true
+        creates_second_payment:
+          const: false
+        shared_with_other_lines:
+          const: false
+        allocated_by:
+          $ref: '#/components/schemas/ActorSummary'
+        allocated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+    PaymentLineDemandEffect:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - from_demand_state
+        - to_demand_state
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        from_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        to_demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+    Payment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chapter_id
+        - so_id
+        - so_reference
+        - si_id
+        - buyer_snapshot
+        - status
+        - version
+        - material_version
+        - currency
+        - channel
+        - payment_account_snapshot
+        - amount_php
+        - channel_transaction_reference
+        - buyer_paid_at
+        - actual_received_at
+        - or_reference
+        - direct_finance_cash_collection
+        - independent_reconciliation_required
+        - grants_credit_authority
+        - grants_funding_authority
+        - grants_release_authority
+        - allocated_total_php
+        - unallocated_credit_php
+        - submission_evidence_binding
+        - verification_evidence_binding
+        - submitted_by
+        - submitted_at
+        - verified_by
+        - verified_at
+        - rejected_by
+        - rejected_at
+        - rejection_reason
+        - allocations
+        - so_line_effects
+        - notes
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        si_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        buyer_snapshot:
+          $ref: '#/components/schemas/BuyerSnapshot'
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        currency:
+          const: PHP
+        channel:
+          $ref: '#/components/schemas/PaymentChannel'
+        payment_account_snapshot:
+          $ref: '#/components/schemas/PaymentAccountSnapshot'
+        amount_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        channel_transaction_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        buyer_paid_at:
+          $ref: '#/components/schemas/UtcInstant'
+        actual_received_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        or_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        direct_finance_cash_collection:
+          type: boolean
+        independent_reconciliation_required:
+          type: boolean
+        grants_credit_authority:
+          type: boolean
+        grants_funding_authority:
+          type: boolean
+        grants_release_authority:
+          type: boolean
+        allocated_total_php:
+          $ref: '#/components/schemas/PhpAmount'
+        unallocated_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
+        submission_evidence_binding:
+          anyOf:
+            - $ref: '#/components/schemas/EvidenceMatchAcknowledgment'
+            - type: 'null'
+        verification_evidence_binding:
+          anyOf:
+            - $ref: '#/components/schemas/EvidenceMatchAcknowledgment'
+            - type: 'null'
+        submitted_by:
+          $ref: '#/components/schemas/ActorSummary'
+        submitted_at:
+          $ref: '#/components/schemas/UtcInstant'
+        verified_by:
+          anyOf:
+            - $ref: '#/components/schemas/ActorSummary'
+            - type: 'null'
+        verified_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        rejected_by:
+          anyOf:
+            - $ref: '#/components/schemas/ActorSummary'
+            - type: 'null'
+        rejected_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        rejection_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        allocations:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PaymentCreditAllocation'
+        so_line_effects:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PaymentLineDemandEffect'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+      allOf:
+        - if:
+            properties:
+              channel:
+                const: gcash
+          then:
+            properties:
+              channel_transaction_reference:
+                type: string
+              direct_finance_cash_collection:
+                const: false
+        - if:
+            properties:
+              status:
+                const: pending_verification
+          then:
+            properties:
+              or_reference:
+                type: 'null'
+              actual_received_at:
+                type: 'null'
+              verified_by:
+                type: 'null'
+              verified_at:
+                type: 'null'
+              rejected_by:
+                type: 'null'
+              rejected_at:
+                type: 'null'
+              rejection_reason:
+                type: 'null'
+              independent_reconciliation_required:
+                const: false
+              grants_credit_authority:
+                const: false
+              grants_funding_authority:
+                const: false
+              grants_release_authority:
+                const: false
+              allocated_total_php:
+                const: '0.00'
+              unallocated_credit_php:
+                const: '0.00'
+              allocations:
+                maxItems: 0
+              so_line_effects:
+                maxItems: 0
+        - if:
+            properties:
+              status:
+                const: verified
+          then:
+            properties:
+              or_reference:
+                type: string
+              actual_received_at:
+                type: string
+              verified_by:
+                $ref: '#/components/schemas/ActorSummary'
+              verified_at:
+                type: string
+              rejected_by:
+                type: 'null'
+              rejected_at:
+                type: 'null'
+              rejection_reason:
+                type: 'null'
+              grants_credit_authority:
+                const: true
+              grants_funding_authority:
+                const: true
+              grants_release_authority:
+                const: true
+        - if:
+            properties:
+              status:
+                const: rejected
+          then:
+            properties:
+              or_reference:
+                type: 'null'
+              actual_received_at:
+                type: 'null'
+              verified_by:
+                type: 'null'
+              verified_at:
+                type: 'null'
+              rejected_by:
+                $ref: '#/components/schemas/ActorSummary'
+              rejected_at:
+                type: string
+              rejection_reason:
+                type: string
+              independent_reconciliation_required:
+                const: false
+              grants_credit_authority:
+                const: false
+              grants_funding_authority:
+                const: false
+              grants_release_authority:
+                const: false
+              allocated_total_php:
+                const: '0.00'
+              unallocated_credit_php:
+                const: '0.00'
+              allocations:
+                maxItems: 0
+              so_line_effects:
+                maxItems: 0
+    RecordPaymentSubmissionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - payment_account_id
+        - channel
+        - amount_php
+        - channel_transaction_reference
+        - buyer_paid_at
+        - direct_finance_cash_collection
+        - evidence_id
+        - evidence_version_id
+        - evidence_sha256
+        - notes
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        payment_account_id:
+          $ref: '#/components/schemas/Uuid'
+        channel:
+          $ref: '#/components/schemas/PaymentChannel'
+        amount_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        channel_transaction_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        buyer_paid_at:
+          $ref: '#/components/schemas/UtcInstant'
+        direct_finance_cash_collection:
+          type: boolean
+        evidence_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        evidence_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        evidence_sha256:
+          anyOf:
+            - type: string
+              pattern: ^[a-f0-9]{64}$
+            - type: 'null'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+      allOf:
+        - if:
+            properties:
+              channel:
+                const: gcash
+          then:
+            properties:
+              channel_transaction_reference:
+                type: string
+              direct_finance_cash_collection:
+                const: false
+        - if:
+            properties:
+              evidence_id:
+                type: string
+          then:
+            properties:
+              evidence_version_id:
+                $ref: '#/components/schemas/Uuid'
+              evidence_sha256:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+        - if:
+            properties:
+              evidence_id:
+                type: 'null'
+          then:
+            properties:
+              evidence_version_id:
+                type: 'null'
+              evidence_sha256:
+                type: 'null'
+    VerifyPaymentAndIssueOrRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - payment_account_id
+        - channel
+        - verified_amount_php
+        - channel_transaction_reference
+        - actual_received_at
+        - direct_finance_cash_self_verification
+        - evidence_id
+        - evidence_version_id
+        - evidence_sha256
+        - verification_notes
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        payment_account_id:
+          $ref: '#/components/schemas/Uuid'
+        channel:
+          $ref: '#/components/schemas/PaymentChannel'
+        verified_amount_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        channel_transaction_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        actual_received_at:
+          $ref: '#/components/schemas/UtcInstant'
+        direct_finance_cash_self_verification:
+          type: boolean
+        evidence_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        evidence_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        evidence_sha256:
+          anyOf:
+            - type: string
+              pattern: ^[a-f0-9]{64}$
+            - type: 'null'
+        verification_notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+      allOf:
+        - if:
+            properties:
+              channel:
+                const: gcash
+          then:
+            properties:
+              channel_transaction_reference:
+                type: string
+              direct_finance_cash_self_verification:
+                const: false
+        - if:
+            properties:
+              evidence_id:
+                type: string
+          then:
+            properties:
+              evidence_version_id:
+                $ref: '#/components/schemas/Uuid'
+              evidence_sha256:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+        - if:
+            properties:
+              evidence_id:
+                type: 'null'
+          then:
+            properties:
+              evidence_version_id:
+                type: 'null'
+              evidence_sha256:
+                type: 'null'
+    RejectPaymentSubmissionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - reason
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    PaymentCreditAllocationInput:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - purpose
+        - amount_php
+        - notes
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        purpose:
+          $ref: '#/components/schemas/PaymentAllocationPurpose'
+        amount_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+    AllocatePaymentCreditRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - so_id
+        - allocations
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        allocations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PaymentCreditAllocationInput'
+    PaymentDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/Payment'
+    PaymentList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Payment'
+        page:
+          $ref: '#/components/schemas/Page'
+    PaymentConflict:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - error
+        - failed_intent_committed
+        - current
+        - setup_blockers
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          properties:
+            code:
+              $ref: '#/components/schemas/Stage3ConflictCode'
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+        failed_intent_committed:
+          const: false
+        current:
+          anyOf:
+            - $ref: '#/components/schemas/Payment'
+            - type: 'null'
+        setup_blockers:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SetupBlocker'
+      allOf:
+        - if:
+            properties:
+              error:
+                properties:
+                  code:
+                    const: duplicate_payment_reference
+          then:
+            properties:
+              current:
+                type: 'null'
+    PaymentHistoryAction:
+      type: string
+      enum:
+        - submitted
+        - evidence_reuploaded
+        - verified_or_issued
+        - rejected
+        - credit_allocated
+    PaymentHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - version
+        - material_version
+        - action
+        - from_status
+        - to_status
+        - actor
+        - reason
+        - or_reference
+        - occurred_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        action:
+          $ref: '#/components/schemas/PaymentHistoryAction'
+        from_status:
+          anyOf:
+            - $ref: '#/components/schemas/PaymentStatus'
+            - type: 'null'
+        to_status:
+          $ref: '#/components/schemas/PaymentStatus'
+        actor:
+          $ref: '#/components/schemas/ActorSummary'
+        reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        or_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        occurred_at:
+          $ref: '#/components/schemas/UtcInstant'
+    PaymentHistoryList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PaymentHistoryEntry'
+        page:
+          $ref: '#/components/schemas/Page'
+    PaymentRelatedRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - id
+        - reference
+        - material_version
+        - state
+      properties:
+        kind:
+          type: string
+          enum:
+            - sales_order
+            - sales_invoice
+            - customer_release
+            - repf
+            - financial_resolution_obligation
+        id:
+          $ref: '#/components/schemas/Uuid'
+        reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        state:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+    PaymentRelatedList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PaymentRelatedRecord'
+        page:
+          $ref: '#/components/schemas/Page'
+    SalesInvoiceBrief:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - si_reference
+        - status
+        - original_invoice_total_php
+        - adjustments_total_php
+        - net_invoice_due_php
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        si_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        status:
+          $ref: '#/components/schemas/SalesInvoiceStatus'
+        original_invoice_total_php:
+          $ref: '#/components/schemas/PhpAmount'
+        adjustments_total_php:
+          $ref: '#/components/schemas/SignedPhpAmount'
+        net_invoice_due_php:
+          $ref: '#/components/schemas/PhpAmount'
+    VerifiedOfficialReceiptBrief:
+      type: object
+      additionalProperties: false
+      required:
+        - payment_id
+        - or_reference
+        - channel
+        - amount_php
+        - allocated_amount_php
+        - unallocated_amount_php
+        - actual_received_at
+        - independent_reconciliation_required
+      properties:
+        payment_id:
+          $ref: '#/components/schemas/Uuid'
+        or_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        channel:
+          $ref: '#/components/schemas/PaymentChannel'
+        amount_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        allocated_amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        unallocated_amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        actual_received_at:
+          $ref: '#/components/schemas/UtcInstant'
+        independent_reconciliation_required:
+          type: boolean
+    SalesOrderLineFinancialSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - line_number
+        - variant_id
+        - demand_state
+        - line_net_php
+        - approved_procurement_cost_php
+        - allocated_credit_php
+        - procurement_funding_designated_php
+        - release_coverage_consumed_php
+        - release_coverage_available_php
+        - isolated_to_line
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        line_number:
+          type: integer
+          minimum: 1
+          maximum: 100
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        line_net_php:
+          $ref: '#/components/schemas/PhpAmount'
+        approved_procurement_cost_php:
+          anyOf:
+            - $ref: '#/components/schemas/PhpAmount'
+            - type: 'null'
+        allocated_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
+        procurement_funding_designated_php:
+          $ref: '#/components/schemas/PhpAmount'
+        release_coverage_consumed_php:
+          $ref: '#/components/schemas/PhpAmount'
+        release_coverage_available_php:
+          $ref: '#/components/schemas/PhpAmount'
+        isolated_to_line:
+          const: true
+    SalesOrderFinancialSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - chapter_id
+        - so_reference
+        - so_status
+        - currency
+        - sales_invoice
+        - net_invoice_due_php
+        - pending_unverified_amount_php
+        - total_verified_received_php
+        - total_allocated_credit_php
+        - total_unallocated_credit_php
+        - total_procurement_funding_designated_php
+        - total_release_coverage_consumed_php
+        - total_release_coverage_available_php
+        - remaining_balance_due_php
+        - verified_official_receipts
+        - lines
+        - financial_resolution_obligations
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        so_status:
+          $ref: '#/components/schemas/SalesOrderStatus'
+        currency:
+          const: PHP
+        sales_invoice:
+          anyOf:
+            - $ref: '#/components/schemas/SalesInvoiceBrief'
+            - type: 'null'
+        net_invoice_due_php:
+          $ref: '#/components/schemas/PhpAmount'
+        pending_unverified_amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        total_verified_received_php:
+          $ref: '#/components/schemas/PhpAmount'
+        total_allocated_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
+        total_unallocated_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
+        total_procurement_funding_designated_php:
+          $ref: '#/components/schemas/PhpAmount'
+        total_release_coverage_consumed_php:
+          $ref: '#/components/schemas/PhpAmount'
+        total_release_coverage_available_php:
+          $ref: '#/components/schemas/PhpAmount'
+        remaining_balance_due_php:
+          $ref: '#/components/schemas/PhpAmount'
+        verified_official_receipts:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/VerifiedOfficialReceiptBrief'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesOrderLineFinancialSummary'
+        financial_resolution_obligations:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/FinancialResolutionObligation'
+    SalesOrderFinancialSummaryDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/SalesOrderFinancialSummary'
+    FinanceOperationName:
+      type: string
+      enum:
+        - issueSalesInvoice
+        - recordSalesInvoiceAdjustment
+        - recordPaymentSubmission
+        - verifyPaymentAndIssueOr
+        - rejectPaymentSubmission
+        - allocatePaymentCredit
+      description: Unsafe Stage 3 Sales Invoice, Payment, OR, and Credit Allocation operations recoverable through /finance-operations/*.
+    SalesInvoiceOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          type: string
+          enum:
+            - issueSalesInvoice
+            - recordSalesInvoiceAdjustment
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          const: sales_invoice
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status_code:
+          type: integer
+          enum:
+            - 200
+            - 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/SalesInvoice'
+    PaymentOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          type: string
+          enum:
+            - recordPaymentSubmission
+            - verifyPaymentAndIssueOr
+            - rejectPaymentSubmission
+            - allocatePaymentCredit
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          const: payment
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status_code:
+          type: integer
+          enum:
+            - 200
+            - 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/Payment'
+    FinanceOperationReceipt:
+      oneOf:
+        - $ref: '#/components/schemas/SalesInvoiceOperationReceipt'
+        - $ref: '#/components/schemas/PaymentOperationReceipt'
+      description: Polymorphic committed finance action receipt discriminated by resource_kind.
+    FinanceOperationResult:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/FinanceOperationReceipt'
+    ReleaseCoverageConsumptionItemInput:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - release_quantity
+        - required_merchandise_value_php
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        release_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        required_merchandise_value_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+    CheckAndConsumeReleaseCoverageInput:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - actor_id
+        - so_id
+        - customer_release_id
+        - committed_at
+        - items
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        customer_release_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ReleaseCoverageConsumptionItemInput'
+    ReleaseCoverageConsumptionItemResult:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - consumed_coverage_php
+        - remaining_line_coverage_php
+        - source_allocation_ids
+        - includes_procurement_funding_credit
+        - double_charged
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        consumed_coverage_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        remaining_line_coverage_php:
+          $ref: '#/components/schemas/PhpAmount'
+        source_allocation_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Uuid'
+        includes_procurement_funding_credit:
+          type: boolean
+        double_charged:
+          const: false
+    CheckAndConsumeReleaseCoverageResult:
+      type: object
+      additionalProperties: false
+      required:
+        - outcome
+        - rejection_code
+        - consumed_items
+      properties:
+        outcome:
+          enum:
+            - ready
+            - rejected
+        rejection_code:
+          anyOf:
+            - enum:
+                - insufficient_release_coverage
+                - unverified_payment_only
+                - invoice_only_no_coverage
+                - cross_line_credit_forbidden
+                - so_canceled
+            - type: 'null'
+        consumed_items:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ReleaseCoverageConsumptionItemResult'
+      allOf:
+        - if:
+            properties:
+              outcome:
+                const: ready
+          then:
+            properties:
+              rejection_code:
+                type: 'null'
+              consumed_items:
+                minItems: 1
+        - if:
+            properties:
+              outcome:
+                const: rejected
+          then:
+            properties:
+              rejection_code:
+                type: string
+              consumed_items:
+                maxItems: 0
+    SoFundingDesignationRef:
+      type: object
+      additionalProperties: false
+      required:
+        - allocation_id
+        - payment_id
+        - or_reference
+        - designated_amount_php
+      properties:
+        allocation_id:
+          $ref: '#/components/schemas/Uuid'
+        payment_id:
+          $ref: '#/components/schemas/Uuid'
+        or_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        designated_amount_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+    SoProcurementFundingGateLineInput:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - so_line_id
+        - required_quantity
+        - funding_designation_ids
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        required_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        funding_designation_ids:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Uuid'
+    VerifySoProcurementFundingGateInput:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - actor_id
+        - repf_id
+        - evaluated_at
+        - lines
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        repf_id:
+          $ref: '#/components/schemas/Uuid'
+        evaluated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SoProcurementFundingGateLineInput'
+    SoProcurementFundingGateLineResult:
+      type: object
+      additionalProperties: false
+      required:
+        - so_id
+        - so_line_id
+        - approved_procurement_cost_php
+        - verified_designated_funding_php
+        - verified_designations
+        - counts_as_customer_line_credit
+        - creates_second_payment
+      properties:
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        approved_procurement_cost_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        verified_designated_funding_php:
+          $ref: '#/components/schemas/PositivePhpAmount'
+        verified_designations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SoFundingDesignationRef'
+        counts_as_customer_line_credit:
+          const: true
+        creates_second_payment:
+          const: false
+    VerifySoProcurementFundingGateResult:
+      type: object
+      additionalProperties: false
+      required:
+        - outcome
+        - rejection_code
+        - verified_lines
+      properties:
+        outcome:
+          enum:
+            - ready
+            - rejected
+        rejection_code:
+          anyOf:
+            - enum:
+                - so_funding_gate_unmet
+                - backorder_cost_unapproved
+                - backorder_cost_review_required
+                - buyer_acceptance_missing
+                - funding_clock_expired
+                - unverified_payment_only
+            - type: 'null'
+        verified_lines:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SoProcurementFundingGateLineResult'
+      allOf:
+        - if:
+            properties:
+              outcome:
+                const: ready
+          then:
+            properties:
+              rejection_code:
+                type: 'null'
+              verified_lines:
+                minItems: 1
+        - if:
+            properties:
+              outcome:
+                const: rejected
+          then:
+            properties:
+              rejection_code:
+                type: string
+              verified_lines:
+                maxItems: 0
 
 x-stage3-supersession:
   status: full_supersession_of_legacy_placeholders
@@ -5770,6 +8910,45 @@ x-stage3-action-duties:
     - FINANCE
     - INVENTORY
     - DISPATCH
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  sales_invoices.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - DISPATCH
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  sales_invoices.manage:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - CHAPTER_HEAD
+  sales_invoices.adjust:
+    - FINANCE
+    - CHAPTER_HEAD
+  payments.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - DISPATCH
+    - PURCHASING
+    - BUDGET_APPROVER
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  payments.submit:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - CHAPTER_HEAD
+  payments.verify:
+    - FINANCE
+  payments.allocate:
+    - FINANCE
+  finance_operations.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
     - INDEPENDENT_REVIEWER
     - CHAPTER_HEAD
 x-stage3-policy-values:
@@ -6123,3 +9302,60 @@ x-stage3-reservation-participants:
       Synchronous transaction-local SO reservation consumption participant
       called inside Efren's postCustomerRelease commit transaction with zero
       public HTTP routes.
+x-stage3-si-transitions:
+  issueSalesInvoice:
+    absent:
+      - issued
+  recordSalesInvoiceAdjustment:
+    issued:
+      - adjusted
+    adjusted:
+      - adjusted
+x-stage3-payment-transitions:
+  recordPaymentSubmission:
+    absent:
+      - pending_verification
+  verifyPaymentAndIssueOr:
+    pending_verification:
+      - verified
+  rejectPaymentSubmission:
+    pending_verification:
+      - rejected
+  allocatePaymentCredit:
+    verified:
+      - verified
+x-stage3-finance-participants:
+  checkAndConsumeReleaseCoverage:
+    owner: Efren
+    callers:
+      - Efren postCustomerRelease (Ticket 05 covered signed handover)
+    input:
+      $ref: '#/components/schemas/CheckAndConsumeReleaseCoverageInput'
+    output:
+      $ref: '#/components/schemas/CheckAndConsumeReleaseCoverageResult'
+    description: >-
+      Synchronous transaction-local release coverage gate and consumption
+      participant called inside Efren's postCustomerRelease commit transaction.
+      Rejects SI-only or unverified payment claims, isolates line-level credit
+      (cross-line credit forbidden), and enforces PAY-06 so procurement_funding
+      credit counts once toward that exact line's received merchandise value
+      with zero public HTTP routes.
+  verifySoProcurementFundingGate:
+    owner: Efren
+    callers:
+      - Leader createRepf (Ticket 04 so_shortage RepF)
+      - Leader replaceRepf (Ticket 04 so_shortage RepF)
+      - Leader submitRepf (Ticket 04 so_shortage RepF)
+      - Leader reviewRepfBudget (Ticket 04 so_shortage RepF)
+    input:
+      $ref: '#/components/schemas/VerifySoProcurementFundingGateInput'
+    output:
+      $ref: '#/components/schemas/VerifySoProcurementFundingGateResult'
+    description: >-
+      Synchronous transaction-local SO procurement funding gate called inside
+      Leader's Stage 2 RepF write transactions for so_shortage lines. Verifies
+      FINANCE-approved procurement cost, recorded buyer acceptance, active
+      RSV-04 window, and verified OR procurement_funding credit meeting
+      approved cost (409 so_funding_gate_unmet otherwise) while preserving
+      PAY-06 customer credit without creating a second payment, with zero public
+      HTTP routes.

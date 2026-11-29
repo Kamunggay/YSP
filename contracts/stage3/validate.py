@@ -40,6 +40,14 @@ REQUIRED_STAGE3_ACTIONS = {
     "sales_orders.reserve",
     "sales_orders.cancel",
     "sales_operations.read",
+    "sales_invoices.read",
+    "sales_invoices.manage",
+    "sales_invoices.adjust",
+    "payments.read",
+    "payments.submit",
+    "payments.verify",
+    "payments.allocate",
+    "finance_operations.read",
 }
 FORBIDDEN_PUBLIC_PATH_FRAGMENTS = (
     "/policies",
@@ -50,6 +58,8 @@ FORBIDDEN_PUBLIC_PATH_FRAGMENTS = (
     "/check-evidence-binding",
     "/reserve-so-stock",
     "/consume-so-reservation",
+    "/check-and-consume-release-coverage",
+    "/verify-so-procurement-funding-gate",
     "/financial-resolution-obligations",
     "/test-clock",
     "/set-clock",
@@ -60,8 +70,8 @@ FORBIDDEN_PUBLIC_PATH_FRAGMENTS = (
     "/buyer-auth",
     "/buyers/login",
     "/booths",
-    "/adjustments",
-    "/adj",
+    "/stock-adjustments",
+    "/adj/",
     "/refunds",
     "/export",
 )
@@ -143,6 +153,71 @@ def check_reserve_so_stock_invariants(case_input, case_output, label):
                 raise ValueError(f"{label}: AC-12 violation reserving non-saleable lot {lot_id} ({restriction['state']})")
         if reservation["status"] == "reserved_unpaid":
             assert_48h_elapsed(case_input["committed_at"], reservation["rsv_01_expires_at"], f"{label} RSV-01")
+
+
+def check_sales_invoice_invariants(si, label):
+    original = Decimal(si["original_invoice_total_php"])
+    adjustments_total = Decimal(si["adjustments_total_php"])
+    net_due = Decimal(si["net_invoice_due_php"])
+    if original + adjustments_total != net_due:
+        raise ValueError(f"{label}: SI original + adjustments_total != net_invoice_due_php")
+    computed_adj = sum((Decimal(adj["adjustment_amount_php"]) for adj in si["adjustments"]), Decimal("0.00"))
+    if computed_adj != adjustments_total:
+        raise ValueError(f"{label}: SI adjustments sum {computed_adj} != adjustments_total_php {adjustments_total}")
+    for line in si["lines"]:
+        if Decimal(line["available_quantity"]) + Decimal(line["backordered_quantity"]) != Decimal(line["ordered_quantity"]):
+            raise ValueError(f"{label}: SI line {line['id']} available + backordered != ordered")
+
+
+def check_payment_invariants(payment, label):
+    amount = Decimal(payment["amount_php"])
+    allocated = Decimal(payment["allocated_total_php"])
+    unallocated = Decimal(payment["unallocated_credit_php"])
+    computed_alloc = sum((Decimal(alloc["amount_php"]) for alloc in payment["allocations"]), Decimal("0.00"))
+    if computed_alloc != allocated:
+        raise ValueError(f"{label}: payment allocations sum {computed_alloc} != allocated_total_php {allocated}")
+    if payment["status"] == "verified":
+        if allocated + unallocated != amount:
+            raise ValueError(f"{label}: verified payment allocated + unallocated != amount_php")
+        for alloc in payment["allocations"]:
+            if Decimal(alloc["consumed_release_coverage_php"]) + Decimal(alloc["unconsumed_release_coverage_php"]) != Decimal(alloc["amount_php"]):
+                raise ValueError(f"{label}: allocation {alloc['allocation_id']} consumed + unconsumed != amount_php")
+        if payment["submitted_by"]["user_id"] == payment["verified_by"]["user_id"]:
+            if (
+                payment["channel"] != "cash"
+                or payment["direct_finance_cash_collection"] is not True
+                or payment["independent_reconciliation_required"] is not True
+            ):
+                raise ValueError(f"{label}: GOV-07 self-verified payment allowed only for direct Finance cash with independent_reconciliation_required: true")
+
+
+def check_financial_summary_invariants(summary, label):
+    or_sum = sum((Decimal(r["amount_php"]) for r in summary["verified_official_receipts"]), Decimal("0.00"))
+    total_verified = Decimal(summary["total_verified_received_php"])
+    total_allocated = Decimal(summary["total_allocated_credit_php"])
+    total_unallocated = Decimal(summary["total_unallocated_credit_php"])
+    total_funding = Decimal(summary["total_procurement_funding_designated_php"])
+    total_consumed = Decimal(summary["total_release_coverage_consumed_php"])
+    total_available = Decimal(summary["total_release_coverage_available_php"])
+    if or_sum != total_verified:
+        raise ValueError(f"{label}: verified_official_receipts sum {or_sum} != total_verified_received_php {total_verified}")
+    if total_allocated + total_unallocated != total_verified:
+        raise ValueError(f"{label}: allocated + unallocated != total_verified_received_php (PAY-06)")
+    if total_funding > total_allocated:
+        raise ValueError(f"{label}: procurement funding exceeds allocated customer credit")
+    if total_consumed + total_available != total_allocated:
+        raise ValueError(f"{label}: release_coverage consumed + available != total_allocated_credit_php (PAY-06)")
+    line_alloc = sum((Decimal(l["allocated_credit_php"]) for l in summary["lines"]), Decimal("0.00"))
+    line_fund = sum((Decimal(l["procurement_funding_designated_php"]) for l in summary["lines"]), Decimal("0.00"))
+    line_cons = sum((Decimal(l["release_coverage_consumed_php"]) for l in summary["lines"]), Decimal("0.00"))
+    line_avail = sum((Decimal(l["release_coverage_available_php"]) for l in summary["lines"]), Decimal("0.00"))
+    if (line_alloc, line_fund, line_cons, line_avail) != (total_allocated, total_funding, total_consumed, total_available):
+        raise ValueError(f"{label}: line financial totals diverge from SO summary totals")
+    for line in summary["lines"]:
+        if Decimal(line["release_coverage_consumed_php"]) + Decimal(line["release_coverage_available_php"]) != Decimal(line["allocated_credit_php"]):
+            raise ValueError(f"{label}: line {line['so_line_id']} release coverage diverges from allocated_credit_php")
+        if Decimal(line["procurement_funding_designated_php"]) > Decimal(line["allocated_credit_php"]):
+            raise ValueError(f"{label}: line {line['so_line_id']} funding designation exceeds allocated_credit_php")
 
 
 def main():
@@ -272,6 +347,8 @@ def main():
         for fragment in FORBIDDEN_PUBLIC_PATH_FRAGMENTS:
             if fragment in lowered:
                 raise ValueError(f"Forbidden public policy/participant/legacy/Stage4 path: {path}")
+        if lowered.endswith("/adj") or ("/adjustments" in lowered and "/sales-invoices/" not in lowered):
+            raise ValueError(f"Forbidden non-SI /adjustments or Stage 4 /adj path: {path}")
         for method, operation in path_item.items():
             if method not in {"get", "post", "put", "patch", "delete", "options", "head", "trace"}:
                 continue
@@ -330,6 +407,27 @@ def main():
     sales_ops = set(document["components"]["schemas"]["SalesOperationName"]["enum"])
     if sales_ops - unsafe_operations:
         raise ValueError(f"SalesOperationName references non-unsafe or unknown operations: {sorted(sales_ops - unsafe_operations)}")
+    finance_ops = set(document["components"]["schemas"]["FinanceOperationName"]["enum"])
+    if finance_ops - unsafe_operations:
+        raise ValueError(f"FinanceOperationName references non-unsafe or unknown operations: {sorted(finance_ops - unsafe_operations)}")
+
+    # Verify x-stage3-si-transitions and x-stage3-payment-transitions
+    si_transitions = document.get("x-stage3-si-transitions", {})
+    valid_si_statuses = set(document["components"]["schemas"]["SalesInvoiceStatus"]["enum"]) | {"absent"}
+    if not si_transitions:
+        raise ValueError("Missing x-stage3-si-transitions")
+    for op_name, mapping in si_transitions.items():
+        for src, dsts in mapping.items():
+            if src not in valid_si_statuses or not dsts or not set(dsts) <= valid_si_statuses:
+                raise ValueError(f"x-stage3-si-transitions[{op_name}] has invalid state {src} -> {dsts}")
+    payment_transitions = document.get("x-stage3-payment-transitions", {})
+    valid_payment_statuses = set(document["components"]["schemas"]["PaymentStatus"]["enum"]) | {"absent"}
+    if not payment_transitions:
+        raise ValueError("Missing x-stage3-payment-transitions")
+    for op_name, mapping in payment_transitions.items():
+        for src, dsts in mapping.items():
+            if src not in valid_payment_statuses or not dsts or not set(dsts) <= valid_payment_statuses:
+                raise ValueError(f"x-stage3-payment-transitions[{op_name}] has invalid state {src} -> {dsts}")
 
     # Verify x-stage3-so-transitions covers valid SalesOrderStatus and SalesOrderLineDemandState enums
     so_transitions = document.get("x-stage3-so-transitions", {})
@@ -346,14 +444,16 @@ def main():
             if src not in valid_line_states or not dsts or not set(dsts) <= valid_line_states:
                 raise ValueError(f"x-stage3-so-transitions.line_demand_states[{op_name}] has invalid state {src} -> {dsts}")
 
-    # Verify printSalesOrder security headers and reviewSalesOrder GOV-07 independence_required 403 branch
-    _, print_resp = dereference(operations["printSalesOrder"][0] + "/responses/200")
-    if not {"Cache-Control", "Content-Security-Policy", "X-Content-Type-Options"} <= set(print_resp.get("headers", {})):
-        raise ValueError("printSalesOrder 200 missing PrintCsp/NoSniff/NoStore headers")
-    _, review_403 = dereference(operations["reviewSalesOrder"][0] + "/responses/403")
-    review_codes = review_403["content"]["application/json"]["schema"]["allOf"][1]["properties"]["error"]["properties"]["code"]["enum"]
-    if "independence_required" not in review_codes:
-        raise ValueError("reviewSalesOrder 403 must allow independence_required")
+    # Verify print security headers and GOV-07 independence_required 403 branches
+    for print_op in ("printSalesOrder", "printSalesInvoice", "printPayment"):
+        _, print_resp = dereference(operations[print_op][0] + "/responses/200")
+        if not {"Cache-Control", "Content-Security-Policy", "X-Content-Type-Options"} <= set(print_resp.get("headers", {})):
+            raise ValueError(f"{print_op} 200 missing PrintCsp/NoSniff/NoStore headers")
+    for indep_op in ("reviewSalesOrder", "verifyPaymentAndIssueOr"):
+        _, indep_403 = dereference(operations[indep_op][0] + "/responses/403")
+        indep_codes = indep_403["content"]["application/json"]["schema"]["allOf"][1]["properties"]["error"]["properties"]["code"]["enum"]
+        if "independence_required" not in indep_codes:
+            raise ValueError(f"{indep_op} 403 must allow independence_required")
 
     for cand_op, required_params in (
         ("listBuyerCandidates", {"chapter_id", "q", "buyer_type", "limit", "cursor"}),
@@ -373,6 +473,8 @@ def main():
     covered = set()
     names = set()
     so_states = {}
+    si_states = {}
+    payment_states = {}
     for case in examples["cases"]:
         name = case["name"]
         if name in names:
@@ -436,6 +538,73 @@ def main():
                 if case["operationId"] == "findSalesOperationByKey":
                     if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
                         raise ValueError(f"{name}: findSalesOperationByKey receipt diverges from query selectors")
+            if case["operationId"] in {"findFinanceOperationByKey", "readFinanceOperation"} and status == "200":
+                receipt = response["body"]["data"]
+                result = receipt["result"]
+                if receipt["resource_id"] != result["id"] or receipt["committed_version"] != result["version"] or receipt["committed_material_version"] != result["material_version"]:
+                    raise ValueError(f"{name}: finance operation receipt metadata diverges from result")
+                created_ops = {"issueSalesInvoice", "recordPaymentSubmission"}
+                expected_status = 201 if receipt["operation_name"] in created_ops else 200
+                if receipt["status_code"] != expected_status:
+                    raise ValueError(f"{name}: finance operation receipt status_code mismatch")
+                if case["operationId"] == "findFinanceOperationByKey":
+                    if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
+                        raise ValueError(f"{name}: findFinanceOperationByKey receipt diverges from query selectors")
+            if case["operationId"] in {"issueSalesInvoice", "readSalesInvoice", "recordSalesInvoiceAdjustment"} and status.startswith("2"):
+                si = response["body"]["data"]
+                check_sales_invoice_invariants(si, name)
+                op_id = case["operationId"]
+                if op_id in si_transitions:
+                    si_id = si["id"]
+                    if op_id == "issueSalesInvoice":
+                        if si["status"] not in si_transitions[op_id].get("absent", []):
+                            raise ValueError(f"{name}: issueSalesInvoice status violates x-stage3-si-transitions")
+                    elif si_id in si_states and request.get("body", {}).get("expected_version") == si_states[si_id]["version"]:
+                        prev_si = si_states[si_id]
+                        if si["status"] not in si_transitions[op_id].get(prev_si["status"], []):
+                            raise ValueError(f"{name}: {op_id} transition {prev_si['status']} -> {si['status']} violates x-stage3-si-transitions")
+                        if si["original_invoice_total_php"] != prev_si["original_invoice_total_php"]:
+                            raise ValueError(f"{name}: {op_id} mutated original_invoice_total_php")
+                    si_states[si_id] = {
+                        "version": si["version"],
+                        "status": si["status"],
+                        "original_invoice_total_php": si["original_invoice_total_php"],
+                    }
+            if case["operationId"] in {"recordPaymentSubmission", "readPayment", "verifyPaymentAndIssueOr", "rejectPaymentSubmission", "allocatePaymentCredit"} and status.startswith("2"):
+                payment = response["body"]["data"]
+                check_payment_invariants(payment, name)
+                op_id = case["operationId"]
+                req_body = request.get("body", {})
+                if op_id in {"recordPaymentSubmission", "verifyPaymentAndIssueOr"} and req_body.get("evidence_id") is not None:
+                    binding = payment["submission_evidence_binding"] if op_id == "recordPaymentSubmission" else payment["verification_evidence_binding"]
+                    expected_purpose = "payment_submission_proof" if op_id == "recordPaymentSubmission" else "payment_verification_proof"
+                    if (
+                        binding is None
+                        or binding["snapshot"]["target"] != {"purpose": expected_purpose, "record_id": payment["id"]}
+                        or binding["bytes"]["evidence_id"] != req_body["evidence_id"]
+                        or binding["bytes"]["version_id"] != req_body["evidence_version_id"]
+                        or not any(att["sha256"] == req_body["evidence_sha256"] for att in binding["bytes"]["attachments"])
+                    ):
+                        raise ValueError(f"{name}: {expected_purpose} binding diverges from request")
+                if op_id == "allocatePaymentCredit":
+                    for effect in payment["so_line_effects"]:
+                        if effect["to_demand_state"] not in so_transitions["line_demand_states"]["allocatePaymentCredit"].get(effect["from_demand_state"], []):
+                            raise ValueError(f"{name}: allocatePaymentCredit line transition {effect['from_demand_state']} -> {effect['to_demand_state']} violates x-stage3-so-transitions")
+                if op_id in payment_transitions:
+                    pay_id = payment["id"]
+                    if op_id == "recordPaymentSubmission":
+                        if payment["status"] not in payment_transitions[op_id].get("absent", []):
+                            raise ValueError(f"{name}: recordPaymentSubmission status violates x-stage3-payment-transitions")
+                    elif pay_id in payment_states and req_body.get("expected_version") == payment_states[pay_id]["version"]:
+                        prev_pay = payment_states[pay_id]
+                        if payment["status"] not in payment_transitions[op_id].get(prev_pay["status"], []):
+                            raise ValueError(f"{name}: {op_id} transition {prev_pay['status']} -> {payment['status']} violates x-stage3-payment-transitions")
+                    payment_states[pay_id] = {
+                        "version": payment["version"],
+                        "status": payment["status"],
+                    }
+            if case["operationId"] == "readSalesOrderFinancialSummary" and status == "200":
+                check_financial_summary_invariants(response["body"]["data"], name)
             if case["operationId"] == "reserveSalesOrderStock" and status == "200":
                 so = response["body"]["data"]
                 for rsv in so["reservations"]:
@@ -593,6 +762,18 @@ def main():
         check_value(participant["output"]["$ref"], case["output"], name + " output")
         if participant_id == "reserveSoStock" and case["output"]["outcome"] == "ready":
             check_reserve_so_stock_invariants(case["input"], case["output"], name)
+        if participant_id == "verifySoProcurementFundingGate" and case["output"]["outcome"] == "ready":
+            for vline in case["output"]["verified_lines"]:
+                if Decimal(vline["verified_designated_funding_php"]) < Decimal(vline["approved_procurement_cost_php"]):
+                    raise ValueError(f"{name}: verified_designated_funding_php < approved_procurement_cost_php")
+                desig_sum = sum((Decimal(d["designated_amount_php"]) for d in vline["verified_designations"]), Decimal("0.00"))
+                if desig_sum != Decimal(vline["verified_designated_funding_php"]):
+                    raise ValueError(f"{name}: verified_designations sum != verified_designated_funding_php")
+        if participant_id == "checkAndConsumeReleaseCoverage" and case["output"]["outcome"] == "ready":
+            req_by_line = {item["so_line_id"]: Decimal(item["required_merchandise_value_php"]) for item in case["input"]["items"]}
+            for item in case["output"]["consumed_items"]:
+                if Decimal(item["consumed_coverage_php"]) != req_by_line.get(item["so_line_id"]):
+                    raise ValueError(f"{name}: consumed_coverage_php diverges from required_merchandise_value_php")
         if case["output"]["outcome"] == "ready" and case.get("input_valid", True):
             participant_coverage.add(participant_id)
     if participant_coverage != participants.keys():
@@ -1006,6 +1187,248 @@ def main():
                 },
                 "deliberately invalid closed SalesOrder while financial_resolution_status is pending_stage4_resolution (PAY-12)",
             ),
+            (
+                "#/components/schemas/SalesInvoice",
+                {
+                    "id": "d6000000-0000-4000-8000-000000000099",
+                    "chapter_id": "60000000-0000-4000-8000-000000000001",
+                    "so_id": "d1000000-0000-4000-8000-000000000001",
+                    "so_reference": "CEBSO-2026-000001",
+                    "si_reference": "CEBSI-2026-000099",
+                    "status": "issued",
+                    "version": 1,
+                    "material_version": 1,
+                    "currency": "PHP",
+                    "buyer_snapshot": {
+                        "buyer_id": "a1000000-0000-4000-8000-000000000001",
+                        "buyer_material_version": 1,
+                        "buyer_type": "external",
+                        "display_name": "Cebu Youth Cooperative",
+                        "organization_name": None,
+                        "contact_person": None,
+                        "phone": None,
+                        "email": None,
+                        "address": None,
+                        "member_reference": None,
+                        "login_account_supported": False,
+                    },
+                    "original_invoice_total_php": "1000.00",
+                    "adjustments_total_php": "0.00",
+                    "net_invoice_due_php": "1000.00",
+                    "is_proof_of_payment": True,
+                    "authorizes_release": False,
+                    "lines": [
+                        {
+                            "id": "d6100000-0000-4000-8000-000000000099",
+                            "so_line_id": "d2000000-0000-4000-8000-000000000001",
+                            "line_number": 1,
+                            "variant_id": "e1000000-0000-4000-8000-000000000001",
+                            "unit_id": "e2000000-0000-4000-8000-000000000001",
+                            "quantity_scale": 0,
+                            "ordered_quantity": "4",
+                            "available_quantity": "4",
+                            "backordered_quantity": "0",
+                            "approved_unit_price_php": "250.00",
+                            "discount_percent": "0.00",
+                            "discount_amount_php": "0.00",
+                            "effective_unit_price_php": "250.00",
+                            "line_gross_php": "1000.00",
+                            "line_net_php": "1000.00",
+                        }
+                    ],
+                    "adjustments": [],
+                    "issued_by": {"user_id": "10000000-0000-4000-8000-000000000013", "display_name": "Efren Finance"},
+                    "issued_at": "2026-11-29T04:22:00.000000Z",
+                    "notes": None,
+                    "updated_at": "2026-11-29T04:22:00.000000Z",
+                },
+                "deliberately invalid SalesInvoice claiming is_proof_of_payment: true",
+            ),
+            (
+                "#/components/schemas/Payment",
+                {
+                    "id": "d7000000-0000-4000-8000-000000000099",
+                    "chapter_id": "60000000-0000-4000-8000-000000000001",
+                    "so_id": "d1000000-0000-4000-8000-000000000003",
+                    "so_reference": "CEBSO-2026-000003",
+                    "si_id": None,
+                    "buyer_snapshot": {
+                        "buyer_id": "a1000000-0000-4000-8000-000000000001",
+                        "buyer_material_version": 1,
+                        "buyer_type": "external",
+                        "display_name": "Cebu Youth Cooperative",
+                        "organization_name": None,
+                        "contact_person": None,
+                        "phone": None,
+                        "email": None,
+                        "address": None,
+                        "member_reference": None,
+                        "login_account_supported": False,
+                    },
+                    "status": "pending_verification",
+                    "version": 1,
+                    "material_version": 1,
+                    "currency": "PHP",
+                    "channel": "gcash",
+                    "payment_account_snapshot": {
+                        "payment_account_id": "b2000000-0000-4000-8000-000000000002",
+                        "policy_id": "73000000-0000-4000-8000-000000000005",
+                        "policy_version": 1,
+                        "channel": "gcash",
+                        "account_code": "CEB_GCASH_OFFICIAL",
+                        "label": "Cebu Chapter Official GCash",
+                        "treasury_or_account_holder": "Youth Service Philippines Cebu Chapter",
+                        "masked_account_number": "****-***-0188",
+                    },
+                    "amount_php": "400.00",
+                    "channel_transaction_reference": "GCASH-FAKE-0099",
+                    "buyer_paid_at": "2026-11-29T04:24:00.000000Z",
+                    "actual_received_at": None,
+                    "or_reference": "CEBOR-2026-000099",
+                    "direct_finance_cash_collection": False,
+                    "independent_reconciliation_required": False,
+                    "grants_credit_authority": False,
+                    "grants_funding_authority": False,
+                    "grants_release_authority": True,
+                    "allocated_total_php": "0.00",
+                    "unallocated_credit_php": "0.00",
+                    "submission_evidence_binding": None,
+                    "verification_evidence_binding": None,
+                    "submitted_by": {"user_id": "10000000-0000-4000-8000-000000000010", "display_name": "Glenn Sales"},
+                    "submitted_at": "2026-11-29T04:24:10.000000Z",
+                    "verified_by": None,
+                    "verified_at": None,
+                    "rejected_by": None,
+                    "rejected_at": None,
+                    "rejection_reason": None,
+                    "allocations": [],
+                    "so_line_effects": [],
+                    "notes": None,
+                    "updated_at": "2026-11-29T04:24:10.000000Z",
+                },
+                "deliberately invalid pending_verification Payment with OR reference and release authority",
+            ),
+            (
+                "#/components/schemas/VerifyPaymentAndIssueOrRequest",
+                {
+                    "expected_version": 1,
+                    "expected_material_version": 1,
+                    "payment_account_id": "b2000000-0000-4000-8000-000000000002",
+                    "channel": "gcash",
+                    "verified_amount_php": "400.00",
+                    "channel_transaction_reference": "GCASH-CEB-20261129-4001",
+                    "actual_received_at": "2026-11-29T04:24:05.000000Z",
+                    "direct_finance_cash_self_verification": True,
+                    "evidence_id": None,
+                    "evidence_version_id": None,
+                    "evidence_sha256": None,
+                    "verification_notes": None,
+                },
+                "deliberately invalid VerifyPaymentAndIssueOrRequest claiming direct_finance_cash_self_verification on gcash",
+            ),
+            (
+                "#/components/schemas/RejectPaymentSubmissionRequest",
+                {
+                    "expected_version": 1,
+                    "expected_material_version": 1,
+                    "reason": "   ",
+                },
+                "deliberately invalid RejectPaymentSubmissionRequest with blank reason",
+            ),
+            (
+                "#/components/schemas/PaymentCreditAllocation",
+                {
+                    "allocation_id": "d7100000-0000-4000-8000-000000000099",
+                    "payment_id": "d7000000-0000-4000-8000-000000000001",
+                    "or_reference": "CEBOR-2026-000001",
+                    "so_id": "d1000000-0000-4000-8000-000000000003",
+                    "so_line_id": "d2000000-0000-4000-8000-000000000003",
+                    "purpose": "procurement_funding",
+                    "amount_php": "400.00",
+                    "consumed_release_coverage_php": "0.00",
+                    "unconsumed_release_coverage_php": "400.00",
+                    "counts_once_for_line_release_coverage": True,
+                    "creates_second_payment": True,
+                    "shared_with_other_lines": False,
+                    "allocated_by": {"user_id": "10000000-0000-4000-8000-000000000013", "display_name": "Efren Finance"},
+                    "allocated_at": "2026-11-29T04:26:00.000000Z",
+                    "notes": None,
+                },
+                "deliberately invalid PaymentCreditAllocation claiming creates_second_payment: true (PAY-06)",
+            ),
+            (
+                "#/components/schemas/PaymentConflict",
+                {
+                    "request_id": "55000000-0000-4000-8000-000000000399",
+                    "error": {
+                        "code": "duplicate_payment_reference",
+                        "message": "Duplicate reference.",
+                    },
+                    "failed_intent_committed": False,
+                    "current": {
+                        "id": "d7000000-0000-4000-8000-000000000001",
+                        "chapter_id": "60000000-0000-4000-8000-000000000002",
+                        "so_id": "d1000000-0000-4000-8000-000000000009",
+                        "so_reference": "DVO-2026-000001",
+                        "si_id": None,
+                        "buyer_snapshot": {
+                            "buyer_id": "a1000000-0000-4000-8000-000000000009",
+                            "buyer_material_version": 1,
+                            "buyer_type": "external",
+                            "display_name": "Foreign Chapter Buyer",
+                            "organization_name": None,
+                            "contact_person": None,
+                            "phone": None,
+                            "email": None,
+                            "address": None,
+                            "member_reference": None,
+                            "login_account_supported": False,
+                        },
+                        "status": "verified",
+                        "version": 1,
+                        "material_version": 1,
+                        "currency": "PHP",
+                        "channel": "gcash",
+                        "payment_account_snapshot": {
+                            "payment_account_id": "b2000000-0000-4000-8000-000000000002",
+                            "policy_id": "73000000-0000-4000-8000-000000000005",
+                            "policy_version": 1,
+                            "channel": "gcash",
+                            "account_code": "CEB_GCASH_OFFICIAL",
+                            "label": "Cebu Chapter Official GCash",
+                            "treasury_or_account_holder": "Youth Service Philippines Cebu Chapter",
+                            "masked_account_number": "****-***-0188",
+                        },
+                        "amount_php": "400.00",
+                        "channel_transaction_reference": "GCASH-CEB-20261129-4001",
+                        "buyer_paid_at": "2026-11-29T04:24:00.000000Z",
+                        "actual_received_at": "2026-11-29T04:24:05.000000Z",
+                        "or_reference": "DVOR-2026-000001",
+                        "direct_finance_cash_collection": False,
+                        "independent_reconciliation_required": False,
+                        "grants_credit_authority": True,
+                        "grants_funding_authority": True,
+                        "grants_release_authority": True,
+                        "allocated_total_php": "0.00",
+                        "unallocated_credit_php": "400.00",
+                        "submission_evidence_binding": None,
+                        "verification_evidence_binding": None,
+                        "submitted_by": {"user_id": "10000000-0000-4000-8000-000000000010", "display_name": "Glenn Sales"},
+                        "submitted_at": "2026-11-29T04:24:10.000000Z",
+                        "verified_by": {"user_id": "10000000-0000-4000-8000-000000000013", "display_name": "Efren Finance"},
+                        "verified_at": "2026-11-29T04:25:00.000000Z",
+                        "rejected_by": None,
+                        "rejected_at": None,
+                        "rejection_reason": None,
+                        "allocations": [],
+                        "so_line_effects": [],
+                        "notes": None,
+                        "updated_at": "2026-11-29T04:25:00.000000Z",
+                    },
+                    "setup_blockers": [],
+                },
+                "deliberately invalid duplicate_payment_reference conflict leaking foreign current payment",
+            ),
         ]
         rejections = []
         for schema_ptr, payload, probe_label in probes:
@@ -1099,6 +1522,70 @@ def main():
             rejections.append(str(err))
         else:
             raise ValueError("Invalid-example probe unexpectedly passed: AC-12 bounded non-saleable lot reservation")
+        finance_invariant_probes = [
+            (
+                lambda: check_sales_invoice_invariants(
+                    {
+                        "original_invoice_total_php": "2000.00",
+                        "adjustments_total_php": "-750.00",
+                        "net_invoice_due_php": "2000.00",
+                        "adjustments": [{"adjustment_amount_php": "-750.00"}],
+                        "lines": [],
+                    },
+                    "deliberately invalid SI with unapplied adjustment in net_invoice_due_php",
+                ),
+                "SI net_invoice_due_php mismatch",
+            ),
+            (
+                lambda: check_financial_summary_invariants(
+                    {
+                        "total_verified_received_php": "1400.00",
+                        "total_allocated_credit_php": "1000.00",
+                        "total_unallocated_credit_php": "0.00",
+                        "total_procurement_funding_designated_php": "400.00",
+                        "total_release_coverage_consumed_php": "0.00",
+                        "total_release_coverage_available_php": "1000.00",
+                        "verified_official_receipts": [{"amount_php": "400.00"}, {"amount_php": "600.00"}],
+                        "lines": [
+                            {
+                                "so_line_id": "d2000000-0000-4000-8000-000000000003",
+                                "allocated_credit_php": "1000.00",
+                                "procurement_funding_designated_php": "400.00",
+                                "release_coverage_consumed_php": "0.00",
+                                "release_coverage_available_php": "1000.00",
+                            }
+                        ],
+                    },
+                    "deliberately invalid PAY-06 double-charged total_verified_received_php (1400.00 vs 1000.00)",
+                ),
+                "PAY-06 double-charging summary",
+            ),
+            (
+                lambda: check_payment_invariants(
+                    {
+                        "status": "verified",
+                        "channel": "gcash",
+                        "amount_php": "400.00",
+                        "allocated_total_php": "0.00",
+                        "unallocated_credit_php": "400.00",
+                        "allocations": [],
+                        "direct_finance_cash_collection": False,
+                        "independent_reconciliation_required": False,
+                        "submitted_by": {"user_id": "10000000-0000-4000-8000-000000000010"},
+                        "verified_by": {"user_id": "10000000-0000-4000-8000-000000000010"},
+                    },
+                    "deliberately invalid GOV-07 self-verified GCash payment",
+                ),
+                "GOV-07 self-verified GCash payment",
+            ),
+        ]
+        for fn, desc in finance_invariant_probes:
+            try:
+                fn()
+            except ValueError as err:
+                rejections.append(str(err))
+            else:
+                raise ValueError(f"Invalid-example probe unexpectedly passed: {desc}")
         raise ValueError("; ".join(rejections))
 
 
