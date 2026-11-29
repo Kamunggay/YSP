@@ -2293,11 +2293,11 @@ paths:
       summary: Recover a committed finance operation receipt by operation name and action key
       description: >-
         Recovers the immutable committed action receipt for an uncertain Stage 3
-        Sales Invoice, Payment, Official Receipt, or Credit Allocation mutation.
-        Strictly limited to the original immutable actor who still holds
-        current chapter membership, finance_operations.read, and the
-        originating mutation's current required action duty. Unknown, in-flight,
-        foreign-chapter, or other-actor receipts return uniform 404
+        Sales Invoice, Payment, Official Receipt, Credit Allocation, or
+        Backorder Cost Gate mutation. Strictly limited to the original immutable
+        actor who still holds current chapter membership, finance_operations.read,
+        and the originating mutation's current required action duty. Unknown,
+        in-flight, foreign-chapter, or other-actor receipts return uniform 404
         operation_not_found. Never log query strings containing action_key.
       security:
         - browserSession: []
@@ -2465,12 +2465,12 @@ paths:
       summary: Read a committed finance operation receipt by operation ID
       description: >-
         Reads the immutable committed action receipt by its server-assigned
-        operation_id for Sales Invoice, Payment, Official Receipt, and Credit
-        Allocation mutations. Strictly limited to the original immutable actor
-        who still holds current chapter membership, finance_operations.read,
-        and the originating mutation's current required action duty. Unknown,
-        in-flight, foreign-chapter, or other-actor receipts return uniform 404
-        operation_not_found.
+        operation_id for Sales Invoice, Payment, Official Receipt, Credit
+        Allocation, and Backorder Cost Gate mutations. Strictly limited to the
+        original immutable actor who still holds current chapter membership,
+        finance_operations.read, and the originating mutation's current required
+        action duty. Unknown, in-flight, foreign-chapter, or other-actor
+        receipts return uniform 404 operation_not_found.
       security:
         - browserSession: []
       parameters:
@@ -9270,6 +9270,14 @@ components:
                 type: 'null'
         - if:
             properties:
+              to_demand_state:
+                const: backorder_awaiting_acceptance
+          then:
+            properties:
+              rsv_04_funding_expires_at:
+                type: 'null'
+        - if:
+            properties:
               resolution_action:
                 const: revise_terms_require_fresh_buyer_acceptance
           then:
@@ -9284,6 +9292,8 @@ components:
                 const: false
               revised_unit_price_php:
                 $ref: '#/components/schemas/PositivePhpAmount'
+              rsv_04_funding_expires_at:
+                type: 'null'
               resolved_by:
                 $ref: '#/components/schemas/ActorSummary'
               resolved_at:
@@ -9307,6 +9317,8 @@ components:
                 const: false
               repf_funding_gate_eligible:
                 const: false
+              rsv_04_funding_expires_at:
+                type: 'null'
               resolved_by:
                 $ref: '#/components/schemas/ActorSummary'
               resolved_at:
@@ -10815,6 +10827,10 @@ x-stage3-so-transitions:
         - backorder_pending_cost
         - backorder_awaiting_deposit
         - canceled
+      payment_hold_reservation_expired:
+        - backorder_pending_cost
+        - backorder_awaiting_deposit
+        - canceled
     approveBackorderProcurementCost:
       backorder_pending_cost:
         - backorder_awaiting_acceptance
@@ -10828,6 +10844,8 @@ x-stage3-so-transitions:
       reserved_unpaid:
         - reserved_unpaid
         - reserved_paid_protected
+      payment_hold_reservation_expired:
+        - payment_hold_reservation_expired
       backorder_awaiting_deposit:
         - backorder_awaiting_deposit
         - backorder_funded
@@ -10836,6 +10854,7 @@ x-stage3-so-transitions:
         - reserved_paid_protected
         - payment_hold_reservation_expired
       backorder_awaiting_deposit:
+        - backorder_funded
         - backorder_unfunded_lapsed
     postReceivingReport:
       backorder_funded:
@@ -10843,6 +10862,9 @@ x-stage3-so-transitions:
     postCustomerRelease:
       reserved_paid_protected:
         - reserved_paid_protected
+        - fulfilled
+      payment_hold_reservation_expired:
+        - payment_hold_reservation_expired
         - fulfilled
       backorder_replenished_protected:
         - backorder_replenished_protected

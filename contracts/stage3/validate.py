@@ -209,42 +209,73 @@ def floor_to_scale(numerator, denominator, scale):
     return (numerator / denominator).quantize(quantum, rounding=ROUND_FLOOR)
 
 
-def check_backorder_cost_decision_invariants(decision, so_transitions, label):
+def check_backorder_cost_decision_invariants(decision, so_transitions, op_id, label):
+    expected_op = "resolveBackorderCostExceedance" if decision["resolution_action"] is not None else "approveBackorderProcurementCost"
+    if op_id != expected_op:
+        raise ValueError(f"{label}: {op_id} disagrees with BackorderCostDecision resolution_action ({decision['resolution_action']})")
     from_state = decision["from_demand_state"]
     to_state = decision["to_demand_state"]
-    op_name = "resolveBackorderCostExceedance" if decision["resolution_action"] is not None else "approveBackorderProcurementCost"
-    allowed = so_transitions["line_demand_states"][op_name].get(from_state, [])
+    allowed = so_transitions["line_demand_states"][op_id].get(from_state, [])
     if to_state not in allowed:
-        raise ValueError(f"{label}: {op_name} transition {from_state} -> {to_state} violates x-stage3-so-transitions")
+        raise ValueError(f"{label}: {op_id} transition {from_state} -> {to_state} violates x-stage3-so-transitions")
     agreed = Decimal(decision["agreed_selling_amount_php"])
     estimated = Decimal(decision["estimated_procurement_cost_php"])
     if decision["cost_exceeds_agreed_selling_amount"] != (estimated > agreed):
         raise ValueError(f"{label}: cost_exceeds_agreed_selling_amount disagrees with estimated vs agreed amounts")
+    if to_state == "backorder_awaiting_deposit":
+        if decision["rsv_04_funding_expires_at"] is None:
+            raise ValueError(f"{label}: backorder_awaiting_deposit requires rsv_04_funding_expires_at")
+        assert_48h_elapsed(decision["approved_at"], decision["rsv_04_funding_expires_at"], f"{label} RSV-04")
+    elif decision["rsv_04_funding_expires_at"] is not None:
+        raise ValueError(f"{label}: {to_state} must keep rsv_04_funding_expires_at null")
     if decision["resolution_action"] is None:
         if decision["cost_exceeds_agreed_selling_amount"] and (
             decision["deposit_request_permitted"] or decision["repf_funding_gate_eligible"]
         ):
             raise ValueError(f"{label}: RSV-06 exceedance must block deposit_request_permitted and repf_funding_gate_eligible")
-        if decision["rsv_04_funding_expires_at"] is not None and to_state == "backorder_awaiting_deposit":
-            assert_48h_elapsed(decision["approved_at"], decision["rsv_04_funding_expires_at"], f"{label} RSV-04")
     else:
         if decision["resolved_by"] is None or decision["resolved_by"]["user_id"] == decision["so_preparer_user_id"]:
             raise ValueError(f"{label}: GOV-07 resolveBackorderCostExceedance must be independent of so_preparer_user_id")
 
 
-def check_process_due_so_deadlines_invariants(case_input, case_output, label):
+def check_operation_receipt_invariants(receipt, request, is_by_key, created_ops, resource_label, label):
+    result = receipt["result"]
+    if receipt["resource_id"] != result["id"] or receipt["committed_version"] != result["version"] or receipt["committed_material_version"] != result["material_version"]:
+        raise ValueError(f"{label}: {resource_label} receipt metadata diverges from result")
+    expected_status = 201 if receipt["operation_name"] in created_ops else 200
+    if receipt["status_code"] != expected_status:
+        raise ValueError(f"{label}: {resource_label} receipt status_code mismatch")
+    if is_by_key:
+        if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
+            raise ValueError(f"{label}: by-key receipt diverges from query selectors")
+
+
+def collect_probe_rejections(probes, rejections):
+    for fn, desc in probes:
+        try:
+            fn()
+        except ValueError as err:
+            rejections.append(str(err))
+        else:
+            raise ValueError(f"Invalid-example probe unexpectedly passed: {desc}")
+
+
+def check_process_due_so_deadlines_invariants(case_input, case_output, so_transitions, label):
     if case_input.get("public_http_bypass_used") is not False:
         raise ValueError(f"{label}: public_http_bypass_used must be false")
     if case_output.get("boundary_rule_applied") != "now >= expires_at":
         raise ValueError(f"{label}: boundary_rule_applied must be 'now >= expires_at'")
     evaluated_at = datetime.fromisoformat(case_input["evaluated_at"].replace("Z", "+00:00"))
     commitments_by_line = {c["line_id"]: c for c in case_input["candidate_commitments"]}
+    deadline_transitions = so_transitions["line_demand_states"]["processDueSoDeadlines"]
 
     for outcome in case_output["rsv_01_outcomes"]:
         line_id = outcome["so_line_id"]
         commitment = commitments_by_line.get(line_id)
         if commitment is None or commitment["commitment_kind"] != "so_unpaid_available_reservation":
             raise ValueError(f"{label}: RSV-01 outcome references missing/invalid commitment {line_id}")
+        if outcome["to_demand_state"] not in deadline_transitions.get(outcome["from_demand_state"], []):
+            raise ValueError(f"{label}: RSV-01 transition {outcome['from_demand_state']} -> {outcome['to_demand_state']} violates x-stage3-so-transitions")
         orig = Decimal(outcome["original_reserved_quantity"])
         prot = Decimal(outcome["protected_paid_quantity"])
         rel = Decimal(outcome["released_unpaid_quantity"])
@@ -275,6 +306,8 @@ def check_process_due_so_deadlines_invariants(case_input, case_output, label):
         commitment = commitments_by_line.get(line_id)
         if commitment is None or commitment["commitment_kind"] != "so_accepted_backorder_unfunded":
             raise ValueError(f"{label}: RSV-04 outcome references missing/invalid commitment {line_id}")
+        if outcome["to_demand_state"] not in deadline_transitions.get(outcome["from_demand_state"], []):
+            raise ValueError(f"{label}: RSV-04 transition {outcome['from_demand_state']} -> {outcome['to_demand_state']} violates x-stage3-so-transitions")
         expires_at = datetime.fromisoformat(commitment["expires_at"].replace("Z", "+00:00"))
         cost = Decimal(outcome["approved_procurement_cost_php"])
         funding = Decimal(outcome["verified_designated_funding_php"])
@@ -688,29 +721,23 @@ def main():
                 name + " response",
             )
             if case["operationId"] in {"findSalesOperationByKey", "readSalesOperation"} and status == "200":
-                receipt = response["body"]["data"]
-                result = receipt["result"]
-                if receipt["resource_id"] != result["id"] or receipt["committed_version"] != result["version"] or receipt["committed_material_version"] != result["material_version"]:
-                    raise ValueError(f"{name}: sales operation receipt metadata diverges from result")
-                created_ops = {"createBuyer", "createSalesOrder", "recordSalesOrderCommunication"}
-                expected_status = 201 if receipt["operation_name"] in created_ops else 200
-                if receipt["status_code"] != expected_status:
-                    raise ValueError(f"{name}: sales operation receipt status_code mismatch")
-                if case["operationId"] == "findSalesOperationByKey":
-                    if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
-                        raise ValueError(f"{name}: findSalesOperationByKey receipt diverges from query selectors")
+                check_operation_receipt_invariants(
+                    response["body"]["data"],
+                    request,
+                    case["operationId"] == "findSalesOperationByKey",
+                    {"createBuyer", "createSalesOrder", "recordSalesOrderCommunication"},
+                    "sales operation",
+                    name,
+                )
             if case["operationId"] in {"findFinanceOperationByKey", "readFinanceOperation"} and status == "200":
-                receipt = response["body"]["data"]
-                result = receipt["result"]
-                if receipt["resource_id"] != result["id"] or receipt["committed_version"] != result["version"] or receipt["committed_material_version"] != result["material_version"]:
-                    raise ValueError(f"{name}: finance operation receipt metadata diverges from result")
-                created_ops = {"issueSalesInvoice", "recordPaymentSubmission"}
-                expected_status = 201 if receipt["operation_name"] in created_ops else 200
-                if receipt["status_code"] != expected_status:
-                    raise ValueError(f"{name}: finance operation receipt status_code mismatch")
-                if case["operationId"] == "findFinanceOperationByKey":
-                    if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
-                        raise ValueError(f"{name}: findFinanceOperationByKey receipt diverges from query selectors")
+                check_operation_receipt_invariants(
+                    response["body"]["data"],
+                    request,
+                    case["operationId"] == "findFinanceOperationByKey",
+                    {"issueSalesInvoice", "recordPaymentSubmission"},
+                    "finance operation",
+                    name,
+                )
             if case["operationId"] in {"issueSalesInvoice", "readSalesInvoice", "recordSalesInvoiceAdjustment"} and status.startswith("2"):
                 si = response["body"]["data"]
                 check_sales_invoice_invariants(si, name)
@@ -770,7 +797,7 @@ def main():
             if case["operationId"] == "readSalesOrderFinancialSummary" and status == "200":
                 check_financial_summary_invariants(response["body"]["data"], name)
             if case["operationId"] in {"approveBackorderProcurementCost", "resolveBackorderCostExceedance"} and status == "200":
-                check_backorder_cost_decision_invariants(response["body"]["data"], so_transitions, name)
+                check_backorder_cost_decision_invariants(response["body"]["data"], so_transitions, case["operationId"], name)
             if case["operationId"] == "reserveSalesOrderStock" and status == "200":
                 so = response["body"]["data"]
                 for rsv in so["reservations"]:
@@ -941,7 +968,7 @@ def main():
                 if Decimal(item["consumed_coverage_php"]) != req_by_line.get(item["so_line_id"]):
                     raise ValueError(f"{name}: consumed_coverage_php diverges from required_merchandise_value_php")
         if participant_id == "processDueSoDeadlines" and case["output"]["outcome"] == "ready":
-            check_process_due_so_deadlines_invariants(case["input"], case["output"], name)
+            check_process_due_so_deadlines_invariants(case["input"], case["output"], so_transitions, name)
         if case["output"]["outcome"] == "ready" and case.get("input_valid", True):
             participant_coverage.add(participant_id)
     if participant_coverage != participants.keys():
@@ -1863,49 +1890,49 @@ def main():
                 "deliberately invalid payment_accounts with duplicate payment_account_id",
             ),
         ]
-        for policy_name, decoded, probe_label in invariant_probes:
-            try:
-                check_policy_value_invariants(policy_name, decoded, probe_label)
-            except ValueError as err:
-                rejections.append(str(err))
-            else:
-                raise ValueError(f"Invalid-example probe unexpectedly passed: {probe_label}")
-        try:
-            check_reserve_so_stock_invariants(
-                {
-                    "committed_at": "2026-11-29T04:15:00.000000Z",
-                    "candidate_lots": [
+        collect_probe_rejections(
+            [
+                (lambda p=p, d=d, l=l: check_policy_value_invariants(p, d, l), l)
+                for p, d, l in invariant_probes
+            ]
+            + [
+                (
+                    lambda: check_reserve_so_stock_invariants(
                         {
-                            "lot_id": "f1000000-0000-4000-8000-000000000003",
-                            "lot_condition": "usable",
-                            "custody": "stockroom",
-                            "restriction": {"state": "bounded", "allowed_uses": ["internal_use"]},
-                        }
-                    ],
-                },
-                {
-                    "reservations": [
-                        {
-                            "status": "reserved_unpaid",
-                            "excluded_non_saleable_lot_ids": [],
-                            "rsv_01_expires_at": "2026-12-01T04:15:00.000000Z",
-                            "intervals": [
+                            "committed_at": "2026-11-29T04:15:00.000000Z",
+                            "candidate_lots": [
                                 {
                                     "lot_id": "f1000000-0000-4000-8000-000000000003",
-                                    "basis_segment_id": "f2000000-0000-4000-8000-000000000003",
-                                    "offset_quantity": "0",
-                                    "quantity": "2",
+                                    "lot_condition": "usable",
+                                    "custody": "stockroom",
+                                    "restriction": {"state": "bounded", "allowed_uses": ["internal_use"]},
                                 }
                             ],
-                        }
-                    ]
-                },
-                "deliberately invalid reserveSoStock reserving bounded non-saleable donation lot (AC-12)",
-            )
-        except ValueError as err:
-            rejections.append(str(err))
-        else:
-            raise ValueError("Invalid-example probe unexpectedly passed: AC-12 bounded non-saleable lot reservation")
+                        },
+                        {
+                            "reservations": [
+                                {
+                                    "status": "reserved_unpaid",
+                                    "excluded_non_saleable_lot_ids": [],
+                                    "rsv_01_expires_at": "2026-12-01T04:15:00.000000Z",
+                                    "intervals": [
+                                        {
+                                            "lot_id": "f1000000-0000-4000-8000-000000000003",
+                                            "basis_segment_id": "f2000000-0000-4000-8000-000000000003",
+                                            "offset_quantity": "0",
+                                            "quantity": "2",
+                                        }
+                                    ],
+                                }
+                            ]
+                        },
+                        "deliberately invalid reserveSoStock reserving bounded non-saleable donation lot (AC-12)",
+                    ),
+                    "AC-12 bounded non-saleable lot reservation",
+                )
+            ],
+            rejections,
+        )
         finance_invariant_probes = [
             (
                 lambda: check_sales_invoice_invariants(
@@ -1963,13 +1990,6 @@ def main():
                 "GOV-07 self-verified GCash payment",
             ),
         ]
-        for fn, desc in finance_invariant_probes:
-            try:
-                fn()
-            except ValueError as err:
-                rejections.append(str(err))
-            else:
-                raise ValueError(f"Invalid-example probe unexpectedly passed: {desc}")
         clock_and_deadline_probes = [
             (
                 lambda: assert_public_path_allowed("/api/v1/chapters/{chapter_id}/test-clock"),
@@ -2000,6 +2020,8 @@ def main():
                                 "so_line_id": "d2000000-0000-4000-8000-000000000001",
                                 "quantity_scale": 0,
                                 "action": "partial_floor_protected_and_unpaid_released",
+                                "from_demand_state": "reserved_unpaid",
+                                "to_demand_state": "payment_hold_reservation_expired",
                                 "original_reserved_quantity": "5",
                                 "protected_paid_quantity": "3",
                                 "released_unpaid_quantity": "2",
@@ -2013,6 +2035,7 @@ def main():
                         "untouched_commitments": [],
                         "rsv_09_late_payment_routes": [],
                     },
+                    so_transitions,
                     "deliberately invalid partial protection rounding up to 3 instead of floor 2",
                 ),
                 "wrong partial floor protection",
@@ -2038,6 +2061,8 @@ def main():
                                 "so_line_id": "d2000000-0000-4000-8000-000000000021",
                                 "quantity_scale": 0,
                                 "action": "race_won_by_timely_payment",
+                                "from_demand_state": "reserved_unpaid",
+                                "to_demand_state": "reserved_paid_protected",
                                 "original_reserved_quantity": "2",
                                 "protected_paid_quantity": "2",
                                 "released_unpaid_quantity": "0",
@@ -2051,18 +2076,13 @@ def main():
                         "untouched_commitments": [],
                         "rsv_09_late_payment_routes": [],
                     },
+                    so_transitions,
                     "deliberately invalid exact-boundary evaluated_at == expires_at treated as timely payment",
                 ),
                 "exact equality boundary treated as timely payment",
             ),
         ]
-        for fn, desc in clock_and_deadline_probes:
-            try:
-                fn()
-            except ValueError as err:
-                rejections.append(str(err))
-            else:
-                raise ValueError(f"Invalid-example probe unexpectedly passed: {desc}")
+        collect_probe_rejections(finance_invariant_probes + clock_and_deadline_probes, rejections)
         raise ValueError("; ".join(rejections))
 
 
