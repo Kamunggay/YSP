@@ -2,6 +2,8 @@
 
 import argparse
 import json
+from collections import defaultdict
+from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_FLOOR, Decimal
 from importlib.metadata import version
@@ -482,43 +484,72 @@ def check_officer_alert_list(feed, chapter_id, query, label):
 def check_finance_report(report, chapter_id, query, label):
     if report["chapter_id"] != chapter_id or any(report[key] != query[key] for key in ("date_from", "date_to")):
         raise ValueError(f"{label}: report scope differs from request")
+    manila_business_time = timezone(timedelta(hours=8))
     channel_totals = {}
     account_totals = {}
     seen_receipts = set()
     for order in report["orders"]:
-        if not query["date_from"] <= order["order_date"] <= query["date_to"] or any(
+        if any(
             order[key] != query[selector]
             for selector, key in (("buyer_id", "buyer_id"), ("so_id", "so_id"), ("status", "so_status"))
             if selector in query
         ):
             raise ValueError(f"{label}: order outside report scope")
         receipts = order["verified_official_receipts"]
-        receipt_ids = {row["payment_id"] for row in receipts}
+        receipts_by_id = {row["payment_id"]: row for row in receipts}
+        receipt_ids = set(receipts_by_id)
         if len(receipt_ids) != len(receipts) or seen_receipts & receipt_ids:
             raise ValueError(f"{label}: verified OR counted more than once")
         seen_receipts.update(receipt_ids)
-        invoices = order["sales_invoice"]
+        invoice = order["sales_invoice"]
         total = sum(Decimal(row["amount_php"]) for row in receipts)
-        if invoices and (
-            Decimal(invoices["original_invoice_total_php"]) + Decimal(invoices["adjustments_total_php"])
-            != Decimal(invoices["net_invoice_due_php"])
+        if invoice and (
+            Decimal(invoice["original_invoice_total_php"]) + Decimal(invoice["adjustments_total_php"])
+            != Decimal(invoice["net_invoice_due_php"])
         ):
             raise ValueError(f"{label}: invoice and adjustment totals do not reconcile")
-        net_due = Decimal(invoices["net_invoice_due_php"]) if invoices else Decimal(0)
+        net_due = Decimal(invoice["net_invoice_due_php"]) if invoice else Decimal(0)
         if Decimal(order["remaining_balance_due_php"]) != max(0, net_due - total):
             raise ValueError(f"{label}: remaining balance does not reconcile")
-        line_ids = {row["so_line_id"] for row in order["lines"]}
-        consumed = Decimal(0)
+        lines_by_id = {row["so_line_id"]: row for row in order["lines"]}
+        allocations_by_line = defaultdict(list)
+        allocated_by_receipt = defaultdict(Decimal)
+        seen_allocations = set()
         for allocation in order["credit_allocations"]:
-            used = Decimal(allocation["consumed_release_coverage_php"])
+            receipt = receipts_by_id.get(allocation["payment_id"])
+            amount = Decimal(allocation["amount_php"])
             if (
-                allocation["so_id"] != order["so_id"]
-                or allocation["so_line_id"] not in line_ids
-                or allocation["payment_id"] not in receipt_ids
-                or used + Decimal(allocation["unconsumed_release_coverage_php"]) != Decimal(allocation["amount_php"])
+                allocation["allocation_id"] in seen_allocations
+                or allocation["so_id"] != order["so_id"]
+                or allocation["so_line_id"] not in lines_by_id
+                or receipt is None
+                or allocation["or_reference"] != receipt["or_reference"]
+                or Decimal(allocation["consumed_release_coverage_php"])
+                + Decimal(allocation["unconsumed_release_coverage_php"]) != amount
             ):
                 raise ValueError(f"{label}: invalid allocation scope or coverage")
-            consumed += used
+            seen_allocations.add(allocation["allocation_id"])
+            allocations_by_line[allocation["so_line_id"]].append(allocation)
+            allocated_by_receipt[allocation["payment_id"]] += amount
+        for receipt in receipts:
+            allocated = allocated_by_receipt[receipt["payment_id"]]
+            if allocated != Decimal(receipt["allocated_amount_php"]) or (
+                allocated + Decimal(receipt["unallocated_amount_php"]) != Decimal(receipt["amount_php"])
+            ):
+                raise ValueError(f"{label}: allocations do not reconcile with verified OR credit")
+        for line_id, line in lines_by_id.items():
+            allocations = allocations_by_line[line_id]
+            for summary_field, amount_field in (
+                ("allocated_credit_php", "amount_php"),
+                ("release_coverage_consumed_php", "consumed_release_coverage_php"),
+                ("release_coverage_available_php", "unconsumed_release_coverage_php"),
+            ):
+                if Decimal(line[summary_field]) != sum(Decimal(row[amount_field]) for row in allocations):
+                    raise ValueError(f"{label}: {summary_field} does not reconcile with line allocations")
+            funding = sum(Decimal(row["amount_php"]) for row in allocations if row["purpose"] == "procurement_funding")
+            if Decimal(line["procurement_funding_designated_php"]) != funding:
+                raise ValueError(f"{label}: procurement funding does not reconcile with line allocations")
+        consumed = sum(Decimal(row["release_coverage_consumed_php"]) for row in order["lines"])
         posted = sum(Decimal(row["release_coverage_consumed_php"]) for row in order["posted_customer_releases"])
         if posted != consumed:
             raise ValueError(f"{label}: posted releases do not reconcile with consumed coverage")
@@ -530,7 +561,7 @@ def check_finance_report(report, chapter_id, query, label):
 
         matched = False
         for receipt in receipts:
-            received_on = datetime.fromisoformat(receipt["actual_received_at"]).astimezone(timezone(timedelta(hours=8))).date().isoformat()
+            received_on = datetime.fromisoformat(receipt["actual_received_at"]).astimezone(manila_business_time).date().isoformat()
             if not query["date_from"] <= received_on <= query["date_to"] or any(
                 receipt[key] != query[key] for key in ("channel", "payment_account_id") if key in query
             ):
@@ -542,7 +573,9 @@ def check_finance_report(report, chapter_id, query, label):
             ):
                 count, amount = totals.get(key, (0, Decimal(0)))
                 totals[key] = count + 1, amount + Decimal(receipt["amount_php"])
-        if {"channel", "payment_account_id"} & query.keys() and not matched:
+        ordered_in_period = query["date_from"] <= order["order_date"] <= query["date_to"]
+        receipt_required = bool({"channel", "payment_account_id"} & query.keys()) or not ordered_in_period
+        if receipt_required and not matched:
             raise ValueError(f"{label}: filtered order has no matching period receipt")
 
     for field, keys, totals in (
@@ -1009,7 +1042,18 @@ def main():
                         "status": payment["status"],
                     }
             if case["operationId"] == "listOfficerAlerts" and status == "200":
-                check_officer_alert_list(response["body"], request["path"]["chapter_id"], query, name)
+                feed = response["body"]
+                check_officer_alert_list(feed, request["path"]["chapter_id"], query, name)
+                if "expiry_context" in case:
+                    context = case["expiry_context"]
+                    contacted = context["buyer_contact_logged_at"]
+                    cleared = contacted is not None and context["expired_at"] <= contacted <= feed["observed_at"]
+                    expiry_visible = any(
+                        row["alert_type"] == "so_reservation_expired_notify_buyer" and row["record_id"] == context["so_id"]
+                        for row in feed["data"]
+                    )
+                    if expiry_visible == cleared:
+                        raise ValueError(f"{name}: expiry alert disagrees with post-expiry buyer contact")
             if case["operationId"] == "readFinanceReport" and status == "200":
                 check_finance_report(response["body"], request["path"]["chapter_id"], query, name)
             if case["operationId"] == "readSalesOrderFinancialSummary" and status == "200":
@@ -1302,7 +1346,7 @@ def main():
         valid_report = finance_case["response"]["body"]
         alert_case = next(case for case in examples["cases"] if case["name"] == "stage3-06-alerts-all-eight")
         valid_feed = alert_case["response"]["body"]
-        cost_pending = valid_feed["data"][1]
+        cost_pending = next(row for row in valid_feed["data"] if row["alert_type"] == "so_backorder_cost_pending")
         probes = [
             (
                 "#/components/schemas/OfficerAlertList",
@@ -1323,6 +1367,11 @@ def main():
                 "#/components/schemas/FinanceReport",
                 valid_report | {"currency": "USD"},
                 "deliberately invalid non-PHP Track 1 report",
+            ),
+            (
+                "#/components/schemas/FinanceReportReceipt",
+                valid_report["orders"][0]["verified_official_receipts"][0] | {"independent_reconciliation_required": True},
+                "deliberately invalid GCash OR using the direct cash reconciliation exception",
             ),
             (
                 "#/components/schemas/Buyer",
@@ -2716,6 +2765,15 @@ def main():
                 "stale acknowledgment material_version mismatch",
             ),
         ]
+        overstated_line = deepcopy(valid_report)
+        overstated_line["orders"][0]["lines"][0]["release_coverage_available_php"] = "800.00"
+        collect_probe_rejections(
+            [(lambda: check_finance_report(
+                overstated_line, valid_report["chapter_id"], finance_case["request"]["query"],
+                "deliberately invalid finance report overstating available line coverage",
+            ), "overstated line coverage")],
+            rejections,
+        )
         collect_probe_rejections(finance_invariant_probes + clock_and_deadline_probes + customer_release_invariant_probes, rejections)
         raise ValueError("; ".join(rejections))
 

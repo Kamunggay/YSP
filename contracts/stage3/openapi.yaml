@@ -3300,7 +3300,7 @@ paths:
       x-reviewers:
         - Efren
         - Glenn
-      x-existence: reused_additive
+      x-existence: extended
       x-required-action: alerts.read
       summary: Query live chapter-scoped, duty-filtered officer alerts
       description: >-
@@ -3313,8 +3313,8 @@ paths:
         discrepancies, active missing-source delivery holds, and open RF shortages.
         Adds the eight Stage 3 OfficerAlert types and their committed-state predicates
         without changing the Stage 2 selectors or envelope. Linked funded SO cancellation
-        on open RepFs/POs also uses the existing demand_changed alert. Require current
-        record-read scope in addition to a matching responsible duty. Observe one
+        on open RepFs/POs also uses the existing demand_changed alert. For the eight
+        Stage 3 types require current record-read scope and a matching responsible duty. Observe one
         committed snapshot, with no writes or synthetic alert-only events.
         Results are strictly filtered to alerts whose responsible_duty is held by
         the caller's active chapter duty grants (reported in caller_matched_duties);
@@ -3322,7 +3322,8 @@ paths:
         never discloses alerts belonging to duties the caller does not hold. Safe
         GET accepts no request body and no X-Action-Key. Reject unknown or repeated
         query selectors with 400 invalid_selector. Expired or mutated 5-minute
-        cursors return 409 snapshot_stale. Every response sends Cache-Control: no-store.
+        cursors return 409 snapshot_stale. Foreign or malformed cursors return
+        400 invalid_selector. Every response sends Cache-Control: no-store.
       security:
         - browserSession: []
       parameters:
@@ -3370,9 +3371,9 @@ paths:
       x-existence: new
       x-required-action: reports.finance.read
       summary: Read Track 1 Finance reconciliation
-      description: 'Report cohort is Track 1 SOs ordered within the inclusive Asia/Manila business-date
-        range. Buyer, SO and status filters intersect. Account and channel filters require a matching verified
-        OR received within the same period. For selected SOs include complete committed reconciliation through
+      description: 'Report cohort is Track 1 SOs ordered in the inclusive Asia/Manila business-date range
+        or linked to a verified OR received in that range. Buyer, SO and status filters intersect. Account
+        and channel filters require a matching verified OR received in that range. For selected SOs include complete committed reconciliation through
         generated_at, including linked records outside the period. Collection sums count only verified ORs
         whose actual_received_at falls in the period and matches the account and channel filters. Both collection
         summaries total the same OR set independently. All financial projections use one committed snapshot.
@@ -13094,7 +13095,7 @@ components:
           minLength: 1
           maxLength: 160
           pattern: ^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*:[0-9a-f-]{36}$
-          description: Stable alert_type:record_kind:record_id key. If several eligible duties apply, emit
+          description: Stable alert_type:record_kind:record_id key. For a Stage 3 alert matching several duties, emit
             one row with the first caller-held duty in the declared rule order after filters.
         alert_type:
           $ref: '#/components/schemas/OfficerAlertType'
@@ -13127,7 +13128,7 @@ components:
           pattern: ^/api/v1/chapters/[0-9a-f-]{36}/
           description: Canonical chapter-scoped subject read. Stage 3 order, line and obligation rows link
             to their parent SO; payment rows link to readPayment. Require current target-read authorization
-            before disclosing a row.
+            before disclosing a Stage 3 row.
         detected_at:
           $ref: '#/components/schemas/UtcInstant'
       allOf:
@@ -13305,7 +13306,7 @@ components:
               alert_type:
                 const: so_backorder_funding_lapsed
           then:
-            description: Open SO line is backorder_unfunded_lapsed.
+            description: SO line is backorder_unfunded_lapsed and the parent SO is neither canceled nor closed.
             properties:
               record_kind:
                 const: sales_order_line
@@ -13421,6 +13422,15 @@ components:
           description: GOV-07/PAY-09 independent reconciliation flag copied from the verified OR.
         payment_account_id:
           $ref: '#/components/schemas/Uuid'
+      allOf:
+        - if:
+            properties:
+              independent_reconciliation_required:
+                const: true
+          then:
+            properties:
+              channel:
+                const: cash
     FinanceReportPostedRelease:
       type: object
       additionalProperties: false
@@ -13444,8 +13454,6 @@ components:
           const: posted
         release_coverage_consumed_php:
           $ref: '#/components/schemas/PhpAmount'
-          description: Greater of zero and net SI due minus verified receipts, calculated for the entire SO.
-            Allocations and posted releases consume credit without creating a second collection.
     FinanceReportOrder:
       type: object
       additionalProperties: false
@@ -13478,6 +13486,7 @@ components:
           $ref: '#/components/schemas/SalesOrderStatus'
         order_date:
           $ref: '#/components/schemas/FinanceReportDate'
+          description: Asia/Manila business date of the canonical SalesOrder.created_at timestamp.
         sales_invoice:
           anyOf:
             - $ref: '#/components/schemas/SalesInvoiceBrief'
@@ -13555,8 +13564,6 @@ components:
                 minimum: 1
               collected_php:
                 $ref: '#/components/schemas/PhpAmount'
-                description: Greater of zero and net SI due minus verified receipts, calculated for the entire
-                  SO. Allocations and posted releases consume credit without creating a second collection.
         collections_by_payment_account:
           type: array
           items:
@@ -13577,8 +13584,6 @@ components:
                 minimum: 1
               collected_php:
                 $ref: '#/components/schemas/PhpAmount'
-                description: Greater of zero and net SI due minus verified receipts, calculated for the entire
-                  SO. Allocations and posted releases consume credit without creating a second collection.
 
 x-stage3-supersession:
   status: full_supersession_of_legacy_placeholders
