@@ -46,6 +46,9 @@ definitions:
     - listSalesOrderCommunications
     - listSalesOrderHistory
     - listSalesOrderRelatedRecords
+    - listSalesInvoiceRelatedRecords
+    - listPaymentRelatedRecords
+    - listCustomerReleaseRelatedRecords
     - printSalesOrder
     - listReplenishmentNeeds
     - readPayment
@@ -84,6 +87,7 @@ definitions:
     - printSalesInvoice
     - listSalesOrderRelatedRecords
     - listPaymentRelatedRecords
+    - listCustomerReleaseRelatedRecords
     - readSalesOrderFinancialSummary
     - readFinanceReport
     - printFinanceReport
@@ -111,6 +115,7 @@ definitions:
     - printPayment
     - listSalesOrderRelatedRecords
     - listSalesInvoiceRelatedRecords
+    - listCustomerReleaseRelatedRecords
     - listReplenishmentNeeds
     - readSalesOrderFinancialSummary
     - readFinanceReport
@@ -153,50 +158,31 @@ inherited_events:
   stage1.stock-lot.changed.v1:
     source_stage: 1
     refresh_operations:
-    - readStockLot
-    - listStockLots
-    - readVariantStock
-    - listStockSummaries
-    - readStockEligibility
-    - listStockLotHistory
-    - listReplenishmentNeeds
-    - listAllocationQueue
-    - readInventoryReport
-    - readProcurementReport
-    - readControlReport
+    - listCustomerReleaseRelatedRecords
   stage1.chapter-setup.changed.v1:
     source_stage: 1
     refresh_operations:
-    - readChapterContext
-    - readChapterAccess
     - listPaymentAccountCandidates
     - listEvidenceCandidates
     - readSalesOrder
     - readCustomerRelease
-    - listOfficerAlerts
+  stage1.authority.changed.v1:
+    source_stage: 1
+    refresh_operations: []
   stage1.paper-evidence.changed.v1:
     source_stage: 1
     refresh_operations:
-    - readPaperEvidence
-    - listPaperEvidenceVersions
-    - readPaperEvidenceVersion
     - listEvidenceCandidates
+    - listCustomerReleaseRelatedRecords
   stage2.repf.changed.v1:
     source_stage: 2
     refresh_operations:
-    - readRepf
-    - listRepfs
-    - listReplenishmentNeeds
     - listSalesOrderRelatedRecords
-    - listOfficerAlerts
+    - listPaymentRelatedRecords
   stage2.purchase-order.changed.v1:
     source_stage: 2
     refresh_operations:
-    - readPurchaseOrder
-    - listPurchaseOrders
-    - listReplenishmentNeeds
     - listSalesOrderRelatedRecords
-    - listOfficerAlerts
 operation_disposition:
   listBuyers:
     events: []
@@ -406,8 +392,9 @@ procedure_disposition:
   recordPolicy:
     events:
     - stage1.chapter-setup.changed.v1
-    when: Preserve Stage 1 controlled-policy dispositions and audiences. Emit chapter setup only for affected
-      chapters on a committed policy change.
+    - stage1.authority.changed.v1
+    when: Emit chapter setup for affected chapters on a committed policy change. Retain the Stage 1 private
+      session authority notice only for affected users when their effective authority policy or limits change.
   processDueSoDeadlines:
     events:
     - stage3.sales-order.changed.v1

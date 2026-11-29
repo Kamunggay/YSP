@@ -339,8 +339,9 @@ def validate_notifications(root, document, examples, operations, participants, d
         raise ValueError("Stage 3 notification dialect or inherited channels drifted")
 
     methods = {name: pointer.rsplit("/", 1)[-1] for name, (pointer, _) in operations.items()}
-    inherited_definitions = {}
     evidence_operations = set()
+    stage1_events = read_anchor_free_yaml(root.parent / "stage1/events.yaml")
+    inherited_definitions = {1: stage1_events["definitions"], 2: stage2_events["definitions"]}
     for stage in (1, 2):
         stage_root = root.parent / f"stage{stage}"
         with (stage_root / "openapi.yaml").open(encoding="utf-8") as source:
@@ -352,9 +353,6 @@ def validate_notifications(root, document, examples, operations, participants, d
                     methods.setdefault(name, method)
                     if stage == 1 and path.split("/{chapter_id}/", 1)[-1].split("/", 1)[0] == "evidence":
                         evidence_operations.add(name)
-        inherited_definitions[stage] = (
-            stage2_events if stage == 2 else read_anchor_free_yaml(stage_root / "events.yaml")
-        )["definitions"]
 
     definitions = events["definitions"]
     subjects = {
@@ -367,13 +365,17 @@ def validate_notifications(root, document, examples, operations, participants, d
     if definitions.keys() != {f"stage3.{slug}.changed.v1" for slug in subjects}:
         raise ValueError("Stage 3 must define exactly its five domain event names")
     inherited = events["inherited_events"]
+    inherited_refresh = {}
+    for name, definition in inherited.items():
+        upstream = inherited_definitions[definition["source_stage"]].get(name)
+        if upstream is None:
+            raise ValueError(f"{name}: inherited event must reference its owning registry")
+        stage2_additions = stage2_events["co_emitted_stage1_events"].get(name, {})
+        inherited_refresh[name] = upstream["refresh_operations"] + stage2_additions.get("stage2_refresh_operations", [])
     for name, definition in (definitions | inherited).items():
-        refresh = definition["refresh_operations"]
+        refresh = definition["refresh_operations"] + inherited_refresh.get(name, [])
         if not refresh or any(methods.get(operation_id) != "get" for operation_id in refresh):
             raise ValueError(f"{name}: refresh_operations must reference canonical safe GETs")
-    for name, definition in inherited.items():
-        if name not in inherited_definitions[definition["source_stage"]]:
-            raise ValueError(f"{name}: inherited event must reference its owning registry")
 
     envelope = stage2_schema["$defs"]["repf"]
     primitives = {name: value for name, value in stage2_schema["$defs"].items()
@@ -481,6 +483,8 @@ def validate_notifications(root, document, examples, operations, participants, d
         (compatibility["postReceivingReportFundedSoProtection"]["postReceivingReport"], {so}, "funded receiving"),
         (internal["processDueSoDeadlines"], {so, si}, "inline deadline processing"),
         (procedures["processDueSoDeadlines"], {so, si}, "CLI deadline processing"),
+        (procedures["recordPolicy"], set(stage1_events["procedure_disposition"]["recordPolicy"]["events"]),
+         "inherited policy procedure"),
     ):
         if set(disposition["events"]) != expected:
             raise ValueError(f"{label}: required co-emissions differ from the contract")

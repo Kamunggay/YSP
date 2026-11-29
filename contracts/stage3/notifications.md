@@ -26,7 +26,7 @@ for one notice from a transaction and be ineligible for another. Fence subsequen
 unsubscribe affected sockets when membership, duty, account or MFA access is revoked. Each refresh GET
 independently applies current authorization and the existing uniform denial and recovery responses.
 
-Each notice carries exactly `event_name`, `event_id`, `committed_at`, `chapter_id`, `resource_kind`,
+Each Stage 3 notice carries exactly `event_name`, `event_id`, `committed_at`, `chapter_id`, `resource_kind`,
 `resource_id`, `resource_version`, and `material_version`. Use lower-case UUIDv4s, UTC RFC 3339 commit
 time with six fractional digits, and the subject's committed integer versions. The envelope excludes buyer
 identity and contact details, human references, amounts, account and transaction information, stock quantities,
@@ -43,7 +43,8 @@ details through authorized HTTP reads.
 | `processDueSoDeadlines` | Sales Order per committed SO transition and Sales Invoice per committed automatic SI adjustment, for both inline processing and scheduled catch-up. An inline transition persists its notices only if the enclosing transaction commits. |
 
 RepF funding-gate validation and evidence binding checks retain their caller's existing dispositions.
-Policy commits reuse the Stage 1 chapter setup flow and its authority rules. Paper evidence creation or
+Policy commits reuse Stage 1 chapter setup notices and deliver private session notices to affected users
+when their effective authority policy or limits change. Paper evidence creation or
 supersession retains the Stage 1 paper-evidence notice. Related writes should use the exact dispositions in
 the registry, including the Stage 3 additions to inherited operations.
 
@@ -59,7 +60,10 @@ focus, and at known deadline boundaries through its authorized GET. Stage 3 defi
   invalidates affected mounted reads. For example, a new Sales Order communication can change the
   communications collection and alert feed while leaving the SO at version 9. Track one follow-up GET for
   a subject dirtied while its read is in flight and discard responses from abandoned request generations.
-- Revalidate only affected, mounted queries from `refresh_operations`. Use the current selectors and cached,
+- Revalidate only affected, mounted queries from `refresh_operations`. For inherited notices, combine these
+  additions with the Stage 1 or Stage 2 owning registry and any Stage 2 co-emission refreshes. For example,
+  a Stage 1 stock-lot notice after a Customer Release retains the Stage 2 alert and inventory refreshes
+  and adds the Customer Release related-record view. Use the current selectors and cached,
   authorized relationships already known to those queries. If the notice omits a related ID, invalidate the
   applicable mounted list or projection without using a guessed ID. Restart expired pagination at
   `409 snapshot_stale`. Treat print endpoints as mounted previews, with printing initiated by the user.
