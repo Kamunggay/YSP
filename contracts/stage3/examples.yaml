@@ -4888,8 +4888,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '750.00'
             total_merchandise_value_php: '750.00'
-            handed_over_at: null
-            acknowledged_at: null
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -4897,6 +4895,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000001
             material_version: 1
             sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+          handed_over_at: null
+          acknowledged_at: null
           acknowledgment: null
           line_coverages:
             - so_line_id: d2000000-0000-4000-8000-000000000003
@@ -5024,8 +5024,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '750.00'
             total_merchandise_value_php: '750.00'
-            handed_over_at: null
-            acknowledged_at: null
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -5033,6 +5031,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000001
             material_version: 1
             sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+          handed_over_at: null
+          acknowledged_at: null
           acknowledgment: null
           line_coverages:
             - so_line_id: d2000000-0000-4000-8000-000000000003
@@ -5166,8 +5166,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '750.00'
             total_merchandise_value_php: '750.00'
-            handed_over_at: '2026-11-29T05:26:00.000000Z'
-            acknowledged_at: '2026-11-29T05:26:10.000000Z'
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -5175,6 +5173,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000001
             material_version: 1
             sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+          handed_over_at: '2026-11-29T05:26:00.000000Z'
+          acknowledged_at: '2026-11-29T05:26:10.000000Z'
           acknowledgment:
             acknowledgment_id: c5000000-0000-4000-8000-000000000501
             capture_mode: canvas_signature
@@ -5334,8 +5334,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: null
-            acknowledged_at: null
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -5343,6 +5341,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000001
             material_version: 2
             sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          handed_over_at: null
+          acknowledged_at: null
           acknowledgment: null
           line_coverages:
             - so_line_id: d2000000-0000-4000-8000-000000000003
@@ -5549,8 +5549,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: '2026-11-29T05:29:00.000000Z'
-            acknowledged_at: '2026-11-29T05:29:10.000000Z'
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -5558,6 +5556,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000001
             material_version: 2
             sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          handed_over_at: '2026-11-29T05:29:00.000000Z'
+          acknowledged_at: '2026-11-29T05:29:10.000000Z'
           acknowledgment:
             acknowledgment_id: c5000000-0000-4000-8000-000000000502
             capture_mode: canvas_signature
@@ -5701,8 +5701,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: '2026-11-29T05:29:00.000000Z'
-            acknowledged_at: '2026-11-29T05:29:10.000000Z'
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -5710,6 +5708,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000001
             material_version: 2
             sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          handed_over_at: '2026-11-29T05:29:00.000000Z'
+          acknowledged_at: '2026-11-29T05:29:10.000000Z'
           acknowledgment:
             acknowledgment_id: c5000000-0000-4000-8000-000000000502
             capture_mode: canvas_signature
@@ -5924,8 +5924,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '250.00'
             total_merchandise_value_php: '250.00'
-            handed_over_at: null
-            acknowledged_at: null
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -5933,6 +5931,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000002
             material_version: 1
             sha256: '5666666666666666666666666666666666666666666666666666666666666666'
+          handed_over_at: null
+          acknowledged_at: null
           acknowledgment: null
           line_coverages:
             - so_line_id: d2000000-0000-4000-8000-000000000003
@@ -6059,8 +6059,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '250.00'
             total_merchandise_value_php: '250.00'
-            handed_over_at: '2026-11-29T05:36:00.000000Z'
-            acknowledged_at: '2026-11-29T05:36:10.000000Z'
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -6068,6 +6066,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000002
             material_version: 1
             sha256: '5666666666666666666666666666666666666666666666666666666666666666'
+          handed_over_at: '2026-11-29T05:36:00.000000Z'
+          acknowledged_at: '2026-11-29T05:36:10.000000Z'
           acknowledgment:
             acknowledgment_id: c5000000-0000-4000-8000-000000000503
             capture_mode: signed_paper_scan
@@ -6220,8 +6220,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: null
-            acknowledged_at: null
             recipient_accepts_partial: false
           snapshot:
             target:
@@ -6229,6 +6227,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000002
             material_version: 2
             sha256: '5888888888888888888888888888888888888888888888888888888888888888'
+          handed_over_at: null
+          acknowledged_at: null
           acknowledgment: null
           line_coverages:
             - so_line_id: d2000000-0000-4000-8000-000000000003
@@ -6355,8 +6355,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: '2026-11-29T05:38:00.000000Z'
-            acknowledged_at: '2026-11-29T05:38:10.000000Z'
             recipient_accepts_partial: false
           snapshot:
             target:
@@ -6364,6 +6362,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000002
             material_version: 2
             sha256: '5888888888888888888888888888888888888888888888888888888888888888'
+          handed_over_at: '2026-11-29T05:38:00.000000Z'
+          acknowledged_at: '2026-11-29T05:38:10.000000Z'
           acknowledgment:
             acknowledgment_id: c5000000-0000-4000-8000-000000000504
             capture_mode: signed_paper_scan
@@ -6500,8 +6500,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: '2026-11-29T05:38:00.000000Z'
-            acknowledged_at: '2026-11-29T05:38:10.000000Z'
             recipient_accepts_partial: false
           snapshot:
             target:
@@ -6509,6 +6507,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000002
             material_version: 2
             sha256: '5888888888888888888888888888888888888888888888888888888888888888'
+          handed_over_at: '2026-11-29T05:38:00.000000Z'
+          acknowledged_at: '2026-11-29T05:38:10.000000Z'
           acknowledgment:
             acknowledgment_id: c5000000-0000-4000-8000-000000000504
             capture_mode: signed_paper_scan
@@ -6741,8 +6741,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: null
-            acknowledged_at: null
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -6750,6 +6748,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000003
             material_version: 1
             sha256: 5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          handed_over_at: null
+          acknowledged_at: null
           acknowledgment: null
           line_coverages:
             - so_line_id: d2000000-0000-4000-8000-000000000001
@@ -6859,8 +6859,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: null
-            acknowledged_at: null
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -6868,6 +6866,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000003
             material_version: 1
             sha256: 5aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          handed_over_at: null
+          acknowledged_at: null
           acknowledgment: null
           line_coverages:
             - so_line_id: d2000000-0000-4000-8000-000000000001
@@ -7001,8 +7001,6 @@ cases:
                   effective_unit_price_php: '250.00'
                   batch_line_merchandise_value_php: '500.00'
               total_merchandise_value_php: '500.00'
-              handed_over_at: '2026-11-29T05:29:00.000000Z'
-              acknowledged_at: '2026-11-29T05:29:10.000000Z'
               recipient_accepts_partial: true
             snapshot:
               target:
@@ -7010,6 +7008,8 @@ cases:
                 record_id: c3000000-0000-4000-8000-000000000001
               material_version: 2
               sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
             acknowledgment:
               acknowledgment_id: c5000000-0000-4000-8000-000000000502
               capture_mode: canvas_signature
@@ -7204,8 +7204,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: '2026-11-29T05:29:00.000000Z'
-            acknowledged_at: '2026-11-29T05:29:10.000000Z'
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -7213,6 +7211,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000001
             material_version: 2
             sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          handed_over_at: '2026-11-29T05:29:00.000000Z'
+          acknowledged_at: '2026-11-29T05:29:10.000000Z'
           acknowledgment:
             acknowledgment_id: c5000000-0000-4000-8000-000000000502
             capture_mode: canvas_signature
@@ -7411,8 +7411,6 @@ cases:
                 effective_unit_price_php: '250.00'
                 batch_line_merchandise_value_php: '500.00'
             total_merchandise_value_php: '500.00'
-            handed_over_at: '2026-11-29T05:29:00.000000Z'
-            acknowledged_at: '2026-11-29T05:29:10.000000Z'
             recipient_accepts_partial: true
           snapshot:
             target:
@@ -7420,6 +7418,8 @@ cases:
               record_id: c3000000-0000-4000-8000-000000000001
             material_version: 2
             sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+          handed_over_at: '2026-11-29T05:29:00.000000Z'
+          acknowledged_at: '2026-11-29T05:29:10.000000Z'
           acknowledgment:
             acknowledgment_id: c5000000-0000-4000-8000-000000000502
             capture_mode: canvas_signature
@@ -7851,8 +7851,6 @@ cases:
                   effective_unit_price_php: '250.00'
                   batch_line_merchandise_value_php: '500.00'
               total_merchandise_value_php: '500.00'
-              handed_over_at: '2026-11-29T05:29:00.000000Z'
-              acknowledged_at: '2026-11-29T05:29:10.000000Z'
               recipient_accepts_partial: true
             snapshot:
               target:
@@ -7860,6 +7858,8 @@ cases:
                 record_id: c3000000-0000-4000-8000-000000000001
               material_version: 2
               sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+            handed_over_at: '2026-11-29T05:29:00.000000Z'
+            acknowledged_at: '2026-11-29T05:29:10.000000Z'
             acknowledgment:
               acknowledgment_id: c5000000-0000-4000-8000-000000000502
               capture_mode: canvas_signature
@@ -8080,8 +8080,6 @@ cases:
                   effective_unit_price_php: '250.00'
                   batch_line_merchandise_value_php: '750.00'
               total_merchandise_value_php: '750.00'
-              handed_over_at: null
-              acknowledged_at: null
               recipient_accepts_partial: true
             snapshot:
               target:
@@ -8089,6 +8087,8 @@ cases:
                 record_id: c3000000-0000-4000-8000-000000000001
               material_version: 1
               sha256: '5111111111111111111111111111111111111111111111111111111111111111'
+            handed_over_at: null
+            acknowledged_at: null
             acknowledgment: null
             line_coverages:
               - so_line_id: d2000000-0000-4000-8000-000000000003
@@ -8900,8 +8900,6 @@ participant_cases:
               effective_unit_price_php: '250.00'
               batch_line_merchandise_value_php: '500.00'
           total_merchandise_value_php: '500.00'
-          handed_over_at: '2026-11-29T05:29:00.000000Z'
-          acknowledged_at: '2026-11-29T05:29:10.000000Z'
           recipient_accepts_partial: true
         snapshot:
           target:
@@ -8909,6 +8907,8 @@ participant_cases:
             record_id: c3000000-0000-4000-8000-000000000001
           material_version: 2
           sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+        handed_over_at: '2026-11-29T05:29:00.000000Z'
+        acknowledged_at: '2026-11-29T05:29:10.000000Z'
         acknowledgment:
           acknowledgment_id: c5000000-0000-4000-8000-000000000502
           capture_mode: canvas_signature
@@ -9155,8 +9155,6 @@ participant_cases:
               effective_unit_price_php: '250.00'
               batch_line_merchandise_value_php: '500.00'
           total_merchandise_value_php: '500.00'
-          handed_over_at: '2026-11-29T05:29:00.000000Z'
-          acknowledged_at: '2026-11-29T05:29:10.000000Z'
           recipient_accepts_partial: true
         snapshot:
           target:
@@ -9164,6 +9162,8 @@ participant_cases:
             record_id: c3000000-0000-4000-8000-000000000001
           material_version: 2
           sha256: '5333333333333333333333333333333333333333333333333333333333333333'
+        handed_over_at: '2026-11-29T05:29:00.000000Z'
+        acknowledged_at: '2026-11-29T05:29:10.000000Z'
         acknowledgment:
           acknowledgment_id: c5000000-0000-4000-8000-000000000502
           capture_mode: canvas_signature

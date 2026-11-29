@@ -10111,8 +10111,6 @@ components:
         - recipient_id_presented
         - lines
         - total_merchandise_value_php
-        - handed_over_at
-        - acknowledged_at
         - recipient_accepts_partial
       properties:
         chapter_id:
@@ -10167,14 +10165,6 @@ components:
             $ref: '#/components/schemas/CustomerReleaseMaterialLine'
         total_merchandise_value_php:
           $ref: '#/components/schemas/PositivePhpAmount'
-        handed_over_at:
-          anyOf:
-            - $ref: '#/components/schemas/UtcInstant'
-            - type: 'null'
-        acknowledged_at:
-          anyOf:
-            - $ref: '#/components/schemas/UtcInstant'
-            - type: 'null'
         recipient_accepts_partial:
           type: boolean
     CustomerReleaseAcknowledgment:
@@ -10603,6 +10593,8 @@ components:
         - buyer_snapshot
         - material
         - snapshot
+        - handed_over_at
+        - acknowledged_at
         - acknowledgment
         - line_coverages
         - total_merchandise_value_php
@@ -10652,6 +10644,14 @@ components:
           $ref: '#/components/schemas/CustomerReleaseEvidenceMaterial'
         snapshot:
           $ref: '#/components/schemas/EvidenceSnapshot'
+        handed_over_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        acknowledged_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
         acknowledgment:
           anyOf:
             - $ref: '#/components/schemas/CustomerReleaseAcknowledgment'
@@ -10719,12 +10719,10 @@ components:
             properties:
               acknowledgment:
                 $ref: '#/components/schemas/CustomerReleaseAcknowledgment'
-              material:
-                properties:
-                  handed_over_at:
-                    $ref: '#/components/schemas/UtcInstant'
-                  acknowledged_at:
-                    $ref: '#/components/schemas/UtcInstant'
+              handed_over_at:
+                $ref: '#/components/schemas/UtcInstant'
+              acknowledged_at:
+                $ref: '#/components/schemas/UtcInstant'
         - if:
             properties:
               status:
@@ -10738,6 +10736,23 @@ components:
                 type: 'null'
               posting:
                 type: 'null'
+        - if:
+            properties:
+              status:
+                enum:
+                  - prepared
+                  - acknowledged
+                  - invalidated
+                  - canceled
+          then:
+            properties:
+              total_consumed_coverage_php:
+                const: '0.00'
+              line_coverages:
+                items:
+                  properties:
+                    consumed_coverage_php:
+                      const: '0.00'
         - if:
             properties:
               status:
@@ -11712,6 +11727,7 @@ x-stage3-finance-participants:
   checkAndConsumeReleaseCoverage:
     owner: Efren
     callers:
+      - Efren prepareCustomerRelease (Ticket 05 preview coverage gate)
       - Efren postCustomerRelease (Ticket 05 covered signed handover)
     input:
       $ref: '#/components/schemas/CheckAndConsumeReleaseCoverageInput'

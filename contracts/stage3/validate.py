@@ -230,6 +230,16 @@ def check_financial_summary_invariants(summary, label):
 
 def check_customer_release_invariants(release, label):
     material = release["material"]
+    for header_field, rel_field in (
+        ("chapter_id", "chapter_id"),
+        ("release_id", "id"),
+        ("dr_reference", "dr_reference"),
+        ("so_id", "so_id"),
+        ("so_reference", "so_reference"),
+        ("buyer_snapshot", "buyer_snapshot"),
+    ):
+        if material[header_field] != release[rel_field]:
+            raise ValueError(f"{label}: material.{header_field} diverges from release.{rel_field}")
     mat_lines_sum = sum((Decimal(l["batch_line_merchandise_value_php"]) for l in material["lines"]), Decimal("0.00"))
     total_merch = Decimal(release["total_merchandise_value_php"])
     if mat_lines_sum != total_merch or Decimal(material["total_merchandise_value_php"]) != total_merch:
@@ -246,13 +256,13 @@ def check_customer_release_invariants(release, label):
     if release["snapshot"]["target"] != expected_snapshot_target or release["snapshot"]["material_version"] != release["material_version"]:
         raise ValueError(f"{label}: release snapshot diverges from customer_dr_acknowledgment / material_version")
     total_consumed = Decimal(release["total_consumed_coverage_php"])
-    if release["status"] in {"prepared", "acknowledged", "invalidated"}:
+    if release["status"] in {"prepared", "acknowledged", "invalidated", "canceled"}:
         if total_consumed != Decimal("0.00"):
             raise ValueError(f"{label}: unposted release must have total_consumed_coverage_php == 0.00")
         for line_id, cov in cov_by_line.items():
             if Decimal(cov["consumed_coverage_php"]) != Decimal("0.00"):
                 raise ValueError(f"{label}: unposted release line {line_id} consumed_coverage_php must be 0.00")
-            if Decimal(cov["unconsumed_allocated_credit_php"]) < Decimal(cov["batch_line_merchandise_value_php"]):
+            if release["status"] != "canceled" and Decimal(cov["unconsumed_allocated_credit_php"]) < Decimal(cov["batch_line_merchandise_value_php"]):
                 raise ValueError(f"{label}: line {line_id} unconsumed_allocated_credit_php < batch_line_merchandise_value_php (SO-08/PAY-05)")
     elif release["status"] == "posted":
         if total_consumed != total_merch:
@@ -723,9 +733,12 @@ def main():
                     if (
                         ack is None
                         or binding is None
+                        or rel["handed_over_at"] != req_body["handed_over_at"]
+                        or rel["acknowledged_at"] != req_body["acknowledged_at"]
                         or binding["acknowledged_at"] != req_body["acknowledged_at"]
                         or binding["snapshot"]["target"] != {"purpose": "customer_dr_acknowledgment", "record_id": rel["id"]}
                         or binding["snapshot"]["material_version"] != rel["material_version"]
+                        or binding["snapshot"]["sha256"] != req_body["expected_snapshot"]["sha256"]
                         or binding["bytes"]["evidence_id"] != req_body["evidence"]["evidence_id"]
                         or binding["bytes"]["version_id"] != req_body["evidence"]["version_id"]
                         or binding["bytes"]["attachments"] != req_body["evidence"]["attachments"]
@@ -1761,11 +1774,11 @@ def main():
                             }
                         ],
                         "total_merchandise_value_php": "500.00",
-                        "handed_over_at": "2026-11-29T05:29:00.000000Z",
-                        "acknowledged_at": "2026-11-29T05:29:10.000000Z",
                         "recipient_accepts_partial": False,
                     },
                     "snapshot": {"target": {"purpose": "customer_dr_acknowledgment", "record_id": "c3000000-0000-4000-8000-000000000099"}, "material_version": 1, "sha256": "5" * 64},
+                    "handed_over_at": "2026-11-29T05:29:00.000000Z",
+                    "acknowledged_at": "2026-11-29T05:29:10.000000Z",
                     "acknowledgment": None,
                     "line_coverages": [
                         {
@@ -1958,11 +1971,22 @@ def main():
                             "sha256": "5" * 64,
                         },
                         "material": {
+                            "chapter_id": "60000000-0000-4000-8000-000000000001",
+                            "release_id": "c3000000-0000-4000-8000-000000000099",
+                            "dr_reference": "CEBDR-2026-000099",
+                            "so_id": "d1000000-0000-4000-8000-000000000003",
+                            "so_reference": "CEBSO-2026-000003",
+                            "buyer_snapshot": {"buyer_id": "a1000000-0000-4000-8000-000000000001"},
                             "total_merchandise_value_php": "500.00",
                             "lines": [
                                 {"so_line_id": "d2000000-0000-4000-8000-000000000003", "batch_line_merchandise_value_php": "500.00", "release_quantity": "2"}
                             ],
                         },
+                        "chapter_id": "60000000-0000-4000-8000-000000000001",
+                        "dr_reference": "CEBDR-2026-000099",
+                        "so_id": "d1000000-0000-4000-8000-000000000003",
+                        "so_reference": "CEBSO-2026-000003",
+                        "buyer_snapshot": {"buyer_id": "a1000000-0000-4000-8000-000000000001"},
                         "line_coverages": [
                             {
                                 "so_line_id": "d2000000-0000-4000-8000-000000000003",
@@ -1990,11 +2014,22 @@ def main():
                             "sha256": "5" * 64,
                         },
                         "material": {
+                            "chapter_id": "60000000-0000-4000-8000-000000000001",
+                            "release_id": "c3000000-0000-4000-8000-000000000098",
+                            "dr_reference": "CEBDR-2026-000098",
+                            "so_id": "d1000000-0000-4000-8000-000000000003",
+                            "so_reference": "CEBSO-2026-000003",
+                            "buyer_snapshot": {"buyer_id": "a1000000-0000-4000-8000-000000000001"},
                             "total_merchandise_value_php": "500.00",
                             "lines": [
                                 {"so_line_id": "d2000000-0000-4000-8000-000000000003", "batch_line_merchandise_value_php": "500.00", "release_quantity": "2"}
                             ],
                         },
+                        "chapter_id": "60000000-0000-4000-8000-000000000001",
+                        "dr_reference": "CEBDR-2026-000098",
+                        "so_id": "d1000000-0000-4000-8000-000000000003",
+                        "so_reference": "CEBSO-2026-000003",
+                        "buyer_snapshot": {"buyer_id": "a1000000-0000-4000-8000-000000000001"},
                         "line_coverages": [
                             {
                                 "so_line_id": "d2000000-0000-4000-8000-000000000003",
