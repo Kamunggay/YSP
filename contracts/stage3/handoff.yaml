@@ -1033,6 +1033,19 @@ additive_evidence_purposes:
 - payment_verification_proof
 - so_buyer_acceptance_evidence
 stage1_stage2_compatibility:
+  canonical_declaration:
+    existing_operations_intact: true
+    additive_extensions_only:
+    - Stage 1 /evidence* and Stage 2 /candidates/evidence extended additively with
+      4 Stage 3 EvidencePurpose values.
+    - Stage 2 /repfs* and /replenishment/needs extended additively with so_shortage
+      triggers, buyer_or_deposit/mixed funding attribution, and isolated SO-funded
+      inbound math (x-stage2-compatibility).
+    - Stage 2 postReceivingReport atomically binds accepted PO-RM units for funded
+      SO backorders via reserveSoStock; cancelSalesOrder flags linked open RepFs/POs
+      with linked_demand_canceled true (AC-20).
+    - Future Stage 3 Ticket 06 extends Stage 2 GET /alerts additively without altering
+      existing Stage 1/2 contracts.
   evidence:
   - Stage 1 evidence routes
   - listEvidenceCandidates
@@ -1456,175 +1469,172 @@ stage4_exclusions:
   - finance_refund_execution
   read_only_seam: FinancialResolutionObligation
 requirement_coverage:
-  AC-03:
-  - SO-06–SO-08, AC-03, AC-11
-  AC-08:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  AC-09:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  AC-10:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  AC-11:
-  - SO-06–SO-08, AC-03, AC-11
-  AC-12:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  AC-14:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  AC-20:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  ADD-04:
-  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
-  ADD-AC-02:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  ADD-AC-05:
-  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
-  ADD-AC-06:
-  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
-  ADD-AC-11:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  DOC-01:
-  - DOC-01–DOC-11
-  DOC-02:
-  - DOC-01–DOC-11
-  DOC-03:
-  - DOC-01–DOC-11
-  DOC-04:
-  - DOC-01–DOC-11
-  DOC-05:
-  - DOC-01–DOC-11
-  DOC-06:
-  - DOC-01–DOC-11
-  DOC-07:
-  - DOC-01–DOC-11
-  DOC-08:
-  - DOC-01–DOC-11
-  DOC-09:
-  - DOC-01–DOC-11
-  DOC-10:
-  - DOC-01–DOC-11
-  DOC-11:
-  - DOC-01–DOC-11
-  GOV-01:
-  - GOV-01–GOV-09
-  GOV-02:
-  - GOV-01–GOV-09
-  GOV-03:
-  - GOV-01–GOV-09
-  GOV-04:
-  - GOV-01–GOV-09
-  GOV-05:
-  - GOV-01–GOV-09
-  GOV-06:
-  - GOV-01–GOV-09
-  GOV-07:
-  - RPT-05, GOV-07, PAY-09
-  - GOV-01–GOV-09
-  GOV-08:
-  - GOV-01–GOV-09
-  GOV-09:
-  - GOV-01–GOV-09
-  PAY-01:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  PAY-02:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  PAY-03:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  PAY-04:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  PAY-05:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  PAY-06:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  PAY-07:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  PAY-08:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  PAY-09:
-  - RPT-05, GOV-07, PAY-09
-  PAY-10:
-  - PAY-10
-  PAY-11:
-  - PAY-11
-  PAY-12:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  PRC-01:
-  - PRC-01–PRC-03, TR-14
-  PRC-02:
-  - PRC-01–PRC-03, TR-14
-  PRC-03:
-  - PRC-01–PRC-03, TR-14
-  RPT-01:
-  - RPT-01, RSV-03, RSV-10
-  RPT-05:
-  - RPT-05, GOV-07, PAY-09
-  RPT-07:
+- requirements:
+  - RPT-01
+  - RSV-03
+  - RSV-10
+  coverage: Validate duty-scoped live alert rows, post-expiry buyer-contact clearing,
+    and overdue paid-stock follow-up with no inventory, credit or alert-acknowledgment
+    writes.
+- requirements:
+  - RPT-05
+  - GOV-07
+  - PAY-09
+  coverage: Reconcile the same authorized Track 1 data in JSON and escaped print,
+    including independently reviewable receipts and pending Stage 4 obligations.
+- requirements:
   - RPT-07
-  RSV-01:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  RSV-02:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  RSV-03:
-  - RPT-01, RSV-03, RSV-10
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  RSV-04:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  RSV-05:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  RSV-06:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  RSV-07:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  RSV-08:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  RSV-09:
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  RSV-10:
-  - RPT-01, RSV-03, RSV-10
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  SEC-01:
-  - SEC-01–SEC-03
-  SEC-02:
-  - SEC-01–SEC-03
-  SEC-03:
-  - SEC-01–SEC-03
-  SO-01:
+  coverage: Binary PDF and CSV are deferred in `x-stage3-deferred-reporting`.
+- requirements:
   - SO-01
-  SO-02:
-  - SO-02–SO-05, SO-11, SO-12
-  SO-03:
-  - SO-02–SO-05, SO-11, SO-12
-  SO-04:
-  - SO-02–SO-05, SO-11, SO-12
-  SO-05:
-  - SO-02–SO-05, SO-11, SO-12
-  SO-06:
-  - SO-06–SO-08, AC-03, AC-11
-  SO-07:
-  - SO-06–SO-08, AC-03, AC-11
-  SO-08:
-  - SO-06–SO-08, AC-03, AC-11
-  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
-  SO-09:
-  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
-  SO-10:
-  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
-  SO-11:
-  - SO-02–SO-05, SO-11, SO-12
-  - RSV-01–RSV-10, SO-11, AC-08–AC-10, AC-12, AC-14, AC-20, ADD-AC-02, ADD-AC-11
-  SO-12:
-  - SO-02–SO-05, SO-11, SO-12
-  TR-10:
+  coverage: 'Chapter-scoped `Buyer` + `BuyerSnapshot` + `listBuyerCandidates` with
+    `login_account_supported: false`; downstream HTTP/MySQL tests verify buyer CRUD,
+    snapshotting onto SO/SI/OR/DR, and zero buyer-login routes.'
+- requirements:
+  - SO-02
+  - SO-03
+  - SO-04
+  - SO-05
+  - SO-11
+  - SO-12
+  coverage: Independent `SalesOrderStatus` + `SalesOrderLineDemandState` (`x-stage3-so-transitions`),
+    `submitSalesOrder` once-only `SO` reference + Stage 1 `price`/`so_sales_policy`
+    gates, `GOV-07` `reviewSalesOrder` (`403 independence_required`), `recordSalesOrderAcceptance`
+    (`decline` release), `recordSalesOrderCommunication`, `cancelSalesOrder`, history/versions/related/print,
+    and `/sales-operations/*` recovery.
+- requirements:
+  - SO-06
+  - SO-07
+  - SO-08
+  - AC-03
+  - AC-11
+  coverage: Immutable full-order `SalesInvoice` (`issueSalesInvoice`) separating available
+    vs. backordered quantities + linked `SalesInvoiceAdjustment` (`recordSalesInvoiceAdjustment`),
+    `readSalesOrderFinancialSummary`, and zero release authority from SI or unverified
+    screenshots (`checkAndConsumeReleaseCoverage`).
+- requirements:
+  - SO-08
+  - SO-09
+  - SO-10
+  - TR-11
+  - TR-15
+  - ADD-04
+  - ADD-AC-05
+  - ADD-AC-06
+  coverage: Covered signed `CustomerRelease` lifecycle (`prepareCustomerRelease` ->
+    dual-mode `matchCustomerReleaseAcknowledgment` [`canvas_signature` PNG or `signed_paper_scan`]
+    -> atomic `postCustomerRelease` coordinating `checkEvidenceBinding`, `checkAndConsumeReleaseCoverage`,
+    `consumeSoReservation`, and `prepareCustomerReleaseInventory`), pre-post `reviseCustomerRelease`
+    invalidation & `cancelCustomerRelease`, `read/recordCustomerReleaseReconciliation`,
+    `printCustomerRelease`, and `/customer-release-operations/*` recovery.
+- requirements:
+  - RSV-01
+  - RSV-02
+  - RSV-03
+  - RSV-04
+  - RSV-05
+  - RSV-06
+  - RSV-07
+  - RSV-08
+  - RSV-09
+  - RSV-10
+  - SO-11
+  - AC-08
+  - AC-09
+  - AC-10
+  - AC-12
+  - AC-14
+  - AC-20
+  - ADD-AC-02
+  - ADD-AC-11
+  coverage: '`reserveSalesOrderStock` + internal `reserveSoStock`/`consumeSoReservation`,
+    `approveBackorderProcurementCost` (`RSV-05`), `resolveBackorderCostExceedance`
+    (`RSV-06`), `processDueSoDeadlines` (`RSV-01`/`RSV-04`/`RSV-09`/`SO-11`/`RSV-10`
+    with zero public clock routes), `x-stage2-compatibility` (`so_shortage` RepFs,
+    isolated `computeNetShortageSnapshot`, atomic `postReceivingReport` `backorder_replenished_protected`,
+    `AC-20` `linked_demand_canceled: true` + `FinancialResolutionObligation` without
+    forfeiting funds).'
+- requirements:
+  - PAY-01
+  - PAY-02
+  - PAY-03
+  - PAY-04
+  - PAY-05
+  - PAY-06
+  - PAY-07
+  - PAY-08
+  - PAY-12
+  - TR-12
+  - TR-13
+  coverage: '`PaymentAccountsPolicyValue` (`cash` + official chapter `gcash`) + `listPaymentAccountCandidates`,
+    separate `pending_verification` submissions (`recordPaymentSubmission`) vs. atomic
+    `verifyPaymentAndIssueOr` (`OR` issuance, `GOV-07` `403 independence_required`,
+    direct-cash `independent_reconciliation_required`, global cross-chapter `409 duplicate_payment_reference`
+    with `current: null`), exact `PAY-06` `allocatePaymentCredit` (`procurement_funding`
+    + `release_coverage` without double-charging), `verifySoProcurementFundingGate`,
+    `checkAndConsumeReleaseCoverage`, `/finance-operations/*` recovery, and `FinancialResolutionObligation`
+    (`blocks_so_closure: true`).'
+- requirements:
+  - DOC-01
+  - DOC-02
+  - DOC-03
+  - DOC-04
+  - DOC-05
+  - DOC-06
+  - DOC-07
+  - DOC-08
+  - DOC-09
+  - DOC-10
+  - DOC-11
+  coverage: Yearly `SO`/`DR` (`CHAPTER_HEAD`) and `SI`/`OR` (`FINANCE`) `reference_series`,
+    `X-Action-Key` + `/sales-operations/*` and `/finance-operations/*` recovery, additive
+    `EvidencePurpose` on `/evidence*` and `/candidates/evidence`, and `checkEvidenceBinding`
+    reuse.
+- requirements:
+  - PAY-10
+  coverage: Stage 4 owns approved ADJ, refunds and unequal exchange execution. Stage
+    3 only surfaces the read-only `FinancialResolutionObligation` without reversing
+    payment or rewriting history.
+- requirements:
+  - PAY-11
+  coverage: Funded exceptions preserve buyer credit and commitments. `cancelSalesOrder`
+    flags linked open RepFs/POs and blocks closure pending resolution, and `resolveBackorderCostExceedance`
+    requires independent review and fresh acceptance for revised terms.
+- requirements:
+  - PRC-01
+  - PRC-02
+  - PRC-03
+  - TR-14
+  coverage: '`verifySoProcurementFundingGate` checks accepted demand, approved cost
+    and verified OR designation. Stage 2 compatibility isolates RF/ROP chapter funding
+    from funded SO shortage and protects accepted PO-RM units atomically through `postReceivingReport`.'
+- requirements:
   - TR-10
-  TR-11:
-  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
-  TR-12:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  TR-13:
-  - PAY-01–PAY-08, PAY-12, TR-12, TR-13
-  TR-14:
-  - PRC-01–PRC-03, TR-14
-  TR-15:
-  - SO-08–SO-10, TR-11, TR-15, ADD-04, ADD-AC-05, ADD-AC-06
+  coverage: Recheck current authority, policy, material versions and domain eligibility
+    at commit. Exercise both deadline-versus-verification outcomes under MySQL row
+    locks and preserve action identity on retries.
+- requirements:
+  - GOV-01
+  - GOV-02
+  - GOV-03
+  - GOV-04
+  - GOV-05
+  - GOV-06
+  - GOV-07
+  - GOV-08
+  - GOV-09
+  coverage: Strict `x-stage3-action-duties` (14-duty Stage 1 vocabulary), CLI-only
+    `recordPolicy` with `CHAPTER_HEAD`/`FINANCE` separation, `GOV-07` preparer/verifier
+    independence on `reviewSalesOrder` and `verifyPaymentAndIssueOr`, optimistic `expected_version`/`expected_material_version`,
+    and `409 setup_blocked` without silent defaults.
+- requirements:
+  - SEC-01
+  - SEC-02
+  - SEC-03
+  coverage: '`browserSession` + `csrfProof`, `Cache-Control: no-store`, `PrintCsp`
+    + `NoSniff` on `/print`, closed Draft 2020-12 schemas, uniform `404` anti-enumeration,
+    `current: null` on cross-chapter duplicate reference conflicts, and zero action-key
+    query-string logging.'
 human_review:
   Efren: Pending actual combined review
   Glenn: Pending actual combined review
