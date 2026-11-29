@@ -2852,6 +2852,13 @@ participant_cases:
           requested_quantity: '8'
           protection_mode: unpaid_rsv01
           preferred_lot_ids: []
+        - so_line_id: d2000000-0000-4000-8000-000000000011
+          variant_id: e1000000-0000-4000-8000-000000000002
+          unit_id: e2000000-0000-4000-8000-000000000002
+          quantity_scale: 3
+          requested_quantity: '2.500'
+          protection_mode: unpaid_rsv01
+          preferred_lot_ids: []
       candidate_lots:
         - lot_id: f1000000-0000-4000-8000-000000000001
           variant_id: e1000000-0000-4000-8000-000000000001
@@ -2911,6 +2918,25 @@ participant_cases:
             effective_until: null
             interpretation_id: f3000000-0000-4000-8000-000000000003
             source_condition_reference: DONOR-MEMO-DIST-ONLY
+        - lot_id: f1000000-0000-4000-8000-000000000004
+          variant_id: e1000000-0000-4000-8000-000000000002
+          basis_segment_id: f2000000-0000-4000-8000-000000000004
+          lot_condition: usable
+          custody: stockroom
+          total_quantity: '2.500'
+          held_quantity: '0.000'
+          reserved_quantity: '0.000'
+          available_quantity: '2.500'
+          restriction:
+            state: bounded
+            allowed_uses:
+              - sale
+            event_ids: []
+            requesting_unit_ids: []
+            effective_from: '2026-11-01T00:00:00.000000Z'
+            effective_until: null
+            interpretation_id: f3000000-0000-4000-8000-000000000004
+            source_condition_reference: DONOR-MEMO-FUNDRAISER-SALE
     output:
       outcome: ready
       rejection_code: null
@@ -2918,6 +2944,11 @@ participant_cases:
         - so_line_id: d2000000-0000-4000-8000-000000000001
           reserved_quantity: '5'
           unmet_shortage_quantity: '3'
+          demand_state: reserved_unpaid
+          rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+        - so_line_id: d2000000-0000-4000-8000-000000000011
+          reserved_quantity: '2.500'
+          unmet_shortage_quantity: '0.000'
           demand_state: reserved_unpaid
           rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
       reservations:
@@ -2941,6 +2972,27 @@ participant_cases:
           excluded_non_saleable_lot_ids:
             - f1000000-0000-4000-8000-000000000002
             - f1000000-0000-4000-8000-000000000003
+          rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+          created_at: '2026-11-29T04:15:00.000000Z'
+          updated_at: '2026-11-29T04:15:00.000000Z'
+        - reservation_id: d3000000-0000-4000-8000-000000000011
+          so_id: d1000000-0000-4000-8000-000000000001
+          so_line_id: d2000000-0000-4000-8000-000000000011
+          variant_id: e1000000-0000-4000-8000-000000000002
+          unit_id: e2000000-0000-4000-8000-000000000002
+          quantity_scale: 3
+          status: reserved_unpaid
+          quantity: '2.500'
+          consumed_quantity: '0.000'
+          released_quantity: '0.000'
+          intervals:
+            - lot_id: f1000000-0000-4000-8000-000000000004
+              basis_segment_id: f2000000-0000-4000-8000-000000000004
+              offset_quantity: '0.000'
+              quantity: '2.500'
+          source_lot_condition: usable
+          source_lot_custody: stockroom
+          excluded_non_saleable_lot_ids: []
           rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
           created_at: '2026-11-29T04:15:00.000000Z'
           updated_at: '2026-11-29T04:15:00.000000Z'

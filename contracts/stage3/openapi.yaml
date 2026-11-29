@@ -4169,7 +4169,7 @@ components:
         excluded_non_saleable_lot_ids:
           type: array
           minItems: 0
-          maxItems: 100
+          maxItems: 200
           uniqueItems: true
           items:
             $ref: '#/components/schemas/Uuid'
@@ -6008,13 +6008,10 @@ x-stage3-so-transitions:
       approved:
         - partially_fulfilled
         - fulfilled
+        - closed
       partially_fulfilled:
         - partially_fulfilled
         - fulfilled
-    closeSalesOrder:
-      fulfilled:
-        - closed
-      canceled:
         - closed
   line_demand_states:
     createSalesOrder:
@@ -6033,6 +6030,8 @@ x-stage3-so-transitions:
     recordSalesOrderAcceptance:
       reserved_unpaid:
         - reserved_unpaid
+        - backorder_pending_cost
+        - backorder_awaiting_deposit
         - canceled
       backorder_awaiting_acceptance:
         - backorder_pending_cost

@@ -113,9 +113,15 @@ def check_policy_value_invariants(policy_name, decoded, label):
             raise ValueError(f"{label}: require_reason_above_discount_percent exceeds max_reviewer_discount_percent")
 
 
+def assert_48h_elapsed(start_iso, end_iso, label):
+    start = datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
+    end = datetime.fromisoformat(end_iso.replace("Z", "+00:00"))
+    if end - start != timedelta(hours=48):
+        raise ValueError(f"{label}: expected exactly 48 elapsed UTC hours")
+
+
 def check_reserve_so_stock_invariants(case_input, case_output, label):
     lots_by_id = {lot["lot_id"]: lot for lot in case_input["candidate_lots"]}
-    committed_at = datetime.fromisoformat(case_input["committed_at"].replace("Z", "+00:00"))
     for reservation in case_output.get("reservations", []):
         excluded_ids = set(reservation.get("excluded_non_saleable_lot_ids", []))
         for interval in reservation["intervals"]:
@@ -125,6 +131,8 @@ def check_reserve_so_stock_invariants(case_input, case_output, label):
             lot = lots_by_id.get(lot_id)
             if lot is None:
                 raise ValueError(f"{label}: reserved unknown lot {lot_id}")
+            if "variant_id" in lot and "variant_id" in reservation and lot["variant_id"] != reservation["variant_id"]:
+                raise ValueError(f"{label}: reserved lot {lot_id} variant_id mismatch")
             if lot["lot_condition"] != "usable" or lot["custody"] != "stockroom":
                 raise ValueError(f"{label}: reserved lot {lot_id} is not usable stockroom stock")
             restriction = lot["restriction"]
@@ -134,9 +142,7 @@ def check_reserve_so_stock_invariants(case_input, case_output, label):
             if not saleable:
                 raise ValueError(f"{label}: AC-12 violation reserving non-saleable lot {lot_id} ({restriction['state']})")
         if reservation["status"] == "reserved_unpaid":
-            expires_at = datetime.fromisoformat(reservation["rsv_01_expires_at"].replace("Z", "+00:00"))
-            if expires_at - committed_at != timedelta(hours=48):
-                raise ValueError(f"{label}: RSV-01 expiration is not exactly 48 elapsed UTC hours")
+            assert_48h_elapsed(case_input["committed_at"], reservation["rsv_01_expires_at"], f"{label} RSV-01")
 
 
 def main():
@@ -366,6 +372,7 @@ def main():
 
     covered = set()
     names = set()
+    so_states = {}
     for case in examples["cases"]:
         name = case["name"]
         if name in names:
@@ -433,19 +440,51 @@ def main():
                 so = response["body"]["data"]
                 for rsv in so["reservations"]:
                     if rsv["status"] == "reserved_unpaid":
-                        c_at = datetime.fromisoformat(rsv["created_at"].replace("Z", "+00:00"))
-                        e_at = datetime.fromisoformat(rsv["rsv_01_expires_at"].replace("Z", "+00:00"))
-                        if e_at - c_at != timedelta(hours=48):
-                            raise ValueError(f"{name}: RSV-01 expires_at is not exactly 48 elapsed UTC hours")
+                        assert_48h_elapsed(rsv["created_at"], rsv["rsv_01_expires_at"], f"{name} RSV-01")
             if case["operationId"] == "recordSalesOrderAcceptance" and status == "200":
                 so = response["body"]["data"]
-                if so["acceptance_summary"] and any(line["rsv_04_funding_expires_at"] for line in so["lines"]):
-                    acc_at = datetime.fromisoformat(so["acceptance_summary"]["accepted_at"].replace("Z", "+00:00"))
+                req_body = request["body"]
+                summary = so["acceptance_summary"]
+                if req_body["evidence_id"] is not None:
+                    binding = summary["evidence_binding"]
+                    if (
+                        binding is None
+                        or binding["acknowledged_at"] != req_body["accepted_at"]
+                        or binding["snapshot"]["target"] != {"purpose": "so_buyer_acceptance_evidence", "record_id": so["id"]}
+                        or binding["snapshot"]["material_version"] != req_body["expected_material_version"]
+                        or binding["bytes"]["evidence_id"] != req_body["evidence_id"]
+                        or binding["bytes"]["version_id"] != req_body["evidence_version_id"]
+                        or not any(att["sha256"] == req_body["evidence_sha256"] for att in binding["bytes"]["attachments"])
+                    ):
+                        raise ValueError(f"{name}: so_buyer_acceptance_evidence binding diverges from request")
+                if summary and any(line["rsv_04_funding_expires_at"] for line in so["lines"]):
                     for line in so["lines"]:
                         if line["rsv_04_funding_expires_at"]:
-                            f_exp = datetime.fromisoformat(line["rsv_04_funding_expires_at"].replace("Z", "+00:00"))
-                            if f_exp - acc_at != timedelta(hours=48):
-                                raise ValueError(f"{name}: RSV-04 funding expires_at is not exactly 48 elapsed UTC hours")
+                            assert_48h_elapsed(summary["accepted_at"], line["rsv_04_funding_expires_at"], f"{name} RSV-04")
+            op_id = case["operationId"]
+            if status.startswith("2") and op_id in so_transitions["order_status"] and op_id != "recordSalesOrderCommunication":
+                so = response["body"]["data"]
+                so_id = so["id"]
+                if op_id == "createSalesOrder":
+                    if so["status"] not in so_transitions["order_status"][op_id].get("absent", []):
+                        raise ValueError(f"{name}: createSalesOrder target status violates x-stage3-so-transitions")
+                    for line in so["lines"]:
+                        if line["demand_state"] not in so_transitions["line_demand_states"][op_id].get("absent", []):
+                            raise ValueError(f"{name}: createSalesOrder line state violates x-stage3-so-transitions")
+                elif so_id in so_states and request.get("body", {}).get("expected_version") == so_states[so_id]["version"]:
+                    prev = so_states[so_id]
+                    if so["status"] not in so_transitions["order_status"][op_id].get(prev["status"], []):
+                        raise ValueError(f"{name}: {op_id} transition {prev['status']} -> {so['status']} violates x-stage3-so-transitions")
+                    if op_id in so_transitions["line_demand_states"]:
+                        for line in so["lines"]:
+                            prev_line = prev["lines"].get(line["id"])
+                            if prev_line and line["demand_state"] not in so_transitions["line_demand_states"][op_id].get(prev_line, []):
+                                raise ValueError(f"{name}: {op_id} line transition {prev_line} -> {line['demand_state']} violates x-stage3-so-transitions")
+                so_states[so_id] = {
+                    "version": so["version"],
+                    "status": so["status"],
+                    "lines": {line["id"]: line["demand_state"] for line in so["lines"]},
+                }
         elif "body" in response:
             raise ValueError(f"{name}: bodyless status contains a body")
         response_headers = {
