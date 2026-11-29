@@ -1,0 +1,3144 @@
+openapi: 3.1.1
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: YSP Stage 3 canonical HTTP agreement
+  version: 0.1.0
+  description: >-
+    Specification #38 canonical Stage 3 contract package (Ticket 01 baseline).
+    Reuses Stage 1 and Stage 2 transport, cookie/CSRF security, X-Action-Key
+    idempotency, 5-minute snapshot-bound cursor pagination, scalar quantity/PHP/UTC
+    formats, error/blocker envelopes, and BoundedRestriction verbatim while
+    declaring explicit supersession of legacy non-canonical buyer, sales-order,
+    and handover placeholder routes. Defines controlled CLI-only Stage 3 policies
+    (SO, DR, SI, OR reference_series; payment_accounts; so_sales_policy; and
+    Stage 1 price/quantity_scale/valuation_rounding reuse), fixed 48-hour
+    RSV-01/RSV-04 invariants, additive Stage 3 EvidencePurpose values on Stage 1
+    /evidence* and Stage 2 /candidates/evidence, chapter-scoped Buyers and
+    /sales-operations/* recovery, and server-restricted searchable candidate
+    pickers (/candidates/buyers and /candidates/payment-accounts). agreement.md
+    defines normative ownership, locking, authority, and UI consumer rules.
+servers:
+  - url: /
+    description: Same origin as the browser; HTTPS required except isolated loopback development.
+security: []
+tags:
+  - name: Buyers
+    description: Chapter-scoped external and member buyer records owned by Glenn (zero buyer login accounts; snapshotted onto SO/SI/OR/DR).
+  - name: Sales Operations
+    description: Action-receipt recovery lookups for uncertain Stage 3 Buyer and Sales Order mutations owned by Glenn.
+  - name: Candidates
+    description: Server-restricted searchable candidate pickers for Buyers (Glenn), approved payment accounts (Efren), and ready evidence manifests (Leader additive extension).
+
+paths:
+  /api/v1/chapters/{chapter_id}/buyers:
+    get:
+      operationId: listBuyers
+      tags:
+        - Buyers
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: supersedes_legacy
+      x-required-action: buyers.read
+      summary: List chapter-scoped buyers
+      description: >-
+        Requires current full individual session/MFA, chapter membership, and
+        buyers.read duty. Returns chapter-scoped buyer records ordered by
+        display_name ascending, id ascending under a 5-minute snapshot-bound
+        cursor. Supports server-side q substring search plus optional buyer_type
+        and status selectors. Safe GET accepts no request body and no
+        X-Action-Key; rejects unknown or repeated selectors with 400
+        invalid_selector and sends Cache-Control: no-store.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+        - $ref: '#/components/parameters/CandidateSearchQuery'
+        - $ref: '#/components/parameters/BuyerTypeFilter'
+        - $ref: '#/components/parameters/BuyerStatusFilter'
+      responses:
+        '200':
+          description: Current authorized page of chapter-scoped buyers.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuyerList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: createBuyer
+      tags:
+        - Buyers
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: supersedes_legacy
+      x-required-action: buyers.manage
+      summary: Create a chapter-scoped buyer record
+      description: >-
+        Creates a chapter-scoped buyer record (member or external) with zero
+        application login authority (login_account_supported: false) and
+        version = 1, material_version = 1. Enforces browserSession + csrfProof
+        (exact Origin and X-XSRF-TOKEN) and X-Action-Key idempotency with
+        canonical payload fingerprinting.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBuyerRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/BuyerMutationCreated'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BuyerMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/BuyerMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/buyers/{buyer_id}:
+    get:
+      operationId: readBuyer
+      tags:
+        - Buyers
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: buyers.read
+      summary: Read a single chapter-scoped buyer
+      description: >-
+        Returns the full chapter-scoped Buyer record. Unknown or foreign-chapter
+        buyer_id returns uniform 404 resource_not_found after chapter admission.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/BuyerId'
+      responses:
+        '200':
+          description: Authorized chapter-scoped buyer record.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuyerDetail'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: replaceBuyer
+      tags:
+        - Buyers
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: buyers.manage
+      summary: Update a chapter-scoped buyer record
+      description: >-
+        Replaces buyer profile/status fields under optimistic expected_version
+        and expected_material_version locks. Increments version (and
+        material_version when snapshotted buyer metadata changes). Existing
+        immutable SO/SI/OR/DR snapshots remain untouched.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/BuyerId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplaceBuyerRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/BuyerMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BuyerMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/BuyerMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-operations/by-key:
+    get:
+      operationId: findSalesOperationByKey
+      tags:
+        - Sales Operations
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: buyers.read
+      summary: Recover a committed sales operation receipt by operation name and action key
+      description: >-
+        Recovers the immutable committed action receipt for an uncertain Stage 3
+        Buyer (or Ticket 02 Sales Order) mutation. Strictly limited to the
+        original immutable actor who still holds current chapter membership,
+        buyers.read (or sales_orders.read in Ticket 02), and the originating
+        mutation's current required action duty. Unknown, in-flight,
+        foreign-chapter, or other-actor receipts return uniform 404
+        operation_not_found (never proof of rollback). Never log query strings
+        containing action_key.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOperationNameParam'
+        - $ref: '#/components/parameters/SalesActionKeyLookup'
+      responses:
+        '200':
+          description: Authorized immutable committed sales action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-operations/{operation_id}:
+    get:
+      operationId: readSalesOperation
+      tags:
+        - Sales Operations
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: buyers.read
+      summary: Read a committed sales operation receipt by operation ID
+      description: >-
+        Reads the immutable committed action receipt by its server-assigned
+        operation_id for Buyer (and Ticket 02 Sales Order) mutations. Strictly
+        limited to the original immutable actor who still holds current chapter
+        membership, read authority, and the originating mutation's current
+        required action duty. Unknown, in-flight, foreign-chapter, or
+        other-actor receipts return uniform 404 operation_not_found.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOperationId'
+      responses:
+        '200':
+          description: Authorized immutable committed sales action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/candidates/buyers:
+    get:
+      operationId: listBuyerCandidates
+      tags:
+        - Candidates
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: buyers.read
+      summary: Search active chapter buyer candidates for officer pickers
+      description: >-
+        Returns only active chapter-scoped buyers matching optional q substring
+        and buyer_type filters, ordered by display_name ascending then buyer_id
+        ascending under a 5-minute snapshot-bound cursor. Excludes archived and
+        foreign-chapter buyers. Every candidate enforces
+        login_account_supported: false and exposes current material_version for
+        UI picker selection without manual UUID entry; write endpoints still
+        revalidate buyer eligibility inside the commit transaction.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+        - $ref: '#/components/parameters/CandidateSearchQuery'
+        - $ref: '#/components/parameters/BuyerTypeFilter'
+      responses:
+        '200':
+          description: Current authorized page of active buyer candidates.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuyerCandidateList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/candidates/payment-accounts:
+    get:
+      operationId: listPaymentAccountCandidates
+      tags:
+        - Candidates
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: payment_accounts.read
+      summary: Search active Finance-approved chapter payment account candidates
+      description: >-
+        Returns active cash treasury and official chapter GCash accounts from
+        the chapter's currently effective FINANCE-approved payment_accounts
+        policy, filtered server-side by q and channel, ordered by account_code
+        ascending then payment_account_id ascending under a 5-minute
+        snapshot-bound cursor. Missing, unapproved, not-yet-effective, or
+        expired payment_accounts policy returns 409 setup_blocked
+        (approval_owner: FINANCE). Never exposes personal or unapproved
+        accounts; payment verification still revalidates effective policy
+        inside the commit transaction.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+        - $ref: '#/components/parameters/CandidateSearchQuery'
+        - $ref: '#/components/parameters/PaymentAccountChannelFilter'
+      responses:
+        '200':
+          description: Current authorized page of active approved payment account candidates.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentAccountCandidateList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/PaymentAccountCandidatesConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/candidates/evidence:
+    get:
+      operationId: listEvidenceCandidates
+      tags:
+        - Candidates
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Glenn
+      x-existence: extended
+      x-required-action: evidence.read
+      summary: Search ready current signed-paper or canvas evidence manifests for an authorized target
+      description: >-
+        Additive Stage 3 extension of Stage 2 GET /candidates/evidence supporting
+        the four Stage 3 EvidencePurpose values (payment_submission_proof,
+        payment_verification_proof, customer_dr_acknowledgment,
+        so_buyer_acceptance_evidence) alongside Stage 1 and Stage 2 purposes on
+        Stage 1 /evidence* and Stage 2 /candidates/evidence. Returns only freshly
+        verified ready current evidence manifests for an authorized target;
+        returns uniform 404 resource_not_found when the target is unknown,
+        foreign-chapter, wrong source kind, or unauthorized.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/EvidenceCandidatePurpose'
+        - $ref: '#/components/parameters/EvidenceCandidateRecordId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+        - $ref: '#/components/parameters/CandidateSearchQuery'
+      responses:
+        '200':
+          description: Current authorized page of ready evidence candidates.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceCandidateList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+components:
+  securitySchemes:
+    browserSession:
+      type: apiKey
+      in: cookie
+      name: ysp_session
+      description: Opaque server-side session cookie inherited verbatim from Stage 1 and Stage 2.
+    csrfProof:
+      type: apiKey
+      in: header
+      name: X-XSRF-TOKEN
+      description: URL-decoded XSRF-TOKEN cookie tied to this browser session; required with exact Origin on unsafe methods.
+
+  headers:
+    NoStore:
+      required: true
+      schema:
+        const: no-store
+      example: no-store
+      description: Applies to every /api/v1 Stage 3 response including errors, 204s, and printable HTML.
+    ActionReplayed:
+      required: true
+      schema:
+        type: string
+        enum:
+          - 'true'
+          - 'false'
+      example: 'false'
+      description: false on first commitment, true on authorized same-key/same-payload snapshot replay.
+    RetryAfter:
+      required: true
+      schema:
+        type: string
+        pattern: ^[1-9][0-9]*$
+      example: '60'
+      description: Positive integer delta seconds until next allowed attempt.
+
+  parameters:
+    ChapterId:
+      in: path
+      name: chapter_id
+      required: true
+      description: Opaque resource chapter UUID. Current membership admission precedes identifier validation and existence disclosure.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 60000000-0000-4000-8000-000000000001
+    BuyerId:
+      in: path
+      name: buyer_id
+      required: true
+      description: Chapter-scoped buyer UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: a1000000-0000-4000-8000-000000000001
+    Origin:
+      in: header
+      name: Origin
+      required: true
+      description: Must equal configured browser origin on all unsafe Stage 3 requests; missing/null/foreign is denied with 403 origin_denied.
+      schema:
+        type: string
+        format: uri
+      example: https://ysp.example.invalid
+    ActionKey:
+      in: header
+      name: X-Action-Key
+      required: true
+      description: Client-generated UUID per intent, scoped to chapter + immutable actor + operationId with RFC 8785 canonical validated payload fingerprinting.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 41000000-0000-4000-8000-000000000001
+    PageLimit:
+      in: query
+      name: limit
+      required: false
+      description: Integer page size (1 to 100, default 25). Reject repeated or non-integer values with 400 invalid_selector.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+      example: 25
+    SnapshotCursor:
+      in: query
+      name: cursor
+      required: false
+      description: Omit on first page. Five-minute opaque snapshot-bound cursor encoding actor, chapter, authority version, normalized filters, sort, limit, and snapshot version.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 1024
+        pattern: \S
+    CandidateSearchQuery:
+      in: query
+      name: q
+      required: false
+      description: Trim outer ASCII spaces; case-insensitive literal substring match on readable names, codes, references, or digests; no wildcards.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 80
+        pattern: \S
+    BuyerTypeFilter:
+      in: query
+      name: buyer_type
+      required: false
+      description: Filter buyers or buyer candidates by classification (default all).
+      schema:
+        type: string
+        enum:
+          - all
+          - member
+          - external
+        default: all
+    BuyerStatusFilter:
+      in: query
+      name: status
+      required: false
+      description: Filter /buyers listing by lifecycle status (default active).
+      schema:
+        type: string
+        enum:
+          - all
+          - active
+          - archived
+        default: active
+    PaymentAccountChannelFilter:
+      in: query
+      name: channel
+      required: false
+      description: Filter approved payment account candidates by launch payment channel (default all).
+      schema:
+        type: string
+        enum:
+          - all
+          - cash
+          - gcash
+        default: all
+    EvidenceCandidatePurpose:
+      in: query
+      name: purpose
+      required: true
+      description: Required Stage 1, Stage 2, or Stage 3 EvidencePurpose for the target record.
+      schema:
+        $ref: '#/components/schemas/EvidencePurpose'
+    EvidenceCandidateRecordId:
+      in: query
+      name: record_id
+      required: true
+      description: Required chapter-owned target record UUID; unknown, foreign, wrong source kind, or unauthorized target returns uniform 404 resource_not_found.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    SalesOperationNameParam:
+      in: query
+      name: operation_name
+      required: true
+      description: Exact Stage 3 sales mutation operationId whose committed receipt is being recovered.
+      schema:
+        $ref: '#/components/schemas/SalesOperationName'
+      example: createBuyer
+    SalesActionKeyLookup:
+      in: query
+      name: action_key
+      required: true
+      description: Original actor's X-Action-Key UUID for recovery lookup; sensitive selector, never log query strings.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 41000000-0000-4000-8000-000000000001
+    SalesOperationId:
+      in: path
+      name: operation_id
+      required: true
+      description: Server-assigned immutable sales operation receipt UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 4a000000-0000-4000-8000-000000000001
+
+  responses:
+    InvalidSelector:
+      description: Unknown, repeated, or malformed query selector, malformed path UUID after admission, or foreign/malformed cursor.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: invalid_selector
+    MalformedRequest:
+      description: Malformed JSON, missing or malformed action key, duplicate key/header, or invalid selector.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - malformed_request
+                          - invalid_selector
+    Unauthenticated:
+      description: Missing, expired, revoked, or disabled session; restart password sign-in.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: unauthenticated
+    ChapterAccessDenied:
+      description: mfa_incomplete for limited authentication or duty_denied for insufficient chapter duty.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - mfa_incomplete
+                          - duty_denied
+    BuyerMutationDenied:
+      description: Current session, MFA, duty, or exact Origin requirement failed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - mfa_incomplete
+                          - duty_denied
+                          - origin_denied
+    ResourceNotFound:
+      description: Uniform chapter_not_found for unknown/inactive/foreign chapter or missing membership; uniform resource_not_found for unknown/foreign target within an admitted chapter.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - chapter_not_found
+                          - resource_not_found
+    OperationNotFound:
+      description: Uniform chapter_not_found for unknown/foreign chapter or missing membership; uniform operation_not_found for unknown, in-flight, foreign-chapter, or other-actor receipts.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - chapter_not_found
+                          - operation_not_found
+    SnapshotStaleConflict:
+      description: Five-minute snapshot cursor expired or underlying records/authority changed; restart from page 1.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: snapshot_stale
+    PaymentAccountCandidatesConflict:
+      description: Missing/unapproved/expired payment_accounts policy (409 setup_blocked) or stale 5-minute snapshot cursor (409 snapshot_stale).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/SetupBlocked'
+              - allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - properties:
+                      error:
+                        properties:
+                          code:
+                            const: snapshot_stale
+    BuyerMutationCreated:
+      description: Buyer created and action receipt recorded.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BuyerDetail'
+    BuyerMutationOk:
+      description: Buyer updated and action receipt recorded.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BuyerDetail'
+    BuyerMutationConflict:
+      description: Optimistic version conflict, action-key conflict, or target lock contention with zero mutation committed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BuyerConflict'
+    ValidationFailed:
+      description: Request validation failed with RFC 6901 request-relative field pointers.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+    UnsupportedMedia:
+      description: Unsafe JSON operations require Content-Type application/json.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: unsupported_media_type
+    CsrfMismatch:
+      description: Missing, mismatched, or stale CSRF proof; refresh CSRF before retrying.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: csrf_mismatch
+    Throttled:
+      description: Trusted-IP or per-account sliding-window rate limit exceeded.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: throttled
+    Unavailable:
+      description: Transient persistence or service failure; no diagnostic SQL or secrets exposed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: unavailable
+
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+      pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+      description: Lowercase opaque UUID; never a display or reference sequence.
+    UtcInstant:
+      type: string
+      format: date-time
+      pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$
+      description: UTC RFC 3339 timestamp with six fractional digits and Z suffix.
+    StockQuantity:
+      type: string
+      pattern: ^(0|[1-9][0-9]{0,11})(\.[0-9]{1,6})?$
+      description: Canonical nonnegative decimal quantity string matching exact approved variant scale (0 to 6); never silently rounded.
+    PhpAmount:
+      type: string
+      pattern: ^(0|[1-9][0-9]{0,11})\.[0-9]{2}$
+      description: Canonical nonnegative PHP monetary string with exact two decimal places.
+    PercentDecimal:
+      type: string
+      pattern: ^(100\.00|(0|[1-9][0-9]?)\.[0-9]{2})$
+      description: Nonnegative percentage from 0.00 to 100.00 with exact two decimal places.
+    Duty:
+      type: string
+      enum:
+        - COMMITTEE_REQUESTER
+        - RF_APPROVER
+        - SALES_OFFICER
+        - SALES_REVIEWER
+        - FINANCE
+        - INVENTORY
+        - PURCHASING
+        - BUDGET_APPROVER
+        - RECEIVING
+        - DISPATCH
+        - BOOTH_CUSTODIAN
+        - BOOTH_CASHIER
+        - INDEPENDENT_REVIEWER
+        - CHAPTER_HEAD
+    ActorSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+        - display_name
+      properties:
+        user_id:
+          $ref: '#/components/schemas/Uuid'
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+    Page:
+      type: object
+      additionalProperties: false
+      required:
+        - next_cursor
+        - snapshot_version
+      properties:
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 1024
+              pattern: \S
+            - type: 'null'
+        snapshot_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+    Error:
+      type: object
+      required:
+        - error
+        - request_id
+      additionalProperties: false
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          required:
+            - code
+            - message
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              pattern: ^[a-z][a-z0-9_]*$
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+    ValidationError:
+      type: object
+      required:
+        - error
+        - request_id
+      additionalProperties: false
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - fields
+          additionalProperties: false
+          properties:
+            code:
+              const: invalid_input
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+            fields:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required:
+                  - pointer
+                  - code
+                  - message
+                additionalProperties: false
+                properties:
+                  pointer:
+                    type: string
+                    pattern: ^(/([^~/]|~[01])*)*$
+                  code:
+                    enum:
+                      - required
+                      - invalid_format
+                      - too_long
+                      - unexpected_field
+                      - invalid_type
+                  message:
+                    type: string
+                    minLength: 1
+                    maxLength: 200
+    PolicySettingKey:
+      type: string
+      enum:
+        - quantity_scale
+        - valuation_rounding
+        - ipc_authorization
+        - rf_approval_route
+        - reference_series
+        - rop
+        - target_level
+        - price
+        - allocation_priority
+        - purchasing_quotation_policy
+        - da_authorization
+        - payment_accounts
+        - so_sales_policy
+      description: Stage 1 and Stage 2 policy keys extended additively with Stage 3 payment_accounts and so_sales_policy.
+    SetupBlocker:
+      type: object
+      required:
+        - setting_key
+        - subject_id
+        - state
+        - approval_owner
+        - message
+      additionalProperties: false
+      properties:
+        setting_key:
+          $ref: '#/components/schemas/PolicySettingKey'
+        subject_id:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        state:
+          enum:
+            - missing
+            - unapproved
+            - not_effective
+            - expired
+        approval_owner:
+          enum:
+            - CHAPTER_HEAD
+            - FINANCE
+        message:
+          type: string
+          minLength: 1
+          maxLength: 200
+    SetupBlocked:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - error
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+            - blockers
+          properties:
+            code:
+              const: setup_blocked
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+            blockers:
+              type: array
+              minItems: 1
+              maxItems: 50
+              items:
+                $ref: '#/components/schemas/SetupBlocker'
+    Stage3ConflictCode:
+      type: string
+      enum:
+        - version_conflict
+        - action_key_conflict
+        - snapshot_stale
+        - invalid_transition
+        - target_locked
+        - setup_blocked
+    Stage3Conflict:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - error
+        - failed_intent_committed
+        - current
+        - setup_blockers
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          properties:
+            code:
+              $ref: '#/components/schemas/Stage3ConflictCode'
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+        failed_intent_committed:
+          const: false
+        current:
+          type: 'null'
+          description: Baseline closed null slot; resource conflicts define typed closed current resource schemas or null.
+        setup_blockers:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SetupBlocker'
+    SetupApproval:
+      type: object
+      required:
+        - id
+        - approver_id
+        - authority
+        - approved_at
+        - evidence_reference
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        approver_id:
+          $ref: '#/components/schemas/Uuid'
+        authority:
+          enum:
+            - PROVIDER_PROVISIONING
+            - PROVIDER_RECOVERY
+            - CHAPTER_HEAD
+            - FINANCE
+        approved_at:
+          $ref: '#/components/schemas/UtcInstant'
+        evidence_reference:
+          type: string
+          minLength: 1
+          maxLength: 200
+    ReferenceSeriesFamily:
+      type: string
+      enum:
+        - '#/components/schemas/OpeningReferencePolicyValue'
+        - '#/components/schemas/RfReferenceSeriesPolicyValue'
+        - '#/components/schemas/IssueReferenceSeriesPolicyValue'
+        - '#/components/schemas/RepfReferenceSeriesPolicyValue'
+        - '#/components/schemas/PoReferenceSeriesPolicyValue'
+        - '#/components/schemas/DaReferenceSeriesPolicyValue'
+        - '#/components/schemas/SoReferenceSeriesPolicyValue'
+        - '#/components/schemas/DrReferenceSeriesPolicyValue'
+        - '#/components/schemas/SiReferenceSeriesPolicyValue'
+        - '#/components/schemas/OrReferenceSeriesPolicyValue'
+      description: Immutable family discriminator for reference_series policies; Stage 3 adds SO, DR, SI, and OR.
+    OperationalReferenceSeriesFamily:
+      type: string
+      enum:
+        - '#/components/schemas/OpeningReferencePolicyValue'
+        - '#/components/schemas/RfReferenceSeriesPolicyValue'
+        - '#/components/schemas/IssueReferenceSeriesPolicyValue'
+        - '#/components/schemas/RepfReferenceSeriesPolicyValue'
+        - '#/components/schemas/PoReferenceSeriesPolicyValue'
+        - '#/components/schemas/DaReferenceSeriesPolicyValue'
+        - '#/components/schemas/SoReferenceSeriesPolicyValue'
+        - '#/components/schemas/DrReferenceSeriesPolicyValue'
+    FinancialReferenceSeriesFamily:
+      type: string
+      enum:
+        - '#/components/schemas/SiReferenceSeriesPolicyValue'
+        - '#/components/schemas/OrReferenceSeriesPolicyValue'
+    OpeningReferencePolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - ipc_prefix
+        - rm_prefix
+        - minimum_digits
+      properties:
+        ipc_prefix:
+          type: string
+          minLength: 1
+          maxLength: 40
+        rm_prefix:
+          type: string
+          minLength: 1
+          maxLength: 40
+        minimum_digits:
+          type: integer
+          minimum: 1
+          maximum: 12
+      description: Shared chapter IPC/RM reference-series family inherited verbatim from Stage 1 and Stage 2.
+    RfReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: RF
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    IssueReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: IS_AR
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    RepfReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: REPF
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    PoReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: PO
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    DaReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: DA
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    SoReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: SO
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    DrReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: DR
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    SiReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: SI
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    OrReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: OR
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    PaymentChannel:
+      type: string
+      enum:
+        - cash
+        - gcash
+      description: Launch Track 1 payment channels (PAY-01); personal or unapproved channels are never permitted.
+    ApprovedPaymentAccountEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - payment_account_id
+        - channel
+        - account_code
+        - label
+        - treasury_or_account_holder
+        - masked_account_number
+        - active
+      properties:
+        payment_account_id:
+          $ref: '#/components/schemas/Uuid'
+        channel:
+          $ref: '#/components/schemas/PaymentChannel'
+        account_code:
+          type: string
+          pattern: ^[A-Z0-9_-]{2,40}$
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        treasury_or_account_holder:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        masked_account_number:
+          anyOf:
+            - type: string
+              minLength: 4
+              maxLength: 40
+              pattern: \S
+            - type: 'null'
+        active:
+          type: boolean
+      allOf:
+        - if:
+            properties:
+              channel:
+                const: gcash
+          then:
+            properties:
+              masked_account_number:
+                type: string
+                minLength: 4
+                maxLength: 40
+                pattern: \S
+        - if:
+            properties:
+              channel:
+                const: cash
+          then:
+            properties:
+              masked_account_number:
+                type: 'null'
+    PaymentAccountsPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - accounts
+      properties:
+        accounts:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ApprovedPaymentAccountEntry'
+    SoSalesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - max_preparer_discount_percent
+        - max_reviewer_discount_percent
+        - require_reason_above_discount_percent
+        - default_pickup_window_days
+        - allow_custom_pickup_deadline
+        - require_independent_so_review
+        - allow_unapproved_price_override
+      properties:
+        max_preparer_discount_percent:
+          $ref: '#/components/schemas/PercentDecimal'
+        max_reviewer_discount_percent:
+          $ref: '#/components/schemas/PercentDecimal'
+        require_reason_above_discount_percent:
+          $ref: '#/components/schemas/PercentDecimal'
+        default_pickup_window_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+        allow_custom_pickup_deadline:
+          type: boolean
+        require_independent_so_review:
+          const: true
+        allow_unapproved_price_override:
+          const: false
+    CataloguePricePolicyValue:
+      type: object
+      required:
+        - currency
+        - amount
+      additionalProperties: false
+      properties:
+        currency:
+          const: PHP
+        amount:
+          $ref: '#/components/schemas/PhpAmount'
+    CatalogueQuantityPolicyValue:
+      type: object
+      required:
+        - unit_id
+        - quantity_kind
+        - quantity_scale
+      additionalProperties: false
+      properties:
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_kind:
+          enum:
+            - piece
+            - kit
+            - measured
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+      allOf:
+        - if:
+            properties:
+              quantity_kind:
+                enum:
+                  - piece
+                  - kit
+          then:
+            properties:
+              quantity_scale:
+                const: 0
+    OpeningValuationPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - currency
+        - unit_value_scale
+        - rounding_mode
+        - round_at
+        - valuation_basis_reference
+      properties:
+        currency:
+          const: PHP
+        unit_value_scale:
+          const: 2
+        rounding_mode:
+          type: string
+          enum:
+            - half_up
+            - half_even
+            - down
+        round_at:
+          const: accepted_line
+        valuation_basis_reference:
+          type: string
+          minLength: 1
+          maxLength: 200
+    RecordPolicyProcedure:
+      type: object
+      required:
+        - procedure_id
+        - action_key
+        - operator_id
+        - chapter_id
+        - target_id
+        - expected_version
+        - reason
+        - approvals
+        - input
+      additionalProperties: false
+      properties:
+        procedure_id:
+          const: recordPolicy
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        operator_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        target_id:
+          $ref: '#/components/schemas/Uuid'
+        expected_version:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        approvals:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/SetupApproval'
+        input:
+          type: object
+          required:
+            - setting_key
+            - subject_id
+            - ownership
+            - value
+            - value_schema_reference
+            - effective_from
+            - effective_until
+          additionalProperties: false
+          properties:
+            setting_key:
+              $ref: '#/components/schemas/PolicySettingKey'
+            subject_id:
+              oneOf:
+                - $ref: '#/components/schemas/Uuid'
+                - type: 'null'
+            ownership:
+              enum:
+                - operational
+                - financial
+            value:
+              type: string
+              minLength: 1
+              maxLength: 4000
+              description: Exact canonical compact JSON string validated against value_schema_reference.
+            value_schema_reference:
+              type: string
+              minLength: 1
+              maxLength: 200
+            effective_from:
+              $ref: '#/components/schemas/UtcInstant'
+            effective_until:
+              oneOf:
+                - $ref: '#/components/schemas/UtcInstant'
+                - type: 'null'
+          allOf:
+            - if:
+                properties:
+                  setting_key:
+                    enum:
+                      - valuation_rounding
+                      - price
+                      - payment_accounts
+                      - so_sales_policy
+              then:
+                properties:
+                  ownership:
+                    const: financial
+            - if:
+                properties:
+                  setting_key:
+                    enum:
+                      - quantity_scale
+                      - ipc_authorization
+                      - rf_approval_route
+                      - rop
+                      - target_level
+                      - allocation_priority
+                      - purchasing_quotation_policy
+                      - da_authorization
+              then:
+                properties:
+                  ownership:
+                    const: operational
+            - if:
+                properties:
+                  setting_key:
+                    const: reference_series
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    $ref: '#/components/schemas/ReferenceSeriesFamily'
+            - if:
+                properties:
+                  setting_key:
+                    const: reference_series
+                  value_schema_reference:
+                    $ref: '#/components/schemas/FinancialReferenceSeriesFamily'
+              then:
+                properties:
+                  ownership:
+                    const: financial
+            - if:
+                properties:
+                  setting_key:
+                    const: reference_series
+                  value_schema_reference:
+                    $ref: '#/components/schemas/OperationalReferenceSeriesFamily'
+              then:
+                properties:
+                  ownership:
+                    const: operational
+            - if:
+                properties:
+                  setting_key:
+                    const: payment_accounts
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    const: '#/components/schemas/PaymentAccountsPolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: so_sales_policy
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    const: '#/components/schemas/SoSalesPolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: price
+              then:
+                properties:
+                  subject_id:
+                    $ref: '#/components/schemas/Uuid'
+                  value_schema_reference:
+                    const: '#/components/schemas/CataloguePricePolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: quantity_scale
+              then:
+                properties:
+                  subject_id:
+                    $ref: '#/components/schemas/Uuid'
+                  value_schema_reference:
+                    const: '#/components/schemas/CatalogueQuantityPolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: valuation_rounding
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    const: '#/components/schemas/OpeningValuationPolicyValue'
+      allOf:
+        - if:
+            properties:
+              input:
+                properties:
+                  ownership:
+                    const: financial
+          then:
+            properties:
+              approvals:
+                contains:
+                  properties:
+                    authority:
+                      const: FINANCE
+        - if:
+            properties:
+              input:
+                properties:
+                  ownership:
+                    const: operational
+          then:
+            properties:
+              approvals:
+                contains:
+                  properties:
+                    authority:
+                      const: CHAPTER_HEAD
+    ControlledSetupResult:
+      oneOf:
+        - type: object
+          required:
+            - outcome
+            - procedure_id
+            - action_key
+            - target_id
+            - version
+            - audit_id
+            - committed_at
+            - session_effect
+          additionalProperties: false
+          properties:
+            outcome:
+              enum:
+                - committed
+                - replayed
+            procedure_id:
+              enum:
+                - prepareAccount
+                - setAccountStatus
+                - prepareChapter
+                - setMembership
+                - setDuty
+                - setAlternate
+                - recordPolicy
+                - resetMfa
+            action_key:
+              $ref: '#/components/schemas/Uuid'
+            target_id:
+              $ref: '#/components/schemas/Uuid'
+            version:
+              type: integer
+              minimum: 1
+              maximum: 2147483647
+            audit_id:
+              $ref: '#/components/schemas/Uuid'
+            committed_at:
+              $ref: '#/components/schemas/UtcInstant'
+            session_effect:
+              enum:
+                - none
+                - recheck_authority
+                - revoke_all
+                - require_reenrollment
+        - type: object
+          required:
+            - outcome
+            - procedure_id
+            - action_key
+            - code
+            - audit_id
+          additionalProperties: false
+          properties:
+            outcome:
+              const: rejected
+            procedure_id:
+              enum:
+                - prepareAccount
+                - setAccountStatus
+                - prepareChapter
+                - setMembership
+                - setDuty
+                - setAlternate
+                - recordPolicy
+                - resetMfa
+            action_key:
+              $ref: '#/components/schemas/Uuid'
+            code:
+              enum:
+                - operator_denied
+                - approval_required
+                - identity_verification_required
+                - invalid_input
+                - version_conflict
+                - action_key_conflict
+                - setup_blocked
+                - unavailable
+            audit_id:
+              $ref: '#/components/schemas/Uuid'
+
+    BoundedRestriction:
+      type: object
+      additionalProperties: false
+      required:
+        - state
+        - allowed_uses
+        - event_ids
+        - requesting_unit_ids
+        - effective_from
+        - effective_until
+        - interpretation_id
+        - source_condition_reference
+      properties:
+        state:
+          type: string
+          enum:
+            - unrestricted
+            - bounded
+            - uninterpreted
+        allowed_uses:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+            enum:
+              - internal_use
+              - sale
+              - booth_custody
+        event_ids:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Uuid'
+        requesting_unit_ids:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Uuid'
+        effective_from:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        effective_until:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        interpretation_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        source_condition_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 200
+            - type: 'null'
+      description: Verbatim Stage 1 BoundedRestriction vocabulary per ADR 0004.
+
+    EvidencePurpose:
+      type: string
+      enum:
+        - opening_receipt
+        - hold_clearance
+        - actual_issue
+        - quotation_attachment
+        - po_supplier_dr
+        - da_acknowledgment
+        - da_receipt
+        - donor_restriction_resolution
+        - receiving_discrepancy
+        - missing_source_hold
+        - payment_submission_proof
+        - payment_verification_proof
+        - customer_dr_acknowledgment
+        - so_buyer_acceptance_evidence
+      description: >-
+        Additive extension of Stage 1 and Stage 2 EvidencePurpose values with
+        the four Stage 3 purposes. Uploaded and retrieved through Stage 1
+        /evidence* routes and Stage 2/3 GET /candidates/evidence; verified
+        internally via checkEvidenceBinding.
+    EvidenceTarget:
+      type: object
+      additionalProperties: false
+      required:
+        - purpose
+        - record_id
+      properties:
+        purpose:
+          $ref: '#/components/schemas/EvidencePurpose'
+        record_id:
+          $ref: '#/components/schemas/Uuid'
+    EvidenceSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - target
+        - material_version
+        - sha256
+      properties:
+        target:
+          $ref: '#/components/schemas/EvidenceTarget'
+        material_version:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+    EvidenceByteBinding:
+      type: object
+      additionalProperties: false
+      required:
+        - evidence_id
+        - version_id
+        - attachments
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Uuid'
+        version_id:
+          $ref: '#/components/schemas/Uuid'
+        attachments:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - attachment_id
+              - sha256
+            properties:
+              attachment_id:
+                $ref: '#/components/schemas/Uuid'
+              sha256:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+    EvidenceMatchAcknowledgment:
+      type: object
+      additionalProperties: false
+      required:
+        - acknowledgment_id
+        - matched_by
+        - matched_at
+        - recipient_id
+        - acknowledged_at
+        - snapshot
+        - bytes
+      properties:
+        acknowledgment_id:
+          $ref: '#/components/schemas/Uuid'
+        matched_by:
+          $ref: '#/components/schemas/Uuid'
+        matched_at:
+          $ref: '#/components/schemas/UtcInstant'
+        recipient_id:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        acknowledged_at:
+          $ref: '#/components/schemas/UtcInstant'
+        snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        bytes:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+    CheckEvidenceBindingInput:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - actor_id
+        - snapshot
+        - required_bytes
+        - acknowledgment
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        required_bytes:
+          oneOf:
+            - $ref: '#/components/schemas/EvidenceByteBinding'
+            - type: 'null'
+        acknowledgment:
+          oneOf:
+            - $ref: '#/components/schemas/EvidenceMatchAcknowledgment'
+            - type: 'null'
+    CheckEvidenceBindingResult:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - binding
+            - snapshot
+            - acknowledgment_id
+          properties:
+            outcome:
+              const: ready
+            binding:
+              $ref: '#/components/schemas/EvidenceByteBinding'
+            snapshot:
+              $ref: '#/components/schemas/EvidenceSnapshot'
+            acknowledgment_id:
+              $ref: '#/components/schemas/Uuid'
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - reason
+          properties:
+            outcome:
+              const: missing
+            reason:
+              enum:
+                - evidence_missing
+                - acknowledgment_missing
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - reason
+          properties:
+            outcome:
+              const: invalid
+            reason:
+              enum:
+                - object_missing
+                - integrity_failed
+                - unsafe_content
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - reason
+          properties:
+            outcome:
+              const: mismatched
+            reason:
+              enum:
+                - target_mismatch
+                - snapshot_changed
+                - superseded_version
+                - bytes_changed
+                - acknowledgment_invalid
+    EvidenceCandidateAttachment:
+      type: object
+      additionalProperties: false
+      required:
+        - attachment_id
+        - position
+        - media_type
+        - byte_length
+        - sha256
+      properties:
+        attachment_id:
+          $ref: '#/components/schemas/Uuid'
+        position:
+          type: integer
+          minimum: 1
+          maximum: 20
+        media_type:
+          type: string
+          enum:
+            - application/pdf
+            - image/png
+            - image/jpeg
+        byte_length:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+    EvidenceCandidate:
+      type: object
+      additionalProperties: false
+      required:
+        - evidence_id
+        - chapter_id
+        - target
+        - version_id
+        - version
+        - technical_state
+        - uploaded_by
+        - uploaded_by_name
+        - uploaded_by_public_id
+        - uploaded_at
+        - replacement_reason
+        - attachments
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        target:
+          $ref: '#/components/schemas/EvidenceTarget'
+        version_id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        technical_state:
+          const: ready
+        uploaded_by:
+          $ref: '#/components/schemas/Uuid'
+        uploaded_by_name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        uploaded_by_public_id:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        uploaded_at:
+          $ref: '#/components/schemas/UtcInstant'
+        replacement_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        attachments:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/EvidenceCandidateAttachment'
+    EvidenceCandidateList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/EvidenceCandidate'
+        page:
+          $ref: '#/components/schemas/Page'
+
+    BuyerType:
+      type: string
+      enum:
+        - member
+        - external
+    BuyerStatus:
+      type: string
+      enum:
+        - active
+        - archived
+    Buyer:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chapter_id
+        - status
+        - buyer_type
+        - display_name
+        - organization_name
+        - contact_person
+        - phone
+        - email
+        - address
+        - member_reference
+        - notes
+        - login_account_supported
+        - snapshot_on_downstream_records
+        - version
+        - material_version
+        - created_by
+        - updated_by
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          $ref: '#/components/schemas/BuyerStatus'
+        buyer_type:
+          $ref: '#/components/schemas/BuyerType'
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: \S
+        organization_name:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 160
+              pattern: \S
+            - type: 'null'
+        contact_person:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        phone:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 40
+              pattern: \S
+            - type: 'null'
+        email:
+          anyOf:
+            - type: string
+              format: email
+              maxLength: 160
+            - type: 'null'
+        address:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+        member_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        login_account_supported:
+          const: false
+        snapshot_on_downstream_records:
+          const: true
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        created_by:
+          $ref: '#/components/schemas/ActorSummary'
+        updated_by:
+          $ref: '#/components/schemas/ActorSummary'
+        created_at:
+          $ref: '#/components/schemas/UtcInstant'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+    BuyerSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - buyer_id
+        - buyer_material_version
+        - buyer_type
+        - display_name
+        - organization_name
+        - contact_person
+        - phone
+        - email
+        - address
+        - member_reference
+        - login_account_supported
+      properties:
+        buyer_id:
+          $ref: '#/components/schemas/Uuid'
+        buyer_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        buyer_type:
+          $ref: '#/components/schemas/BuyerType'
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: \S
+        organization_name:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 160
+              pattern: \S
+            - type: 'null'
+        contact_person:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        phone:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 40
+              pattern: \S
+            - type: 'null'
+        email:
+          anyOf:
+            - type: string
+              format: email
+              maxLength: 160
+            - type: 'null'
+        address:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+        member_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        login_account_supported:
+          const: false
+    CreateBuyerRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - buyer_type
+        - display_name
+        - organization_name
+        - contact_person
+        - phone
+        - email
+        - address
+        - member_reference
+        - notes
+      properties:
+        buyer_type:
+          $ref: '#/components/schemas/BuyerType'
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: \S
+        organization_name:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 160
+              pattern: \S
+            - type: 'null'
+        contact_person:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        phone:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 40
+              pattern: \S
+            - type: 'null'
+        email:
+          anyOf:
+            - type: string
+              format: email
+              maxLength: 160
+            - type: 'null'
+        address:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+        member_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    ReplaceBuyerRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - status
+        - buyer_type
+        - display_name
+        - organization_name
+        - contact_person
+        - phone
+        - email
+        - address
+        - member_reference
+        - notes
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status:
+          $ref: '#/components/schemas/BuyerStatus'
+        buyer_type:
+          $ref: '#/components/schemas/BuyerType'
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: \S
+        organization_name:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 160
+              pattern: \S
+            - type: 'null'
+        contact_person:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        phone:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 40
+              pattern: \S
+            - type: 'null'
+        email:
+          anyOf:
+            - type: string
+              format: email
+              maxLength: 160
+            - type: 'null'
+        address:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+        member_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    BuyerDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/Buyer'
+    BuyerList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Buyer'
+        page:
+          $ref: '#/components/schemas/Page'
+    BuyerConflict:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - error
+        - failed_intent_committed
+        - current
+        - setup_blockers
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          properties:
+            code:
+              enum:
+                - version_conflict
+                - action_key_conflict
+                - target_locked
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+        failed_intent_committed:
+          const: false
+        current:
+          anyOf:
+            - $ref: '#/components/schemas/Buyer'
+            - type: 'null'
+        setup_blockers:
+          type: array
+          maxItems: 0
+    BuyerCandidate:
+      type: object
+      additionalProperties: false
+      required:
+        - buyer_id
+        - chapter_id
+        - buyer_type
+        - display_name
+        - organization_name
+        - contact_person
+        - phone
+        - email
+        - member_reference
+        - material_version
+        - login_account_supported
+      properties:
+        buyer_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        buyer_type:
+          $ref: '#/components/schemas/BuyerType'
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 160
+          pattern: \S
+        organization_name:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 160
+              pattern: \S
+            - type: 'null'
+        contact_person:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+        phone:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 40
+              pattern: \S
+            - type: 'null'
+        email:
+          anyOf:
+            - type: string
+              format: email
+              maxLength: 160
+            - type: 'null'
+        member_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        login_account_supported:
+          const: false
+    BuyerCandidateList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BuyerCandidate'
+        page:
+          $ref: '#/components/schemas/Page'
+    PaymentAccountCandidate:
+      type: object
+      additionalProperties: false
+      required:
+        - payment_account_id
+        - chapter_id
+        - policy_id
+        - policy_version
+        - channel
+        - account_code
+        - label
+        - treasury_or_account_holder
+        - masked_account_number
+        - active
+      properties:
+        payment_account_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        policy_id:
+          $ref: '#/components/schemas/Uuid'
+        policy_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        channel:
+          $ref: '#/components/schemas/PaymentChannel'
+        account_code:
+          type: string
+          pattern: ^[A-Z0-9_-]{2,40}$
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        treasury_or_account_holder:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        masked_account_number:
+          anyOf:
+            - type: string
+              minLength: 4
+              maxLength: 40
+              pattern: \S
+            - type: 'null'
+        active:
+          const: true
+      allOf:
+        - if:
+            properties:
+              channel:
+                const: gcash
+          then:
+            properties:
+              masked_account_number:
+                type: string
+                minLength: 4
+                maxLength: 40
+                pattern: \S
+        - if:
+            properties:
+              channel:
+                const: cash
+          then:
+            properties:
+              masked_account_number:
+                type: 'null'
+    PaymentAccountCandidateList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PaymentAccountCandidate'
+        page:
+          $ref: '#/components/schemas/Page'
+    SalesOperationName:
+      type: string
+      enum:
+        - createBuyer
+        - replaceBuyer
+      description: Unsafe Stage 3 Buyer (and Ticket 02 Sales Order) operations recoverable through /sales-operations/*.
+    BuyerOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          type: string
+          enum:
+            - createBuyer
+            - replaceBuyer
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          const: buyer
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status_code:
+          type: integer
+          enum:
+            - 200
+            - 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/Buyer'
+    SalesOperationReceipt:
+      oneOf:
+        - $ref: '#/components/schemas/BuyerOperationReceipt'
+      description: Polymorphic committed sales action receipt discriminated by resource_kind.
+    SalesOperationResult:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/SalesOperationReceipt'
+
+x-stage3-supersession:
+  status: full_supersession_of_legacy_placeholders
+  legacy_routes_superseded:
+    - GET /api/v1/chapters/{chapter_id}/buyers
+    - POST /api/v1/chapters/{chapter_id}/buyers
+    - GET /api/v1/chapters/{chapter_id}/sales-orders
+    - POST /api/v1/chapters/{chapter_id}/sales-orders
+    - GET /api/v1/chapters/{chapter_id}/sales-orders/{id}
+    - GET /api/v1/chapters/{chapter_id}/sales-orders/{id}/print
+    - POST /api/v1/chapters/{chapter_id}/sales-orders/{id}/submit
+    - POST /api/v1/chapters/{chapter_id}/sales-orders/{id}/review
+    - POST /api/v1/chapters/{chapter_id}/sales-orders/{id}/revise
+    - POST /api/v1/chapters/{chapter_id}/sales-orders/{id}/cancel
+    - POST /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/contact-logs
+    - POST /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/acceptance
+    - POST /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/split-demand
+    - GET /api/v1/chapters/{chapter_id}/handovers
+    - POST /api/v1/chapters/{chapter_id}/handovers
+    - GET /api/v1/chapters/{chapter_id}/handovers/{id}
+    - GET /api/v1/chapters/{chapter_id}/operations/by-idempotency-key/{key}
+    - POST /api/v1/handovers
+    - GET /api/v1/handovers
+    - GET /api/v1/handovers/{id}
+    - GET /api/v1/operations/by-idempotency-key/{key}
+  notes: >-
+    Canonical Stage 3 routes under /api/v1/chapters/{chapter_id}/... completely
+    supersede all non-canonical legacy placeholder routes for buyers, sales
+    orders, and handovers.
+x-stage1-stage2-compatibility:
+  existing_operations_intact: true
+  additive_extensions_only:
+    - Stage 1 /evidence* and Stage 2 /candidates/evidence extended additively with 4 Stage 3 EvidencePurpose values.
+    - Future Stage 3 tickets extend Stage 2 RepF/PO/Receiving and GET /alerts additively without altering existing Stage 1/2 contracts.
+x-controlled-procedures:
+  recordPolicy:
+    input:
+      $ref: '#/components/schemas/RecordPolicyProcedure'
+    output:
+      $ref: '#/components/schemas/ControlledSetupResult'
+    transport: controlled-command-only; no HTTP route; executable command syntax belongs to later runtime implementation
+x-stage3-action-duties:
+  buyers.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - INVENTORY
+    - DISPATCH
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  buyers.manage:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - CHAPTER_HEAD
+  payment_accounts.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - DISPATCH
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  evidence.read:
+    - INVENTORY
+    - RECEIVING
+    - DISPATCH
+    - RF_APPROVER
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - PURCHASING
+    - BUDGET_APPROVER
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+x-stage3-policy-values:
+  reference_series_so:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/SoReferenceSeriesPolicyValue'
+  reference_series_dr:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/DrReferenceSeriesPolicyValue'
+  reference_series_si:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/SiReferenceSeriesPolicyValue'
+  reference_series_or:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/OrReferenceSeriesPolicyValue'
+  payment_accounts:
+    setting_key: payment_accounts
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/PaymentAccountsPolicyValue'
+  so_sales_policy:
+    setting_key: so_sales_policy
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/SoSalesPolicyValue'
+x-stage1-reused-policy-values:
+  price:
+    subject_scope: variant
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/CataloguePricePolicyValue'
+  quantity_scale:
+    subject_scope: variant
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/CatalogueQuantityPolicyValue'
+  valuation_rounding:
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/OpeningValuationPolicyValue'
+x-reference-series-policy-identity:
+  setting_key: reference_series
+  discriminator: value_schema_reference
+  subject_id: null
+  applicability_key:
+    - chapter_id
+    - setting_key
+    - subject_id
+    - value_schema_reference
+  families:
+    opening:
+      schema:
+        $ref: '#/components/schemas/OpeningReferencePolicyValue'
+      consumers:
+        - submitIpc
+        - postOpeningRm
+        - postReceivingReport
+      counter_scopes:
+        - IPC
+        - RM
+    internal_rf:
+      schema:
+        $ref: '#/components/schemas/RfReferenceSeriesPolicyValue'
+      consumers:
+        - submitInternalRf
+      counter_scopes:
+        - RF
+    actual_issue:
+      schema:
+        $ref: '#/components/schemas/IssueReferenceSeriesPolicyValue'
+      consumers:
+        - prepareActualIssue
+      counter_scopes:
+        - IS_AR
+    repf:
+      schema:
+        $ref: '#/components/schemas/RepfReferenceSeriesPolicyValue'
+      consumers:
+        - submitRepf
+      counter_scopes:
+        - REPF
+    purchase_order:
+      schema:
+        $ref: '#/components/schemas/PoReferenceSeriesPolicyValue'
+      consumers:
+        - approvePurchaseOrder
+      counter_scopes:
+        - PO
+    donation_acknowledgment:
+      schema:
+        $ref: '#/components/schemas/DaReferenceSeriesPolicyValue'
+      consumers:
+        - acknowledgeDonation
+      counter_scopes:
+        - DA
+    sales_order:
+      schema:
+        $ref: '#/components/schemas/SoReferenceSeriesPolicyValue'
+      consumers:
+        - submitSalesOrder
+      counter_scopes:
+        - SO
+    customer_dr:
+      schema:
+        $ref: '#/components/schemas/DrReferenceSeriesPolicyValue'
+      consumers:
+        - prepareCustomerRelease
+      counter_scopes:
+        - DR
+    sales_invoice:
+      schema:
+        $ref: '#/components/schemas/SiReferenceSeriesPolicyValue'
+      consumers:
+        - issueSalesInvoice
+      counter_scopes:
+        - SI
+    official_receipt:
+      schema:
+        $ref: '#/components/schemas/OrReferenceSeriesPolicyValue'
+      consumers:
+        - verifyPaymentAndIssueOr
+      counter_scopes:
+        - OR
+  description: >-
+    Extends Stage 1 and Stage 2 reference_series family identity additively
+    with SO, DR (operational / CHAPTER_HEAD), and SI, OR (financial / FINANCE).
+x-stage3-clock-invariants:
+  rsv_01_available_stock_hours: 48
+  rsv_04_backorder_funding_hours: 48
+  clock_basis: elapsed_utc_hours
+  boundary_rule: 'now >= expires_at'
+  configurable_via_policy: false
+  public_clock_bypass_permitted: false
+  description: >-
+    Both 48-elapsed-hour UTC clocks (RSV-01 unpaid available stock reservation
+    and RSV-04 accepted backorder funding) are fixed domain invariants enforced
+    under commit-time row locks and durable internal/CLI catch-up.
+x-stage3-evidence-participants:
+  checkEvidenceBinding:
+    owner: Leader
+    consumers:
+      - Glenn so_buyer_acceptance_evidence binding (Ticket 02)
+      - Efren payment_submission_proof and payment_verification_proof binding (Ticket 03)
+      - Efren customer_dr_acknowledgment dual-mode binding (Ticket 05)
+    input:
+      $ref: '#/components/schemas/CheckEvidenceBindingInput'
+    output:
+      $ref: '#/components/schemas/CheckEvidenceBindingResult'
+    description: >-
+      Reused verbatim from Stage 1 and Stage 2. Internal synchronous participant
+      with zero public HTTP readiness-token routes.
