@@ -673,6 +673,1842 @@ cases:
           next_cursor: null
           snapshot_version: 3
 
+  - name: stage3-02-create-sales-order-created
+    operationId: createSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000301
+      body:
+        buyer_id: a1000000-0000-4000-8000-000000000001
+        buyer_material_version: 1
+        order_kind: standard
+        pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+        lines:
+          - variant_id: e1000000-0000-4000-8000-000000000001
+            unit_id: e2000000-0000-4000-8000-000000000001
+            ordered_quantity: '8'
+            discount_percent: '5.00'
+            discount_reason: Youth cooperative bulk merchandise discount.
+            notes: Chapter shirt bundle
+        notes: Initial draft before stock check.
+    response:
+      status: '201'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: null
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: draft
+          version: 1
+          material_version: 1
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: null
+          discount_total_php: null
+          net_total_php: null
+          price_policy_status: unpriced
+          so_sales_policy_id: null
+          so_sales_policy_version: null
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by: null
+          reviewed_at: null
+          review_decision: null
+          review_reason: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          acceptance_summary: null
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '0'
+              demand_state: unsplit
+              approved_unit_price_php: null
+              price_policy_id: null
+              price_policy_version: null
+              discount_percent: '5.00'
+              discount_reason: Youth cooperative bulk merchandise discount.
+              effective_unit_price_php: null
+              line_net_php: null
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations: []
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Initial draft before stock check.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:01:00.000000Z'
+
+  - name: stage3-02-replace-sales-order-ok
+    operationId: replaceSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000302
+      body:
+        expected_version: 1
+        expected_material_version: 1
+        buyer_id: a1000000-0000-4000-8000-000000000001
+        buyer_material_version: 1
+        order_kind: standard
+        pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+        lines:
+          - variant_id: e1000000-0000-4000-8000-000000000001
+            unit_id: e2000000-0000-4000-8000-000000000001
+            ordered_quantity: '8'
+            discount_percent: '0.00'
+            discount_reason: null
+            notes: Chapter shirt bundle
+        notes: Updated draft at standard approved price.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: null
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: draft
+          version: 2
+          material_version: 2
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: null
+          discount_total_php: null
+          net_total_php: null
+          price_policy_status: unpriced
+          so_sales_policy_id: null
+          so_sales_policy_version: null
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by: null
+          reviewed_at: null
+          review_decision: null
+          review_reason: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          acceptance_summary: null
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '0'
+              demand_state: unsplit
+              approved_unit_price_php: null
+              price_policy_id: null
+              price_policy_version: null
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: null
+              line_net_php: null
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations: []
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Updated draft at standard approved price.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:02:00.000000Z'
+
+  - name: stage3-02-submit-sales-order-setup-blocked
+    operationId: submitSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000303
+      body:
+        expected_version: 2
+        expected_material_version: 2
+        notes: Attempt submit before price and SO reference series policies are active.
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000301
+        error:
+          code: setup_blocked
+          message: Required SO reference_series or variant price policy is missing.
+        failed_intent_committed: false
+        current: null
+        setup_blockers:
+          - setting_key: reference_series
+            subject_id: null
+            state: missing
+            approval_owner: CHAPTER_HEAD
+            message: CHAPTER_HEAD-approved SO reference_series policy is required before submission.
+          - setting_key: price
+            subject_id: e1000000-0000-4000-8000-000000000001
+            state: missing
+            approval_owner: FINANCE
+            message: FINANCE-approved CataloguePricePolicyValue is required for variant e1000000-0000-4000-8000-000000000001.
+
+  - name: stage3-02-submit-sales-order-ok
+    operationId: submitSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000304
+      body:
+        expected_version: 2
+        expected_material_version: 2
+        notes: Submit SO for independent Sales Reviewer approval.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: pending_review
+          version: 3
+          material_version: 3
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '2000.00'
+          discount_total_php: '0.00'
+          net_total_php: '2000.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by: null
+          reviewed_at: null
+          review_decision: null
+          review_reason: null
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          acceptance_summary: null
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '0'
+              demand_state: unsplit
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '2000.00'
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations: []
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Submit SO for independent Sales Reviewer approval.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:03:00.000000Z'
+
+  - name: stage3-02-list-sales-orders-picker-ok
+    operationId: listSalesOrders
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        q: CEBSO-2026
+        eligible_for: review
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - id: d1000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_reference: CEBSO-2026-000001
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: 12 Osmena Blvd, Cebu City
+              member_reference: null
+              login_account_supported: false
+            order_kind: standard
+            status: pending_review
+            version: 3
+            material_version: 3
+            pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+            currency: PHP
+            gross_total_php: '2000.00'
+            discount_total_php: '0.00'
+            net_total_php: '2000.00'
+            price_policy_status: bound_from_stage1_price
+            so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+            so_sales_policy_version: 1
+            prepared_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            reviewed_by: null
+            reviewed_at: null
+            review_decision: null
+            review_reason: null
+            canceled_by: null
+            canceled_at: null
+            cancellation_reason: null
+            acceptance_summary: null
+            lines:
+              - id: d2000000-0000-4000-8000-000000000001
+                line_number: 1
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                ordered_quantity: '8'
+                reserved_quantity: '0'
+                shortage_quantity: '0'
+                accepted_backorder_quantity: '0'
+                fulfilled_quantity: '0'
+                canceled_quantity: '0'
+                demand_state: unsplit
+                approved_unit_price_php: '250.00'
+                price_policy_id: 73000000-0000-4000-8000-000000000010
+                price_policy_version: 1
+                discount_percent: '0.00'
+                discount_reason: null
+                effective_unit_price_php: '250.00'
+                line_net_php: '2000.00'
+                rsv_01_expires_at: null
+                rsv_04_funding_expires_at: null
+                notes: Chapter shirt bundle
+            reservations: []
+            financial_resolution_status: none
+            blocks_so_closure: false
+            financial_resolution_obligations: []
+            notes: Submit SO for independent Sales Reviewer approval.
+            created_at: '2026-11-29T04:01:00.000000Z'
+            updated_at: '2026-11-29T04:03:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+
+  - name: stage3-02-review-sales-order-self-review-denied
+    operationId: reviewSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000305
+      body:
+        expected_version: 3
+        expected_material_version: 3
+        decision: approve
+        reason: Attempted self-review by preparer.
+    response:
+      status: '403'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000302
+        error:
+          code: independence_required
+          message: GOV-07 requires an independent reviewer distinct from the Sales Order preparer.
+
+  - name: stage3-02-review-sales-order-return-missing-reason-422
+    operationId: reviewSalesOrder
+    request_valid: false
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000306
+      body:
+        expected_version: 3
+        expected_material_version: 3
+        decision: return
+        reason: null
+    response:
+      status: '422'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000303
+        error:
+          code: invalid_input
+          message: Returning a Sales Order requires a non-blank reason.
+          fields:
+            - pointer: /reason
+              code: required
+              message: Reason is required when decision is return.
+
+  - name: stage3-02-review-sales-order-return-ac14
+    operationId: reviewSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000307
+      body:
+        expected_version: 3
+        expected_material_version: 3
+        decision: return
+        reason: Confirm delivery contact note before approval.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: returned_for_revision
+          version: 4
+          material_version: 4
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '2000.00'
+          discount_total_php: '0.00'
+          net_total_php: '2000.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          reviewed_at: '2026-11-29T04:05:00.000000Z'
+          review_decision: return
+          review_reason: Confirm delivery contact note before approval.
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          acceptance_summary: null
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '0'
+              demand_state: unsplit
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '2000.00'
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations: []
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Submit SO for independent Sales Reviewer approval.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:05:00.000000Z'
+
+  - name: stage3-02-revise-sales-order-ac14
+    operationId: reviseSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000308
+      body:
+        expected_version: 4
+        expected_material_version: 4
+        reason: Reopen returned SO to add buyer contact confirmation while preserving CEBSO-2026-000001.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: draft
+          version: 5
+          material_version: 5
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '2000.00'
+          discount_total_php: '0.00'
+          net_total_php: '2000.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          reviewed_at: '2026-11-29T04:05:00.000000Z'
+          review_decision: return
+          review_reason: Confirm delivery contact note before approval.
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          acceptance_summary: null
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '0'
+              demand_state: unsplit
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '2000.00'
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations: []
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Submit SO for independent Sales Reviewer approval.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:07:00.000000Z'
+
+  - name: stage3-02-review-sales-order-approve-ok
+    operationId: reviewSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000309
+      body:
+        expected_version: 6
+        expected_material_version: 6
+        decision: approve
+        reason: Approved prices and terms verified independently.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: approved
+          version: 7
+          material_version: 7
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '2000.00'
+          discount_total_php: '0.00'
+          net_total_php: '2000.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          reviewed_at: '2026-11-29T04:10:00.000000Z'
+          review_decision: approve
+          review_reason: Approved prices and terms verified independently.
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          acceptance_summary: null
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '0'
+              demand_state: unsplit
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '2000.00'
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations: []
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Contact confirmed with Mara Santos.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:10:00.000000Z'
+
+  - name: stage3-02-reserve-sales-order-stock-ac12
+    operationId: reserveSalesOrderStock
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000310
+      body:
+        expected_version: 7
+        expected_material_version: 7
+        mode: deterministic
+        targets: []
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: approved
+          version: 8
+          material_version: 8
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '2000.00'
+          discount_total_php: '0.00'
+          net_total_php: '2000.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          reviewed_at: '2026-11-29T04:10:00.000000Z'
+          review_decision: approve
+          review_reason: Approved prices and terms verified independently.
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          acceptance_summary: null
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '5'
+              shortage_quantity: '3'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '0'
+              demand_state: reserved_unpaid
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '2000.00'
+              rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations:
+            - reservation_id: d3000000-0000-4000-8000-000000000001
+              so_id: d1000000-0000-4000-8000-000000000001
+              so_line_id: d2000000-0000-4000-8000-000000000001
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              status: reserved_unpaid
+              quantity: '5'
+              consumed_quantity: '0'
+              released_quantity: '0'
+              intervals:
+                - lot_id: f1000000-0000-4000-8000-000000000001
+                  basis_segment_id: f2000000-0000-4000-8000-000000000001
+                  offset_quantity: '0'
+                  quantity: '5'
+              source_lot_condition: usable
+              source_lot_custody: stockroom
+              excluded_non_saleable_lot_ids:
+                - f1000000-0000-4000-8000-000000000002
+                - f1000000-0000-4000-8000-000000000003
+              rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+              created_at: '2026-11-29T04:15:00.000000Z'
+              updated_at: '2026-11-29T04:15:00.000000Z'
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Contact confirmed with Mara Santos.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:15:00.000000Z'
+
+  - name: stage3-02-record-sales-order-acceptance-backorder-ok
+    operationId: recordSalesOrderAcceptance
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000311
+      body:
+        expected_version: 8
+        expected_material_version: 8
+        decision: backorder
+        accepted_at: '2026-11-29T04:20:00.000000Z'
+        channel: phone
+        evidence_id: c4000000-0000-4000-8000-000000000011
+        evidence_version_id: c4000000-0000-4000-8000-000000000012
+        evidence_sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        line_decisions:
+          - so_line_id: d2000000-0000-4000-8000-000000000001
+            accepted_available_quantity: '5'
+            accepted_backorder_quantity: '3'
+            declined_quantity: '0'
+        notes: Buyer accepts 5 available units and 3 backorder units.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: approved
+          version: 9
+          material_version: 9
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '2000.00'
+          discount_total_php: '0.00'
+          net_total_php: '2000.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          reviewed_at: '2026-11-29T04:10:00.000000Z'
+          review_decision: approve
+          review_reason: Approved prices and terms verified independently.
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          acceptance_summary:
+            decision: backorder
+            accepted_at: '2026-11-29T04:20:00.000000Z'
+            channel: phone
+            recorded_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000011
+              matched_by: 10000000-0000-4000-8000-000000000010
+              matched_at: '2026-11-29T04:20:00.000000Z'
+              recipient_id: a1000000-0000-4000-8000-000000000001
+              acknowledged_at: '2026-11-29T04:20:00.000000Z'
+              snapshot:
+                target:
+                  purpose: so_buyer_acceptance_evidence
+                  record_id: d1000000-0000-4000-8000-000000000001
+                material_version: 8
+                sha256: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000011
+                version_id: c4000000-0000-4000-8000-000000000012
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000013
+                    sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            notes: Buyer accepts 5 available units and 3 backorder units.
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '5'
+              shortage_quantity: '3'
+              accepted_backorder_quantity: '3'
+              fulfilled_quantity: '0'
+              canceled_quantity: '0'
+              demand_state: backorder_awaiting_deposit
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '2000.00'
+              rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+              rsv_04_funding_expires_at: '2026-12-01T04:20:00.000000Z'
+              notes: Chapter shirt bundle
+          reservations:
+            - reservation_id: d3000000-0000-4000-8000-000000000001
+              so_id: d1000000-0000-4000-8000-000000000001
+              so_line_id: d2000000-0000-4000-8000-000000000001
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              status: reserved_unpaid
+              quantity: '5'
+              consumed_quantity: '0'
+              released_quantity: '0'
+              intervals:
+                - lot_id: f1000000-0000-4000-8000-000000000001
+                  basis_segment_id: f2000000-0000-4000-8000-000000000001
+                  offset_quantity: '0'
+                  quantity: '5'
+              source_lot_condition: usable
+              source_lot_custody: stockroom
+              excluded_non_saleable_lot_ids:
+                - f1000000-0000-4000-8000-000000000002
+                - f1000000-0000-4000-8000-000000000003
+              rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+              created_at: '2026-11-29T04:15:00.000000Z'
+              updated_at: '2026-11-29T04:15:00.000000Z'
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Contact confirmed with Mara Santos.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:20:00.000000Z'
+
+  - name: stage3-02-record-sales-order-acceptance-decline-releases-reservations
+    operationId: recordSalesOrderAcceptance
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000002
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000312
+      body:
+        expected_version: 4
+        expected_material_version: 4
+        decision: decline
+        accepted_at: '2026-11-29T04:22:00.000000Z'
+        channel: phone
+        evidence_id: null
+        evidence_version_id: null
+        evidence_sha256: null
+        line_decisions:
+          - so_line_id: d2000000-0000-4000-8000-000000000002
+            accepted_available_quantity: '0'
+            accepted_backorder_quantity: '0'
+            declined_quantity: '4'
+        notes: Buyer declined partial order; auto-cancel and release reservation.
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000002
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000002
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: canceled
+          version: 5
+          material_version: 5
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '1000.00'
+          discount_total_php: '0.00'
+          net_total_php: '0.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          reviewed_at: '2026-11-29T04:12:00.000000Z'
+          review_decision: approve
+          review_reason: Approved.
+          canceled_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          canceled_at: '2026-11-29T04:22:00.000000Z'
+          cancellation_reason: Buyer declined partial fulfillment terms (SO-05).
+          acceptance_summary:
+            decision: decline
+            accepted_at: '2026-11-29T04:22:00.000000Z'
+            channel: phone
+            recorded_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            evidence_binding: null
+            notes: Buyer declined partial order; auto-cancel and release reservation.
+          lines:
+            - id: d2000000-0000-4000-8000-000000000002
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '4'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '4'
+              demand_state: canceled
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '0.00'
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Declined partial lot
+          reservations:
+            - reservation_id: d3000000-0000-4000-8000-000000000002
+              so_id: d1000000-0000-4000-8000-000000000002
+              so_line_id: d2000000-0000-4000-8000-000000000002
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              status: released
+              quantity: '2'
+              consumed_quantity: '0'
+              released_quantity: '2'
+              intervals: []
+              source_lot_condition: usable
+              source_lot_custody: stockroom
+              excluded_non_saleable_lot_ids: []
+              rsv_01_expires_at: null
+              created_at: '2026-11-29T04:15:00.000000Z'
+              updated_at: '2026-11-29T04:22:00.000000Z'
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Declined order auto-released reservations.
+          created_at: '2026-11-29T04:05:00.000000Z'
+          updated_at: '2026-11-29T04:22:00.000000Z'
+
+  - name: stage3-02-record-sales-order-communication-created
+    operationId: recordSalesOrderCommunication
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000313
+      body:
+        expected_so_version: 9
+        channel: phone
+        purpose: shortage_lead_time_notice
+        outcome: reached_confirmed
+        communicated_at: '2026-11-29T04:25:00.000000Z'
+        summary: Confirmed 48-hour RSV-01 payment hold and RSV-04 backorder deposit deadline with Mara Santos.
+        next_follow_up_at: '2026-11-30T04:00:00.000000Z'
+    response:
+      status: '201'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d4000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000001
+          channel: phone
+          purpose: shortage_lead_time_notice
+          outcome: reached_confirmed
+          communicated_at: '2026-11-29T04:25:00.000000Z'
+          officer:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          summary: Confirmed 48-hour RSV-01 payment hold and RSV-04 backorder deposit deadline with Mara Santos.
+          next_follow_up_at: '2026-11-30T04:00:00.000000Z'
+          clears_expiry_alert: false
+          version: 1
+          material_version: 1
+          created_at: '2026-11-29T04:25:00.000000Z'
+
+  - name: stage3-02-list-sales-order-communications-ok
+    operationId: listSalesOrderCommunications
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      query:
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - id: d4000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: d1000000-0000-4000-8000-000000000001
+            channel: phone
+            purpose: shortage_lead_time_notice
+            outcome: reached_confirmed
+            communicated_at: '2026-11-29T04:25:00.000000Z'
+            officer:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            summary: Confirmed 48-hour RSV-01 payment hold and RSV-04 backorder deposit deadline with Mara Santos.
+            next_follow_up_at: '2026-11-30T04:00:00.000000Z'
+            clears_expiry_alert: false
+            version: 1
+            material_version: 1
+            created_at: '2026-11-29T04:25:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+
+  - name: stage3-02-cancel-sales-order-with-stage4-seam-ac20
+    operationId: cancelSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 41000000-0000-4000-8000-000000000314
+      body:
+        expected_version: 9
+        expected_material_version: 9
+        reason: Buyer requested cancellation after partial deposit; preserve history and open Stage 4 obligation.
+        cancel_line_ids: null
+    response:
+      status: '200'
+      headers:
+        X-Action-Replayed: 'false'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: canceled
+          version: 10
+          material_version: 10
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '2000.00'
+          discount_total_php: '0.00'
+          net_total_php: '0.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          reviewed_at: '2026-11-29T04:10:00.000000Z'
+          review_decision: approve
+          review_reason: Approved prices and terms verified independently.
+          canceled_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          canceled_at: '2026-11-29T04:30:00.000000Z'
+          cancellation_reason: Buyer requested cancellation after partial deposit; preserve history and open Stage 4 obligation.
+          acceptance_summary:
+            decision: backorder
+            accepted_at: '2026-11-29T04:20:00.000000Z'
+            channel: phone
+            recorded_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000011
+              matched_by: 10000000-0000-4000-8000-000000000010
+              matched_at: '2026-11-29T04:20:00.000000Z'
+              recipient_id: a1000000-0000-4000-8000-000000000001
+              acknowledged_at: '2026-11-29T04:20:00.000000Z'
+              snapshot:
+                target:
+                  purpose: so_buyer_acceptance_evidence
+                  record_id: d1000000-0000-4000-8000-000000000001
+                material_version: 8
+                sha256: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000011
+                version_id: c4000000-0000-4000-8000-000000000012
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000013
+                    sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            notes: Buyer accepts 5 available units and 3 backorder units.
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '8'
+              demand_state: canceled
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '0.00'
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations:
+            - reservation_id: d3000000-0000-4000-8000-000000000001
+              so_id: d1000000-0000-4000-8000-000000000001
+              so_line_id: d2000000-0000-4000-8000-000000000001
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              status: released
+              quantity: '5'
+              consumed_quantity: '0'
+              released_quantity: '5'
+              intervals: []
+              source_lot_condition: usable
+              source_lot_custody: stockroom
+              excluded_non_saleable_lot_ids:
+                - f1000000-0000-4000-8000-000000000002
+                - f1000000-0000-4000-8000-000000000003
+              rsv_01_expires_at: null
+              created_at: '2026-11-29T04:15:00.000000Z'
+              updated_at: '2026-11-29T04:30:00.000000Z'
+          financial_resolution_status: pending_stage4_resolution
+          blocks_so_closure: true
+          financial_resolution_obligations:
+            - obligation_id: d5000000-0000-4000-8000-000000000001
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              so_id: d1000000-0000-4000-8000-000000000001
+              so_line_id: d2000000-0000-4000-8000-000000000001
+              status: pending_stage4_resolution
+              kind: funded_so_cancellation
+              amount_php: '400.00'
+              or_ids:
+                - d6000000-0000-4000-8000-000000000001
+              repf_id: d7000000-0000-4000-8000-000000000001
+              po_id: d8000000-0000-4000-8000-000000000001
+              linked_demand_canceled: true
+              blocks_so_closure: true
+              read_only_in_stage3: true
+              reason: Funded SO canceled with verified deposit and open supplier PO; requires Stage 4 Finance resolution (PAY-12, AC-20).
+              created_at: '2026-11-29T04:30:00.000000Z'
+          notes: Contact confirmed with Mara Santos.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:30:00.000000Z'
+
+  - name: stage3-02-read-sales-order-ok
+    operationId: readSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: canceled
+          version: 10
+          material_version: 10
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '2000.00'
+          discount_total_php: '0.00'
+          net_total_php: '0.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          reviewed_at: '2026-11-29T04:10:00.000000Z'
+          review_decision: approve
+          review_reason: Approved prices and terms verified independently.
+          canceled_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          canceled_at: '2026-11-29T04:30:00.000000Z'
+          cancellation_reason: Buyer requested cancellation after partial deposit; preserve history and open Stage 4 obligation.
+          acceptance_summary:
+            decision: backorder
+            accepted_at: '2026-11-29T04:20:00.000000Z'
+            channel: phone
+            recorded_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            evidence_binding:
+              acknowledgment_id: c5000000-0000-4000-8000-000000000011
+              matched_by: 10000000-0000-4000-8000-000000000010
+              matched_at: '2026-11-29T04:20:00.000000Z'
+              recipient_id: a1000000-0000-4000-8000-000000000001
+              acknowledged_at: '2026-11-29T04:20:00.000000Z'
+              snapshot:
+                target:
+                  purpose: so_buyer_acceptance_evidence
+                  record_id: d1000000-0000-4000-8000-000000000001
+                material_version: 8
+                sha256: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+              bytes:
+                evidence_id: c4000000-0000-4000-8000-000000000011
+                version_id: c4000000-0000-4000-8000-000000000012
+                attachments:
+                  - attachment_id: c4000000-0000-4000-8000-000000000013
+                    sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            notes: Buyer accepts 5 available units and 3 backorder units.
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '8'
+              demand_state: canceled
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '0.00'
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations:
+            - reservation_id: d3000000-0000-4000-8000-000000000001
+              so_id: d1000000-0000-4000-8000-000000000001
+              so_line_id: d2000000-0000-4000-8000-000000000001
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              status: released
+              quantity: '5'
+              consumed_quantity: '0'
+              released_quantity: '5'
+              intervals: []
+              source_lot_condition: usable
+              source_lot_custody: stockroom
+              excluded_non_saleable_lot_ids:
+                - f1000000-0000-4000-8000-000000000002
+                - f1000000-0000-4000-8000-000000000003
+              rsv_01_expires_at: null
+              created_at: '2026-11-29T04:15:00.000000Z'
+              updated_at: '2026-11-29T04:30:00.000000Z'
+          financial_resolution_status: pending_stage4_resolution
+          blocks_so_closure: true
+          financial_resolution_obligations:
+            - obligation_id: d5000000-0000-4000-8000-000000000001
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              so_id: d1000000-0000-4000-8000-000000000001
+              so_line_id: d2000000-0000-4000-8000-000000000001
+              status: pending_stage4_resolution
+              kind: funded_so_cancellation
+              amount_php: '400.00'
+              or_ids:
+                - d6000000-0000-4000-8000-000000000001
+              repf_id: d7000000-0000-4000-8000-000000000001
+              po_id: d8000000-0000-4000-8000-000000000001
+              linked_demand_canceled: true
+              blocks_so_closure: true
+              read_only_in_stage3: true
+              reason: Funded SO canceled with verified deposit and open supplier PO; requires Stage 4 Finance resolution (PAY-12, AC-20).
+              created_at: '2026-11-29T04:30:00.000000Z'
+          notes: Contact confirmed with Mara Santos.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:30:00.000000Z'
+
+  - name: stage3-02-list-sales-order-history-ok
+    operationId: listSalesOrderHistory
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      query:
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - id: d9000000-0000-4000-8000-000000000002
+            version: 10
+            material_version: 10
+            action: canceled
+            from_status: approved
+            to_status: canceled
+            actor:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            reason: Buyer requested cancellation after partial deposit; preserve history and open Stage 4 obligation.
+            so_reference: CEBSO-2026-000001
+            occurred_at: '2026-11-29T04:30:00.000000Z'
+          - id: d9000000-0000-4000-8000-000000000001
+            version: 4
+            material_version: 4
+            action: returned_for_revision
+            from_status: pending_review
+            to_status: returned_for_revision
+            actor:
+              user_id: 10000000-0000-4000-8000-000000000012
+              display_name: Nadia Reviewer
+            reason: Confirm delivery contact note before approval.
+            so_reference: CEBSO-2026-000001
+            occurred_at: '2026-11-29T04:05:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+
+  - name: stage3-02-read-sales-order-version-ac14
+    operationId: readSalesOrderVersion
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+        version: 4
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000001
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          buyer_snapshot:
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_material_version: 1
+            buyer_type: external
+            display_name: Cebu Youth Cooperative
+            organization_name: Cebu Youth Cooperative Inc.
+            contact_person: Mara Santos
+            phone: '+63-917-555-0142'
+            email: orders@cebuyouth.invalid
+            address: 12 Osmena Blvd, Cebu City
+            member_reference: null
+            login_account_supported: false
+          order_kind: standard
+          status: returned_for_revision
+          version: 4
+          material_version: 4
+          pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+          currency: PHP
+          gross_total_php: '2000.00'
+          discount_total_php: '0.00'
+          net_total_php: '2000.00'
+          price_policy_status: bound_from_stage1_price
+          so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+          so_sales_policy_version: 1
+          prepared_by:
+            user_id: 10000000-0000-4000-8000-000000000010
+            display_name: Glenn Sales
+          reviewed_by:
+            user_id: 10000000-0000-4000-8000-000000000012
+            display_name: Nadia Reviewer
+          reviewed_at: '2026-11-29T04:05:00.000000Z'
+          review_decision: return
+          review_reason: Confirm delivery contact note before approval.
+          canceled_by: null
+          canceled_at: null
+          cancellation_reason: null
+          acceptance_summary: null
+          lines:
+            - id: d2000000-0000-4000-8000-000000000001
+              line_number: 1
+              variant_id: e1000000-0000-4000-8000-000000000001
+              unit_id: e2000000-0000-4000-8000-000000000001
+              quantity_scale: 0
+              ordered_quantity: '8'
+              reserved_quantity: '0'
+              shortage_quantity: '0'
+              accepted_backorder_quantity: '0'
+              fulfilled_quantity: '0'
+              canceled_quantity: '0'
+              demand_state: unsplit
+              approved_unit_price_php: '250.00'
+              price_policy_id: 73000000-0000-4000-8000-000000000010
+              price_policy_version: 1
+              discount_percent: '0.00'
+              discount_reason: null
+              effective_unit_price_php: '250.00'
+              line_net_php: '2000.00'
+              rsv_01_expires_at: null
+              rsv_04_funding_expires_at: null
+              notes: Chapter shirt bundle
+          reservations: []
+          financial_resolution_status: none
+          blocks_so_closure: false
+          financial_resolution_obligations: []
+          notes: Submit SO for independent Sales Reviewer approval.
+          created_at: '2026-11-29T04:01:00.000000Z'
+          updated_at: '2026-11-29T04:05:00.000000Z'
+
+  - name: stage3-02-list-sales-order-related-ok
+    operationId: listSalesOrderRelatedRecords
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+      query:
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - kind: repf
+            id: d7000000-0000-4000-8000-000000000001
+            so_line_id: d2000000-0000-4000-8000-000000000001
+            reference: CEBREPF-2026-000004
+            material_version: 2
+            state: approved
+            linked_demand_canceled: true
+          - kind: financial_resolution_obligation
+            id: d5000000-0000-4000-8000-000000000001
+            so_line_id: d2000000-0000-4000-8000-000000000001
+            reference: null
+            material_version: 1
+            state: pending_stage4_resolution
+            linked_demand_canceled: true
+        page:
+          next_cursor: null
+          snapshot_version: 1
+
+  - name: stage3-02-print-sales-order-ok
+    operationId: printSalesOrder
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        so_id: d1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      media_type: text/html
+      headers:
+        Cache-Control: no-store
+        Content-Security-Policy: "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        X-Content-Type-Options: nosniff
+      body: '<!doctype html><html><body><h1>CEBSO-2026-000001</h1><p>Buyer: Cebu Youth Cooperative</p><p>Status: canceled (pending_stage4_resolution)</p></body></html>'
+
+  - name: stage3-02-find-sales-operation-by-key-so-ok
+    operationId: findSalesOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: submitSalesOrder
+        action_key: 41000000-0000-4000-8000-000000000304
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4a000000-0000-4000-8000-000000000304
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000010
+          operation_name: submitSalesOrder
+          action_key: 41000000-0000-4000-8000-000000000304
+          resource_kind: sales_order
+          resource_id: d1000000-0000-4000-8000-000000000001
+          committed_version: 3
+          committed_material_version: 3
+          status_code: 200
+          committed_at: '2026-11-29T04:03:00.000000Z'
+          outcome: committed
+          result:
+            id: d1000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_reference: CEBSO-2026-000001
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: 12 Osmena Blvd, Cebu City
+              member_reference: null
+              login_account_supported: false
+            order_kind: standard
+            status: pending_review
+            version: 3
+            material_version: 3
+            pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+            currency: PHP
+            gross_total_php: '2000.00'
+            discount_total_php: '0.00'
+            net_total_php: '2000.00'
+            price_policy_status: bound_from_stage1_price
+            so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+            so_sales_policy_version: 1
+            prepared_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            reviewed_by: null
+            reviewed_at: null
+            review_decision: null
+            review_reason: null
+            canceled_by: null
+            canceled_at: null
+            cancellation_reason: null
+            acceptance_summary: null
+            lines:
+              - id: d2000000-0000-4000-8000-000000000001
+                line_number: 1
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                ordered_quantity: '8'
+                reserved_quantity: '0'
+                shortage_quantity: '0'
+                accepted_backorder_quantity: '0'
+                fulfilled_quantity: '0'
+                canceled_quantity: '0'
+                demand_state: unsplit
+                approved_unit_price_php: '250.00'
+                price_policy_id: 73000000-0000-4000-8000-000000000010
+                price_policy_version: 1
+                discount_percent: '0.00'
+                discount_reason: null
+                effective_unit_price_php: '250.00'
+                line_net_php: '2000.00'
+                rsv_01_expires_at: null
+                rsv_04_funding_expires_at: null
+                notes: Chapter shirt bundle
+            reservations: []
+            financial_resolution_status: none
+            blocks_so_closure: false
+            financial_resolution_obligations: []
+            notes: Submit SO for independent Sales Reviewer approval.
+            created_at: '2026-11-29T04:01:00.000000Z'
+            updated_at: '2026-11-29T04:03:00.000000Z'
+
+  - name: stage3-02-read-sales-operation-so-ok
+    operationId: readSalesOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 4a000000-0000-4000-8000-000000000304
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4a000000-0000-4000-8000-000000000304
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000010
+          operation_name: submitSalesOrder
+          action_key: 41000000-0000-4000-8000-000000000304
+          resource_kind: sales_order
+          resource_id: d1000000-0000-4000-8000-000000000001
+          committed_version: 3
+          committed_material_version: 3
+          status_code: 200
+          committed_at: '2026-11-29T04:03:00.000000Z'
+          outcome: committed
+          result:
+            id: d1000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_reference: CEBSO-2026-000001
+            buyer_id: a1000000-0000-4000-8000-000000000001
+            buyer_snapshot:
+              buyer_id: a1000000-0000-4000-8000-000000000001
+              buyer_material_version: 1
+              buyer_type: external
+              display_name: Cebu Youth Cooperative
+              organization_name: Cebu Youth Cooperative Inc.
+              contact_person: Mara Santos
+              phone: '+63-917-555-0142'
+              email: orders@cebuyouth.invalid
+              address: 12 Osmena Blvd, Cebu City
+              member_reference: null
+              login_account_supported: false
+            order_kind: standard
+            status: pending_review
+            version: 3
+            material_version: 3
+            pickup_deadline_at: '2026-12-06T09:00:00.000000Z'
+            currency: PHP
+            gross_total_php: '2000.00'
+            discount_total_php: '0.00'
+            net_total_php: '2000.00'
+            price_policy_status: bound_from_stage1_price
+            so_sales_policy_id: 73000000-0000-4000-8000-000000000006
+            so_sales_policy_version: 1
+            prepared_by:
+              user_id: 10000000-0000-4000-8000-000000000010
+              display_name: Glenn Sales
+            reviewed_by: null
+            reviewed_at: null
+            review_decision: null
+            review_reason: null
+            canceled_by: null
+            canceled_at: null
+            cancellation_reason: null
+            acceptance_summary: null
+            lines:
+              - id: d2000000-0000-4000-8000-000000000001
+                line_number: 1
+                variant_id: e1000000-0000-4000-8000-000000000001
+                unit_id: e2000000-0000-4000-8000-000000000001
+                quantity_scale: 0
+                ordered_quantity: '8'
+                reserved_quantity: '0'
+                shortage_quantity: '0'
+                accepted_backorder_quantity: '0'
+                fulfilled_quantity: '0'
+                canceled_quantity: '0'
+                demand_state: unsplit
+                approved_unit_price_php: '250.00'
+                price_policy_id: 73000000-0000-4000-8000-000000000010
+                price_policy_version: 1
+                discount_percent: '0.00'
+                discount_reason: null
+                effective_unit_price_php: '250.00'
+                line_net_php: '2000.00'
+                rsv_01_expires_at: null
+                rsv_04_funding_expires_at: null
+                notes: Chapter shirt bundle
+            reservations: []
+            financial_resolution_status: none
+            blocks_so_closure: false
+            financial_resolution_obligations: []
+            notes: Submit SO for independent Sales Reviewer approval.
+            created_at: '2026-11-29T04:01:00.000000Z'
+            updated_at: '2026-11-29T04:03:00.000000Z'
+
 procedure_cases:
   - name: stage3-01-record-policy-so-series
     procedureId: recordPolicy
@@ -1000,3 +2836,263 @@ participant_cases:
     output:
       outcome: mismatched
       reason: snapshot_changed
+
+  - name: stage3-02-reserve-so-stock-ac12-mixed-sku-ready
+    participantId: reserveSoStock
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000010
+      so_id: d1000000-0000-4000-8000-000000000001
+      committed_at: '2026-11-29T04:15:00.000000Z'
+      lines:
+        - so_line_id: d2000000-0000-4000-8000-000000000001
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          requested_quantity: '8'
+          protection_mode: unpaid_rsv01
+          preferred_lot_ids: []
+        - so_line_id: d2000000-0000-4000-8000-000000000011
+          variant_id: e1000000-0000-4000-8000-000000000002
+          unit_id: e2000000-0000-4000-8000-000000000002
+          quantity_scale: 3
+          requested_quantity: '2.500'
+          protection_mode: unpaid_rsv01
+          preferred_lot_ids: []
+      candidate_lots:
+        - lot_id: f1000000-0000-4000-8000-000000000001
+          variant_id: e1000000-0000-4000-8000-000000000001
+          basis_segment_id: f2000000-0000-4000-8000-000000000001
+          lot_condition: usable
+          custody: stockroom
+          total_quantity: '5'
+          held_quantity: '0'
+          reserved_quantity: '0'
+          available_quantity: '5'
+          restriction:
+            state: unrestricted
+            allowed_uses:
+              - internal_use
+              - sale
+              - booth_custody
+            event_ids: []
+            requesting_unit_ids: []
+            effective_from: null
+            effective_until: null
+            interpretation_id: null
+            source_condition_reference: null
+        - lot_id: f1000000-0000-4000-8000-000000000002
+          variant_id: e1000000-0000-4000-8000-000000000001
+          basis_segment_id: f2000000-0000-4000-8000-000000000002
+          lot_condition: usable
+          custody: stockroom
+          total_quantity: '4'
+          held_quantity: '0'
+          reserved_quantity: '0'
+          available_quantity: '4'
+          restriction:
+            state: uninterpreted
+            allowed_uses: []
+            event_ids: []
+            requesting_unit_ids: []
+            effective_from: null
+            effective_until: null
+            interpretation_id: null
+            source_condition_reference: DA-2026-000010
+        - lot_id: f1000000-0000-4000-8000-000000000003
+          variant_id: e1000000-0000-4000-8000-000000000001
+          basis_segment_id: f2000000-0000-4000-8000-000000000003
+          lot_condition: usable
+          custody: stockroom
+          total_quantity: '6'
+          held_quantity: '0'
+          reserved_quantity: '0'
+          available_quantity: '6'
+          restriction:
+            state: bounded
+            allowed_uses:
+              - internal_use
+            event_ids: []
+            requesting_unit_ids: []
+            effective_from: '2026-11-01T00:00:00.000000Z'
+            effective_until: null
+            interpretation_id: f3000000-0000-4000-8000-000000000003
+            source_condition_reference: DONOR-MEMO-DIST-ONLY
+        - lot_id: f1000000-0000-4000-8000-000000000004
+          variant_id: e1000000-0000-4000-8000-000000000002
+          basis_segment_id: f2000000-0000-4000-8000-000000000004
+          lot_condition: usable
+          custody: stockroom
+          total_quantity: '2.500'
+          held_quantity: '0.000'
+          reserved_quantity: '0.000'
+          available_quantity: '2.500'
+          restriction:
+            state: bounded
+            allowed_uses:
+              - sale
+            event_ids: []
+            requesting_unit_ids: []
+            effective_from: '2026-11-01T00:00:00.000000Z'
+            effective_until: null
+            interpretation_id: f3000000-0000-4000-8000-000000000004
+            source_condition_reference: DONOR-MEMO-FUNDRAISER-SALE
+    output:
+      outcome: ready
+      rejection_code: null
+      line_outcomes:
+        - so_line_id: d2000000-0000-4000-8000-000000000001
+          reserved_quantity: '5'
+          unmet_shortage_quantity: '3'
+          demand_state: reserved_unpaid
+          rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+        - so_line_id: d2000000-0000-4000-8000-000000000011
+          reserved_quantity: '2.500'
+          unmet_shortage_quantity: '0.000'
+          demand_state: reserved_unpaid
+          rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+      reservations:
+        - reservation_id: d3000000-0000-4000-8000-000000000001
+          so_id: d1000000-0000-4000-8000-000000000001
+          so_line_id: d2000000-0000-4000-8000-000000000001
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          status: reserved_unpaid
+          quantity: '5'
+          consumed_quantity: '0'
+          released_quantity: '0'
+          intervals:
+            - lot_id: f1000000-0000-4000-8000-000000000001
+              basis_segment_id: f2000000-0000-4000-8000-000000000001
+              offset_quantity: '0'
+              quantity: '5'
+          source_lot_condition: usable
+          source_lot_custody: stockroom
+          excluded_non_saleable_lot_ids:
+            - f1000000-0000-4000-8000-000000000002
+            - f1000000-0000-4000-8000-000000000003
+          rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+          created_at: '2026-11-29T04:15:00.000000Z'
+          updated_at: '2026-11-29T04:15:00.000000Z'
+        - reservation_id: d3000000-0000-4000-8000-000000000011
+          so_id: d1000000-0000-4000-8000-000000000001
+          so_line_id: d2000000-0000-4000-8000-000000000011
+          variant_id: e1000000-0000-4000-8000-000000000002
+          unit_id: e2000000-0000-4000-8000-000000000002
+          quantity_scale: 3
+          status: reserved_unpaid
+          quantity: '2.500'
+          consumed_quantity: '0.000'
+          released_quantity: '0.000'
+          intervals:
+            - lot_id: f1000000-0000-4000-8000-000000000004
+              basis_segment_id: f2000000-0000-4000-8000-000000000004
+              offset_quantity: '0.000'
+              quantity: '2.500'
+          source_lot_condition: usable
+          source_lot_custody: stockroom
+          excluded_non_saleable_lot_ids: []
+          rsv_01_expires_at: '2026-12-01T04:15:00.000000Z'
+          created_at: '2026-11-29T04:15:00.000000Z'
+          updated_at: '2026-11-29T04:15:00.000000Z'
+      excluded_lots:
+        - lot_id: f1000000-0000-4000-8000-000000000002
+          reason_code: adr0004_uninterpreted
+        - lot_id: f1000000-0000-4000-8000-000000000003
+          reason_code: adr0004_bounded_sale_not_permitted
+
+  - name: stage3-02-reserve-so-stock-targeted-restricted-rejected
+    participantId: reserveSoStock
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000010
+      so_id: d1000000-0000-4000-8000-000000000001
+      committed_at: '2026-11-29T04:15:00.000000Z'
+      lines:
+        - so_line_id: d2000000-0000-4000-8000-000000000001
+          variant_id: e1000000-0000-4000-8000-000000000001
+          unit_id: e2000000-0000-4000-8000-000000000001
+          quantity_scale: 0
+          requested_quantity: '2'
+          protection_mode: unpaid_rsv01
+          preferred_lot_ids:
+            - f1000000-0000-4000-8000-000000000003
+      candidate_lots:
+        - lot_id: f1000000-0000-4000-8000-000000000003
+          variant_id: e1000000-0000-4000-8000-000000000001
+          basis_segment_id: f2000000-0000-4000-8000-000000000003
+          lot_condition: usable
+          custody: stockroom
+          total_quantity: '6'
+          held_quantity: '0'
+          reserved_quantity: '0'
+          available_quantity: '6'
+          restriction:
+            state: bounded
+            allowed_uses:
+              - internal_use
+            event_ids: []
+            requesting_unit_ids: []
+            effective_from: '2026-11-01T00:00:00.000000Z'
+            effective_until: null
+            interpretation_id: f3000000-0000-4000-8000-000000000003
+            source_condition_reference: DONOR-MEMO-DIST-ONLY
+    output:
+      outcome: rejected
+      rejection_code: lot_ineligible_for_sale
+      line_outcomes: []
+      reservations: []
+      excluded_lots:
+        - lot_id: f1000000-0000-4000-8000-000000000003
+          reason_code: adr0004_bounded_sale_not_permitted
+
+  - name: stage3-02-consume-so-reservation-ready
+    participantId: consumeSoReservation
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000011
+      so_id: d1000000-0000-4000-8000-000000000001
+      customer_release_id: c3000000-0000-4000-8000-000000000001
+      committed_at: '2026-11-29T05:00:00.000000Z'
+      items:
+        - reservation_id: d3000000-0000-4000-8000-000000000001
+          so_line_id: d2000000-0000-4000-8000-000000000001
+          consume_quantity: '5'
+          intervals:
+            - lot_id: f1000000-0000-4000-8000-000000000001
+              basis_segment_id: f2000000-0000-4000-8000-000000000001
+              offset_quantity: '0'
+              quantity: '5'
+    output:
+      outcome: ready
+      rejection_code: null
+      consumed_items:
+        - reservation_id: d3000000-0000-4000-8000-000000000001
+          so_line_id: d2000000-0000-4000-8000-000000000001
+          consumed_quantity: '5'
+          remaining_reserved_quantity: '0'
+          reservation_status_after: consumed
+          line_demand_state_after: fulfilled
+
+  - name: stage3-02-consume-so-reservation-unprotected-rejected
+    participantId: consumeSoReservation
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000011
+      so_id: d1000000-0000-4000-8000-000000000001
+      customer_release_id: c3000000-0000-4000-8000-000000000002
+      committed_at: '2026-11-29T05:05:00.000000Z'
+      items:
+        - reservation_id: d3000000-0000-4000-8000-000000000009
+          so_line_id: d2000000-0000-4000-8000-000000000001
+          consume_quantity: '2'
+          intervals:
+            - lot_id: f1000000-0000-4000-8000-000000000001
+              basis_segment_id: f2000000-0000-4000-8000-000000000001
+              offset_quantity: '0'
+              quantity: '2'
+    output:
+      outcome: rejected
+      rejection_code: reservation_not_protected
+      consumed_items: []

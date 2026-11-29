@@ -2,21 +2,20 @@ openapi: 3.1.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: YSP Stage 3 canonical HTTP agreement
-  version: 0.1.0
+  version: 0.2.0
   description: >-
-    Specification #38 canonical Stage 3 contract package (Ticket 01 baseline).
+    Specification #38 canonical Stage 3 contract package (Tickets 01-02).
     Reuses Stage 1 and Stage 2 transport, cookie/CSRF security, X-Action-Key
     idempotency, 5-minute snapshot-bound cursor pagination, scalar quantity/PHP/UTC
     formats, error/blocker envelopes, and BoundedRestriction verbatim while
     declaring explicit supersession of legacy non-canonical buyer, sales-order,
-    and handover placeholder routes. Defines controlled CLI-only Stage 3 policies
-    (SO, DR, SI, OR reference_series; payment_accounts; so_sales_policy; and
-    Stage 1 price/quantity_scale/valuation_rounding reuse), fixed 48-hour
-    RSV-01/RSV-04 invariants, additive Stage 3 EvidencePurpose values on Stage 1
-    /evidence* and Stage 2 /candidates/evidence, chapter-scoped Buyers and
-    /sales-operations/* recovery, and server-restricted searchable candidate
-    pickers (/candidates/buyers and /candidates/payment-accounts). agreement.md
-    defines normative ownership, locking, authority, and UI consumer rules.
+    and handover placeholder routes. Defines controlled CLI-only Stage 3 policies,
+    fixed 48-hour RSV-01/RSV-04 invariants, additive Stage 3 EvidencePurpose
+    values, chapter-scoped Buyers, Sales Order lifecycle/review/reservations/
+    acceptance/communications/cancellation, read-only Stage 4 financial-resolution
+    obligations, /sales-operations/* recovery, and server-restricted searchable
+    candidate pickers. agreement.md defines normative ownership, locking,
+    authority, and UI consumer rules.
 servers:
   - url: /
     description: Same origin as the browser; HTTPS required except isolated loopback development.
@@ -24,6 +23,8 @@ security: []
 tags:
   - name: Buyers
     description: Chapter-scoped external and member buyer records owned by Glenn (zero buyer login accounts; snapshotted onto SO/SI/OR/DR).
+  - name: Sales Orders
+    description: Track 1 Sales Order intake, independent GOV-07 review, lot-interval stock reservations, buyer acceptance/communications, formal cancellation, and read-only Stage 4 resolution obligations owned by Glenn.
   - name: Sales Operations
     description: Action-receipt recovery lookups for uncertain Stage 3 Buyer and Sales Order mutations owned by Glenn.
   - name: Candidates
@@ -248,17 +249,16 @@ paths:
         - Efren
         - Leader
       x-existence: new
-      x-required-action: buyers.read
+      x-required-action: sales_operations.read
       summary: Recover a committed sales operation receipt by operation name and action key
       description: >-
         Recovers the immutable committed action receipt for an uncertain Stage 3
-        Buyer (or Ticket 02 Sales Order) mutation. Strictly limited to the
-        original immutable actor who still holds current chapter membership,
-        buyers.read (or sales_orders.read in Ticket 02), and the originating
-        mutation's current required action duty. Unknown, in-flight,
-        foreign-chapter, or other-actor receipts return uniform 404
-        operation_not_found (never proof of rollback). Never log query strings
-        containing action_key.
+        Buyer or Sales Order mutation. Strictly limited to the original
+        immutable actor who still holds current chapter membership,
+        sales_operations.read, and the originating mutation's current required
+        action duty. Unknown, in-flight, foreign-chapter, or other-actor
+        receipts return uniform 404 operation_not_found (never proof of
+        rollback). Never log query strings containing action_key.
       security:
         - browserSession: []
       parameters:
@@ -299,14 +299,14 @@ paths:
         - Efren
         - Leader
       x-existence: new
-      x-required-action: buyers.read
+      x-required-action: sales_operations.read
       summary: Read a committed sales operation receipt by operation ID
       description: >-
         Reads the immutable committed action receipt by its server-assigned
-        operation_id for Buyer (and Ticket 02 Sales Order) mutations. Strictly
-        limited to the original immutable actor who still holds current chapter
-        membership, read authority, and the originating mutation's current
-        required action duty. Unknown, in-flight, foreign-chapter, or
+        operation_id for Buyer and Sales Order mutations. Strictly limited to
+        the original immutable actor who still holds current chapter
+        membership, sales_operations.read, and the originating mutation's
+        current required action duty. Unknown, in-flight, foreign-chapter, or
         other-actor receipts return uniform 404 operation_not_found.
       security:
         - browserSession: []
@@ -331,6 +331,867 @@ paths:
           $ref: '#/components/responses/ChapterAccessDenied'
         '404':
           $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders:
+    get:
+      operationId: listSalesOrders
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: supersedes_legacy
+      x-required-action: sales_orders.read
+      summary: List chapter-scoped Sales Orders with q and workflow-scoped eligible_for pickers
+      description: >-
+        Returns chapter-scoped Sales Orders under a 5-minute snapshot-bound
+        cursor ordered by created_at descending then id ascending. Supports
+        server-side q substring search (so_reference, buyer display_name,
+        notes), optional status and buyer_id filters, and workflow-scoped
+        eligible_for filtering so officers pick eligible SOs without typing raw
+        UUIDs or versions.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+        - $ref: '#/components/parameters/CandidateSearchQuery'
+        - $ref: '#/components/parameters/SalesOrderStatusFilter'
+        - $ref: '#/components/parameters/SalesOrderBuyerIdFilter'
+        - $ref: '#/components/parameters/SalesOrderEligibleForFilter'
+      responses:
+        '200':
+          description: Current authorized page of chapter-scoped Sales Orders.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesOrderList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: createSalesOrder
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: supersedes_legacy
+      x-required-action: sales_orders.manage
+      summary: Create a draft Sales Order for an active chapter Buyer
+      description: >-
+        Creates a draft Sales Order (so_reference: null until submitSalesOrder)
+        for an active chapter-scoped Buyer, snapshotting immutable BuyerSnapshot
+        metadata and initializing line demand_state: unsplit with version = 1
+        and material_version = 1. Revalidates buyer eligibility inside the
+        commit transaction.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSalesOrderRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/SalesOrderMutationCreated'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}:
+    get:
+      operationId: readSalesOrder
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: supersedes_legacy
+      x-required-action: sales_orders.read
+      summary: Read a single chapter-scoped Sales Order
+      description: >-
+        Returns full Sales Order detail including BuyerSnapshot, per-line
+        demand_state and clock timestamps, active/historical lot-interval
+        reservations, buyer acceptance summary, and read-only Stage 4
+        FinancialResolutionObligation records.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+      responses:
+        '200':
+          description: Current authorized chapter-scoped Sales Order.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesOrderDetail'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: replaceSalesOrder
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: supersedes_legacy
+      x-required-action: sales_orders.manage
+      summary: Replace a draft or returned-for-revision Sales Order
+      description: >-
+        Replaces lines, buyer snapshot, discounts, and pickup expectations on a
+        Sales Order while in draft or returned_for_revision (returning
+        returned_for_revision drafts to draft). Enforces optimistic
+        expected_version and expected_material_version.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplaceSalesOrderRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/SalesOrderMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/submit:
+    post:
+      operationId: submitSalesOrder
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.manage
+      summary: Submit a draft Sales Order for independent review and allocate once-only SO reference
+      description: >-
+        Transitions draft -> pending_review, allocates a once-only yearly
+        Asia/Manila SO reference from CHAPTER_HEAD-approved reference_series
+        (if not already allocated across prior revisions), binds Stage 1
+        FINANCE-approved CataloguePricePolicyValue unit prices, and enforces
+        FINANCE-approved so_sales_policy discount limits and pickup window
+        gates. Missing/unapproved/expired policies return 409 setup_blocked
+        with zero silent defaults.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitSalesOrderRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/SalesOrderMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/review:
+    post:
+      operationId: reviewSalesOrder
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.review
+      summary: Independently approve or return a pending Sales Order
+      description: >-
+        Enforces strict GOV-07 preparer independence (actor_id !=
+        so.prepared_by.user_id, returning 403 independence_required on
+        self-review). decision: approve transitions pending_review -> approved
+        after verifying approved variant prices and so_sales_policy reviewer
+        discount bounds; decision: return requires a non-blank reason and
+        transitions pending_review -> returned_for_revision while preserving
+        so_reference and audit history.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewSalesOrderRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/SalesOrderMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderReviewDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/revise:
+    post:
+      operationId: reviseSalesOrder
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.manage
+      summary: Reopen a returned Sales Order for revision while preserving reference and history
+      description: >-
+        Transitions returned_for_revision -> draft so Sales can edit and
+        resubmit without losing the allocated SO reference or review history
+        (AC-14).
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviseSalesOrderRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/SalesOrderMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/reservations:
+    post:
+      operationId: reserveSalesOrderStock
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.reserve
+      summary: Evaluate sale-eligible stockroom lots and commit lot-interval SO reservations
+      description: >-
+        Explicit post-approval reservation split invoking Glenn's internal
+        synchronous reserveSoStock participant under MySQL row locks. Evaluates
+        only usable stockroom lots permitting sale (excluding active StockHold
+        intervals, existing RF/SO reservation intervals, ADR 0004 uninterpreted
+        lots, and bounded lots not permitting sale per AC-12), commits exact
+        lot-interval coordinates (lot_id, basis_segment_id, offset_quantity,
+        quantity), starts the fixed 48-elapsed-hour RSV-01 unpaid clock (or
+        reserved_paid_protected when already covered under RSV-09), and records
+        unmet shortage quantities for buyer acceptance.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReserveSalesOrderStockRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/SalesOrderMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/acceptance:
+    post:
+      operationId: recordSalesOrderAcceptance
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.manage
+      summary: Record buyer full, partial, backorder, or decline acceptance decision
+      description: >-
+        Records buyer acceptance with accepted_at timestamp, contact channel,
+        and optional so_buyer_acceptance_evidence checked via checkEvidenceBinding.
+        Starts the separate 48-elapsed-hour RSV-04 funding clock on accepted
+        backorder portions (when procurement cost is approved without RSV-06
+        exceedance, or transitions to backorder_pending_cost /
+        backorder_awaiting_deposit as applicable) and automatically cancels
+        declined portions while releasing unneeded unpaid reservations (SO-05).
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordSalesOrderAcceptanceRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/SalesOrderMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/communications:
+    get:
+      operationId: listSalesOrderCommunications
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.read
+      summary: List structured buyer communication logs for a Sales Order
+      description: >-
+        Returns immutable buyer communication attempts for a chapter-scoped
+        Sales Order ordered by communicated_at descending then id ascending
+        under a 5-minute snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of Sales Order communication logs.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesOrderCommunicationList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: recordSalesOrderCommunication
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: supersedes_legacy
+      x-required-action: sales_orders.manage
+      summary: Record a structured buyer communication attempt on a Sales Order
+      description: >-
+        Records customer contact (shortage/lead-time notice, payment hold,
+        reservation expiry notice, overdue pickup follow-up, or general
+        follow-up) with channel, timestamp, officer attribution, and outcome,
+        clearing active expiry-notification alerts when applicable.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordSalesOrderCommunicationRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/SalesOrderCommunicationCreated'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/cancel:
+    post:
+      operationId: cancelSalesOrder
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.cancel
+      summary: Formally cancel a Sales Order or its remaining unfulfilled demand
+      description: >-
+        Requires a mandatory non-blank reason. Releases unused unpaid
+        reservations while preserving fulfilled batches, payment history, and
+        audit records (AC-14). If buyer funds or linked open RepF/PO commitments
+        exist (AC-20), records read-only FinancialResolutionObligation entries
+        (status: pending_stage4_resolution, blocks_so_closure: true) and flags
+        linked open RepFs/POs with linked_demand_canceled: true without
+        auto-releasing paid stock or forfeiting money.
+      security:
+        - browserSession: []
+          csrfProof: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/ActionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelSalesOrderRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/SalesOrderMutationOk'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/SalesOrderMutationDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SalesOrderMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/history:
+    get:
+      operationId: listSalesOrderHistory
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.read
+      summary: List immutable audit history entries for a Sales Order
+      description: >-
+        Returns chronological immutable lifecycle events for a chapter-scoped
+        Sales Order ordered by version descending then id ascending under a
+        5-minute snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of Sales Order audit history.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesOrderHistoryList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/versions/{version}:
+    get:
+      operationId: readSalesOrderVersion
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.read
+      summary: Read an immutable historical snapshot version of a Sales Order
+      description: >-
+        Returns the immutable Sales Order snapshot at the requested integer
+        version so officers can inspect prior revisions preserved across
+        return/revise/cancel cycles (AC-14).
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/SalesOrderVersionNumber'
+      responses:
+        '200':
+          description: Immutable historical Sales Order snapshot at the requested version.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesOrderDetail'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/related:
+    get:
+      operationId: listSalesOrderRelatedRecords
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: new
+      x-required-action: sales_orders.read
+      summary: List records linked to a Sales Order
+      description: >-
+        Returns linked records (reservations, sales invoices, payments/ORs,
+        customer releases, SO-funded RepFs/POs, and read-only Stage 4 financial
+        resolution obligations) under a 5-minute snapshot-bound cursor.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Current authorized page of records linked to the Sales Order.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesOrderRelatedList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/chapters/{chapter_id}/sales-orders/{so_id}/print:
+    get:
+      operationId: printSalesOrder
+      tags:
+        - Sales Orders
+      x-owner: Glenn
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Leader
+      x-existence: supersedes_legacy
+      x-required-action: sales_orders.read
+      summary: Render escaped non-executable printable HTML for a Sales Order
+      description: >-
+        Renders an escaped, non-executable printable HTML view showing chapter,
+        SO reference (or DRAFT watermark), BuyerSnapshot, approved prices,
+        discounts, line demand/reservation states, acceptance summary, and
+        read-only Stage 4 obligation notice. Printing never transitions state
+        and sends Cache-Control: no-store, strict Content-Security-Policy, and
+        X-Content-Type-Options: nosniff while omitting raw evidence URLs.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/SalesOrderId'
+      responses:
+        '200':
+          description: Escaped non-executable printable HTML Sales Order view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/PrintCsp'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+          content:
+            text/html:
+              schema:
+                type: string
+                minLength: 1
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
         '429':
           $ref: '#/components/responses/Throttled'
         '503':
@@ -538,6 +1399,18 @@ components:
         pattern: ^[1-9][0-9]*$
       example: '60'
       description: Positive integer delta seconds until next allowed attempt.
+    PrintCsp:
+      required: true
+      schema:
+        const: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+      example: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+      description: Non-executable Content-Security-Policy inherited verbatim from Stage 1 and Stage 2 printable HTML routes.
+    NoSniff:
+      required: true
+      schema:
+        const: nosniff
+      example: nosniff
+      description: Prevents MIME sniffing on printable HTML views.
 
   parameters:
     ChapterId:
@@ -678,6 +1551,53 @@ components:
       schema:
         $ref: '#/components/schemas/Uuid'
       example: 4a000000-0000-4000-8000-000000000001
+    SalesOrderId:
+      in: path
+      name: so_id
+      required: true
+      description: Chapter-scoped Sales Order UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: d1000000-0000-4000-8000-000000000001
+    SalesOrderVersionNumber:
+      in: path
+      name: version
+      required: true
+      description: Positive integer Sales Order version snapshot number.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+      example: 1
+    SalesOrderStatusFilter:
+      in: query
+      name: status
+      required: false
+      description: Filter Sales Orders by top-level lifecycle status.
+      schema:
+        $ref: '#/components/schemas/SalesOrderStatus'
+    SalesOrderBuyerIdFilter:
+      in: query
+      name: buyer_id
+      required: false
+      description: Filter Sales Orders to a single chapter-scoped Buyer UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    SalesOrderEligibleForFilter:
+      in: query
+      name: eligible_for
+      required: false
+      description: Workflow-scoped server picker filter returning only Sales Orders eligible for the named next Stage 3 step.
+      schema:
+        type: string
+        enum:
+          - review
+          - reserve
+          - acceptance
+          - invoice
+          - payment
+          - customer_release
+          - cancel
 
   responses:
     InvalidSelector:
@@ -859,6 +1779,85 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/BuyerConflict'
+    SalesOrderMutationCreated:
+      description: Draft Sales Order created and action receipt recorded.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SalesOrderDetail'
+    SalesOrderMutationOk:
+      description: Sales Order updated/transitioned and action receipt recorded.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SalesOrderDetail'
+    SalesOrderCommunicationCreated:
+      description: Sales Order buyer communication recorded and action receipt persisted.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        X-Action-Replayed:
+          $ref: '#/components/headers/ActionReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SalesOrderCommunicationDetail'
+    SalesOrderMutationDenied:
+      description: Current session, MFA, duty, or exact Origin requirement failed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - mfa_incomplete
+                          - duty_denied
+                          - origin_denied
+    SalesOrderReviewDenied:
+      description: Current session, MFA, duty, exact Origin, or GOV-07 preparer-independence requirement failed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - mfa_incomplete
+                          - duty_denied
+                          - origin_denied
+                          - independence_required
+    SalesOrderMutationConflict:
+      description: Optimistic version conflict, action-key conflict, invalid transition, missing controlled setup policy, reservation ineligibility, evidence mismatch, or discount policy conflict with zero mutation committed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SalesOrderConflict'
     ValidationFailed:
       description: Request validation failed with RFC 6901 request-relative field pointers.
       headers:
@@ -1159,6 +2158,9 @@ components:
         - invalid_transition
         - target_locked
         - setup_blocked
+        - evidence_mismatch
+        - reservation_ineligible
+        - discount_policy_exceeded
     Stage3Conflict:
       type: object
       additionalProperties: false
@@ -2829,7 +3831,16 @@ components:
       enum:
         - createBuyer
         - replaceBuyer
-      description: Unsafe Stage 3 Buyer (and Ticket 02 Sales Order) operations recoverable through /sales-operations/*.
+        - createSalesOrder
+        - replaceSalesOrder
+        - submitSalesOrder
+        - reviewSalesOrder
+        - reviseSalesOrder
+        - reserveSalesOrderStock
+        - recordSalesOrderAcceptance
+        - recordSalesOrderCommunication
+        - cancelSalesOrder
+      description: Unsafe Stage 3 Buyer and Sales Order operations recoverable through /sales-operations/*.
     BuyerOperationReceipt:
       type: object
       additionalProperties: false
@@ -2884,9 +3895,119 @@ components:
           const: committed
         result:
           $ref: '#/components/schemas/Buyer'
+    SalesOrderOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          type: string
+          enum:
+            - createSalesOrder
+            - replaceSalesOrder
+            - submitSalesOrder
+            - reviewSalesOrder
+            - reviseSalesOrder
+            - reserveSalesOrderStock
+            - recordSalesOrderAcceptance
+            - cancelSalesOrder
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          const: sales_order
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status_code:
+          type: integer
+          enum:
+            - 200
+            - 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/SalesOrder'
+    SalesOrderCommunicationOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          const: recordSalesOrderCommunication
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          const: sales_order_communication
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status_code:
+          const: 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/SalesOrderCommunication'
     SalesOperationReceipt:
       oneOf:
         - $ref: '#/components/schemas/BuyerOperationReceipt'
+        - $ref: '#/components/schemas/SalesOrderOperationReceipt'
+        - $ref: '#/components/schemas/SalesOrderCommunicationOperationReceipt'
       description: Polymorphic committed sales action receipt discriminated by resource_kind.
     SalesOperationResult:
       type: object
@@ -2896,6 +4017,1652 @@ components:
       properties:
         data:
           $ref: '#/components/schemas/SalesOperationReceipt'
+    SalesOrderStatus:
+      type: string
+      enum:
+        - draft
+        - pending_review
+        - returned_for_revision
+        - approved
+        - partially_fulfilled
+        - fulfilled
+        - canceled
+        - closed
+      description: Top-level Sales Order lifecycle status independent of per-line demand/clock states (TR-09).
+    SalesOrderLineDemandState:
+      type: string
+      enum:
+        - unsplit
+        - reserved_unpaid
+        - reserved_paid_protected
+        - payment_hold_reservation_expired
+        - backorder_pending_cost
+        - backorder_cost_review_required
+        - backorder_awaiting_acceptance
+        - backorder_awaiting_deposit
+        - backorder_funded
+        - backorder_replenished_protected
+        - backorder_unfunded_lapsed
+        - fulfilled
+        - canceled
+      description: Per-line Sales Order demand and clock state axis (TR-09).
+    SalesOrderKind:
+      type: string
+      enum:
+        - standard
+        - preorder
+    SoReviewDecision:
+      type: string
+      enum:
+        - approve
+        - return
+    SoAcceptanceDecision:
+      type: string
+      enum:
+        - full
+        - partial
+        - backorder
+        - decline
+    SoCommunicationChannel:
+      type: string
+      enum:
+        - in_person
+        - phone
+        - sms
+        - email
+        - chat
+    SoCommunicationPurpose:
+      type: string
+      enum:
+        - shortage_lead_time_notice
+        - payment_hold_notice
+        - reservation_expiry_notice
+        - overdue_pickup_followup
+        - general_followup
+    SoCommunicationOutcome:
+      type: string
+      enum:
+        - reached_confirmed
+        - reached_pending_decision
+        - unreachable_no_answer
+        - message_sent
+    SoReservationLotInterval:
+      type: object
+      additionalProperties: false
+      required:
+        - lot_id
+        - basis_segment_id
+        - offset_quantity
+        - quantity
+      properties:
+        lot_id:
+          $ref: '#/components/schemas/Uuid'
+        basis_segment_id:
+          $ref: '#/components/schemas/Uuid'
+        offset_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        quantity:
+          $ref: '#/components/schemas/StockQuantity'
+    SoReservationStatus:
+      type: string
+      enum:
+        - reserved_unpaid
+        - reserved_paid_protected
+        - backorder_replenished_protected
+        - payment_hold_reservation_expired
+        - released
+        - consumed
+    SoStockReservation:
+      type: object
+      additionalProperties: false
+      required:
+        - reservation_id
+        - so_id
+        - so_line_id
+        - variant_id
+        - unit_id
+        - quantity_scale
+        - status
+        - quantity
+        - consumed_quantity
+        - released_quantity
+        - intervals
+        - source_lot_condition
+        - source_lot_custody
+        - excluded_non_saleable_lot_ids
+        - rsv_01_expires_at
+        - created_at
+        - updated_at
+      properties:
+        reservation_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        status:
+          $ref: '#/components/schemas/SoReservationStatus'
+        quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        consumed_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        released_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        intervals:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SoReservationLotInterval'
+        source_lot_condition:
+          const: usable
+        source_lot_custody:
+          const: stockroom
+        excluded_non_saleable_lot_ids:
+          type: array
+          minItems: 0
+          maxItems: 200
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+        rsv_01_expires_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        created_at:
+          $ref: '#/components/schemas/UtcInstant'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+      allOf:
+        - if:
+            properties:
+              status:
+                const: reserved_unpaid
+          then:
+            properties:
+              rsv_01_expires_at:
+                $ref: '#/components/schemas/UtcInstant'
+              intervals:
+                minItems: 1
+        - if:
+            properties:
+              status:
+                enum:
+                  - reserved_paid_protected
+                  - backorder_replenished_protected
+          then:
+            properties:
+              rsv_01_expires_at:
+                type: 'null'
+              intervals:
+                minItems: 1
+    FinancialResolutionObligationKind:
+      type: string
+      enum:
+        - partial_deposit_unfunded_lapse
+        - late_payment_no_stock
+        - funded_so_cancellation
+        - excess_credit_balance
+    FinancialResolutionObligation:
+      type: object
+      additionalProperties: false
+      required:
+        - obligation_id
+        - chapter_id
+        - so_id
+        - so_line_id
+        - status
+        - kind
+        - amount_php
+        - or_ids
+        - repf_id
+        - po_id
+        - linked_demand_canceled
+        - blocks_so_closure
+        - read_only_in_stage3
+        - reason
+        - created_at
+      properties:
+        obligation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        status:
+          const: pending_stage4_resolution
+        kind:
+          $ref: '#/components/schemas/FinancialResolutionObligationKind'
+        amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        or_ids:
+          type: array
+          minItems: 0
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+        repf_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        po_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        linked_demand_canceled:
+          type: boolean
+        blocks_so_closure:
+          const: true
+        read_only_in_stage3:
+          const: true
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        created_at:
+          $ref: '#/components/schemas/UtcInstant'
+    SalesOrderLine:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - line_number
+        - variant_id
+        - unit_id
+        - quantity_scale
+        - ordered_quantity
+        - reserved_quantity
+        - shortage_quantity
+        - accepted_backorder_quantity
+        - fulfilled_quantity
+        - canceled_quantity
+        - demand_state
+        - approved_unit_price_php
+        - price_policy_id
+        - price_policy_version
+        - discount_percent
+        - discount_reason
+        - effective_unit_price_php
+        - line_net_php
+        - rsv_01_expires_at
+        - rsv_04_funding_expires_at
+        - notes
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        line_number:
+          type: integer
+          minimum: 1
+          maximum: 100
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        ordered_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        reserved_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        shortage_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        accepted_backorder_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        fulfilled_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        canceled_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        approved_unit_price_php:
+          anyOf:
+            - $ref: '#/components/schemas/PhpAmount'
+            - type: 'null'
+        price_policy_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        price_policy_version:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 2147483647
+            - type: 'null'
+        discount_percent:
+          $ref: '#/components/schemas/PercentDecimal'
+        discount_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+        effective_unit_price_php:
+          anyOf:
+            - $ref: '#/components/schemas/PhpAmount'
+            - type: 'null'
+        line_net_php:
+          anyOf:
+            - $ref: '#/components/schemas/PhpAmount'
+            - type: 'null'
+        rsv_01_expires_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        rsv_04_funding_expires_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+    SalesOrderAcceptanceSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - decision
+        - accepted_at
+        - channel
+        - recorded_by
+        - evidence_binding
+        - notes
+      properties:
+        decision:
+          $ref: '#/components/schemas/SoAcceptanceDecision'
+        accepted_at:
+          $ref: '#/components/schemas/UtcInstant'
+        channel:
+          $ref: '#/components/schemas/SoCommunicationChannel'
+        recorded_by:
+          $ref: '#/components/schemas/ActorSummary'
+        evidence_binding:
+          anyOf:
+            - $ref: '#/components/schemas/EvidenceMatchAcknowledgment'
+            - type: 'null'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    SalesOrder:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chapter_id
+        - so_reference
+        - buyer_id
+        - buyer_snapshot
+        - order_kind
+        - status
+        - version
+        - material_version
+        - pickup_deadline_at
+        - currency
+        - gross_total_php
+        - discount_total_php
+        - net_total_php
+        - price_policy_status
+        - so_sales_policy_id
+        - so_sales_policy_version
+        - prepared_by
+        - reviewed_by
+        - reviewed_at
+        - review_decision
+        - review_reason
+        - canceled_by
+        - canceled_at
+        - cancellation_reason
+        - acceptance_summary
+        - lines
+        - reservations
+        - financial_resolution_status
+        - blocks_so_closure
+        - financial_resolution_obligations
+        - notes
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        buyer_id:
+          $ref: '#/components/schemas/Uuid'
+        buyer_snapshot:
+          $ref: '#/components/schemas/BuyerSnapshot'
+        order_kind:
+          $ref: '#/components/schemas/SalesOrderKind'
+        status:
+          $ref: '#/components/schemas/SalesOrderStatus'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        pickup_deadline_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        currency:
+          const: PHP
+        gross_total_php:
+          anyOf:
+            - $ref: '#/components/schemas/PhpAmount'
+            - type: 'null'
+        discount_total_php:
+          anyOf:
+            - $ref: '#/components/schemas/PhpAmount'
+            - type: 'null'
+        net_total_php:
+          anyOf:
+            - $ref: '#/components/schemas/PhpAmount'
+            - type: 'null'
+        price_policy_status:
+          enum:
+            - unpriced
+            - bound_from_stage1_price
+        so_sales_policy_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        so_sales_policy_version:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 2147483647
+            - type: 'null'
+        prepared_by:
+          $ref: '#/components/schemas/ActorSummary'
+        reviewed_by:
+          anyOf:
+            - $ref: '#/components/schemas/ActorSummary'
+            - type: 'null'
+        reviewed_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        review_decision:
+          anyOf:
+            - $ref: '#/components/schemas/SoReviewDecision'
+            - type: 'null'
+        review_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        canceled_by:
+          anyOf:
+            - $ref: '#/components/schemas/ActorSummary'
+            - type: 'null'
+        canceled_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        cancellation_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        acceptance_summary:
+          anyOf:
+            - $ref: '#/components/schemas/SalesOrderAcceptanceSummary'
+            - type: 'null'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesOrderLine'
+        reservations:
+          type: array
+          minItems: 0
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/SoStockReservation'
+        financial_resolution_status:
+          enum:
+            - none
+            - pending_stage4_resolution
+        blocks_so_closure:
+          type: boolean
+        financial_resolution_obligations:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/FinancialResolutionObligation'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        created_at:
+          $ref: '#/components/schemas/UtcInstant'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+      allOf:
+        - if:
+            properties:
+              status:
+                const: closed
+          then:
+            properties:
+              financial_resolution_status:
+                const: none
+              blocks_so_closure:
+                const: false
+              financial_resolution_obligations:
+                maxItems: 0
+        - if:
+            properties:
+              financial_resolution_status:
+                const: pending_stage4_resolution
+          then:
+            properties:
+              blocks_so_closure:
+                const: true
+              financial_resolution_obligations:
+                minItems: 1
+              status:
+                not:
+                  const: closed
+        - if:
+            properties:
+              status:
+                not:
+                  const: draft
+          then:
+            properties:
+              so_reference:
+                type: string
+                minLength: 1
+                maxLength: 80
+                pattern: \S
+        - if:
+            properties:
+              status:
+                const: returned_for_revision
+          then:
+            properties:
+              review_reason:
+                type: string
+                minLength: 1
+                maxLength: 500
+                pattern: \S
+        - if:
+            properties:
+              status:
+                const: canceled
+          then:
+            properties:
+              cancellation_reason:
+                type: string
+                minLength: 1
+                maxLength: 500
+                pattern: \S
+    SalesOrderLineInput:
+      type: object
+      additionalProperties: false
+      required:
+        - variant_id
+        - unit_id
+        - ordered_quantity
+        - discount_percent
+        - discount_reason
+        - notes
+      properties:
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        ordered_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        discount_percent:
+          $ref: '#/components/schemas/PercentDecimal'
+        discount_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 300
+              pattern: \S
+            - type: 'null'
+    CreateSalesOrderRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - buyer_id
+        - buyer_material_version
+        - order_kind
+        - pickup_deadline_at
+        - lines
+        - notes
+      properties:
+        buyer_id:
+          $ref: '#/components/schemas/Uuid'
+        buyer_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        order_kind:
+          $ref: '#/components/schemas/SalesOrderKind'
+        pickup_deadline_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesOrderLineInput'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    ReplaceSalesOrderRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - buyer_id
+        - buyer_material_version
+        - order_kind
+        - pickup_deadline_at
+        - lines
+        - notes
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        buyer_id:
+          $ref: '#/components/schemas/Uuid'
+        buyer_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        order_kind:
+          $ref: '#/components/schemas/SalesOrderKind'
+        pickup_deadline_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesOrderLineInput'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    SubmitSalesOrderRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - notes
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    ReviewSalesOrderRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - decision
+        - reason
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        decision:
+          $ref: '#/components/schemas/SoReviewDecision'
+        reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+      allOf:
+        - if:
+            properties:
+              decision:
+                const: return
+          then:
+            properties:
+              reason:
+                type: string
+                minLength: 1
+                maxLength: 500
+                pattern: \S
+    ReviseSalesOrderRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - reason
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+    SoReservationTargetLine:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - preferred_lot_ids
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        preferred_lot_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+    ReserveSalesOrderStockRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - mode
+        - targets
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        mode:
+          enum:
+            - deterministic
+            - targeted
+        targets:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SoReservationTargetLine'
+      allOf:
+        - if:
+            properties:
+              mode:
+                const: targeted
+          then:
+            properties:
+              targets:
+                minItems: 1
+        - if:
+            properties:
+              mode:
+                const: deterministic
+          then:
+            properties:
+              targets:
+                maxItems: 0
+    SoLineAcceptanceDecision:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - accepted_available_quantity
+        - accepted_backorder_quantity
+        - declined_quantity
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        accepted_available_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        accepted_backorder_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        declined_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+    RecordSalesOrderAcceptanceRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - decision
+        - accepted_at
+        - channel
+        - evidence_id
+        - evidence_version_id
+        - evidence_sha256
+        - line_decisions
+        - notes
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        decision:
+          $ref: '#/components/schemas/SoAcceptanceDecision'
+        accepted_at:
+          $ref: '#/components/schemas/UtcInstant'
+        channel:
+          $ref: '#/components/schemas/SoCommunicationChannel'
+        evidence_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        evidence_version_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        evidence_sha256:
+          anyOf:
+            - type: string
+              pattern: ^[a-f0-9]{64}$
+            - type: 'null'
+        line_decisions:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SoLineAcceptanceDecision'
+        notes:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+      allOf:
+        - if:
+            properties:
+              evidence_id:
+                type: string
+          then:
+            properties:
+              evidence_version_id:
+                $ref: '#/components/schemas/Uuid'
+              evidence_sha256:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+        - if:
+            properties:
+              evidence_id:
+                type: 'null'
+          then:
+            properties:
+              evidence_version_id:
+                type: 'null'
+              evidence_sha256:
+                type: 'null'
+    CancelSalesOrderRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_version
+        - expected_material_version
+        - reason
+        - cancel_line_ids
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        cancel_line_ids:
+          anyOf:
+            - type: array
+              minItems: 1
+              maxItems: 100
+              uniqueItems: true
+              items:
+                $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+    SalesOrderDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/SalesOrder'
+    SalesOrderList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesOrder'
+        page:
+          $ref: '#/components/schemas/Page'
+    SalesOrderConflict:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - error
+        - failed_intent_committed
+        - current
+        - setup_blockers
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          properties:
+            code:
+              $ref: '#/components/schemas/Stage3ConflictCode'
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+        failed_intent_committed:
+          const: false
+        current:
+          anyOf:
+            - $ref: '#/components/schemas/SalesOrder'
+            - type: 'null'
+        setup_blockers:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SetupBlocker'
+    SalesOrderCommunication:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - chapter_id
+        - so_id
+        - channel
+        - purpose
+        - outcome
+        - communicated_at
+        - officer
+        - summary
+        - next_follow_up_at
+        - clears_expiry_alert
+        - version
+        - material_version
+        - created_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        channel:
+          $ref: '#/components/schemas/SoCommunicationChannel'
+        purpose:
+          $ref: '#/components/schemas/SoCommunicationPurpose'
+        outcome:
+          $ref: '#/components/schemas/SoCommunicationOutcome'
+        communicated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        officer:
+          $ref: '#/components/schemas/ActorSummary'
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        next_follow_up_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        clears_expiry_alert:
+          type: boolean
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        created_at:
+          $ref: '#/components/schemas/UtcInstant'
+    RecordSalesOrderCommunicationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - expected_so_version
+        - channel
+        - purpose
+        - outcome
+        - communicated_at
+        - summary
+        - next_follow_up_at
+      properties:
+        expected_so_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        channel:
+          $ref: '#/components/schemas/SoCommunicationChannel'
+        purpose:
+          $ref: '#/components/schemas/SoCommunicationPurpose'
+        outcome:
+          $ref: '#/components/schemas/SoCommunicationOutcome'
+        communicated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        next_follow_up_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+    SalesOrderCommunicationDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/SalesOrderCommunication'
+    SalesOrderCommunicationList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesOrderCommunication'
+        page:
+          $ref: '#/components/schemas/Page'
+    SalesOrderHistoryAction:
+      type: string
+      enum:
+        - created
+        - replaced
+        - submitted
+        - approved
+        - returned_for_revision
+        - revised
+        - stock_reserved
+        - acceptance_recorded
+        - communication_logged
+        - canceled
+    SalesOrderHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - version
+        - material_version
+        - action
+        - from_status
+        - to_status
+        - actor
+        - reason
+        - so_reference
+        - occurred_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        action:
+          $ref: '#/components/schemas/SalesOrderHistoryAction'
+        from_status:
+          oneOf:
+            - $ref: '#/components/schemas/SalesOrderStatus'
+            - type: 'null'
+        to_status:
+          $ref: '#/components/schemas/SalesOrderStatus'
+        actor:
+          $ref: '#/components/schemas/ActorSummary'
+        reason:
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        so_reference:
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        occurred_at:
+          $ref: '#/components/schemas/UtcInstant'
+    SalesOrderHistoryList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesOrderHistoryEntry'
+        page:
+          $ref: '#/components/schemas/Page'
+    SalesOrderRelatedRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - id
+        - so_line_id
+        - reference
+        - material_version
+        - state
+        - linked_demand_canceled
+      properties:
+        kind:
+          type: string
+          enum:
+            - buyer
+            - so_reservation
+            - sales_invoice
+            - payment
+            - official_receipt
+            - customer_release
+            - repf
+            - purchase_order
+            - financial_resolution_obligation
+        id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        reference:
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 80
+              pattern: \S
+            - type: 'null'
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        state:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        linked_demand_canceled:
+          type: boolean
+    SalesOrderRelatedList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/SalesOrderRelatedRecord'
+        page:
+          $ref: '#/components/schemas/Page'
+    StockLotCondition:
+      type: string
+      enum:
+        - usable
+        - quarantined
+        - rejected
+    StockLotCustody:
+      type: string
+      enum:
+        - stockroom
+        - booth
+        - issued
+    SaleEligibilityLotSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - lot_id
+        - variant_id
+        - basis_segment_id
+        - lot_condition
+        - custody
+        - total_quantity
+        - held_quantity
+        - reserved_quantity
+        - available_quantity
+        - restriction
+      properties:
+        lot_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        basis_segment_id:
+          $ref: '#/components/schemas/Uuid'
+        lot_condition:
+          $ref: '#/components/schemas/StockLotCondition'
+        custody:
+          $ref: '#/components/schemas/StockLotCustody'
+        total_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        held_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        reserved_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        available_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        restriction:
+          $ref: '#/components/schemas/BoundedRestriction'
+    ExcludedLotReasonCode:
+      type: string
+      enum:
+        - non_usable_condition
+        - non_stockroom_custody
+        - active_stock_hold
+        - existing_reservation_overlap
+        - adr0004_uninterpreted
+        - adr0004_bounded_sale_not_permitted
+    ExcludedStockLotReason:
+      type: object
+      additionalProperties: false
+      required:
+        - lot_id
+        - reason_code
+      properties:
+        lot_id:
+          $ref: '#/components/schemas/Uuid'
+        reason_code:
+          $ref: '#/components/schemas/ExcludedLotReasonCode'
+    ReserveSoStockLineRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - variant_id
+        - unit_id
+        - quantity_scale
+        - requested_quantity
+        - protection_mode
+        - preferred_lot_ids
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+        requested_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        protection_mode:
+          enum:
+            - unpaid_rsv01
+            - paid_protected
+            - replenished_backorder_protected
+        preferred_lot_ids:
+          type: array
+          minItems: 0
+          maxItems: 50
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+    ReserveSoStockInput:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - actor_id
+        - so_id
+        - committed_at
+        - lines
+        - candidate_lots
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ReserveSoStockLineRequest'
+        candidate_lots:
+          type: array
+          minItems: 0
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/SaleEligibilityLotSnapshot'
+    ReserveSoStockLineOutcome:
+      type: object
+      additionalProperties: false
+      required:
+        - so_line_id
+        - reserved_quantity
+        - unmet_shortage_quantity
+        - demand_state
+        - rsv_01_expires_at
+      properties:
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        reserved_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        unmet_shortage_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        demand_state:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+        rsv_01_expires_at:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+    ReserveSoStockResult:
+      type: object
+      additionalProperties: false
+      required:
+        - outcome
+        - rejection_code
+        - line_outcomes
+        - reservations
+        - excluded_lots
+      properties:
+        outcome:
+          enum:
+            - ready
+            - rejected
+        rejection_code:
+          anyOf:
+            - enum:
+                - lot_ineligible_for_sale
+                - lot_interval_conflict
+                - invalid_so_state
+            - type: 'null'
+        line_outcomes:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ReserveSoStockLineOutcome'
+        reservations:
+          type: array
+          minItems: 0
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/SoStockReservation'
+        excluded_lots:
+          type: array
+          minItems: 0
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/ExcludedStockLotReason'
+      allOf:
+        - if:
+            properties:
+              outcome:
+                const: ready
+          then:
+            properties:
+              rejection_code:
+                type: 'null'
+        - if:
+            properties:
+              outcome:
+                const: rejected
+          then:
+            properties:
+              rejection_code:
+                type: string
+              reservations:
+                maxItems: 0
+    ConsumeSoReservationItemInput:
+      type: object
+      additionalProperties: false
+      required:
+        - reservation_id
+        - so_line_id
+        - consume_quantity
+        - intervals
+      properties:
+        reservation_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        consume_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        intervals:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SoReservationLotInterval'
+    ConsumeSoReservationInput:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - actor_id
+        - so_id
+        - customer_release_id
+        - committed_at
+        - items
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        customer_release_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ConsumeSoReservationItemInput'
+    ConsumeSoReservationItemResult:
+      type: object
+      additionalProperties: false
+      required:
+        - reservation_id
+        - so_line_id
+        - consumed_quantity
+        - remaining_reserved_quantity
+        - reservation_status_after
+        - line_demand_state_after
+      properties:
+        reservation_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        consumed_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        remaining_reserved_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        reservation_status_after:
+          $ref: '#/components/schemas/SoReservationStatus'
+        line_demand_state_after:
+          $ref: '#/components/schemas/SalesOrderLineDemandState'
+    ConsumeSoReservationResult:
+      type: object
+      additionalProperties: false
+      required:
+        - outcome
+        - rejection_code
+        - consumed_items
+      properties:
+        outcome:
+          enum:
+            - ready
+            - rejected
+        rejection_code:
+          anyOf:
+            - enum:
+                - reservation_not_protected
+                - reservation_expired_or_released
+                - interval_quantity_exceeded
+            - type: 'null'
+        consumed_items:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ConsumeSoReservationItemResult'
+      allOf:
+        - if:
+            properties:
+              outcome:
+                const: ready
+          then:
+            properties:
+              rejection_code:
+                type: 'null'
+        - if:
+            properties:
+              outcome:
+                const: rejected
+          then:
+            properties:
+              rejection_code:
+                type: string
+              consumed_items:
+                maxItems: 0
 
 x-stage3-supersession:
   status: full_supersession_of_legacy_placeholders
@@ -2967,6 +5734,42 @@ x-stage3-action-duties:
     - FINANCE
     - PURCHASING
     - BUDGET_APPROVER
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  sales_orders.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - INVENTORY
+    - DISPATCH
+    - PURCHASING
+    - BUDGET_APPROVER
+    - RECEIVING
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  sales_orders.manage:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - CHAPTER_HEAD
+  sales_orders.review:
+    - SALES_REVIEWER
+    - FINANCE
+  sales_orders.reserve:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - INVENTORY
+    - CHAPTER_HEAD
+  sales_orders.cancel:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - CHAPTER_HEAD
+  sales_operations.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - INVENTORY
+    - DISPATCH
     - INDEPENDENT_REVIEWER
     - CHAPTER_HEAD
 x-stage3-policy-values:
@@ -3142,3 +5945,181 @@ x-stage3-evidence-participants:
     description: >-
       Reused verbatim from Stage 1 and Stage 2. Internal synchronous participant
       with zero public HTTP readiness-token routes.
+x-stage3-so-transitions:
+  order_status:
+    createSalesOrder:
+      absent:
+        - draft
+    replaceSalesOrder:
+      draft:
+        - draft
+      returned_for_revision:
+        - draft
+    submitSalesOrder:
+      draft:
+        - pending_review
+    reviewSalesOrder:
+      pending_review:
+        - approved
+        - returned_for_revision
+    reviseSalesOrder:
+      returned_for_revision:
+        - draft
+    reserveSalesOrderStock:
+      approved:
+        - approved
+      partially_fulfilled:
+        - partially_fulfilled
+    recordSalesOrderAcceptance:
+      approved:
+        - approved
+        - canceled
+      partially_fulfilled:
+        - partially_fulfilled
+    recordSalesOrderCommunication:
+      draft:
+        - draft
+      pending_review:
+        - pending_review
+      returned_for_revision:
+        - returned_for_revision
+      approved:
+        - approved
+      partially_fulfilled:
+        - partially_fulfilled
+      fulfilled:
+        - fulfilled
+      canceled:
+        - canceled
+      closed:
+        - closed
+    cancelSalesOrder:
+      draft:
+        - canceled
+      pending_review:
+        - canceled
+      returned_for_revision:
+        - canceled
+      approved:
+        - canceled
+      partially_fulfilled:
+        - canceled
+    postCustomerRelease:
+      approved:
+        - partially_fulfilled
+        - fulfilled
+        - closed
+      partially_fulfilled:
+        - partially_fulfilled
+        - fulfilled
+        - closed
+  line_demand_states:
+    createSalesOrder:
+      absent:
+        - unsplit
+    reserveSalesOrderStock:
+      unsplit:
+        - reserved_unpaid
+        - reserved_paid_protected
+        - backorder_pending_cost
+        - backorder_awaiting_acceptance
+      payment_hold_reservation_expired:
+        - reserved_paid_protected
+        - backorder_pending_cost
+        - backorder_awaiting_acceptance
+    recordSalesOrderAcceptance:
+      reserved_unpaid:
+        - reserved_unpaid
+        - backorder_pending_cost
+        - backorder_awaiting_deposit
+        - canceled
+      backorder_awaiting_acceptance:
+        - backorder_pending_cost
+        - backorder_awaiting_deposit
+        - canceled
+      backorder_pending_cost:
+        - backorder_pending_cost
+        - backorder_awaiting_deposit
+        - canceled
+    approveBackorderProcurementCost:
+      backorder_pending_cost:
+        - backorder_awaiting_acceptance
+        - backorder_awaiting_deposit
+        - backorder_cost_review_required
+    resolveBackorderCostExceedance:
+      backorder_cost_review_required:
+        - backorder_awaiting_acceptance
+        - canceled
+    allocatePaymentCredit:
+      reserved_unpaid:
+        - reserved_unpaid
+        - reserved_paid_protected
+      backorder_awaiting_deposit:
+        - backorder_awaiting_deposit
+        - backorder_funded
+    processDueSoDeadlines:
+      reserved_unpaid:
+        - reserved_paid_protected
+        - payment_hold_reservation_expired
+      backorder_awaiting_deposit:
+        - backorder_unfunded_lapsed
+    postReceivingReport:
+      backorder_funded:
+        - backorder_replenished_protected
+    postCustomerRelease:
+      reserved_paid_protected:
+        - reserved_paid_protected
+        - fulfilled
+      backorder_replenished_protected:
+        - backorder_replenished_protected
+        - fulfilled
+    cancelSalesOrder:
+      unsplit:
+        - canceled
+      reserved_unpaid:
+        - canceled
+      reserved_paid_protected:
+        - canceled
+      payment_hold_reservation_expired:
+        - canceled
+      backorder_pending_cost:
+        - canceled
+      backorder_cost_review_required:
+        - canceled
+      backorder_awaiting_acceptance:
+        - canceled
+      backorder_awaiting_deposit:
+        - canceled
+      backorder_funded:
+        - canceled
+      backorder_replenished_protected:
+        - canceled
+x-stage3-reservation-participants:
+  reserveSoStock:
+    owner: Glenn
+    callers:
+      - Glenn reserveSalesOrderStock (initial split and RSV-09 late payment)
+      - Leader postReceivingReport (Ticket 04 funded-SO replenishment protection)
+    input:
+      $ref: '#/components/schemas/ReserveSoStockInput'
+    output:
+      $ref: '#/components/schemas/ReserveSoStockResult'
+    description: >-
+      Synchronous transaction-local SO lot-interval reservation participant.
+      Evaluates only usable stockroom lots permitting sale (excluding active
+      StockHold intervals, existing RF/SO reservation intervals, ADR 0004
+      uninterpreted lots, and bounded lots not permitting sale per AC-12) and
+      commits exact (lot_id, basis_segment_id, offset_quantity, quantity)
+      intervals with zero public HTTP routes.
+  consumeSoReservation:
+    owner: Glenn
+    callers:
+      - Efren postCustomerRelease (Ticket 05 covered signed handover)
+    input:
+      $ref: '#/components/schemas/ConsumeSoReservationInput'
+    output:
+      $ref: '#/components/schemas/ConsumeSoReservationResult'
+    description: >-
+      Synchronous transaction-local SO reservation consumption participant
+      called inside Efren's postCustomerRelease commit transaction with zero
+      public HTTP routes.
