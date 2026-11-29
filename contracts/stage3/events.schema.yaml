@@ -1,0 +1,167 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://ysp.example.invalid/contracts/stage3/events.schema.json
+title: Minimal committed Stage 3 notices v1
+oneOf:
+- $ref: '#/$defs/buyer'
+- $ref: '#/$defs/sales-order'
+- $ref: '#/$defs/sales-invoice'
+- $ref: '#/$defs/payment'
+- $ref: '#/$defs/customer-release'
+$defs:
+  uuid_v4:
+    type: string
+    format: uuid
+    pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+  utc_timestamp:
+    type: string
+    format: date-time
+    pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$
+  positive_int32:
+    type: integer
+    minimum: 1
+    maximum: 2147483647
+  buyer:
+    type: object
+    additionalProperties: false
+    required:
+    - event_name
+    - event_id
+    - committed_at
+    - chapter_id
+    - resource_kind
+    - resource_id
+    - resource_version
+    - material_version
+    properties:
+      event_name:
+        const: stage3.buyer.changed.v1
+      event_id:
+        $ref: '#/$defs/uuid_v4'
+      committed_at:
+        $ref: '#/$defs/utc_timestamp'
+      chapter_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_kind:
+        const: buyer
+      resource_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_version:
+        $ref: '#/$defs/positive_int32'
+      material_version:
+        $ref: '#/$defs/positive_int32'
+  sales-order:
+    type: object
+    additionalProperties: false
+    required:
+    - event_name
+    - event_id
+    - committed_at
+    - chapter_id
+    - resource_kind
+    - resource_id
+    - resource_version
+    - material_version
+    properties:
+      event_name:
+        const: stage3.sales-order.changed.v1
+      event_id:
+        $ref: '#/$defs/uuid_v4'
+      committed_at:
+        $ref: '#/$defs/utc_timestamp'
+      chapter_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_kind:
+        const: sales_order
+      resource_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_version:
+        $ref: '#/$defs/positive_int32'
+      material_version:
+        $ref: '#/$defs/positive_int32'
+  sales-invoice:
+    type: object
+    additionalProperties: false
+    required:
+    - event_name
+    - event_id
+    - committed_at
+    - chapter_id
+    - resource_kind
+    - resource_id
+    - resource_version
+    - material_version
+    properties:
+      event_name:
+        const: stage3.sales-invoice.changed.v1
+      event_id:
+        $ref: '#/$defs/uuid_v4'
+      committed_at:
+        $ref: '#/$defs/utc_timestamp'
+      chapter_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_kind:
+        const: sales_invoice
+      resource_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_version:
+        $ref: '#/$defs/positive_int32'
+      material_version:
+        $ref: '#/$defs/positive_int32'
+  payment:
+    type: object
+    additionalProperties: false
+    required:
+    - event_name
+    - event_id
+    - committed_at
+    - chapter_id
+    - resource_kind
+    - resource_id
+    - resource_version
+    - material_version
+    properties:
+      event_name:
+        const: stage3.payment.changed.v1
+      event_id:
+        $ref: '#/$defs/uuid_v4'
+      committed_at:
+        $ref: '#/$defs/utc_timestamp'
+      chapter_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_kind:
+        const: payment
+      resource_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_version:
+        $ref: '#/$defs/positive_int32'
+      material_version:
+        $ref: '#/$defs/positive_int32'
+  customer-release:
+    type: object
+    additionalProperties: false
+    required:
+    - event_name
+    - event_id
+    - committed_at
+    - chapter_id
+    - resource_kind
+    - resource_id
+    - resource_version
+    - material_version
+    properties:
+      event_name:
+        const: stage3.customer-release.changed.v1
+      event_id:
+        $ref: '#/$defs/uuid_v4'
+      committed_at:
+        $ref: '#/$defs/utc_timestamp'
+      chapter_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_kind:
+        const: customer_release
+      resource_id:
+        $ref: '#/$defs/uuid_v4'
+      resource_version:
+        $ref: '#/$defs/positive_int32'
+      material_version:
+        $ref: '#/$defs/positive_int32'
