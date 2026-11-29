@@ -1193,12 +1193,15 @@ def main():
     operations = {}
     unsafe_operations = set()
     for path, path_item in document["paths"].items():
+        if "$ref" in path_item:
+            raise ValueError(f"Public Path Item must declare its operations inline: {path}")
+        assert_public_path_allowed(path, private_names=private_names)
         assert_no_public_clock_input(path_item.get("parameters", []), at, set())
         for method, operation in path_item.items():
             if method not in {"get", "post", "put", "patch", "delete", "options", "head", "trace"}:
                 continue
             operation_id = operation["operationId"]
-            assert_public_path_allowed(path, operation_id, private_names)
+            assert_public_path_allowed("", operation_id, private_names)
             assert_no_public_clock_input([operation.get("parameters", []), operation.get("requestBody", {})], at, set())
             if operation_id in operations:
                 raise ValueError(f"Duplicate operation ID: {operation_id}")
