@@ -21,6 +21,7 @@ use App\Models\PurchaseOrder;
 use App\Models\ReceivingDiscrepancy;
 use App\Models\Repf;
 use App\Models\Stage2RecordHistory;
+use App\Models\StockReservation;
 use App\Models\User;
 use App\Services\Shared\CanonicalJson;
 use Brick\Math\BigDecimal;
@@ -158,7 +159,6 @@ class Stage2ConnectedJourneysTest extends TestCase
         $rfBefore = InternalRf::findOrFail($rf['id']);
         $repfBefore = Repf::findOrFail($repfId);
         $poBefore = PurchaseOrder::findOrFail($poId);
-        $outboxBefore = DomainNotificationOutbox::count();
 
         $this->write($ctx['requester'], "{$base}/internal-rfs/{$rf['id']}/cancel", [
             'reason' => 'Program canceled',
@@ -365,6 +365,9 @@ class Stage2ConnectedJourneysTest extends TestCase
         $this->assertSame($bindingsBeforeReject, EvidenceBinding::count());
         $this->assertSame($movBeforeReject, InventoryMovement::count());
         $this->assertSame('prepared', ActualIssue::findOrFail($issueDraft['id'])->status);
+        $this->assertSame(1, ActualIssue::findOrFail($issueDraft['id'])->version);
+        $this->assertSame('4.000000', (string) StockReservation::findOrFail($reservation['id'])->active_quantity);
+        $this->assertSame($rfFresh->progress_version, InternalRf::findOrFail($rf['id'])->progress_version);
 
         // Even if an EvidenceBinding row existed in DB, post MUST still reject recipient_accepts_partial=false
         $bindingId = (string) Str::uuid();
@@ -418,6 +421,9 @@ class Stage2ConnectedJourneysTest extends TestCase
             ]],
         ])->assertConflict()->assertJsonPath('error.code', 'recipient_invalid');
         $this->assertSame($movBeforeReject, InventoryMovement::count());
+        $this->assertSame('acknowledged', ActualIssue::findOrFail($issueDraft['id'])->status);
+        $this->assertSame('4.000000', (string) StockReservation::findOrFail($reservation['id'])->active_quantity);
+        $this->assertSame($rfFresh->progress_version, InternalRf::findOrFail($rf['id'])->progress_version);
 
         // Reset seeded state cleanly via revise with recipient_accepts_partial=true, match, and post
         ActualIssue::whereKey($issueDraft['id'])->update([
@@ -491,6 +497,72 @@ class Stage2ConnectedJourneysTest extends TestCase
             ->assertJsonPath('data.fulfillment', 'partially_issued')
             ->assertJsonPath('data.lines.0.progress.issued_quantity', '2')
             ->assertJsonPath('data.lines.0.progress.remaining_quantity', '8');
+
+        // Repeated RF partial handover from the same reservation + allocation queue check
+        $this->asBrowserOfficer($ctx['inventory']->id)->get("{$base}/allocation-queue")->assertOk();
+        $rfAfterFirstIssue = InternalRf::findOrFail($rf['id']);
+        $resAfterFirstIssue = StockReservation::findOrFail($reservation['id']);
+        $acceptedLot->refresh();
+        $secondIssueDraft = $this->write($ctx['inventory'], "{$base}/internal-rfs/{$rf['id']}/actual-issues", [
+            'expected_rf_version' => $rfAfterFirstIssue->version,
+            'expected_rf_material_version' => $rfAfterFirstIssue->material_version,
+            'expected_rf_progress_version' => $rfAfterFirstIssue->progress_version,
+            'recipient_id' => $ctx['requester']->id,
+            'recipient_name' => $ctx['requester']->name,
+            'lines' => [[
+                'rf_line_id' => $rfLineId,
+                'reservation_id' => $resAfterFirstIssue->id,
+                'expected_reservation_version' => $resAfterFirstIssue->version,
+                'expected_reservation_material_version' => $resAfterFirstIssue->material_version,
+                'targets' => [[
+                    'stock_lot_id' => $acceptedLot->id,
+                    'basis_segment_id' => $acceptedLot->basis_segment_id,
+                    'offset_quantity' => '2',
+                    'quantity' => '2',
+                    'expected_lot_material_version' => $acceptedLot->material_version,
+                    'expected_stock_version' => $acceptedLot->stock_version,
+                ]],
+            ]],
+            'handed_over_at' => now('UTC')->subMinutes(2)->format('Y-m-d\TH:i:s.u\Z'),
+            'acknowledged_at' => now('UTC')->subMinute()->format('Y-m-d\TH:i:s.u\Z'),
+            'recipient_accepts_partial' => true,
+        ])->assertCreated()->json('data');
+
+        $secondPaper = $this->uploadPaper($ctx, $ctx['inventory'], 'actual_issue', $secondIssueDraft['id']);
+        $secondMatched = $this->write($ctx['inventory'], "{$base}/actual-issues/{$secondIssueDraft['id']}/acknowledgments", [
+            'expected_version' => $secondIssueDraft['version'],
+            'expected_material_version' => $secondIssueDraft['material_version'],
+            'expected_snapshot' => $secondIssueDraft['snapshot'],
+            'evidence' => $secondPaper,
+            'matches_paper' => true,
+        ])->assertOk()->json('data.result');
+
+        $this->write($ctx['inventory'], "{$base}/actual-issues/{$secondIssueDraft['id']}/post", [
+            'expected_version' => $secondMatched['version'],
+            'expected_material_version' => $secondMatched['material_version'],
+            'expected_rf_version' => $rfAfterFirstIssue->version,
+            'expected_rf_material_version' => $rfAfterFirstIssue->material_version,
+            'expected_rf_progress_version' => $rfAfterFirstIssue->progress_version,
+            'acknowledgment_id' => $secondMatched['acknowledgment']['acknowledgment_id'],
+            'current_sources' => [[
+                'reservation_id' => $resAfterFirstIssue->id,
+                'expected_version' => $resAfterFirstIssue->version,
+                'expected_material_version' => $resAfterFirstIssue->material_version,
+                'targets' => [[
+                    'stock_lot_id' => $acceptedLot->id,
+                    'basis_segment_id' => $acceptedLot->basis_segment_id,
+                    'offset_quantity' => '2',
+                    'quantity' => '2',
+                    'expected_lot_material_version' => $acceptedLot->material_version,
+                    'expected_stock_version' => $acceptedLot->stock_version,
+                ]],
+            ]],
+        ])->assertOk()->assertJsonPath('status', 'posted');
+
+        $this->asBrowserOfficer($ctx['requester']->id)->get("{$base}/internal-rfs/{$rf['id']}")->assertOk()
+            ->assertJsonPath('data.fulfillment', 'partially_issued')
+            ->assertJsonPath('data.lines.0.progress.issued_quantity', '4')
+            ->assertJsonPath('data.lines.0.progress.remaining_quantity', '6');
     }
 
     public function test_journey_4_and_5_missing_source_hold_ipc_block_and_donation_mixed_sku_restriction_resolutions(): void

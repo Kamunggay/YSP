@@ -11,7 +11,6 @@ use App\Models\CatalogueVariant;
 use App\Models\Chapter;
 use App\Services\Inventory\Participants\OpenProcurementSupplyProvider;
 use App\Services\Inventory\StockViewQueryService;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -46,48 +45,6 @@ class Stage2ADatabaseSupplyProviderTest extends TestCase
             'Supply fixture connection must point to an empty disposable database.',
         );
         $this->assertSame(0, Artisan::call('migrate', ['--database' => 'supply_fixture', '--force' => true]));
-
-        // The Leader procurement migration is not part of this integration base.
-        Schema::create('repfs', function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('chapter_id');
-            $table->string('repf_reference', 80);
-            $table->string('status', 40);
-            $table->boolean('linked_demand_canceled')->default(false);
-        });
-        Schema::create('repf_lines', function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('repf_id');
-            $table->uuid('variant_id');
-            $table->uuid('unit_id');
-            $table->decimal('remaining_to_order_quantity', 18, 6);
-            $table->boolean('linked_demand_canceled')->default(false);
-            $table->string('needed_by', 20)->nullable();
-        });
-        Schema::create('purchase_orders', function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('chapter_id');
-            $table->string('po_reference', 80);
-            $table->string('status', 40);
-            $table->string('expected_delivery_date', 20)->nullable();
-            $table->string('revised_expected_delivery_date', 20)->nullable();
-            $table->boolean('linked_demand_canceled')->default(false);
-        });
-        Schema::create('purchase_order_lines', function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('po_id');
-            $table->uuid('variant_id');
-            $table->uuid('unit_id');
-            $table->decimal('outstanding_quantity', 18, 6);
-            $table->boolean('linked_demand_canceled')->default(false);
-        });
-        Schema::create('receiving_discrepancies', function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('chapter_id');
-            $table->string('source_kind', 20);
-            $table->uuid('source_line_id');
-            $table->string('status', 40);
-        });
     }
 
     protected function tearDown(): void
@@ -168,29 +125,49 @@ class Stage2ADatabaseSupplyProviderTest extends TestCase
 
         // Same RepF & variant: line 1 on time (counted 15) + line 2 past needed_by (late 5)
         $repfId = (string) Str::uuid();
+        $repfLineAId = (string) Str::uuid();
+        $repfLineBId = (string) Str::uuid();
+        $actorId = (string) Str::uuid();
         DB::table('repfs')->insert([
             'id' => $repfId,
             'chapter_id' => $this->chapterId,
             'repf_reference' => 'CEB-REPF-MIX-01',
+            'prepared_by' => $actorId,
             'status' => 'approved',
             'linked_demand_canceled' => false,
         ]);
         DB::table('repf_lines')->insert([
             [
-                'id' => (string) Str::uuid(),
+                'id' => $repfLineAId,
                 'repf_id' => $repfId,
+                'line_number' => 1,
+                'trigger_kind' => 'manual',
+                'item_id' => $itemId,
                 'variant_id' => $variantAId,
                 'unit_id' => $unitId,
+                'quantity_scale' => 0,
+                'requested_quantity' => 15,
                 'remaining_to_order_quantity' => 15,
+                'estimated_unit_cost_php' => '10.00',
+                'estimated_line_total_php' => '150.00',
+                'net_need_breakdown' => '{}',
                 'linked_demand_canceled' => false,
                 'needed_by' => $future,
             ],
             [
-                'id' => (string) Str::uuid(),
+                'id' => $repfLineBId,
                 'repf_id' => $repfId,
+                'line_number' => 2,
+                'trigger_kind' => 'manual',
+                'item_id' => $itemId,
                 'variant_id' => $variantAId,
                 'unit_id' => $unitId,
+                'quantity_scale' => 0,
+                'requested_quantity' => 5,
                 'remaining_to_order_quantity' => 5,
+                'estimated_unit_cost_php' => '10.00',
+                'estimated_line_total_php' => '50.00',
+                'net_need_breakdown' => '{}',
                 'linked_demand_canceled' => false,
                 'needed_by' => $past,
             ],
@@ -200,38 +177,90 @@ class Stage2ADatabaseSupplyProviderTest extends TestCase
         $poMixedId = (string) Str::uuid();
         $poCountedLineId = (string) Str::uuid();
         $poDisputedLineId = (string) Str::uuid();
+        $supplierJson = json_encode(['supplier_name' => 'Vendor']);
         DB::table('purchase_orders')->insert([
             'id' => $poMixedId,
             'chapter_id' => $this->chapterId,
+            'repf_id' => $repfId,
+            'supplier_selection_id' => (string) Str::uuid(),
             'po_reference' => 'CEB-PO-MIX-01',
+            'prepared_by' => $actorId,
             'status' => 'partially_received',
+            'supplier' => $supplierJson,
+            'delivery_location' => 'Main Room',
             'expected_delivery_date' => $future,
             'revised_expected_delivery_date' => null,
+            'payment_and_delivery_terms' => 'Net 15',
+            'total_amount_php' => '500.00',
             'linked_demand_canceled' => false,
         ]);
         DB::table('purchase_order_lines')->insert([
             [
                 'id' => $poCountedLineId,
                 'po_id' => $poMixedId,
+                'repf_id' => $repfId,
+                'repf_line_id' => $repfLineAId,
                 'variant_id' => $variantAId,
                 'unit_id' => $unitId,
+                'quantity_scale' => 0,
+                'ordered_quantity' => 40,
                 'outstanding_quantity' => 40,
+                'unit_price_php' => '10.00',
+                'line_total_php' => '400.00',
                 'linked_demand_canceled' => false,
             ],
             [
                 'id' => $poDisputedLineId,
                 'po_id' => $poMixedId,
+                'repf_id' => $repfId,
+                'repf_line_id' => $repfLineBId,
                 'variant_id' => $variantAId,
                 'unit_id' => $unitId,
+                'quantity_scale' => 0,
+                'ordered_quantity' => 10,
                 'outstanding_quantity' => 10,
+                'unit_price_php' => '10.00',
+                'line_total_php' => '100.00',
                 'linked_demand_canceled' => false,
             ],
+        ]);
+        $rmId = (string) Str::uuid();
+        $rmLineId = (string) Str::uuid();
+        DB::table('receiving_reports')->insert([
+            'id' => $rmId,
+            'chapter_id' => $this->chapterId,
+            'status' => 'posted',
+            'source_kind' => 'po',
+            'source_id' => $poMixedId,
+            'source_reference' => 'CEB-PO-MIX-01',
+            'source_material_version' => 1,
+            'location_id' => $locId,
+            'prepared_by' => $actorId,
+        ]);
+        DB::table('receiving_report_lines')->insert([
+            'id' => $rmLineId,
+            'rm_id' => $rmId,
+            'source_line_id' => $poDisputedLineId,
+            'line_number' => 1,
+            'variant_id' => $variantAId,
+            'unit_id' => $unitId,
+            'quantity_scale' => 0,
+            'delivered_quantity' => 10,
         ]);
         DB::table('receiving_discrepancies')->insert([
             'id' => (string) Str::uuid(),
             'chapter_id' => $this->chapterId,
+            'rm_id' => $rmId,
+            'rm_line_id' => $rmLineId,
             'source_kind' => 'po',
+            'source_id' => $poMixedId,
             'source_line_id' => $poDisputedLineId,
+            'variant_id' => $variantAId,
+            'unit_id' => $unitId,
+            'quantity_scale' => 0,
+            'damaged_quantity' => 0,
+            'rejected_quantity' => 10,
+            'discrepancy_notes' => 'Disputed fixture line',
             'status' => 'open',
         ]);
 
@@ -240,18 +269,31 @@ class Stage2ADatabaseSupplyProviderTest extends TestCase
         DB::table('purchase_orders')->insert([
             'id' => $poUnreceivedId,
             'chapter_id' => $this->chapterId,
+            'repf_id' => $repfId,
+            'supplier_selection_id' => (string) Str::uuid(),
             'po_reference' => 'CEB-PO-NEW-02',
+            'prepared_by' => $actorId,
             'status' => 'issued',
+            'supplier' => $supplierJson,
+            'delivery_location' => 'Main Room',
             'expected_delivery_date' => $future,
             'revised_expected_delivery_date' => null,
+            'payment_and_delivery_terms' => 'Net 15',
+            'total_amount_php' => '1000.00',
             'linked_demand_canceled' => false,
         ]);
         DB::table('purchase_order_lines')->insert([
             'id' => (string) Str::uuid(),
             'po_id' => $poUnreceivedId,
+            'repf_id' => $repfId,
+            'repf_line_id' => $repfLineAId,
             'variant_id' => $variantBId,
             'unit_id' => $unitId,
+            'quantity_scale' => 0,
+            'ordered_quantity' => 100,
             'outstanding_quantity' => 100,
+            'unit_price_php' => '10.00',
+            'line_total_php' => '1000.00',
             'linked_demand_canceled' => false,
         ]);
 

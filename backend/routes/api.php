@@ -103,6 +103,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
 });
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
+    Route::post('/internal-rfs/{rf_id}/cancel', [InternalRfController::class, 'cancelInternalRf'])->middleware('stage-one.action:rf.draft', 'idempotent');
     foreach ([
         'createRepf' => ['POST', '/repfs'],
         'replaceRepf' => ['PUT', '/repfs/{repf_id}'],
@@ -326,7 +327,6 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority', 'stag
     Route::put('/internal-rfs/{rf_id}', [InternalRfController::class, 'replaceInternalRfDraft'])->middleware('stage-one.action:rf.draft', 'idempotent');
     Route::post('/internal-rfs/{rf_id}/submit', [InternalRfController::class, 'submitInternalRf'])->middleware('stage-one.action:rf.submit', 'idempotent');
     Route::post('/internal-rfs/{rf_id}/revise', [InternalRfController::class, 'reviseInternalRf'])->middleware('stage-one.action:rf.draft', 'idempotent');
-    Route::post('/internal-rfs/{rf_id}/cancel', [InternalRfController::class, 'cancelInternalRf'])->middleware('stage-one.action:rf.draft', 'idempotent');
 
     Route::post('/internal-rfs/{rf_id}/approve', [InternalRfController::class, 'approveInternalRf'])->middleware('stage-one.action:rf.approve', 'idempotent');
     Route::post('/internal-rfs/{rf_id}/return', [InternalRfController::class, 'returnInternalRf'])->middleware('stage-one.action:rf.approve', 'idempotent');

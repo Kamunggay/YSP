@@ -365,9 +365,10 @@ class InternalRfService
 
     public function cancel(string $chapterId, string $rfId, string $actorId, array $input, ?string $actionKey = null): array
     {
-        $reason = trim((string) ($input['reason'] ?? ''));
-        if ($reason === '') {
-            throw new ContractException(422, 'invalid_input', 'A non-empty reason is required to cancel an RF.');
+        $rawReason = $input['reason'] ?? null;
+        $reason = is_string($rawReason) ? trim($rawReason) : '';
+        if ($reason === '' || mb_strlen($reason) > 500) {
+            throw new ContractException(422, 'invalid_input', 'A non-empty reason (max 500 characters) is required to cancel an RF.');
         }
 
         return DB::transaction(function () use ($chapterId, $rfId, $actorId, $input, $reason, $actionKey) {
@@ -946,25 +947,22 @@ class InternalRfService
         }
 
         $matchingRepfLineIds = $repfLineRows->pluck('id')->all();
-        $poIds = PurchaseOrderLine::whereIn('repf_line_id', $matchingRepfLineIds)
-            ->pluck('po_id')
-            ->unique()
-            ->sort()
-            ->values()
-            ->all();
-        if ($poIds === []) {
-            return;
-        }
-
         $openPoStatuses = ['draft', 'pending_approval', 'returned_for_revision', 'issued', 'partially_received'];
         $orders = PurchaseOrder::where('chapter_id', $chapterId)
-            ->whereIn('id', $poIds)
+            ->whereIn('repf_id', $repfIds)
             ->orderBy('id')
             ->lockForUpdate()
             ->get()
             ->filter(fn (PurchaseOrder $po): bool => in_array($po->status, $openPoStatuses, true));
 
         foreach ($orders as $po) {
+            if (! PurchaseOrderLine::where('po_id', $po->id)
+                ->whereIn('repf_line_id', $matchingRepfLineIds)
+                ->lockForUpdate()
+                ->exists()) {
+                continue;
+            }
+
             PurchaseOrderLine::where('po_id', $po->id)
                 ->whereIn('repf_line_id', $matchingRepfLineIds)
                 ->where('linked_demand_canceled', false)

@@ -628,6 +628,7 @@ class InventoryStage1ATest extends TestCase
             'chapter_id' => $this->chapterId, 'requisition_id' => $rf->id, 'issue_number' => 'IS-1',
             'recipient_user_id' => $recipient->id, 'recipient_name' => $recipient->name, 'prepared_by_user_id' => $this->userId,
             'handed_over_at' => now()->subMinutes(2), 'acknowledged_at' => now()->subMinute(), 'entered_at' => now(),
+            'recipient_accepts_partial' => true,
             'material_json' => ['rf_id' => $rf->id], 'material_sha256' => CanonicalJson::sha256(['rf_id' => $rf->id]),
         ])->refresh();
         ActualIssueLine::create([

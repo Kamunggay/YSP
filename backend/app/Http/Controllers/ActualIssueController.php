@@ -60,6 +60,9 @@ class ActualIssueController extends Controller
             $acknowledgedAt = $request->input('acknowledged_at');
             $handedOverInstant = $this->parseOptionalUtcInstant($handedOverAt, 'handed_over_at');
             $acknowledgedInstant = $this->parseOptionalUtcInstant($acknowledgedAt, 'acknowledged_at');
+            if ($request->has('recipient_accepts_partial') && ! is_bool($request->input('recipient_accepts_partial'))) {
+                throw new ContractException(422, 'invalid_input', 'recipient_accepts_partial must be a boolean.');
+            }
 
             return DB::transaction(function () use ($chapterId, $rfId, $userId, $request, $rawLines, $handedOverAt, $acknowledgedAt, $handedOverInstant, $acknowledgedInstant, $actionKey) {
                 $rf = InternalRf::where('chapter_id', $chapterId)
@@ -392,7 +395,10 @@ class ActualIssueController extends Controller
                     $issue->acknowledged_at = $request->input('acknowledged_at');
                 }
                 if ($request->has('recipient_accepts_partial')) {
-                    $issue->recipient_accepts_partial = (bool) $request->input('recipient_accepts_partial');
+                    if (! is_bool($request->input('recipient_accepts_partial'))) {
+                        throw new ContractException(422, 'invalid_input', 'recipient_accepts_partial must be a boolean.');
+                    }
+                    $issue->recipient_accepts_partial = $request->input('recipient_accepts_partial');
                 }
 
                 if ($preparedLines !== null) {
