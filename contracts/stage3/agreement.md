@@ -22,7 +22,7 @@ All Stage 3 routes live under `/api/v1/chapters/{chapter_id}/...` and reuse Stag
 - **Full supersession (`x-stage3-supersession`):** Canonical Stage 3 routes completely supersede all legacy non-canonical placeholder routes in `backend/routes/api.php` for buyers (`/buyers`), sales orders (`/sales-orders*`), and handovers (`/handovers*`, `/operations/by-idempotency-key/{key}`, global `/api/v1/handovers*`, `/api/v1/operations/by-idempotency-key/{key}`).
 - **Stage 1 & Stage 2 preservation (`x-stage1-stage2-compatibility`):** Existing Stage 1 and Stage 2 operations remain intact unless explicitly extended additively (in Ticket 01: `EvidencePurpose` on Stage 1 `/evidence*` and Stage 2 `GET /candidates/evidence`).
 
-## 3. Ownership and UI consumer obligations (Ticket 01)
+## 3. Ownership and UI consumer obligations (Tickets 01–03)
 
 | Canonical ID | Kind | Backend owner | UI / caller consumer | Reviewers |
 | --- | --- | --- | --- | --- |

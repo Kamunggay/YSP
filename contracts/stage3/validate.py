@@ -578,9 +578,12 @@ def main():
                 if op_id in {"recordPaymentSubmission", "verifyPaymentAndIssueOr"} and req_body.get("evidence_id") is not None:
                     binding = payment["submission_evidence_binding"] if op_id == "recordPaymentSubmission" else payment["verification_evidence_binding"]
                     expected_purpose = "payment_submission_proof" if op_id == "recordPaymentSubmission" else "payment_verification_proof"
+                    expected_ack_at = req_body["buyer_paid_at"] if op_id == "recordPaymentSubmission" else req_body["actual_received_at"]
                     if (
                         binding is None
+                        or binding["acknowledged_at"] != expected_ack_at
                         or binding["snapshot"]["target"] != {"purpose": expected_purpose, "record_id": payment["id"]}
+                        or binding["snapshot"]["material_version"] != payment["material_version"]
                         or binding["bytes"]["evidence_id"] != req_body["evidence_id"]
                         or binding["bytes"]["version_id"] != req_body["evidence_version_id"]
                         or not any(att["sha256"] == req_body["evidence_sha256"] for att in binding["bytes"]["attachments"])
