@@ -15,10 +15,12 @@
         "spomky-labs/otphp": "~11.5.1"
     },
     "require-dev": {
+        "laravel/boost": "^2.10",
         "laravel/pint": "^1.27",
         "mockery/mockery": "^1.6",
         "nunomaduro/collision": "^8.6",
-        "phpunit/phpunit": "^12.5.12"
+        "phpunit/phpunit": "^12.5.12",
+        "symfony/yaml": "7.4.24"
     },
     "autoload": {
         "psr-4": {
