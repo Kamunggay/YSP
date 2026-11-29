@@ -3,8 +3,8 @@ import { apiMutate, formatManilaTime } from '../api/client.ts';
 import type { AllEvidencePurpose, Stage2EvidenceByteBinding } from '../api/stage2Types.ts';
 import { stage2EvidenceStore } from '../state/stage2EvidenceStore.ts';
 import type { SessionEvidenceRecord } from '../state/stage2EvidenceStore.ts';
-import { SearchableRecordPicker } from './SearchableRecordPicker.tsx';
-import type { SearchablePickerOption } from './SearchableRecordPicker.tsx';
+import { SearchableRecordPicker } from './Stage2RecordPicker.tsx';
+import type { SearchablePickerOption } from './Stage2RecordPicker.tsx';
 
 interface Stage2EvidenceUploaderProps {
   chapterId: string;

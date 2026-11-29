@@ -4,7 +4,7 @@ import { apiGet, buildQuery, formatManilaTime } from '../api/client.ts';
 import type { ChapterAccessSnapshot, IntendedUse, SevenStockViews } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
-import { SearchableRecordPicker } from '../components/SearchableRecordPicker.tsx';
+import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 
 interface StockSummaryItem {
   variant_id: string;

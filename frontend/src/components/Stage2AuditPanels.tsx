@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatManilaTime } from '../api/client.ts';
 import { openSandboxedPrintableHtml } from '../api/stage2Client.ts';
-import { SearchableRecordPicker } from './SearchableRecordPicker.tsx';
-import type { SearchablePickerOption } from './SearchableRecordPicker.tsx';
+import { SearchableRecordPicker } from './Stage2RecordPicker.tsx';
+import type { SearchablePickerOption } from './Stage2RecordPicker.tsx';
 
 export interface AuditHistoryEntryView {
   id: string;

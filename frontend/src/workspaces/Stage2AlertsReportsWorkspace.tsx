@@ -31,7 +31,7 @@ import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
-import { SearchableRecordPicker } from '../components/SearchableRecordPicker.tsx';
+import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 
 interface Stage2AlertsReportsWorkspaceProps {
   chapterId: string;

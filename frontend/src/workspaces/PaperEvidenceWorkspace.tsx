@@ -13,8 +13,8 @@ import {
 import type { ChapterAccessSnapshot, EvidencePurpose } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
-import { SearchableRecordPicker } from '../components/SearchableRecordPicker.tsx';
-import type { SearchablePickerOption } from '../components/SearchableRecordPicker.tsx';
+import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
+import type { SearchablePickerOption } from '../components/Stage2RecordPicker.tsx';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 import { stage2EvidenceStore } from '../state/stage2EvidenceStore.ts';
 

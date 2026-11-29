@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason } from './access.ts';
 import { ContractApiError } from './client.ts';
-import { fetchAllAuthorizedPages } from './pagination.ts';
-import type { SearchablePickerOption } from '../components/SearchableRecordPicker.tsx';
+import { readAuthorizedPages } from './pagination.ts';
+import type { SearchablePickerOption } from '../components/Stage2RecordPicker.tsx';
 import type { ChapterAccessSnapshot } from './types.ts';
 
 export interface CandidateCatalogueItem {
@@ -149,7 +149,7 @@ export function useStage2Candidates(
         return [];
       }
       try {
-        return await fetchAllAuthorizedPages<T>(path, { shouldContinue: guard });
+        return await readAuthorizedPages<T>(path, guard);
       } catch (err) {
         // Optional enrichment resources for a partial-duty officer (e.g. rf.read vs po.read)
         if (err instanceof ContractApiError && err.status === 403) {
