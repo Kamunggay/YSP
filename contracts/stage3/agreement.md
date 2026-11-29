@@ -1,8 +1,10 @@
 # Stage 3 canonical operation agreement
 
-Specification: [#38](https://github.com/Kamunggay/YSP/issues/38), Tickets `01`–`05` (`stage3-contracts-01` baseline + `stage3-contracts-02` Sales Order lifecycle + `stage3-contracts-03` Sales Invoices, verified payments/OR, and exact credit allocation + `stage3-contracts-04` two-clock deadlines, backorder cost gate, SO-funded RepF extension, and funded-SO receiving protection + `stage3-contracts-05` covered signed Customer Release and dual-mode acknowledgment + `stage3-contracts-06` derived alerts and Track 1 Finance reconciliation). Candidate for Efren's consequential-boundary review, Glenn's SO/UI consumer review, and Leader's coordination review; automated contract validation does not constitute human sign-off. Source PRD, TRD, ADR 0001, ADR 0004, ADR 0005, `CONTEXT.md`, and `GLOSSARY.md` retain governing authority.
+Specification: [#38](https://github.com/Kamunggay/YSP/issues/38), Tickets `01`–`07` (`stage3-contracts-01` baseline + `stage3-contracts-02` Sales Order lifecycle + `stage3-contracts-03` Sales Invoices, verified payments/OR, and exact credit allocation + `stage3-contracts-04` two-clock deadlines, backorder cost gate, SO-funded RepF extension, and funded-SO receiving protection + `stage3-contracts-05` covered signed Customer Release and dual-mode acknowledgment + `stage3-contracts-06` derived alerts and Track 1 Finance reconciliation + `stage3-contracts-07` committed notifications). Candidate for Efren's consequential-boundary review, Glenn's SO/UI consumer review, and Leader's coordination review; automated contract validation does not constitute human sign-off. Source PRD, TRD, ADR 0001, ADR 0004, ADR 0005, `CONTEXT.md`, and `GLOSSARY.md` retain governing authority.
 
-This slice delivers only the canonical Stage 3 OpenAPI 3.1.1 specification (`openapi.yaml`), worked examples (`examples.yaml`), standards-aware validator (`validate.py`), pinned dependency list (`validation-requirements.txt`), and this normative operation agreement. Zero Laravel runtime code, database migrations, React UI components, or CI workflow changes are included.
+The Stage 3 candidate package includes the OpenAPI 3.1.1 specification (`openapi.yaml`), worked examples
+(`examples.yaml`), pinned Python validator and requirements, the [notification agreement](notifications.md), and this
+operation agreement.
 
 ## 1. Shared Stage 1 & Stage 2 conventions inherited verbatim
 
@@ -143,3 +145,10 @@ Leader's `checkEvidenceBinding` internal participant is reused verbatim with zer
 | `DOC-01`–`DOC-11` | Yearly `SO`/`DR` (`CHAPTER_HEAD`) and `SI`/`OR` (`FINANCE`) `reference_series`, `X-Action-Key` + `/sales-operations/*` and `/finance-operations/*` recovery, additive `EvidencePurpose` on `/evidence*` and `/candidates/evidence`, and `checkEvidenceBinding` reuse. |
 | `GOV-01`–`GOV-09` | Strict `x-stage3-action-duties` (14-duty Stage 1 vocabulary), CLI-only `recordPolicy` with `CHAPTER_HEAD`/`FINANCE` separation, `GOV-07` preparer/verifier independence on `reviewSalesOrder` and `verifyPaymentAndIssueOr`, optimistic `expected_version`/`expected_material_version`, and `409 setup_blocked` without silent defaults. |
 | `SEC-01`–`SEC-03` | `browserSession` + `csrfProof`, `Cache-Control: no-store`, `PrintCsp` + `NoSniff` on `/print`, closed Draft 2020-12 schemas, uniform `404` anti-enumeration, `current: null` on cross-chapter duplicate reference conflicts, and zero action-key query-string logging. |
+
+## 13. Committed notifications and authorized resynchronization
+
+Ticket 07 defines five Stage 3 committed notices in [the event schema](events.schema.yaml) and [registry](events.yaml).
+The [notification agreement](notifications.md) governs current-authority delivery, cross-stage co-emissions,
+safe-GET resynchronization, action receipt recovery, and preservation of unsaved edits using the existing Stage 1
+private channels.

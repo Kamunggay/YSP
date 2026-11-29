@@ -1,0 +1,639 @@
+contract_version: 3.0.0
+status: candidate; specified only, no Stage 3 WebSocket runtime
+channel_conventions:
+  logical_chapter_channel: private-stage1.chapter.{chapter_id}
+  delivery_chapter_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+  delivery_session_channel: private-stage1.user.{user_id}
+  authorization_operations:
+  - authorizeSessionNotifications
+  - authorizeChapterNotifications
+  synthetic_alert_events_allowed: false
+definitions:
+  stage3.buyer.changed.v1:
+    schema: '#/$defs/buyer'
+    subject_schema: Buyer
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Glenn
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readBuyer
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership, and current subject-level
+      buyers.read authorization before dispatch. Each refresh requires its own GET authorization.
+    refresh_operations:
+    - readBuyer
+    - listBuyers
+    - listBuyerCandidates
+    read_action: buyers.read
+  stage3.sales-order.changed.v1:
+    schema: '#/$defs/sales-order'
+    subject_schema: SalesOrder
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Glenn
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readSalesOrder
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership, and current subject-level
+      sales_orders.read authorization before dispatch. Each refresh requires its own GET authorization.
+    refresh_operations:
+    - readSalesOrder
+    - listSalesOrders
+    - listSalesOrderCommunications
+    - listSalesOrderHistory
+    - listSalesOrderRelatedRecords
+    - listSalesInvoiceRelatedRecords
+    - listPaymentRelatedRecords
+    - listCustomerReleaseRelatedRecords
+    - printSalesOrder
+    - listReplenishmentNeeds
+    - readPayment
+    - listPayments
+    - printPayment
+    - listStockLots
+    - readStockEligibility
+    - readVariantStock
+    - listStockSummaries
+    - readSalesOrderFinancialSummary
+    - readFinanceReport
+    - printFinanceReport
+    - listOfficerAlerts
+    dependent_refresh_rule: recordSalesOrderCommunication records a child and can clear an expiry alert at
+      the current parent version. An unseen event_id refreshes the communications and other affected mounted
+      projections at equal version.
+    read_action: sales_orders.read
+  stage3.sales-invoice.changed.v1:
+    schema: '#/$defs/sales-invoice'
+    subject_schema: SalesInvoice
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readSalesInvoice
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership, and current subject-level
+      sales_invoices.read authorization before dispatch. Each refresh requires its own GET authorization.
+    refresh_operations:
+    - readSalesInvoice
+    - listSalesInvoices
+    - listSalesInvoiceHistory
+    - listSalesInvoiceRelatedRecords
+    - printSalesInvoice
+    - listSalesOrderRelatedRecords
+    - listPaymentRelatedRecords
+    - listCustomerReleaseRelatedRecords
+    - readSalesOrderFinancialSummary
+    - readFinanceReport
+    - printFinanceReport
+    dependent_refresh_rule: When a committed linked adjustment changes a projection at the same parent version,
+      refresh on the unseen event_id.
+    read_action: sales_invoices.read
+  stage3.payment.changed.v1:
+    schema: '#/$defs/payment'
+    subject_schema: Payment
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readPayment
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership, and current subject-level
+      payments.read authorization before dispatch. Each refresh requires its own GET authorization.
+    refresh_operations:
+    - readPayment
+    - listPayments
+    - listPaymentHistory
+    - listPaymentRelatedRecords
+    - printPayment
+    - listSalesOrderRelatedRecords
+    - listSalesInvoiceRelatedRecords
+    - listCustomerReleaseRelatedRecords
+    - listReplenishmentNeeds
+    - readSalesOrderFinancialSummary
+    - readFinanceReport
+    - printFinanceReport
+    - listOfficerAlerts
+    dependent_refresh_rule: When a committed child allocation changes a projection at the same parent version,
+      refresh on the unseen event_id.
+    read_action: payments.read
+  stage3.customer-release.changed.v1:
+    schema: '#/$defs/customer-release'
+    subject_schema: CustomerRelease
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    logical_channel: private-stage1.chapter.{chapter_id}
+    delivery_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+    read_operation: readCustomerRelease
+    audience: Re-evaluate enabled full MFA session, active URL-chapter membership, and current subject-level
+      customer_releases.read authorization before dispatch. Each refresh requires its own GET authorization.
+    refresh_operations:
+    - readCustomerRelease
+    - listCustomerReleases
+    - readCustomerReleaseReconciliation
+    - listCustomerReleaseHistory
+    - listCustomerReleaseMovements
+    - listCustomerReleaseRelatedRecords
+    - printCustomerRelease
+    - listSalesOrderRelatedRecords
+    - listPaymentRelatedRecords
+    - readSalesOrderFinancialSummary
+    - readFinanceReport
+    - printFinanceReport
+    - listOfficerAlerts
+    dependent_refresh_rule: When a committed reconciliation child changes a projection at the same parent
+      version, refresh on the unseen event_id.
+    read_action: customer_releases.read
+inherited_events:
+  stage1.stock-lot.changed.v1:
+    source_stage: 1
+    refresh_operations:
+    - listCustomerReleaseRelatedRecords
+  stage1.chapter-setup.changed.v1:
+    source_stage: 1
+    refresh_operations:
+    - listPaymentAccountCandidates
+    - listEvidenceCandidates
+    - readSalesOrder
+    - readCustomerRelease
+  stage1.authority.changed.v1:
+    source_stage: 1
+    refresh_operations: []
+  stage1.paper-evidence.changed.v1:
+    source_stage: 1
+    refresh_operations:
+    - listEvidenceCandidates
+    - listCustomerReleaseRelatedRecords
+  stage2.repf.changed.v1:
+    source_stage: 2
+    refresh_operations:
+    - listSalesOrderRelatedRecords
+    - listPaymentRelatedRecords
+  stage2.purchase-order.changed.v1:
+    source_stage: 2
+    refresh_operations:
+    - listSalesOrderRelatedRecords
+operation_disposition:
+  listBuyers:
+    events: []
+    reason: Safe GET reads current authorized state.
+  createBuyer:
+    events:
+    - stage3.buyer.changed.v1
+  readBuyer:
+    events: []
+    reason: Safe GET reads current authorized state.
+  replaceBuyer:
+    events:
+    - stage3.buyer.changed.v1
+  findSalesOperationByKey:
+    events: []
+    reason: Safe GET reads current authorized state.
+  readSalesOperation:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listSalesOrders:
+    events: []
+    reason: Safe GET reads current authorized state.
+  createSalesOrder:
+    events:
+    - stage3.sales-order.changed.v1
+  readSalesOrder:
+    events: []
+    reason: Safe GET reads current authorized state.
+  replaceSalesOrder:
+    events:
+    - stage3.sales-order.changed.v1
+  submitSalesOrder:
+    events:
+    - stage3.sales-order.changed.v1
+  reviewSalesOrder:
+    events:
+    - stage3.sales-order.changed.v1
+  reviseSalesOrder:
+    events:
+    - stage3.sales-order.changed.v1
+  reserveSalesOrderStock:
+    events:
+    - stage3.sales-order.changed.v1
+  recordSalesOrderAcceptance:
+    events:
+    - stage3.sales-order.changed.v1
+  listSalesOrderCommunications:
+    events: []
+    reason: Safe GET reads current authorized state.
+  recordSalesOrderCommunication:
+    events:
+    - stage3.sales-order.changed.v1
+    when: A committed contact record invalidates its parent SO projections even if the SO versions stay equal.
+  cancelSalesOrder:
+    events:
+    - stage3.sales-order.changed.v1
+    - stage2.repf.changed.v1
+    - stage2.purchase-order.changed.v1
+    when: Co-emit once per linked open RepF or PO actually flagged linked_demand_canceled. Preserve their
+      material versions. An SI change follows its own committed adjustment disposition.
+  listSalesOrderHistory:
+    events: []
+    reason: Safe GET reads current authorized state.
+  readSalesOrderVersion:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listSalesOrderRelatedRecords:
+    events: []
+    reason: Safe GET reads current authorized state.
+  printSalesOrder:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listBuyerCandidates:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listPaymentAccountCandidates:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listEvidenceCandidates:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listSalesInvoices:
+    events: []
+    reason: Safe GET reads current authorized state.
+  issueSalesInvoice:
+    events:
+    - stage3.sales-invoice.changed.v1
+  readSalesInvoice:
+    events: []
+    reason: Safe GET reads current authorized state.
+  recordSalesInvoiceAdjustment:
+    events:
+    - stage3.sales-invoice.changed.v1
+  listSalesInvoiceHistory:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listSalesInvoiceRelatedRecords:
+    events: []
+    reason: Safe GET reads current authorized state.
+  printSalesInvoice:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listPayments:
+    events: []
+    reason: Safe GET reads current authorized state.
+  recordPaymentSubmission:
+    events:
+    - stage3.payment.changed.v1
+  readPayment:
+    events: []
+    reason: Safe GET reads current authorized state.
+  verifyPaymentAndIssueOr:
+    events:
+    - stage3.payment.changed.v1
+  rejectPaymentSubmission:
+    events:
+    - stage3.payment.changed.v1
+  allocatePaymentCredit:
+    events:
+    - stage3.payment.changed.v1
+    - stage3.sales-order.changed.v1
+    when: Co-emit SO only when allocation also changes its line demand, reservation or other represented SO
+      state.
+  readSalesOrderFinancialSummary:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listPaymentHistory:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listPaymentRelatedRecords:
+    events: []
+    reason: Safe GET reads current authorized state.
+  printPayment:
+    events: []
+    reason: Safe GET reads current authorized state.
+  findFinanceOperationByKey:
+    events: []
+    reason: Safe GET reads current authorized state.
+  approveBackorderProcurementCost:
+    events:
+    - stage3.sales-order.changed.v1
+  resolveBackorderCostExceedance:
+    events:
+    - stage3.sales-order.changed.v1
+  readFinanceOperation:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listCustomerReleases:
+    events: []
+    reason: Safe GET reads current authorized state.
+  prepareCustomerRelease:
+    events:
+    - stage3.customer-release.changed.v1
+  readCustomerRelease:
+    events: []
+    reason: Safe GET reads current authorized state.
+  reviseCustomerRelease:
+    events:
+    - stage3.customer-release.changed.v1
+  cancelCustomerRelease:
+    events:
+    - stage3.customer-release.changed.v1
+  matchCustomerReleaseAcknowledgment:
+    events:
+    - stage3.customer-release.changed.v1
+  postCustomerRelease:
+    events:
+    - stage3.customer-release.changed.v1
+    - stage3.sales-order.changed.v1
+    - stage1.stock-lot.changed.v1
+    when: Co-emit SO and one Stage 1 stock-lot notice per physically changed lot from the same covered release
+      transaction.
+  readCustomerReleaseReconciliation:
+    events: []
+    reason: Safe GET reads current authorized state.
+  recordCustomerReleaseReconciliation:
+    events:
+    - stage3.customer-release.changed.v1
+  listCustomerReleaseHistory:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listCustomerReleaseMovements:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listCustomerReleaseRelatedRecords:
+    events: []
+    reason: Safe GET reads current authorized state.
+  printCustomerRelease:
+    events: []
+    reason: Safe GET reads current authorized state.
+  findCustomerReleaseOperationByKey:
+    events: []
+    reason: Safe GET reads current authorized state.
+  readCustomerReleaseOperation:
+    events: []
+    reason: Safe GET reads current authorized state.
+  listOfficerAlerts:
+    events: []
+    reason: Safe GET reads current authorized state.
+  readFinanceReport:
+    events: []
+    reason: Safe GET reads current authorized state.
+  printFinanceReport:
+    events: []
+    reason: Safe GET reads current authorized state.
+procedure_disposition:
+  recordPolicy:
+    events:
+    - stage1.chapter-setup.changed.v1
+    - stage1.authority.changed.v1
+    when: Emit chapter setup for affected chapters on a committed policy change. Retain the Stage 1 private
+      session authority notice only for affected users when their effective authority policy or limits change.
+  processDueSoDeadlines:
+    events:
+    - stage3.sales-order.changed.v1
+    - stage3.sales-invoice.changed.v1
+    when: Scheduled catch-up uses the same committed dispositions as the internal participant.
+participant_disposition:
+  checkEvidenceBinding:
+    events: []
+    reason: Verifies current binding inside caller transaction. Any committed subject change belongs to its
+      caller.
+  reserveSoStock:
+    events:
+    - stage3.sales-order.changed.v1
+    when: Caller owns outbox intent for each changed SO in reserveSalesOrderStock or funded postReceivingReport.
+      No standalone emission.
+  consumeSoReservation:
+    events:
+    - stage3.sales-order.changed.v1
+    when: Caller postCustomerRelease owns the SO outbox intent when consumption commits. No standalone emission.
+  checkAndConsumeReleaseCoverage:
+    events: []
+    reason: Preview is read-only. Committed coverage consumption is reflected by the Customer Release and
+      SO intents from postCustomerRelease.
+  verifySoProcurementFundingGate:
+    events: []
+    reason: Read-only funding validation. The caller retains its inherited RepF disposition.
+  processDueSoDeadlines:
+    events:
+    - stage3.sales-order.changed.v1
+    - stage3.sales-invoice.changed.v1
+    when: For each SO that commits a deadline transition, emit SO. Co-emit SI only if an automatic linked
+      adjustment commits. Unchanged commitments, pure time-derived pickup overdue, rejection, rollback and
+      repeat no-op catch-up emit no event.
+  prepareCustomerReleaseInventory:
+    events:
+    - stage3.customer-release.changed.v1
+    - stage3.sales-order.changed.v1
+    - stage1.stock-lot.changed.v1
+    when: Persist the postCustomerRelease outbox intents once in its enclosing transaction.
+compatibility_disposition:
+  paperEvidencePurposes:
+    uploadPaperEvidence:
+      events:
+      - stage1.paper-evidence.changed.v1
+    replacePaperEvidence:
+      events:
+      - stage1.paper-evidence.changed.v1
+    readPaperEvidence:
+      events: []
+      reason: Safe GET of evidence metadata.
+    listPaperEvidenceVersions:
+      events: []
+      reason: Safe GET of evidence history.
+    readPaperEvidenceVersion:
+      events: []
+      reason: Safe GET of evidence metadata.
+    retrievePaperEvidenceAttachment:
+      events: []
+      reason: Safe GET governed by inherited evidence access.
+  evidenceCandidatesPurposes:
+    listEvidenceCandidates:
+      events: []
+      reason: Safe GET of duty-scoped Stage 3 candidates.
+  derivedOfficerAlerts:
+    listOfficerAlerts:
+      events: []
+      reason: Safe GET derives alerts at read time. No persisted or synthetic alert event.
+  repfSoShortageExtension:
+    createRepf:
+      events:
+      - stage2.repf.changed.v1
+      when: Inherit the Stage 2 RepF disposition for an affected committed RepF.
+    replaceRepf:
+      events:
+      - stage2.repf.changed.v1
+      when: Inherit the Stage 2 RepF disposition for an affected committed RepF.
+    submitRepf:
+      events:
+      - stage2.repf.changed.v1
+      when: Inherit the Stage 2 RepF disposition for an affected committed RepF.
+    reviewRepfBudget:
+      events:
+      - stage2.repf.changed.v1
+      when: Inherit the Stage 2 RepF disposition for an affected committed RepF.
+    listRepfs:
+      events: []
+      reason: Safe GET includes authorized so_shortage RepFs.
+  replenishmentNeedsSoShortageExtension:
+    listReplenishmentNeeds:
+      events: []
+      reason: Read-only computeNetShortageSnapshot projection.
+  postReceivingReportFundedSoProtection:
+    postReceivingReport:
+      events:
+      - stage3.sales-order.changed.v1
+      when: Preserve all Stage 2 postReceivingReport events and their conditions, including Stage 1 stock-lot
+        notices. Add one SO notice per funded SO whose accepted PO-RM quantities commit backorder_replenished_protected
+        reservations.
+  cancelSalesOrderFundedProcurementCompatibility:
+    cancelSalesOrder:
+      events:
+      - stage3.sales-order.changed.v1
+      - stage2.repf.changed.v1
+      - stage2.purchase-order.changed.v1
+      when: Each changed SO and only the linked open RepFs and POs actually flagged by the same commit.
+examples:
+- name: buyer-committed
+  valid: true
+  definition: stage3.buyer.changed.v1
+  operation: replaceBuyer
+  current_http_case: stage3-01-replace-buyer-ok
+  payload:
+    event_name: stage3.buyer.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000001
+    committed_at: '2026-11-29T04:05:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: buyer
+    resource_id: a1000000-0000-4000-8000-000000000001
+    resource_version: 2
+    material_version: 2
+- name: buyer-invalid-display_name
+  valid: false
+  definition: stage3.buyer.changed.v1
+  payload:
+    event_name: stage3.buyer.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000001
+    committed_at: '2026-11-29T04:05:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: buyer
+    resource_id: a1000000-0000-4000-8000-000000000001
+    resource_version: 2
+    material_version: 2
+    display_name: Example Buyer
+- name: sales_order-committed
+  valid: true
+  definition: stage3.sales-order.changed.v1
+  operation: recordSalesOrderCommunication
+  current_http_case: stage3-02-record-sales-order-acceptance-backorder-ok
+  payload:
+    event_name: stage3.sales-order.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000002
+    committed_at: '2026-11-29T04:25:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: sales_order
+    resource_id: d1000000-0000-4000-8000-000000000001
+    resource_version: 9
+    material_version: 9
+  committed_http_case: stage3-02-record-sales-order-communication-created
+- name: sales_order-invalid-resource_kind
+  valid: false
+  definition: stage3.sales-order.changed.v1
+  payload:
+    event_name: stage3.sales-order.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000002
+    committed_at: '2026-11-29T04:25:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: officer_alert
+    resource_id: d1000000-0000-4000-8000-000000000001
+    resource_version: 9
+    material_version: 9
+- name: sales_invoice-committed
+  valid: true
+  definition: stage3.sales-invoice.changed.v1
+  operation: issueSalesInvoice
+  current_http_case: stage3-03-issue-sales-invoice-created
+  payload:
+    event_name: stage3.sales-invoice.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000003
+    committed_at: '2026-11-29T04:22:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: sales_invoice
+    resource_id: d6000000-0000-4000-8000-000000000001
+    resource_version: 1
+    material_version: 1
+- name: sales_invoice-invalid-net_invoice_due_php
+  valid: false
+  definition: stage3.sales-invoice.changed.v1
+  payload:
+    event_name: stage3.sales-invoice.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000003
+    committed_at: '2026-11-29T04:22:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: sales_invoice
+    resource_id: d6000000-0000-4000-8000-000000000001
+    resource_version: 1
+    material_version: 1
+    net_invoice_due_php: '1250.00'
+- name: payment-committed
+  valid: true
+  definition: stage3.payment.changed.v1
+  operation: allocatePaymentCredit
+  current_http_case: stage3-03-allocate-payment-credit-deposit-procurement-funding-ok
+  payload:
+    event_name: stage3.payment.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000004
+    committed_at: '2026-11-29T04:26:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: payment
+    resource_id: d7000000-0000-4000-8000-000000000001
+    resource_version: 3
+    material_version: 3
+- name: payment-invalid-channel_transaction_reference
+  valid: false
+  definition: stage3.payment.changed.v1
+  payload:
+    event_name: stage3.payment.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000004
+    committed_at: '2026-11-29T04:26:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: payment
+    resource_id: d7000000-0000-4000-8000-000000000001
+    resource_version: 3
+    material_version: 3
+    channel_transaction_reference: private-reference
+- name: customer_release-committed
+  valid: true
+  definition: stage3.customer-release.changed.v1
+  operation: postCustomerRelease
+  current_http_case: stage3-05-post-customer-release-batch1-ok
+  payload:
+    event_name: stage3.customer-release.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000005
+    committed_at: '2026-11-29T05:30:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: customer_release
+    resource_id: c3000000-0000-4000-8000-000000000001
+    resource_version: 5
+    material_version: 2
+- name: customer_release-invalid-acknowledgment
+  valid: false
+  definition: stage3.customer-release.changed.v1
+  payload:
+    event_name: stage3.customer-release.changed.v1
+    event_id: f3000000-0000-4000-8000-000000000005
+    committed_at: '2026-11-29T05:30:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: customer_release
+    resource_id: c3000000-0000-4000-8000-000000000001
+    resource_version: 5
+    material_version: 2
+    acknowledgment:
+      signature: private
