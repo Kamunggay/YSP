@@ -75,7 +75,7 @@ final class ReserveSoStockParticipant implements ReserveSoStockParticipantInterf
                 ->keyBy('id')
             : collect();
 
-        if ($so !== null && $dbLines->count() !== count($lineIds)) {
+        if ($so !== null && ($dbLines->count() !== count($lineRequests) || $lineRequests === [])) {
             return $this->rejected('invalid_so_state');
         }
 
@@ -83,10 +83,10 @@ final class ReserveSoStockParticipant implements ReserveSoStockParticipantInterf
         $dbLots = InventoryLot::where('chapter_id', $chapterId)
             ->whereIn('variant_id', $variantIds)
             ->withExists('restrictions')
-            ->orderBy('created_at')
             ->orderBy('id')
             ->lockForUpdate()
-            ->get();
+            ->get()
+            ->sortBy([['created_at', 'asc'], ['id', 'asc']]);
 
         // When candidate_lots are provided and no DB lots exist for them (stateless contract verification),
         // evaluate candidate snapshots deterministically; otherwise lock and evaluate live DB lots.
@@ -150,6 +150,7 @@ final class ReserveSoStockParticipant implements ReserveSoStockParticipantInterf
         usort($allExcluded, fn (array $a, array $b) => $a['lot_id'] <=> $b['lot_id']);
         $nonSaleableIds = array_values(array_column($allExcluded, 'lot_id'));
 
+        $plans = [];
         foreach ($lineRequests as $req) {
             $lineId = (string) $req['so_line_id'];
             $variantId = (string) $req['variant_id'];
@@ -159,13 +160,27 @@ final class ReserveSoStockParticipant implements ReserveSoStockParticipantInterf
             $mode = (string) $req['protection_mode'];
             $preferredIds = $req['preferred_lot_ids'] ?? [];
 
+            $line = $dbLines->get($lineId);
+            if ($line !== null && ($line->variant_id !== $variantId || $line->unit_id !== $unitId
+                || (int) $line->quantity_scale !== $scale
+                || BcMath::comp($requestedQty, BcMath::str($requestedQty, $scale)) !== 0)) {
+                return $this->rejected('invalid_so_state');
+            }
+
+            $replenishing = $line !== null && $mode === 'replenished_backorder_protected';
+            if ($replenishing && ! in_array($line->demand_state, ['backorder_funded', 'backorder_replenished_protected'], true)) {
+                return $this->rejected('invalid_so_state');
+            }
+
             $candidateOrder = $preferredIds !== []
                 ? $preferredIds
                 : $dbLots->filter(fn (InventoryLot $l) => $l->variant_id === $variantId && $l->unit_id === $unitId)
                     ->pluck('id')
                     ->all();
 
-            $remaining = $requestedQty;
+            $openDemand = $replenishing ? (string) $line->accepted_backorder_quantity : $requestedQty;
+            $remaining = BcMath::min($requestedQty, $openDemand);
+            $allocationTarget = $remaining;
             $allocatedIntervals = [];
             $reservedTotal = BcMath::str('0');
 
@@ -212,17 +227,16 @@ final class ReserveSoStockParticipant implements ReserveSoStockParticipantInterf
                 }
             }
 
-            // Targeted lot conflict check: if targeted lots were supplied for paid/replenished mode and couldn't cover requested
-            if ($preferredIds !== [] && $mode === 'replenished_backorder_protected' && BcMath::isPositive($remaining)) {
+            if ($preferredIds !== [] && $mode === 'replenished_backorder_protected'
+                && BcMath::isPositive($allocationTarget) && ! BcMath::isPositive($reservedTotal)) {
                 return $this->rejected('lot_interval_conflict', $allExcluded);
             }
 
-            $shortage = BcMath::max('0', BcMath::sub($requestedQty, $reservedTotal));
+            $shortage = BcMath::max('0', BcMath::sub($openDemand, $reservedTotal));
             $expiresAt = $mode === 'unpaid_rsv01' && BcMath::isPositive($reservedTotal)
                 ? $committedAt->addHours(48)
                 : null;
 
-            $line = $dbLines->get($lineId);
             $demandState = $this->resolveDemandStateAfterReserve($line, $mode, $reservedTotal, $shortage);
 
             $lineExcluded = $dbLots->filter(fn (InventoryLot $l) => $l->variant_id === $variantId && isset($excludedByLotId[$l->id]))
@@ -231,6 +245,18 @@ final class ReserveSoStockParticipant implements ReserveSoStockParticipantInterf
                 ->values()
                 ->all();
 
+            $plans[] = compact(
+                'req', 'line', 'lineId', 'variantId', 'unitId', 'scale', 'mode',
+                'allocatedIntervals', 'reservedTotal', 'shortage', 'expiresAt', 'demandState', 'lineExcluded',
+            );
+        }
+
+        foreach ($plans as [
+            'req' => $req, 'line' => $line, 'lineId' => $lineId, 'variantId' => $variantId,
+            'unitId' => $unitId, 'scale' => $scale, 'mode' => $mode, 'allocatedIntervals' => $allocatedIntervals,
+            'reservedTotal' => $reservedTotal, 'shortage' => $shortage, 'expiresAt' => $expiresAt,
+            'demandState' => $demandState, 'lineExcluded' => $lineExcluded,
+        ]) {
             if ($so !== null && $line !== null) {
                 $newReserved = BcMath::add((string) $line->reserved_quantity, $reservedTotal);
                 $lineUpdate = [
@@ -242,9 +268,7 @@ final class ReserveSoStockParticipant implements ReserveSoStockParticipantInterf
                 if ($mode === 'unpaid_rsv01' && $expiresAt !== null) {
                     $lineUpdate['rsv_01_expires_at'] = $expiresAt;
                 } elseif ($mode === 'replenished_backorder_protected') {
-                    $lineUpdate['accepted_backorder_quantity'] = BcMath::max('0', BcMath::sub((string) $line->accepted_backorder_quantity, $reservedTotal));
-                    $lineUpdate['shortage_quantity'] = $shortage;
-                    $lineUpdate['rsv_01_expires_at'] = null;
+                    $lineUpdate['accepted_backorder_quantity'] = $shortage;
                 }
                 $line->update($lineUpdate);
             }
@@ -581,7 +605,9 @@ final class ReserveSoStockParticipant implements ReserveSoStockParticipantInterf
     private function resolveDemandStateAfterReserve(?SalesOrderLine $line, string $mode, string $reservedTotal, string $shortage): string
     {
         if ($mode === 'replenished_backorder_protected') {
-            return BcMath::isPositive($reservedTotal) ? 'backorder_replenished_protected' : ($line?->demand_state ?? 'backorder_funded');
+            return BcMath::isPositive($reservedTotal)
+                ? 'backorder_replenished_protected'
+                : ($line?->demand_state ?? 'backorder_funded');
         }
         if ($mode === 'paid_protected') {
             if (BcMath::isPositive($reservedTotal)) {

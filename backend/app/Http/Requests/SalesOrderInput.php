@@ -41,20 +41,21 @@ final class SalesOrderInput
             $qty = ['string', 'regex:'.OpeningDraftInput::STOCK_QTY];
 
             $rules = [];
+            $objects = [];
 
             if (in_array($operation, ['createSalesOrder', 'replaceSalesOrder'], true)) {
                 if ($operation === 'replaceSalesOrder') {
                     $rules['expected_version'] = $version;
                     $rules['expected_material_version'] = $version;
                 }
-                $lineKeys = ['variant_id', 'unit_id', 'ordered_quantity', 'discount_percent', 'discount_reason', 'notes'];
+                $objects['lines'] = ['variant_id', 'unit_id', 'ordered_quantity', 'discount_percent', 'discount_reason', 'notes'];
                 $rules += [
                     'buyer_id' => ['required', ...$uuid],
                     'buyer_material_version' => $version,
                     'order_kind' => ['required', 'string', Rule::in(['standard', 'preorder'])],
                     'pickup_deadline_at' => ['present', 'nullable', ...$instant],
                     'lines' => ['required', 'array', 'list', 'min:1', 'max:100'],
-                    'lines.*' => ['required', 'array:'.implode(',', $lineKeys)],
+                    'lines.*' => ['required', 'array'],
                     'lines.*.variant_id' => ['required', ...$uuid],
                     'lines.*.unit_id' => ['required', ...$uuid],
                     'lines.*.ordered_quantity' => ['required', ...$qty, 'not_regex:/\A0(?:\.0+)?\z/'],
@@ -106,6 +107,7 @@ final class SalesOrderInput
                 self::rejectBlankStrings($raw, ['reason'], '', $errors);
             } elseif ($operation === 'reserveSalesOrderStock') {
                 $mode = $raw->mode ?? null;
+                $objects['targets'] = ['so_line_id', 'preferred_lot_ids'];
                 $rules = [
                     'expected_version' => $version,
                     'expected_material_version' => $version,
@@ -114,7 +116,7 @@ final class SalesOrderInput
                         ['present', 'array', 'list'],
                         $mode === 'targeted' ? ['min:1', 'max:100'] : ['max:0']
                     ),
-                    'targets.*' => ['required', 'array:so_line_id,preferred_lot_ids'],
+                    'targets.*' => ['required', 'array'],
                     'targets.*.so_line_id' => ['required', ...$uuid],
                     'targets.*.preferred_lot_ids' => ['required', 'array', 'list', 'min:1', 'max:50'],
                     'targets.*.preferred_lot_ids.*' => ['required', ...$uuid, 'distinct:strict'],
@@ -122,20 +124,18 @@ final class SalesOrderInput
                 if (isset($raw->targets) && ! is_array($raw->targets)) {
                     $errors[] = RepfInput::field('/targets', 'Targets must be an array.', 'invalid_type');
                 }
-                if ($mode === 'targeted') {
-                    foreach (is_array($raw->targets ?? null) ? array_slice($raw->targets, 0, 100) : [] as $i => $target) {
-                        if (! $target instanceof stdClass) {
-                            $errors[] = RepfInput::field("/targets/$i", 'Target entry must be an object.', 'invalid_type');
+                foreach (is_array($raw->targets ?? null) ? array_slice($raw->targets, 0, 100) : [] as $i => $target) {
+                    if (! $target instanceof stdClass) {
+                        $errors[] = RepfInput::field("/targets/$i", 'Target entry must be an object.', 'invalid_type');
 
-                            continue;
-                        }
-                        if (isset($target->preferred_lot_ids) && ! is_array($target->preferred_lot_ids)) {
-                            $errors[] = RepfInput::field("/targets/$i/preferred_lot_ids", 'preferred_lot_ids must be an array.', 'invalid_type');
-                        }
+                        continue;
+                    }
+                    if (isset($target->preferred_lot_ids) && ! is_array($target->preferred_lot_ids)) {
+                        $errors[] = RepfInput::field("/targets/$i/preferred_lot_ids", 'preferred_lot_ids must be an array.', 'invalid_type');
                     }
                 }
             } elseif ($operation === 'recordSalesOrderAcceptance') {
-                $lineKeys = ['so_line_id', 'accepted_available_quantity', 'accepted_backorder_quantity', 'declined_quantity'];
+                $objects['line_decisions'] = ['so_line_id', 'accepted_available_quantity', 'accepted_backorder_quantity', 'declined_quantity'];
                 $rules = [
                     'expected_version' => $version,
                     'expected_material_version' => $version,
@@ -146,7 +146,7 @@ final class SalesOrderInput
                     'evidence_version_id' => ['present', 'nullable', ...$uuid],
                     'evidence_sha256' => ['present', 'nullable', 'string', 'regex:'.OpeningDraftInput::SHA256],
                     'line_decisions' => ['required', 'array', 'list', 'min:1', 'max:100'],
-                    'line_decisions.*' => ['required', 'array:'.implode(',', $lineKeys)],
+                    'line_decisions.*' => ['required', 'array'],
                     'line_decisions.*.so_line_id' => ['required', ...$uuid],
                     'line_decisions.*.accepted_available_quantity' => ['required', ...$qty],
                     'line_decisions.*.accepted_backorder_quantity' => ['required', ...$qty],
@@ -194,10 +194,16 @@ final class SalesOrderInput
                 }
             }
 
-            $payload = json_decode(json_encode($raw, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
-            foreach (array_diff(array_keys($payload), array_keys($rules)) as $extra) {
-                $errors[] = RepfInput::field('/'.str_replace(['~', '/'], ['~0', '~1'], $extra), 'This field is not accepted.', 'unexpected_field');
+            foreach ($objects as $list => $allowed) {
+                foreach (is_array($raw->$list ?? null) ? array_slice($raw->$list, 0, 100) : [] as $index => $item) {
+                    if ($item instanceof stdClass) {
+                        self::rejectUnknownFields((array) $item, $allowed, "/$list/$index", $errors);
+                    }
+                }
             }
+
+            $payload = json_decode(json_encode($raw, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+            self::rejectUnknownFields($payload, array_keys($rules), '', $errors);
 
             $validator = Validator::make($payload, $rules);
             foreach ($validator->errors()->messages() as $field => $messages) {
@@ -213,6 +219,14 @@ final class SalesOrderInput
 
             return $payload;
         });
+    }
+
+    private static function rejectUnknownFields(array $object, array $allowed, string $prefix, array &$errors): void
+    {
+        foreach (array_diff(array_keys($object), $allowed) as $extra) {
+            $key = str_replace(['~', '/'], ['~0', '~1'], (string) $extra);
+            $errors[] = RepfInput::field("$prefix/$key", 'This field is not accepted.', 'unexpected_field');
+        }
     }
 
     /** @param list<string> $fields */

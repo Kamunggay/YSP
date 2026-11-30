@@ -300,6 +300,8 @@ class DemandSplitTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('data.channel', 'phone');
 
+        SalesOrderLine::findOrFail($lineId)->update(['approved_procurement_cost_php' => '300.00']);
+
         // Record backorder acceptance -> sets rsv_04_funding_expires_at = accepted_at + 48h
         $accepted = $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/acceptance", [

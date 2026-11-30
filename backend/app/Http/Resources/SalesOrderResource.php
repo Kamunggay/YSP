@@ -26,14 +26,20 @@ class SalesOrderResource extends JsonResource
             'lines', 'soReservations.intervals', 'financialResolutionObligations',
         ]);
 
+        $preparedFallback = $so->prepared_by ?? (
+            is_string($so->created_by) && preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i', $so->created_by)
+                ? strtolower($so->created_by)
+                : '00000000-0000-0000-0000-000000000000'
+        );
+
         $data = [
             'id' => $so->id,
             'chapter_id' => $so->chapter_id,
             'so_reference' => $so->so_reference,
             'buyer_id' => $so->buyer_id,
-            'buyer_snapshot' => $so->buyer_snapshot,
+            'buyer_snapshot' => $so->buyer_snapshot ?? self::fallbackBuyerSnapshot($so),
             'order_kind' => $so->order_kind ?? 'standard',
-            'status' => $so->status,
+            'status' => self::normalizeStatus($so->status),
             'version' => (int) $so->version,
             'material_version' => (int) $so->material_version,
             'pickup_deadline_at' => $so->pickup_deadline_at ? RepfResource::instant($so->pickup_deadline_at) : null,
@@ -44,7 +50,7 @@ class SalesOrderResource extends JsonResource
             'price_policy_status' => $so->price_policy_status ?? 'unpriced',
             'so_sales_policy_id' => $so->so_sales_policy_id,
             'so_sales_policy_version' => $so->so_sales_policy_version !== null ? (int) $so->so_sales_policy_version : null,
-            'prepared_by' => BuyerResource::actor($so->preparer, $so->prepared_by ?? $so->created_by),
+            'prepared_by' => BuyerResource::actor($so->preparer, $preparedFallback),
             'reviewed_by' => $so->reviewed_by ? BuyerResource::actor($so->reviewer, $so->reviewed_by) : null,
             'reviewed_at' => $so->reviewed_at ? RepfResource::instant($so->reviewed_at) : null,
             'review_decision' => $so->review_decision,
@@ -177,5 +183,38 @@ class SalesOrderResource extends JsonResource
             'reason' => $obl->reason,
             'created_at' => RepfResource::instant($obl->created_at),
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function fallbackBuyerSnapshot(SalesOrder $so): array
+    {
+        return [
+            'buyer_id' => $so->buyer_id,
+            'buyer_material_version' => 1,
+            'buyer_type' => 'external',
+            'display_name' => 'Legacy Buyer',
+            'organization_name' => null,
+            'contact_person' => null,
+            'phone' => null,
+            'email' => null,
+            'address' => null,
+            'member_reference' => null,
+            'login_account_supported' => false,
+        ];
+    }
+
+    private static function normalizeStatus(?string $status): string
+    {
+        return match ($status) {
+            'DRAFT' => 'draft',
+            'SUBMITTED' => 'pending_review',
+            'RETURNED' => 'returned_for_revision',
+            'APPROVED' => 'approved',
+            'PARTIALLY_FULFILLED' => 'partially_fulfilled',
+            'FULFILLED' => 'fulfilled',
+            'CANCELLED', 'CANCELED' => 'canceled',
+            'CLOSED' => 'closed',
+            default => (string) ($status ?? 'draft'),
+        };
     }
 }

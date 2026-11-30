@@ -15,8 +15,6 @@ class Buyer extends Model
 
     protected $table = 'buyers';
 
-    protected $dateFormat = 'Y-m-d H:i:s.u';
-
     protected $guarded = [];
 
     public function newUniqueId(): string

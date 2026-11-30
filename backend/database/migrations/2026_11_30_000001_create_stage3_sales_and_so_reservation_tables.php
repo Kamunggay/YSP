@@ -1,15 +1,19 @@
 <?php
 
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    private const UUID_PATTERN = '/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i';
+
     public function up(): void
     {
         Schema::table('buyers', function (Blueprint $table): void {
-            $table->string('name')->nullable()->change();
             $table->string('status', 32)->default('active')->after('chapter_id');
             $table->string('buyer_type', 32)->default('external')->after('status');
             $table->string('display_name', 160)->nullable()->after('buyer_type');
@@ -19,25 +23,12 @@ return new class extends Migration
             $table->unsignedInteger('material_version')->default(1)->after('version');
             $table->uuid('created_by')->nullable()->after('material_version');
             $table->uuid('updated_by')->nullable()->after('created_by');
-            $table->dateTime('created_at', 6)->nullable()->change();
-            $table->dateTime('updated_at', 6)->nullable()->change();
 
             $table->index(['chapter_id', 'status', 'display_name'], 'buyers_chapter_status_display_idx');
             $table->index(['chapter_id', 'buyer_type'], 'buyers_chapter_type_idx');
         });
 
-        $hasSoNumberUnique = Schema::hasIndex('sales_orders', 'sales_orders_so_number_unique');
-        Schema::table('sales_orders', function (Blueprint $table) use ($hasSoNumberUnique): void {
-            if ($hasSoNumberUnique) {
-                $table->dropUnique('sales_orders_so_number_unique');
-            }
-            $table->string('so_number')->nullable()->change();
-            $table->date('order_date')->nullable()->change();
-            $table->date('target_delivery_date')->nullable()->change();
-            $table->string('created_by')->nullable()->change();
-            $table->dateTime('created_at', 6)->nullable()->change();
-            $table->dateTime('updated_at', 6)->nullable()->change();
-
+        Schema::table('sales_orders', function (Blueprint $table): void {
             $table->string('so_reference', 80)->nullable()->after('chapter_id');
             $table->json('buyer_snapshot')->nullable()->after('buyer_id');
             $table->string('order_kind', 32)->default('standard')->after('buyer_snapshot');
@@ -68,18 +59,11 @@ return new class extends Migration
         });
 
         Schema::table('sales_order_lines', function (Blueprint $table): void {
-            $table->decimal('ordered_quantity', 18, 6)->change();
-            $table->decimal('reserved_quantity', 18, 6)->default(0)->change();
-            $table->decimal('backordered_quantity', 18, 6)->default(0)->change();
-            $table->decimal('delivered_quantity', 18, 6)->default(0)->change();
-            $table->decimal('unit_price', 14, 2)->nullable()->change();
-            $table->decimal('line_total', 14, 2)->nullable()->change();
-            $table->dateTime('created_at', 6)->nullable()->change();
-            $table->dateTime('updated_at', 6)->nullable()->change();
-
+            $table->decimal('canonical_ordered_quantity', 18, 6)->nullable()->after('ordered_quantity');
+            $table->decimal('canonical_reserved_quantity', 18, 6)->nullable()->after('reserved_quantity');
             $table->unsignedInteger('line_number')->default(1)->after('so_id');
             $table->unsignedTinyInteger('quantity_scale')->default(0)->after('unit_id');
-            $table->decimal('shortage_quantity', 18, 6)->default(0)->after('reserved_quantity');
+            $table->decimal('shortage_quantity', 18, 6)->default(0)->after('canonical_reserved_quantity');
             $table->decimal('accepted_backorder_quantity', 18, 6)->default(0)->after('shortage_quantity');
             $table->decimal('fulfilled_quantity', 18, 6)->default(0)->after('accepted_backorder_quantity');
             $table->decimal('canceled_quantity', 18, 6)->default(0)->after('fulfilled_quantity');
@@ -243,6 +227,8 @@ return new class extends Migration
                 $table->index(['so_id', 'so_line_id'], 'po_lines_so_idx');
             });
         }
+
+        $this->backfillLegacySalesData();
     }
 
     public function down(): void
@@ -272,6 +258,7 @@ return new class extends Migration
             $table->dropIndex('sales_order_lines_so_line_number_idx');
             $table->dropIndex('sales_order_lines_variant_state_idx');
             $table->dropColumn([
+                'canonical_ordered_quantity', 'canonical_reserved_quantity',
                 'line_number', 'quantity_scale', 'shortage_quantity', 'accepted_backorder_quantity',
                 'fulfilled_quantity', 'canceled_quantity', 'demand_state', 'approved_unit_price_php',
                 'price_policy_id', 'price_policy_version', 'discount_percent', 'discount_reason',
@@ -280,8 +267,7 @@ return new class extends Migration
             ]);
         });
 
-        $hasSoNumberUnique = Schema::hasIndex('sales_orders', 'sales_orders_so_number_unique');
-        Schema::table('sales_orders', function (Blueprint $table) use ($hasSoNumberUnique): void {
+        Schema::table('sales_orders', function (Blueprint $table): void {
             $table->dropUnique('sales_orders_chapter_reference_unique');
             $table->dropIndex('sales_orders_chapter_status_created_idx');
             $table->dropColumn([
@@ -292,9 +278,6 @@ return new class extends Migration
                 'cancellation_reason', 'acceptance_summary', 'material_version',
                 'financial_resolution_status', 'blocks_so_closure', 'notes',
             ]);
-            if (! $hasSoNumberUnique) {
-                $table->unique('so_number', 'sales_orders_so_number_unique');
-            }
         });
 
         Schema::table('buyers', function (Blueprint $table): void {
@@ -305,5 +288,169 @@ return new class extends Migration
                 'notes', 'version', 'material_version', 'created_by', 'updated_by',
             ]);
         });
+    }
+
+    private function backfillLegacySalesData(): void
+    {
+        $buyers = DB::table('buyers')->orderBy('id')->get();
+        foreach ($buyers as $buyer) {
+            if ($buyer->display_name !== null) {
+                continue;
+            }
+            $displayName = $this->boundedString($buyer->name, 160) ?? 'Buyer';
+            DB::table('buyers')->where('id', $buyer->id)->update([
+                'display_name' => $displayName,
+            ]);
+        }
+
+        $buyersById = DB::table('buyers')->get()->keyBy('id');
+        $usedReferences = [];
+        $orders = DB::table('sales_orders')->orderBy('id')->get();
+        foreach ($orders as $order) {
+            if ($order->so_reference !== null && $order->so_reference !== '') {
+                $usedReferences[$order->chapter_id][mb_strtolower($order->so_reference)] = true;
+            }
+        }
+
+        $soChapterById = [];
+        foreach ($orders as $order) {
+            $soChapterById[$order->id] = $order->chapter_id;
+            $update = [];
+
+            if ($order->buyer_snapshot === null) {
+                $buyer = $buyersById->get($order->buyer_id);
+                if ($buyer !== null && $buyer->chapter_id === $order->chapter_id) {
+                    $update['buyer_snapshot'] = json_encode($this->buyerSnapshot($buyer), JSON_THROW_ON_ERROR);
+                }
+            }
+
+            if ($order->so_reference === null) {
+                $candidateRef = $this->boundedString($order->so_number, 80);
+                $candidateKey = $candidateRef !== null ? mb_strtolower($candidateRef) : null;
+                if ($candidateRef !== null && $candidateKey !== null && ! isset($usedReferences[$order->chapter_id][$candidateKey])) {
+                    $usedReferences[$order->chapter_id][$candidateKey] = true;
+                    $update['so_reference'] = $candidateRef;
+                }
+            }
+
+            if ($order->prepared_by === null && $this->isUuid($order->created_by)) {
+                $update['prepared_by'] = strtolower((string) $order->created_by);
+            }
+
+            if ($order->reviewed_by === null && $this->isUuid($order->approved_by)) {
+                $update['reviewed_by'] = strtolower((string) $order->approved_by);
+            }
+
+            if ($update !== []) {
+                DB::table('sales_orders')->where('id', $order->id)->update($update);
+            }
+        }
+
+        $variantScales = [];
+        if (Schema::hasTable('catalogue_variants')) {
+            foreach (DB::table('catalogue_variants')->get(['id', 'chapter_id', 'quantity_scale']) as $variant) {
+                $variantScales[$variant->chapter_id.'|'.$variant->id] = (int) $variant->quantity_scale;
+            }
+        }
+
+        $lineNumbers = [];
+        $lines = DB::table('sales_order_lines')->orderBy('so_id')->orderBy('created_at')->orderBy('id')->get();
+        foreach ($lines as $line) {
+            $lineNumbers[$line->so_id] = ($lineNumbers[$line->so_id] ?? 0) + 1;
+            if ($line->canonical_ordered_quantity !== null) {
+                continue;
+            }
+
+            $ordered = BigDecimal::of((string) ($line->ordered_quantity ?? '0'));
+            $reserved = BigDecimal::of((string) ($line->reserved_quantity ?? '0'));
+            $backordered = BigDecimal::of((string) ($line->backordered_quantity ?? '0'));
+            $delivered = BigDecimal::of((string) ($line->delivered_quantity ?? '0'));
+
+            $maxQtyScale = max(
+                $this->significantScale($ordered),
+                $this->significantScale($reserved),
+                $this->significantScale($backordered),
+                $this->significantScale($delivered),
+            );
+
+            $chapterId = $soChapterById[$line->so_id] ?? null;
+            $variantScale = $chapterId !== null ? ($variantScales[$chapterId.'|'.$line->variant_id] ?? null) : null;
+            if ($variantScale !== null && $variantScale >= 0 && $variantScale <= 6 && $maxQtyScale <= $variantScale) {
+                $scale = $variantScale;
+            } else {
+                $scale = $maxQtyScale > 0 ? min(6, max(2, $maxQtyScale)) : 0;
+            }
+
+            $update = [
+                'line_number' => $lineNumbers[$line->so_id],
+                'quantity_scale' => $scale,
+                'canonical_ordered_quantity' => (string) $ordered->toScale(6, RoundingMode::HalfUp),
+                'canonical_reserved_quantity' => $line->canonical_reserved_quantity ?? (string) $reserved->toScale(6, RoundingMode::HalfUp),
+            ];
+
+            if ($backordered->isPositive() && BigDecimal::of((string) ($line->shortage_quantity ?? '0'))->isZero()) {
+                $update['shortage_quantity'] = (string) $backordered->toScale(6, RoundingMode::HalfUp);
+            }
+            if ($delivered->isPositive() && BigDecimal::of((string) ($line->fulfilled_quantity ?? '0'))->isZero()) {
+                $update['fulfilled_quantity'] = (string) $delivered->toScale(6, RoundingMode::HalfUp);
+            }
+
+            if (($line->demand_state ?? 'unsplit') === 'unsplit') {
+                if (strtoupper((string) ($line->line_status ?? '')) === 'CANCELLED') {
+                    $update['demand_state'] = 'canceled';
+                } elseif ($delivered->compareTo($ordered) >= 0 && $ordered->isPositive()) {
+                    $update['demand_state'] = 'fulfilled';
+                } elseif ($reserved->isPositive()) {
+                    $update['demand_state'] = 'reserved_unpaid';
+                }
+            }
+
+            DB::table('sales_order_lines')->where('id', $line->id)->update($update);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function buyerSnapshot(object $buyer): array
+    {
+        $rawEmail = is_string($buyer->email ?? null) ? trim($buyer->email) : '';
+        $email = $rawEmail !== '' && mb_strlen($rawEmail) <= 160 && filter_var($rawEmail, FILTER_VALIDATE_EMAIL) !== false
+            ? $rawEmail
+            : null;
+
+        return [
+            'buyer_id' => $buyer->id,
+            'buyer_material_version' => max(1, (int) ($buyer->material_version ?? 1)),
+            'buyer_type' => in_array($buyer->buyer_type ?? '', ['member', 'external'], true) ? $buyer->buyer_type : 'external',
+            'display_name' => $this->boundedString($buyer->display_name ?? $buyer->name, 160) ?? 'Buyer',
+            'organization_name' => $this->boundedString($buyer->organization_name ?? null, 160),
+            'contact_person' => $this->boundedString($buyer->contact_person ?? null, 120),
+            'phone' => $this->boundedString($buyer->phone ?? null, 40),
+            'email' => $email,
+            'address' => $this->boundedString($buyer->address ?? null, 300),
+            'member_reference' => $this->boundedString($buyer->member_reference ?? null, 80),
+            'login_account_supported' => false,
+        ];
+    }
+
+    private function boundedString(mixed $value, int $maxLength): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+        $trimmed = trim($value);
+
+        return $trimmed === '' ? null : mb_substr($trimmed, 0, $maxLength);
+    }
+
+    private function significantScale(BigDecimal $value): int
+    {
+        $frac = explode('.', (string) $value->toScale(6), 2)[1] ?? '';
+
+        return strlen(rtrim($frac, '0'));
+    }
+
+    private function isUuid(mixed $value): bool
+    {
+        return is_string($value) && preg_match(self::UUID_PATTERN, $value) === 1;
     }
 };

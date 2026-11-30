@@ -18,10 +18,13 @@ class ReferenceSequenceService
         'REPF' => 'RepfReferenceSeriesPolicyValue',
         'PO' => 'PoReferenceSeriesPolicyValue',
         'DA' => 'DaReferenceSeriesPolicyValue',
-        'SO' => 'SoReferenceSeriesPolicyValue',
     ];
 
-    private const STAGE_2_SERIES = ['REPF', 'PO', 'DA', 'SO'];
+    private const STAGE_2_SERIES = ['REPF', 'PO', 'DA'];
+
+    private const STAGE_3_CONSUMER_SERIES_SCHEMAS = [
+        'SO' => 'SoReferenceSeriesPolicyValue',
+    ];
 
     /**
      * Allocate a strictly monotonic, non-reusable reference number scoped by
@@ -39,7 +42,9 @@ class ReferenceSequenceService
     ): array {
         $run = function () use ($chapterId, $documentKind, $width, $policyOverride, $requireApprovedPolicy): array {
             $year = now('Asia/Manila')->year;
-            $required = $requireApprovedPolicy || in_array($documentKind, self::STAGE_2_SERIES, true);
+            $required = $requireApprovedPolicy
+                || in_array($documentKind, self::STAGE_2_SERIES, true)
+                || isset(self::STAGE_3_CONSUMER_SERIES_SCHEMAS[$documentKind]);
             $policy = $required ? $this->resolveSeriesPolicy($chapterId, $documentKind, required: true) :
                 ($policyOverride ?? $this->resolveSeriesPolicy($chapterId, $documentKind));
             $prefix = $policy['prefix'];
@@ -93,10 +98,14 @@ class ReferenceSequenceService
      */
     public function resolveSeriesPolicy(string $chapterId, string $documentKind, bool $required = false): array
     {
-        $required = $required || in_array($documentKind, self::STAGE_2_SERIES, true);
+        $required = $required
+            || in_array($documentKind, self::STAGE_2_SERIES, true)
+            || isset(self::STAGE_3_CONSUMER_SERIES_SCHEMAS[$documentKind]);
         $schema = in_array($documentKind, ['IPC', 'RM'], true)
             ? 'OpeningReferencePolicyValue'
-            : (self::NUMBERED_SERIES_SCHEMAS[$documentKind] ?? null);
+            : (self::NUMBERED_SERIES_SCHEMAS[$documentKind]
+                ?? self::STAGE_3_CONSUMER_SERIES_SCHEMAS[$documentKind]
+                ?? null);
         $at = now();
         $now = $at->format('Y-m-d H:i:s.u');
         $query = PolicyRecord::where('chapter_id', $chapterId)->where('policy_code', 'reference_series');
