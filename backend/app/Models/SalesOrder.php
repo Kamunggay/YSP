@@ -135,11 +135,6 @@ class SalesOrder extends Model
         return $this->hasMany(Payment::class, 'so_id')->orderBy('submitted_at')->orderBy('id');
     }
 
-    public function backorderCostApprovals(): HasMany
-    {
-        return $this->hasMany(BackorderCostApproval::class, 'so_id')->orderBy('created_at')->orderBy('id');
-    }
-
     public function revisions(): HasMany
     {
         return $this->hasMany(SalesOrderRevision::class, 'so_id');

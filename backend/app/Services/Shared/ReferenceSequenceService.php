@@ -24,6 +24,8 @@ class ReferenceSequenceService
 
     private const STAGE_2_SERIES = ['REPF', 'PO', 'DA'];
 
+    private const FINANCIAL_SERIES = ['SI', 'OR'];
+
     private const STAGE_3_CONSUMER_SERIES_SCHEMAS = [
         'SO' => 'SoReferenceSeriesPolicyValue',
     ];
@@ -47,7 +49,7 @@ class ReferenceSequenceService
             $required = $requireApprovedPolicy
                 || in_array($documentKind, self::STAGE_2_SERIES, true)
                 || isset(self::STAGE_3_CONSUMER_SERIES_SCHEMAS[$documentKind])
-            || in_array($documentKind, ['SI', 'OR'], true);
+                || in_array($documentKind, self::FINANCIAL_SERIES, true);
             $policy = $required ? $this->resolveSeriesPolicy($chapterId, $documentKind, required: true) :
                 ($policyOverride ?? $this->resolveSeriesPolicy($chapterId, $documentKind));
             $prefix = $policy['prefix'];
@@ -104,8 +106,8 @@ class ReferenceSequenceService
         $required = $required
             || in_array($documentKind, self::STAGE_2_SERIES, true)
             || isset(self::STAGE_3_CONSUMER_SERIES_SCHEMAS[$documentKind])
-            || in_array($documentKind, ['SI', 'OR'], true);
-        $owner = in_array($documentKind, ['SI', 'OR'], true) ? 'FINANCE' : 'CHAPTER_HEAD';
+            || in_array($documentKind, self::FINANCIAL_SERIES, true);
+        $owner = in_array($documentKind, self::FINANCIAL_SERIES, true) ? 'FINANCE' : 'CHAPTER_HEAD';
         $schema = in_array($documentKind, ['IPC', 'RM'], true)
             ? 'OpeningReferencePolicyValue'
             : (self::NUMBERED_SERIES_SCHEMAS[$documentKind]
