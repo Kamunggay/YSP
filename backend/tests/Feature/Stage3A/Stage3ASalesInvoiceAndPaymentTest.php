@@ -14,9 +14,11 @@ use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
+use App\Models\InventoryLot;
 use App\Models\Payment;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
+use App\Models\SoStockReservation;
 use App\Models\User;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
@@ -560,6 +562,42 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'verified')
             ->assertJsonPath('data.amount_php', '150.00');
+    }
+
+    public function test_repeated_late_allocations_protect_only_the_units_total_credit_covers(): void
+    {
+        ['so' => $so, 'line' => $line] = $this->seedApprovedSo($this->chapterId, 'CEBSO-2026-000011');
+        $line->update(['reserved_quantity' => '0', 'demand_state' => 'payment_hold_reservation_expired']);
+        InventoryLot::create([
+            'chapter_id' => $this->chapterId, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
+            'location_id' => CatalogueLocation::where('chapter_id', $this->chapterId)->sole()->id,
+            'lot_code' => 'LATE-RESTOCK', 'condition' => 'USABLE', 'custody' => 'STOCKROOM',
+            'quantity_on_hand' => '4', 'original_quantity' => '4', 'immediately_allocatable' => true,
+        ]);
+        $payment = Payment::create([
+            'chapter_id' => $this->chapterId, 'so_id' => $so->id, 'so_reference' => $so->so_reference,
+            'buyer_snapshot' => $so->buyer_snapshot, 'status' => 'verified', 'version' => 2, 'material_version' => 2,
+            'currency' => 'PHP', 'channel' => 'cash', 'payment_account_id' => $this->cashAccountId,
+            'payment_account_snapshot' => ['account_code' => 'CASH_DESK'], 'amount_php' => '500.00',
+            'buyer_paid_at' => now('UTC'), 'actual_received_at' => now('UTC'), 'or_reference' => 'CEBOR-2026-000010',
+            'allocated_total_php' => '0.00', 'unallocated_credit_php' => '500.00',
+            'submitted_by' => $this->salesOfficerId, 'submitted_at' => now('UTC'), 'verified_by' => $this->financeId,
+            'submitted_by_json' => ['user_id' => $this->salesOfficerId, 'display_name' => 'Sales'],
+            'verified_by_json' => ['user_id' => $this->financeId, 'display_name' => 'Finance'],
+            'verified_at' => now('UTC'),
+        ]);
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$this->origin}/api/v1/chapters/{$this->chapterId}/payments/{$payment->id}/allocations", [
+                'expected_version' => 2, 'expected_material_version' => 2, 'so_id' => $so->id,
+                'allocations' => [
+                    ['so_line_id' => $line->id, 'purpose' => 'release_coverage', 'amount_php' => '400.00', 'notes' => null],
+                    ['so_line_id' => $line->id, 'purpose' => 'release_coverage', 'amount_php' => '100.00', 'notes' => null],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.allocated_total_php', '500.00');
+        $this->assertSame(2, (int) SoStockReservation::where('so_line_id', $line->id)
+            ->where('status', 'reserved_paid_protected')->sum('quantity_active'));
     }
 
     public function test_payment_lifecycle_pay07_reupload_gov07_cross_chapter_dup_allocation_summary_and_report(): void

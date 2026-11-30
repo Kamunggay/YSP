@@ -1389,7 +1389,11 @@ final class PaymentWorkflow
                             ];
                         } elseif ($expiredHoldWithOpenDemand && BcMath::isPositive($additionalPaidQuantity)) {
                             $availableCredit = (string) BigDecimal::of($unconsumedOnLine)->minus(BigDecimal::of($alreadyProtected)->multipliedBy($unitPrice));
-                            $this->deadlines->routeLateVerifiedPayment($so, $line, $payment, $amt, $now, $actor, $availableCredit);
+                            $lateRoute = $this->deadlines->routeLateVerifiedPayment($so, $line, $payment, $amt, $now, $actor, $availableCredit);
+                            if ($lateRoute['route_taken'] === 'new_reserved_paid_protected') {
+                                $reservationsByLine->put($line->id, SoStockReservation::where('so_line_id', $line->id)
+                                    ->orderBy('id')->lockForUpdate()->get());
+                            }
                             $soMutated = true;
                             $line->refresh();
                             $effects[] = [
