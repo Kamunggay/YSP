@@ -23,8 +23,8 @@ final class ChapterAuthority
         'catalogue.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'COMMITTEE_REQUESTER', 'RF_APPROVER'],
         'catalogue.maintain' => ['INVENTORY'],
         'stock.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH'],
-        'evidence.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'RF_APPROVER', 'SALES_OFFICER', 'SALES_REVIEWER'],
-        'evidence.prepare' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'SALES_OFFICER', 'SALES_REVIEWER'],
+        'evidence.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'RF_APPROVER', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE'],
+        'evidence.prepare' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE'],
         'ipc.draft' => ['INVENTORY'],
         'ipc.authorize' => ['CHAPTER_HEAD', 'FINANCE'],
         'opening_rm.prepare' => ['RECEIVING'],
@@ -89,7 +89,19 @@ final class ChapterAuthority
         'sales_orders.review' => ['SALES_REVIEWER', 'FINANCE'],
         'sales_orders.reserve' => ['SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'CHAPTER_HEAD'],
         'sales_orders.cancel' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'sales_orders.approve_backorder_cost' => ['FINANCE'],
+        'sales_orders.resolve_backorder_cost' => ['SALES_REVIEWER', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
         'sales_operations.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'payment_accounts.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'sales_invoices.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'sales_invoices.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'sales_invoices.adjust' => ['FINANCE', 'CHAPTER_HEAD'],
+        'payments.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'DISPATCH', 'PURCHASING', 'BUDGET_APPROVER', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'payments.verify' => ['FINANCE'],
+        'payments.allocate' => ['FINANCE'],
+        'finance_operations.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'reports.finance.read' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
     ];
 
@@ -117,6 +129,7 @@ final class ChapterAuthority
         'receiving.inspect' => self::VALUATION_POLICY,
         'receiving.post' => self::RM_SERIES + self::VALUATION_POLICY,
         'allocation_queue.read' => ['allocation_priority' => ['CHAPTER_HEAD', 'AllocationPriorityPolicyValue']],
+        'payment_accounts.read' => ['payment_accounts' => ['FINANCE', 'PaymentAccountsPolicyValue']],
     ];
 
     public static function dutiesForAction(string $action): array
@@ -283,6 +296,10 @@ final class ChapterAuthority
                 'po.amend_approve' => ['purchasing_quotation_policy', 'quantity_scale'],
                 'da.acknowledge' => ['quantity_scale', 'reference_series', 'valuation_rounding'],
                 'po.draft', 'da.draft', 'da.submit', 'receiving.draft', 'receiving.inspect', 'receiving.post', 'allocation_queue.read' => ['quantity_scale'],
+                'payment_accounts.read', 'payments.submit' => ['payment_accounts'],
+                'sales_invoices.manage' => ['reference_series'],
+                'payments.verify' => ['reference_series', 'payment_accounts'],
+                'sales_orders.resolve_backorder_cost' => ['price'],
                 default => [],
             },
         ])->unique()->sort()->values();

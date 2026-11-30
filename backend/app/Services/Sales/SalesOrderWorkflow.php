@@ -17,6 +17,7 @@ use App\Models\CatalogueItem;
 use App\Models\CatalogueUnit;
 use App\Models\CatalogueVariant;
 use App\Models\EvidenceRecord;
+use App\Models\PaymentCreditAllocation;
 use App\Models\PolicyRecord;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
@@ -1397,14 +1398,34 @@ final class SalesOrderWorkflow
                 }
             }
 
-            $verifiedFunding = (string) ($line->verified_designated_funding_php ?? '0.00');
+            $verifiedAllocations = PaymentCreditAllocation::where('chapter_id', $chapter)
+                ->where('so_id', $so->id)
+                ->where('so_line_id', $line->id)
+                ->whereHas('payment', fn ($q) => $q->where('status', 'verified'))
+                ->lockForUpdate()
+                ->get();
+            $allocUnconsumed = '0.00';
+            $allocPaymentIds = [];
+            foreach ($verifiedAllocations as $alloc) {
+                if (BcMath::isPositive((string) $alloc->unconsumed_release_coverage_php)) {
+                    $allocUnconsumed = BcMath::add($allocUnconsumed, (string) $alloc->unconsumed_release_coverage_php);
+                    $allocPaymentIds[$alloc->payment_id] = true;
+                }
+            }
+            $verifiedFunding = BcMath::max(
+                (string) ($line->verified_designated_funding_php ?? '0.00'),
+                BcMath::format($allocUnconsumed, 2)
+            );
             $lineRepfs = array_values(array_unique($repfIdsBySoLine[$line->id] ?? []));
             $linePos = array_values(array_unique($poIdsBySoLine[$line->id] ?? []));
             $linkedProcurement = $lineRepfs !== [] || $linePos !== [];
 
             if (BcMath::isPositive($verifiedFunding) || BcMath::isPositive($protectedQty) || $linkedProcurement) {
                 $fundedObligationCreated = true;
-                $orIds = is_array($line->funding_designation_ids) ? $line->funding_designation_ids : $paymentIds;
+                $orIds = array_values(array_unique(array_merge(
+                    $paymentIds,
+                    array_keys($allocPaymentIds),
+                )));
                 $amountPhp = BcMath::isPositive($verifiedFunding)
                     ? $verifiedFunding
                     : (BcMath::isPositive($protectedQty)

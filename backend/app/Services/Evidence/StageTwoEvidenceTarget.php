@@ -34,6 +34,13 @@ final class StageTwoEvidenceTarget
         'so_buyer_acceptance_evidence' => [
             'sales_orders' => ['sales_orders.read', 'sales_orders.manage', ['approved', 'partially_fulfilled']],
         ],
+        'payment_submission_proof' => [
+            'payments' => ['payments.read', 'payments.submit', ['pending_verification']],
+            'sales_orders' => ['payments.read', 'payments.submit', ['approved', 'partially_fulfilled', 'fulfilled']],
+        ],
+        'payment_verification_proof' => [
+            'payments' => ['payments.read', 'payments.verify', ['pending_verification']],
+        ],
     ];
 
     public static function supports(string $purpose): bool
@@ -82,6 +89,16 @@ final class StageTwoEvidenceTarget
                     'donor_restriction_resolution' => ! DB::table('donation_restriction_resolutions')->where('chapter_id', $chapter)
                         ->where('da_id', $id)->where('binding->evidence_id', $evidence->id)->sharedLock()->first(['id']),
                     'so_buyer_acceptance_evidence' => data_get(json_decode($target->acceptance_summary ?? 'null', true), 'evidence_binding.bytes.evidence_id') !== $evidence->id,
+                    'payment_submission_proof' => $table === 'payments'
+                        ? $target->status === 'pending_verification'
+                        : ! DB::table('payments')
+                            ->where('chapter_id', $chapter)
+                            ->where('so_id', $target->id)
+                            ->where('submission_evidence_binding->bytes->evidence_id', $evidence->id)
+                            ->where('status', '!=', 'pending_verification')
+                            ->sharedLock()
+                            ->exists(),
+                    'payment_verification_proof' => $target->status === 'pending_verification',
                     default => true,
                 };
             }

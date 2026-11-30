@@ -19,9 +19,11 @@ class ReferenceSequenceService
         'PO' => 'PoReferenceSeriesPolicyValue',
         'DA' => 'DaReferenceSeriesPolicyValue',
         'SO' => 'SoReferenceSeriesPolicyValue',
+        'SI' => 'SiReferenceSeriesPolicyValue',
+        'OR' => 'OrReferenceSeriesPolicyValue',
     ];
 
-    private const STAGE_2_SERIES = ['REPF', 'PO', 'DA', 'SO'];
+    private const STAGE_2_SERIES = ['REPF', 'PO', 'DA', 'SO', 'SI', 'OR'];
 
     /**
      * Allocate a strictly monotonic, non-reusable reference number scoped by
@@ -94,6 +96,7 @@ class ReferenceSequenceService
     public function resolveSeriesPolicy(string $chapterId, string $documentKind, bool $required = false): array
     {
         $required = $required || in_array($documentKind, self::STAGE_2_SERIES, true);
+        $owner = in_array($documentKind, ['SI', 'OR'], true) ? 'FINANCE' : 'CHAPTER_HEAD';
         $schema = in_array($documentKind, ['IPC', 'RM'], true)
             ? 'OpeningReferencePolicyValue'
             : (self::NUMBERED_SERIES_SCHEMAS[$documentKind] ?? null);
@@ -105,16 +108,16 @@ class ReferenceSequenceService
                 ->where(fn ($q) => $q->whereNull('effective_until')->orWhere('effective_until', '>', $now));
         }
         $policies = $query->orderBy('id')->sharedLock()->get()->sortByDesc('policy_version');
-        if ($schema && $approved = $policies->first(function (PolicyRecord $row) use ($schema, $required, $at) {
+        if ($schema && $approved = $policies->first(function (PolicyRecord $row) use ($schema, $required, $owner, $at) {
             if ($required) {
-                return ChapterAuthority::policyState($row, 'CHAPTER_HEAD', $schema, at: $at) === 'effective';
+                return ChapterAuthority::policyState($row, $owner, $schema, at: $at) === 'effective';
             }
 
             $evidence = $row->setupEvidence();
 
             return ($evidence['value_schema_reference'] ?? null) === '#/components/schemas/'.$schema
                 && ($evidence['subject_id'] ?? null) === null
-                && collect($evidence['approvals'] ?? [])->contains('authority', 'CHAPTER_HEAD');
+                && collect($evidence['approvals'] ?? [])->contains('authority', $owner);
         })) {
             $value = $approved->rules_json;
 
@@ -133,7 +136,7 @@ class ReferenceSequenceService
         }
 
         if ($required) {
-            $blocker = ChapterAuthority::policyBlocker($policies, 'reference_series', 'CHAPTER_HEAD', $schema, at: $at);
+            $blocker = ChapterAuthority::policyBlocker($policies, 'reference_series', $owner, $schema, at: $at);
             $message = 'Current approved setup is required for this action.';
             $details = $documentKind === 'DA'
                 ? ['error' => ['code' => 'setup_blocked', 'message' => $message, 'blockers' => [$blocker]]]

@@ -41,6 +41,8 @@ class DomainNotificationOutboxService
         'stage2.receiving-hold.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'receiving_hold'],
         'stage3.buyer.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'buyer'],
         'stage3.sales-order.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'sales_order'],
+        'stage3.sales-invoice.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'sales_invoice'],
+        'stage3.payment.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'payment'],
     ];
 
     /**

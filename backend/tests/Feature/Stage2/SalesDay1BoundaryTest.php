@@ -84,19 +84,18 @@ class SalesDay1BoundaryTest extends TestCase
             ->all();
 
         $deferredOrExcludedFragments = [
-            '/sales-invoices',
-            '/payments',
             '/official-receipts',
             '/booths',
-            '/adjustments',
             '/adj',
-            '/reports/finance',
             '/reports/booth',
             '/export',
         ];
 
         foreach ($deferredOrExcludedFragments as $fragment) {
             foreach ($apiUris as $uri) {
+                if ($fragment === '/adj' && str_contains($uri, '/sales-invoices/{si_id}/adjustments')) {
+                    continue;
+                }
                 $this->assertStringNotContainsString(
                     $fragment,
                     $uri,
@@ -107,14 +106,10 @@ class SalesDay1BoundaryTest extends TestCase
 
         $chapterId = (string) Str::uuid();
         foreach ([
-            ['GET', "/api/v1/chapters/{$chapterId}/sales-invoices"],
-            ['POST', "/api/v1/chapters/{$chapterId}/sales-invoices"],
-            ['POST', "/api/v1/chapters/{$chapterId}/payments"],
             ['GET', "/api/v1/chapters/{$chapterId}/official-receipts"],
             ['GET', "/api/v1/chapters/{$chapterId}/booths"],
             ['POST', "/api/v1/chapters/{$chapterId}/adjustments"],
             ['POST', "/api/v1/chapters/{$chapterId}/adj"],
-            ['GET', "/api/v1/chapters/{$chapterId}/reports/finance"],
             ['GET', "/api/v1/chapters/{$chapterId}/reports/booth"],
             ['GET', "/api/v1/chapters/{$chapterId}/reports/inventory/export"],
         ] as [$method, $path]) {

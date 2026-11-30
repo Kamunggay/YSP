@@ -1,0 +1,40 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers;
+
+use App\Services\Authority\ChapterAuthority;
+use App\Services\Sales\FinanceReportService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+
+class FinanceReportController extends Controller
+{
+    public function __construct(
+        private readonly FinanceReportService $service,
+    ) {}
+
+    public function show(Request $request, string $chapterId): JsonResponse
+    {
+        return response()
+            ->json($this->service->build($request))
+            ->header('Cache-Control', 'no-store');
+    }
+
+    public function print(Request $request, string $chapterId): Response
+    {
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $report = $this->service->build($request);
+        $html = view('sales.finance-report-print', [
+            'report' => $report,
+            'chapter' => (string) ($authority->chapter->name ?? $authority->chapter->code),
+        ])->render();
+
+        return response($html, 200, [
+            'Content-Type' => 'text/html; charset=UTF-8',
+            'Cache-Control' => 'no-store',
+        ]);
+    }
+}
