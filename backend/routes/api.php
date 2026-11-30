@@ -118,6 +118,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/sales-invoices/{si_id}/adjustments', [SalesInvoiceController::class, 'adjust'])->middleware('stage-one.action:sales_invoices.adjust');
     Route::post('/payments', [PaymentController::class, 'store'])->middleware('stage-one.action:payments.submit');
     Route::post('/payments/{payment_id}/reject', [PaymentController::class, 'reject'])->middleware('stage-one.action:payments.verify');
+    Route::post('/sales-orders/{so_id}/customer-releases', [CustomerReleaseController::class, 'store'])->middleware('stage-one.action:customer_releases.prepare');
+    Route::put('/customer-releases/{release_id}', [CustomerReleaseController::class, 'update'])->middleware('stage-one.action:customer_releases.prepare');
+    Route::post('/customer-releases/{release_id}/cancel', [CustomerReleaseController::class, 'cancel'])->middleware('stage-one.action:customer_releases.prepare');
     Route::post('/internal-rfs/{rf_id}/cancel', [InternalRfController::class, 'cancelInternalRf'])->middleware('stage-one.action:rf.draft', 'idempotent');
     foreach ([
         'createRepf' => ['POST', '/repfs'],
