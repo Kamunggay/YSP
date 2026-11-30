@@ -123,8 +123,8 @@ final class PaymentWorkflow
         }
 
         usort($candidates, static function (array $a, array $b): int {
-            return [$a['channel'], $a['account_code'], $a['payment_account_id']]
-                <=> [$b['channel'], $b['account_code'], $b['payment_account_id']];
+            return [$a['account_code'], $a['payment_account_id']]
+                <=> [$b['account_code'], $b['payment_account_id']];
         });
 
         return SnapshotPage::response(
@@ -148,13 +148,13 @@ final class PaymentWorkflow
         $search = $this->parseSearch($selectors['q'] ?? null);
         $soId = isset($selectors['so_id']) ? OpeningDraftInput::requireUuid($selectors['so_id'], 'sales order identifier') : null;
         $status = $selectors['status'] ?? null;
-        $channel = $selectors['channel'] ?? null;
+        $channel = $selectors['channel'] ?? 'all';
         $eligibleFor = $selectors['eligible_for'] ?? null;
 
         if ($status !== null && ! in_array($status, ['pending_verification', 'verified', 'rejected'], true)) {
             throw new ContractException(400, 'invalid_selector', 'Unsupported payment status selector.');
         }
-        if ($channel !== null && ! in_array($channel, Stage3FinanceInput::CHANNELS, true)) {
+        if (! in_array($channel, ['all', ...Stage3FinanceInput::CHANNELS], true)) {
             throw new ContractException(400, 'invalid_selector', 'Unsupported payment channel selector.');
         }
         if ($eligibleFor !== null && ! in_array($eligibleFor, ['verify', 'reject', 'allocate', 'print'], true)) {
@@ -164,7 +164,7 @@ final class PaymentWorkflow
         $query = Payment::where('chapter_id', $chapterId)
             ->with(['allocations'])
             ->orderByDesc('submitted_at')
-            ->orderByDesc('id');
+            ->orderBy('id');
 
         if ($soId !== null) {
             $query->where('so_id', $soId);
@@ -172,7 +172,7 @@ final class PaymentWorkflow
         if ($status !== null) {
             $query->where('status', $status);
         }
-        if ($channel !== null) {
+        if ($channel !== 'all') {
             $query->where('channel', $channel);
         }
 
@@ -525,6 +525,19 @@ final class PaymentWorkflow
 
                 $submissionBinding = null;
                 if ($input['evidence_id'] !== null) {
+                    $boundPayment = Payment::where('chapter_id', $chapterId)
+                        ->where('so_id', $so->id)
+                        ->where('submission_evidence_binding->bytes->evidence_id', $input['evidence_id'])
+                        ->sharedLock()
+                        ->first(['id']);
+                    if ($boundPayment !== null) {
+                        throw SalesFinancePolicyResolver::conflict(
+                            'evidence_mismatch',
+                            'Submission evidence is already bound to another payment.',
+                            null,
+                        );
+                    }
+
                     $submissionBinding = $this->bindEvidence(
                         $chapterId,
                         $actor->id,
@@ -662,30 +675,26 @@ final class PaymentWorkflow
         string $reason,
         DomainNotificationOutboxService $outbox,
     ): void {
-        if ($record->purpose !== 'payment_submission_proof' || $blobs->isEmpty()) {
+        $firstBlob = $blobs->first();
+        if ($record->purpose !== 'payment_submission_proof' || $firstBlob === null) {
             return;
         }
 
-        $payment = Payment::where('chapter_id', $record->chapter_id)
-            ->where('status', 'pending_verification')
-            ->where(function ($q) use ($record): void {
-                $q->where('id', $record->record_id)->orWhere('so_id', $record->record_id);
-            })
+        $payments = Payment::where('chapter_id', $record->chapter_id)
+            ->where(fn ($query) => $query->whereKey($record->record_id)->orWhere('so_id', $record->record_id))
+            ->where('submission_evidence_binding->bytes->evidence_id', $record->id)
             ->lockForUpdate()
-            ->get()
-            ->first(function (Payment $p) use ($record): bool {
-                $evId = $p->submission_evidence_binding['bytes']['evidence_id'] ?? null;
+            ->get();
 
-                return $evId === $record->id;
-            });
-
-        if (! $payment) {
-            return;
+        $payment = $payments->first();
+        if ($payment === null || $payments->count() !== 1
+            || $payment->status !== 'pending_verification'
+            || data_get($payment->submission_evidence_binding, 'bytes.version_id') !== $firstBlob->supersedes_version_id) {
+            throw new ContractException(409, 'target_locked', 'The evidence does not match an editable payment submission.');
         }
 
         $now = CarbonImmutable::instance(now('UTC'))->utc();
-        $firstBlob = $blobs->first();
-        $priorBinding = $payment->submission_evidence_binding ?? [];
+        $priorBinding = $payment->submission_evidence_binding;
         $updatedBinding = [
             'acknowledgment_id' => $priorBinding['acknowledgment_id'] ?? (string) Str::uuid(),
             'matched_by' => $actor->id,

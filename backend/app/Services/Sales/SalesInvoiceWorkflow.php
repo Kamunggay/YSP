@@ -69,7 +69,7 @@ final class SalesInvoiceWorkflow
         $query = SalesInvoice::where('chapter_id', $authority->chapter->id)
             ->with(['lines', 'adjustments.lines', 'salesOrder'])
             ->orderByDesc('issued_at')
-            ->orderByDesc('id');
+            ->orderBy('id');
 
         if ($soId !== null) {
             $query->where('so_id', $soId);
@@ -332,10 +332,13 @@ final class SalesInvoiceWorkflow
                     );
                 }
 
-                if ($so->lines->isEmpty()) {
+                if ($so->lines->isEmpty() || $so->lines->contains(
+                    fn (SalesOrderLine $line) => in_array($line->demand_state, [null, 'unsplit', 'backorder_awaiting_acceptance'], true)
+                        || BcMath::comp((string) $line->shortage_quantity, (string) $line->accepted_backorder_quantity) > 0,
+                )) {
                     throw SalesFinancePolicyResolver::conflict(
                         'invalid_transition',
-                        'Sales Order has no lines to invoice.',
+                        'Sales Order lines must be split and any required buyer acceptance recorded before invoicing.',
                         null,
                     );
                 }

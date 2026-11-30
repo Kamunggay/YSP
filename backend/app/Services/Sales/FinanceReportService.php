@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace App\Services\Sales;
 
+use App\Exceptions\ContractException;
 use App\Http\Requests\Stage3FinanceInput;
 use App\Http\Resources\PaymentResource;
 use App\Http\Resources\RepfResource;
 use App\Http\Resources\SalesInvoiceResource;
 use App\Http\Resources\SalesOrderResource;
+use App\Models\Buyer;
 use App\Models\FinancialResolutionObligation;
 use App\Models\Payment;
 use App\Models\PaymentCreditAllocation;
+use App\Models\PolicyRecord;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Services\Authority\ChapterAuthority;
@@ -34,60 +37,61 @@ final class FinanceReportService
         $filters = Stage3FinanceInput::financeReportFilters($request);
 
         $fromManila = CarbonImmutable::parse($filters['date_from'], 'Asia/Manila')->startOfDay()->utc();
-        $toManila = CarbonImmutable::parse($filters['date_to'], 'Asia/Manila')->endOfDay()->utc();
+        $untilManila = CarbonImmutable::parse($filters['date_to'], 'Asia/Manila')->addDay()->startOfDay()->utc();
         $generatedAt = CarbonImmutable::instance(now('UTC'))->utc();
+        $cutoff = $generatedAt->format('Y-m-d H:i:s.u');
+
+        $buyerId = $filters['buyer_id'];
+        $soId = $filters['so_id'];
+        $accountId = $filters['payment_account_id'];
+        $channel = $filters['channel'];
+
+        if (($buyerId !== null && ! Buyer::where('chapter_id', $chapterId)->whereKey($buyerId)->exists())
+            || ($soId !== null && ! SalesOrder::where('chapter_id', $chapterId)->whereKey($soId)->exists())
+            || ($accountId !== null && ! $this->hasAccount($chapterId, $accountId))) {
+            throw new ContractException(404, 'resource_not_found', 'Resource not found.');
+        }
+
+        $periodReceipts = static function ($query) use ($chapterId, $fromManila, $untilManila, $accountId, $channel, $cutoff): void {
+            $query->where('chapter_id', $chapterId)->where('status', 'verified')
+                ->where('verified_at', '<=', $cutoff)
+                ->where('actual_received_at', '>=', $fromManila)
+                ->where('actual_received_at', '<', $untilManila)
+                ->when($accountId !== null, fn ($q) => $q->where('payment_account_id', $accountId))
+                ->when($channel !== null, fn ($q) => $q->where('channel', $channel));
+        };
 
         $query = SalesOrder::where('chapter_id', $chapterId)
-            ->whereBetween('created_at', [$fromManila, $toManila])
             ->with([
                 'lines',
-                'salesInvoice.adjustments',
-                'payments.allocations',
+                'salesInvoice',
+                'payments' => fn ($payments) => $payments->where('chapter_id', $chapterId)->where('status', 'verified')
+                    ->where('verified_at', '<=', $cutoff)->with('allocations'),
                 'financialResolutionObligations',
             ])
+            ->when($buyerId !== null, fn ($q) => $q->where('buyer_id', $buyerId))
+            ->when($soId !== null, fn ($q) => $q->whereKey($soId))
+            ->when($filters['status'] !== null, fn ($q) => $q->where('status', $filters['status']))
             ->orderBy('created_at')
             ->orderBy('id');
 
-        if ($filters['buyer_id'] !== null) {
-            $query->where('buyer_id', $filters['buyer_id']);
-        }
-        if ($filters['so_id'] !== null) {
-            $query->where('id', $filters['so_id']);
-        }
-        if ($filters['status'] !== null) {
-            $query->where('status', $filters['status']);
+        if ($accountId !== null || $channel !== null) {
+            $query->whereHas('payments', $periodReceipts);
+        } else {
+            $query->where(fn ($orders) => $orders
+                ->where(fn ($dated) => $dated->where('created_at', '>=', $fromManila)->where('created_at', '<', $untilManila))
+                ->orWhereHas('payments', $periodReceipts));
         }
 
-        $orders = $query->sharedLock()->get();
+        $orders = $query->get();
 
         $channelAgg = [];
         $accountAgg = [];
         $orderRows = [];
 
         foreach ($orders as $so) {
-            $verifiedPayments = $so->payments
-                ->where('status', 'verified')
-                ->sortBy('actual_received_at')
-                ->values();
-
-            if ($filters['channel'] !== null) {
-                $verifiedPayments = $verifiedPayments->where('channel', $filters['channel'])->values();
-            }
-            if ($filters['payment_account_id'] !== null) {
-                $verifiedPayments = $verifiedPayments->where('payment_account_id', $filters['payment_account_id'])->values();
-            }
-
-            if (($filters['channel'] !== null || $filters['payment_account_id'] !== null) && $verifiedPayments->isEmpty()) {
-                continue;
-            }
-
-            $allVerifiedIds = $verifiedPayments->pluck('id')->all();
-            $allocations = $so->payments
-                ->where('status', 'verified')
-                ->flatMap(fn (Payment $p) => $p->allocations)
-                ->filter(fn (PaymentCreditAllocation $a) => $allVerifiedIds === []
-                    ? ($filters['channel'] === null && $filters['payment_account_id'] === null)
-                    : in_array($a->payment_id, $allVerifiedIds, true))
+            $verifiedPayments = $so->payments->sortBy('actual_received_at')->values();
+            $allocations = $verifiedPayments->flatMap(fn (Payment $payment) => $payment->allocations)
                 ->sortBy('allocated_at')
                 ->values();
 
@@ -98,6 +102,12 @@ final class FinanceReportService
             foreach ($verifiedPayments as $vp) {
                 $amt = BcMath::format((string) $vp->amount_php, 2);
                 $totalVerified = BcMath::add($totalVerified, $amt);
+                if ($vp->actual_received_at === null || $vp->actual_received_at->lt($fromManila)
+                    || $vp->actual_received_at->gte($untilManila)
+                    || ($channel !== null && $vp->channel !== $channel)
+                    || ($accountId !== null && $vp->payment_account_id !== $accountId)) {
+                    continue;
+                }
 
                 $ch = (string) $vp->channel;
                 if (! isset($channelAgg[$ch])) {
@@ -191,5 +201,18 @@ final class FinanceReportService
             'collections_by_channel' => array_values($channelAgg),
             'collections_by_payment_account' => array_values($accountAgg),
         ];
+    }
+
+    private function hasAccount(string $chapterId, string $accountId): bool
+    {
+        return Payment::where('chapter_id', $chapterId)->where('payment_account_id', $accountId)->exists()
+            || PolicyRecord::where('chapter_id', $chapterId)
+                ->where('policy_code', 'payment_accounts')
+                ->get(['rules_json'])
+                ->contains(fn (PolicyRecord $policy) => in_array(
+                    $accountId,
+                    array_column($policy->rules_json['accounts'] ?? [], 'payment_account_id'),
+                    true,
+                ));
     }
 }
