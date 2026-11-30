@@ -14,6 +14,7 @@ use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
+use App\Models\Payment;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\User;
@@ -54,6 +55,8 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
     private string $cashAccountId;
 
     private string $gcashAccountId;
+
+    private string $foreignAccountId;
 
     private string $unitId;
 
@@ -124,6 +127,7 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
 
         $this->cashAccountId = (string) Str::uuid();
         $this->gcashAccountId = (string) Str::uuid();
+        $this->foreignAccountId = (string) Str::uuid();
         $this->seedPoliciesFor($this->chapterId, 'CEB', $this->financeId);
         $this->seedPoliciesFor($this->secondChapterId, 'DVO', $this->financeSecondId);
         $this->travel(2)->minutes();
@@ -193,9 +197,9 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
         $this->recordPolicy($chapterId, 'payment_accounts', 'financial', 'PaymentAccountsPolicyValue', [
             'accounts' => [
                 [
-                    'payment_account_id' => $this->cashAccountId,
+                    'payment_account_id' => $chapterId === $this->secondChapterId ? $this->foreignAccountId : $this->cashAccountId,
                     'channel' => 'cash',
-                    'account_code' => 'CASH_DESK',
+                    'account_code' => '20',
                     'label' => 'Official Cash Desk',
                     'treasury_or_account_holder' => 'YSP Treasury',
                     'masked_account_number' => null,
@@ -204,7 +208,7 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
                 [
                     'payment_account_id' => $this->gcashAccountId,
                     'channel' => 'gcash',
-                    'account_code' => 'GCASH_OFFICIAL',
+                    'account_code' => '100',
                     'label' => 'Official GCash',
                     'treasury_or_account_holder' => 'YSP Treasury',
                     'masked_account_number' => '****-***-0188',
@@ -359,6 +363,19 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
         ['so' => $so, 'line' => $soLine] = $this->seedApprovedSo($this->chapterId, 'CEBSO-2026-000010');
         $base = "{$this->origin}/api/v1/chapters/{$this->chapterId}";
 
+        $issueUrl = "{$base}/sales-orders/{$so->id}/sales-invoices";
+        $issueInput = ['expected_so_version' => 3, 'expected_so_material_version' => 3, 'notes' => 'Full order SI'];
+        foreach (['unsplit', 'backorder_awaiting_acceptance', 'reserved_unpaid'] as $state) {
+            $soLine->update(['demand_state' => $state, 'accepted_backorder_quantity' => '0']);
+            $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+                ->postJson($issueUrl, $issueInput)
+                ->assertConflict()
+                ->assertJsonPath('error.code', 'invalid_transition');
+            $this->assertDatabaseMissing('sales_invoices', ['so_id' => $so->id]);
+            $this->assertDatabaseMissing('reference_sequences', ['chapter_id' => $this->chapterId, 'document_kind' => 'SI']);
+        }
+        $soLine->update(['demand_state' => 'backorder_awaiting_deposit', 'accepted_backorder_quantity' => '3']);
+
         $issueKey = (string) Str::uuid();
         $issued = $this->asBrowserOfficer($this->financeId, $issueKey)
             ->postJson("{$base}/sales-orders/{$so->id}/sales-invoices", [
@@ -369,6 +386,8 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
             ->assertCreated()
             ->assertHeader('X-Action-Replayed', 'false')
             ->assertJsonPath('data.status', 'issued')
+            ->assertJsonPath('data.lines.0.available_quantity', '1')
+            ->assertJsonPath('data.lines.0.backordered_quantity', '3')
             ->assertJsonPath('data.original_invoice_total_php', '1000.00')
             ->assertJsonPath('data.adjustments_total_php', '0.00')
             ->assertJsonPath('data.net_invoice_due_php', '1000.00')
@@ -461,6 +480,28 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
             ->orderByDesc('resource_version')
             ->firstOrFail();
         $this->assertTrue(app(NotificationSubjectRead::class)->allows(User::findOrFail($this->dispatchId), $event));
+
+        ['so' => $secondSo, 'line' => $partiallyAccepted] = $this->seedApprovedSo($this->chapterId, 'CEBSO-2026-000012');
+        $partiallyAccepted->update([
+            'shortage_quantity' => '1',
+            'accepted_backorder_quantity' => '1',
+            'canceled_quantity' => '2',
+            'line_net_php' => '500.00',
+        ]);
+        $second = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/sales-orders/{$secondSo->id}/sales-invoices", $issueInput)
+            ->assertCreated()
+            ->assertJsonPath('data.lines.0.ordered_quantity', '2')
+            ->assertJsonPath('data.lines.0.available_quantity', '1')
+            ->assertJsonPath('data.lines.0.backordered_quantity', '1')
+            ->assertJsonPath('data.lines.0.line_gross_php', '500.00')
+            ->assertJsonPath('data.lines.0.discount_amount_php', '0.00')
+            ->assertJsonPath('data.original_invoice_total_php', '500.00')
+            ->json('data');
+        DB::table('sales_invoices')->whereIn('id', [$issued['id'], $second['id']])->update(['issued_at' => now('UTC')]);
+        $ids = [$issued['id'], $second['id']];
+        sort($ids);
+        $this->assertFinancePage("{$base}/sales-invoices?q=Full%20order&eligible_for=print", 'id', $ids);
     }
 
     public function test_verification_rejects_amount_mismatch_without_finance_writes(): void
@@ -572,32 +613,6 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.result.id', $payId);
 
-        // 2) PAY-07: replace payment_submission_proof via POST /evidence/{id}/versions -> version/material_version stay 1
-        $newPdf = $this->validPaperPdf('GCash slip v2 clearer');
-        $this->sendRawMultipartPaper(
-            "{$base}/evidence/{$subPaper['evidence_id']}/versions",
-            $this->salesOfficerId,
-            (string) Str::uuid(),
-            ['expected_version' => '1', 'reason' => 'Reupload clearer screenshot'],
-            [['filename' => 'proof-v2.pdf', 'media_type' => 'application/pdf', 'bytes' => $newPdf]],
-        )->assertCreated();
-
-        $afterReupload = $this->asBrowserOfficer($this->financeId)
-            ->get("{$base}/payments/{$payId}")
-            ->assertOk()
-            ->assertJsonPath('data.version', 1)
-            ->assertJsonPath('data.material_version', 1)
-            ->json('data');
-        $this->assertSame(hash('sha256', $newPdf), $afterReupload['submission_evidence_binding']['bytes']['attachments'][0]['sha256']);
-
-        $this->asBrowserOfficer($this->financeId)
-            ->get("{$base}/payments/{$payId}/history")
-            ->assertOk()
-            ->assertJsonCount(2, 'data')
-            ->assertJsonPath('data.0.action', 'evidence_reuploaded')
-            ->assertJsonPath('data.0.version', 1);
-
-        // 3) GOV-07 self-verification: Finance officer who submitted GCash cannot verify own GCash (403 independence_required)
         $selfSubPaper = $this->uploadEvidence($this->chapterId, $this->financeId, 'payment_submission_proof', $so->id, 'Fin own gcash');
         $selfGcash = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/payments", [
@@ -614,6 +629,85 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
                 'notes' => null,
             ])->assertCreated()->json('data');
 
+        // 2) PAY-07: replace payment_submission_proof via POST /evidence/{id}/versions -> version/material_version stay 1
+        $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+            ->postJson("{$base}/payments", [
+                'so_id' => $so->id,
+                'payment_account_id' => $this->gcashAccountId,
+                'channel' => 'gcash',
+                'amount_php' => '400.00',
+                'channel_transaction_reference' => 'GCASH-REUSED-PROOF',
+                'buyer_paid_at' => '2026-11-29T04:24:00.000000Z',
+                'direct_finance_cash_collection' => false,
+                'evidence_id' => $subPaper['evidence_id'],
+                'evidence_version_id' => $subPaper['version_id'],
+                'evidence_sha256' => $subPaper['sha256'],
+                'notes' => null,
+            ])->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+
+        $wrongTarget = $this->uploadEvidence($this->chapterId, $this->salesOfficerId, 'payment_submission_proof', $selfGcash['id'], 'Unbound proof');
+        $this->sendRawMultipartPaper(
+            "{$base}/evidence/{$wrongTarget['evidence_id']}/versions",
+            $this->salesOfficerId,
+            (string) Str::uuid(),
+            ['expected_version' => '1', 'reason' => 'Wrong proof for this claim'],
+            [['filename' => 'proof.pdf', 'media_type' => 'application/pdf', 'bytes' => $this->validPaperPdf('Wrong target')]],
+        )->assertConflict()->assertJsonPath('error.code', 'target_locked');
+
+        $this->sendRawMultipartPaper(
+            "{$base}/evidence/{$subPaper['evidence_id']}/versions",
+            $this->salesOfficerId,
+            (string) Str::uuid(),
+            ['expected_version' => '1', 'reason' => 'Invalid PDF bytes'],
+            [['filename' => 'proof.pdf', 'media_type' => 'application/pdf', 'bytes' => 'invalid']],
+        )->assertUnprocessable();
+
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/payments/{$payId}")
+            ->assertOk()
+            ->assertJsonPath('data.submission_evidence_binding.bytes.version_id', $subPaper['version_id']);
+
+        $newPdf = $this->validPaperPdf('GCash slip v2 clearer');
+        $this->sendRawMultipartPaper(
+            "{$base}/evidence/{$subPaper['evidence_id']}/versions",
+            $this->salesOfficerId,
+            (string) Str::uuid(),
+            ['expected_version' => '1', 'reason' => 'Reupload clearer screenshot'],
+            [['filename' => 'proof-v2.pdf', 'media_type' => 'application/pdf', 'bytes' => $newPdf]],
+        )->assertCreated();
+
+        $this->sendRawMultipartPaper(
+            "{$base}/evidence/{$subPaper['evidence_id']}/versions",
+            $this->salesOfficerId,
+            (string) Str::uuid(),
+            ['expected_version' => '1', 'reason' => 'Stale attachment version'],
+            [['filename' => 'proof.pdf', 'media_type' => 'application/pdf', 'bytes' => $newPdf]],
+        )->assertConflict()->assertJsonPath('error.code', 'version_conflict');
+
+        $afterReupload = $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/payments/{$payId}")
+            ->assertOk()
+            ->assertJsonPath('data.version', 1)
+            ->assertJsonPath('data.material_version', 1)
+            ->json('data');
+        $this->assertSame(hash('sha256', $newPdf), $afterReupload['submission_evidence_binding']['bytes']['attachments'][0]['sha256']);
+
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/payments/{$payId}/history")
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.action', 'evidence_reuploaded')
+            ->assertJsonPath('data.0.version', 1);
+
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/payments/{$selfGcash['id']}")
+            ->assertOk()
+            ->assertJsonPath('data.submission_evidence_binding.bytes.version_id', $selfSubPaper['version_id']);
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/payments/{$selfGcash['id']}/history")
+            ->assertOk()->assertJsonCount(1, 'data');
+
+        // 3) GOV-07 self-verification.
         $selfVerPaper = $this->uploadEvidence($this->chapterId, $this->financeId, 'payment_verification_proof', $selfGcash['id'], 'Self verify');
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/payments/{$selfGcash['id']}/verify", [
@@ -787,27 +881,110 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
             ->assertJsonPath('data.remaining_balance_due_php', '450.00')
             ->assertJsonPath('data.lines.0.isolated_to_line', true);
 
-        // 7) Finance Report JSON (top-level FinanceReport, not wrapped in data) & Print HTML
-        $todayManila = now('Asia/Manila')->format('Y-m-d');
-        $report = $this->asBrowserOfficer($this->reviewerId)
-            ->get("{$base}/reports/finance?date_from={$todayManila}&date_to={$todayManila}")
+        $so->update(['created_at' => '2026-11-27 10:00:00']);
+        Payment::findOrFail($payId)->update(['actual_received_at' => '2026-11-28 16:00:00.000000']);
+        $outside = Payment::findOrFail($directCash['id']);
+        $outside->update(['actual_received_at' => '2026-11-29 16:00:00.000000']);
+        ['so' => $inPeriod] = $this->seedApprovedSo($this->chapterId, 'CEBSO-REPORT-PERIOD');
+        $inPeriod->update(['created_at' => '2026-11-29 15:59:59']);
+        $outside->replicate(['id'])->fill([
+            'so_id' => $inPeriod->id,
+            'si_id' => null,
+            'so_reference' => $inPeriod->so_reference,
+            'or_reference' => 'CEBOR-REPORT-OUTSIDE',
+        ])->save();
+
+        $reportUrl = "{$base}/reports/finance";
+        $period = 'date_from=2026-11-29&date_to=2026-11-29';
+        $this->asBrowserOfficer($this->reviewerId)
+            ->get("{$reportUrl}?{$period}")
             ->assertOk()
+            ->assertHeader('Cache-Control', 'no-store')
             ->assertJsonPath('booth_reconciliation_deferred_to_stage4', true)
             ->assertJsonPath('currency', 'PHP')
-            ->json();
-        $this->assertArrayHasKey('orders', $report);
-        $this->assertArrayHasKey('collections_by_channel', $report);
-        $this->assertArrayHasKey('collections_by_payment_account', $report);
-        $this->assertArrayNotHasKey('data', $report);
+            ->assertJsonCount(2, 'orders')
+            ->assertJsonPath('orders.0.so_id', $so->id)
+            ->assertJsonPath('orders.0.remaining_balance_due_php', '450.00')
+            ->assertJsonCount(2, 'orders.0.verified_official_receipts')
+            ->assertJsonPath('orders.1.so_id', $inPeriod->id)
+            ->assertJsonCount(1, 'orders.1.verified_official_receipts')
+            ->assertJsonCount(1, 'collections_by_channel')
+            ->assertJsonPath('collections_by_channel.0.collected_php', '400.00')
+            ->assertJsonCount(1, 'collections_by_payment_account')
+            ->assertJsonPath('collections_by_payment_account.0.collected_php', '400.00');
+
+        // Historical policy revisions can use the same account ID under different channels.
+        $outside->update([
+            'actual_received_at' => '2026-11-29 15:59:59.999999',
+            'payment_account_id' => $this->gcashAccountId,
+        ]);
+        $this->asBrowserOfficer($this->reviewerId)
+            ->get("{$reportUrl}?{$period}&payment_account_id={$this->gcashAccountId}")
+            ->assertOk()->assertJsonCount(1, 'orders')
+            ->assertJsonCount(2, 'collections_by_channel')
+            ->assertJsonPath('collections_by_channel.0.collected_php', '150.00')
+            ->assertJsonPath('collections_by_channel.1.collected_php', '400.00')
+            ->assertJsonCount(2, 'collections_by_payment_account')
+            ->assertJsonPath('collections_by_payment_account.0.channel', 'cash')
+            ->assertJsonPath('collections_by_payment_account.0.collected_php', '150.00')
+            ->assertJsonPath('collections_by_payment_account.1.channel', 'gcash')
+            ->assertJsonPath('collections_by_payment_account.1.collected_php', '400.00');
+
+        $filtered = "{$period}&buyer_id={$so->buyer_id}&so_id={$so->id}&status=approved&channel=gcash&payment_account_id={$this->gcashAccountId}";
+        $this->asBrowserOfficer($this->reviewerId)
+            ->get("{$reportUrl}?{$filtered}")
+            ->assertOk()->assertJsonCount(1, 'orders')
+            ->assertJsonPath('orders.0.remaining_balance_due_php', '450.00')
+            ->assertJsonPath('orders.0.lines.0.allocated_credit_php', '400.00')
+            ->assertJsonCount(2, 'orders.0.verified_official_receipts')
+            ->assertJsonPath('collections_by_channel.0.channel', 'gcash')
+            ->assertJsonPath('collections_by_payment_account.0.payment_account_id', $this->gcashAccountId);
 
         $this->asBrowserOfficer($this->reviewerId)
-            ->get("{$base}/reports/finance/print?date_from={$todayManila}&date_to={$todayManila}")
+            ->get("{$reportUrl}/print?{$filtered}")
             ->assertOk()
-            ->assertHeader('Content-Type', 'text/html; charset=UTF-8');
+            ->assertHeader('Content-Type', 'text/html; charset=UTF-8')
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            ->assertSee('Remaining Balance Due (PHP): 450.00')
+            ->assertSee($outside->or_reference)
+            ->assertDontSee($inPeriod->so_reference);
+
+        foreach (['buyer_id' => $soOther->buyer_id, 'so_id' => $soOther->id, 'payment_account_id' => $this->foreignAccountId] as $key => $foreign) {
+            foreach ([$foreign, (string) Str::uuid()] as $missing) {
+                foreach (['', '/print'] as $suffix) {
+                    $this->asBrowserOfficer($this->reviewerId)->get("{$reportUrl}{$suffix}?{$period}&{$key}={$missing}")
+                        ->assertNotFound()->assertHeader('Cache-Control', 'no-store')->assertJsonPath('error.code', 'resource_not_found');
+                }
+            }
+        }
+
+        Payment::whereIn('id', [$payId, $directCash['id']])->update(['submitted_at' => now('UTC')]);
+        $ids = [$payId, $directCash['id']];
+        sort($ids);
+        $this->assertFinancePage("{$base}/payments?status=verified&channel=all&so_id={$so->id}", 'id', $ids);
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/payments?status=verified&channel=cash&so_id={$so->id}&limit=1")
+            ->assertOk()->assertJsonPath('data.0.id', $directCash['id'])->assertJsonPath('page.next_cursor', null);
+        $this->assertFinancePage("{$base}/candidates/payment-accounts?channel=all", 'payment_account_id', [$this->gcashAccountId, $this->cashAccountId]);
 
         $payPrint = $this->asBrowserOfficer($this->financeId)
             ->get("{$base}/payments/{$payId}/print")
             ->assertOk();
         $this->assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', (string) $payPrint->getContent());
+    }
+
+    /** @param list<string> $ids */
+    private function assertFinancePage(string $url, string $idField, array $ids): void
+    {
+        $cursor = '';
+        foreach ($ids as $id) {
+            $next = $this->asBrowserOfficer($this->financeId)
+                ->get("{$url}&limit=1{$cursor}")
+                ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath("data.0.{$idField}", $id)
+                ->json('page.next_cursor');
+            $cursor = $next === null ? '' : '&cursor='.rawurlencode($next);
+        }
+        $this->assertSame('', $cursor);
     }
 }
