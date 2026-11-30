@@ -16,6 +16,7 @@ use App\Http\Controllers\NotificationSubscriptionController;
 use App\Http\Controllers\OfficerAlertController;
 use App\Http\Controllers\OpeningInventoryController;
 use App\Http\Controllers\PaperEvidenceController;
+use App\Http\Controllers\PaymentAccountCandidateController;
 use App\Http\Controllers\ProcurementOperationController;
 use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\QuotationController;
@@ -65,6 +66,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/candidates/requesting-units', [CandidateListController::class, 'requestingUnits'])->middleware('stage-one.action:candidates.read');
     Route::get('/candidates/evidence', [CandidateListController::class, 'evidence'])->middleware('stage-one.action:evidence.read');
     Route::get('/candidates/events', [CandidateListController::class, 'events'])->middleware('stage-one.action:candidates.read');
+    Route::get('/candidates/payment-accounts', [PaymentAccountCandidateController::class, 'index'])->middleware('stage-one.action:payment_accounts.read');
     Route::get('/replenishment/needs', [Stage2InventoryQueryController::class, 'listReplenishmentNeeds'])->middleware('stage-one.action:replenishment.read');
 });
 
