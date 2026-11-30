@@ -1,4 +1,9 @@
 import type { Stage1EventNotice } from '../api/types.ts';
+import {
+  allowsEqualVersionUnseenRefreshStage3,
+  isStage3EventName,
+  parseStage3RealtimeEnvelope,
+} from './stage3NoticeRouter.ts';
 
 export type Stage2EventName =
   | 'stage2.repf.changed.v1'
@@ -156,21 +161,40 @@ const STAGE1_CO_EMITTED_DOMAINS: Record<string, Stage2RefreshDomain[]> = {
   ],
 };
 
+const STAGE3_CO_EMITTED_TO_STAGE2_DOMAINS: Record<string, Stage2RefreshDomain[]> = {
+  'stage3.buyer.changed.v1': ['reports'],
+  'stage3.sales-order.changed.v1': [
+    'alerts',
+    'replenishment',
+    'repf',
+    'purchase_order',
+    'stock',
+    'reports',
+  ],
+  'stage3.sales-invoice.changed.v1': ['alerts', 'reports'],
+  'stage3.payment.changed.v1': ['alerts', 'replenishment', 'repf', 'reports'],
+  'stage3.customer-release.changed.v1': ['alerts', 'replenishment', 'stock', 'reports'],
+};
+
 export function isSupportedStageEventName(eventName: string): boolean {
-  if (STAGE2_EVENT_SET.has(eventName)) {
+  if (STAGE2_EVENT_SET.has(eventName) || isStage3EventName(eventName)) {
     return true;
   }
   return eventName.startsWith('stage1.') && eventName.endsWith('.changed.v1');
 }
 
 /**
- * Validates the closed 8-field event envelope defined in `contracts/stage2/events.schema.yaml`.
+ * Validates the closed 8-field event envelope defined in `contracts/stage2/events.schema.yaml`
+ * and delegates Stage 3 envelopes to `parseStage3RealtimeEnvelope`.
  */
 export function parseRealtimeNoticeEnvelope(raw: unknown): Stage1EventNotice | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return null;
   }
   const obj = raw as Record<string, unknown>;
+  if (typeof obj.event_name === 'string' && obj.event_name.startsWith('stage3.')) {
+    return parseStage3RealtimeEnvelope(raw);
+  }
   const keys = Object.keys(obj);
   if (keys.length !== CLOSED_ENVELOPE_KEYS.size) {
     return null;
@@ -216,6 +240,9 @@ export function parseRealtimeNoticeEnvelope(raw: unknown): Stage1EventNotice | n
 export function getRefreshDomainsForNotice(notice: Stage1EventNotice): Stage2RefreshDomain[] {
   if (STAGE2_EVENT_SET.has(notice.event_name)) {
     return STAGE2_EVENT_DOMAINS[notice.event_name as Stage2EventName];
+  }
+  if (STAGE3_CO_EMITTED_TO_STAGE2_DOMAINS[notice.event_name]) {
+    return STAGE3_CO_EMITTED_TO_STAGE2_DOMAINS[notice.event_name];
   }
   return STAGE1_CO_EMITTED_DOMAINS[notice.event_name] ?? [];
 }
@@ -291,6 +318,12 @@ export class Stage2NoticeTracker {
         if (notice.resource_version === previous) {
           const allowEqualRepfRefresh = notice.event_name === 'stage2.repf.changed.v1';
           if (notice.event_name.startsWith('stage2.') && !allowEqualRepfRefresh) {
+            return { accepted: false, reason: 'stale_version' };
+          }
+          if (
+            notice.event_name.startsWith('stage3.') &&
+            !allowsEqualVersionUnseenRefreshStage3(notice.event_name)
+          ) {
             return { accepted: false, reason: 'stale_version' };
           }
         }

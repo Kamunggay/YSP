@@ -82,6 +82,33 @@ const ACTION_LABELS: Record<string, string> = {
   'reports.inventory.read': 'Viewing inventory reports',
   'reports.procurement.read': 'Viewing procurement reports',
   'reports.control.read': 'Viewing control & donation reports',
+  // Stage 3 action keys (contracts/stage3/openapi.yaml x-stage3-action-duties)
+  'buyers.read': 'Viewing chapter buyers',
+  'buyers.manage': 'Creating & updating buyers',
+  'payment_accounts.read': 'Viewing approved chapter payment accounts',
+  'sales_orders.read': 'Viewing sales orders',
+  'sales_orders.manage': 'Creating, editing, submitting & accepting sales orders',
+  'sales_orders.review': 'Independently approving or returning sales orders',
+  'sales_orders.reserve': 'Splitting & reserving sale-eligible SO stock',
+  'sales_orders.cancel': 'Canceling sales orders or lines',
+  'sales_orders.approve_backorder_cost': 'Approving estimated backorder procurement costs',
+  'sales_orders.resolve_backorder_cost': 'Independently resolving backorder cost exceedances',
+  'sales_operations.read': 'Recovering committed sales operation receipts',
+  'sales_invoices.read': 'Viewing full-order sales invoices',
+  'sales_invoices.manage': 'Issuing full-order sales invoices',
+  'sales_invoices.adjust': 'Recording linked sales invoice adjustments',
+  'payments.read': 'Viewing payments & official receipts',
+  'payments.submit': 'Recording buyer payment submissions',
+  'payments.verify': 'Verifying payments & issuing official receipts',
+  'payments.allocate': 'Allocating verified payment credit to SO lines',
+  'finance_operations.read': 'Recovering committed finance operation receipts',
+  'customer_releases.read': 'Viewing customer release delivery receipts',
+  'customer_releases.prepare': 'Preparing & revising customer release batches',
+  'customer_releases.acknowledge': 'Binding signed customer release acknowledgments',
+  'customer_releases.post': 'Posting covered customer releases',
+  'customer_releases.reconcile': 'Recording post-handover release reconciliation findings',
+  'customer_release_operations.read': 'Recovering committed customer release operation receipts',
+  'reports.finance.read': 'Viewing Track 1 finance reconciliation reports',
 };
 
 const DUTY_LABELS: Record<string, string> = {
@@ -139,13 +166,19 @@ export function formatSettingKey(key: string): string {
   return key
     .replace(/\bpurchasing_quotation_policy\b/g, 'quotation tier policy')
     .replace(/\bda_authorization\b/g, 'donation authorization policy')
+    .replace(/\bso_sales_policy\b/g, 'sales order discount and terms policy')
+    .replace(/\bpayment_accounts\b/g, 'approved chapter payment accounts policy')
     .replace(/_/g, ' ')
     .replace(/\brepf\b/gi, 'replenishment form')
     .replace(/\bpo\b/gi, 'purchase order')
     .replace(/\bda\b/gi, 'donation acknowledgment')
     .replace(/\brf\b/gi, 'requisition')
     .replace(/\bipc\b/gi, 'opening count')
-    .replace(/\brm\b/gi, 'receiving report');
+    .replace(/\brm\b/gi, 'receiving report')
+    .replace(/\bsi\b/gi, 'sales invoice')
+    .replace(/\bor\b/gi, 'official receipt')
+    .replace(/\bso\b/gi, 'sales order')
+    .replace(/\bdr\b/gi, 'customer delivery receipt');
 }
 
 export function actionBlockReason(access: ChapterAccessSnapshot | null, ...actions: string[]): string | null {

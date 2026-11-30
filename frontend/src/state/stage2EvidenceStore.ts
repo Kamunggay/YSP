@@ -7,6 +7,7 @@ export interface SessionEvidenceRecord {
   label: string;
   version: number;
   uploadedAt: string;
+  mediaType?: 'application/pdf' | 'image/png' | 'image/jpeg';
   binding: Stage2EvidenceByteBinding;
 }
 
