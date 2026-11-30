@@ -128,6 +128,9 @@ class SalesDay1BoundaryTest extends TestCase
         $this->assertIsArray($eventMap);
 
         foreach (array_keys($eventMap) as $eventName) {
+            if (! str_starts_with($eventName, 'stage2.')) {
+                continue;
+            }
             foreach (['sales', 'invoice', 'payment', 'official', 'booth', 'adjustment'] as $blocked) {
                 $this->assertStringNotContainsString($blocked, $eventName);
             }

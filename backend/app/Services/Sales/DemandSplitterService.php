@@ -6,20 +6,25 @@ use App\Models\InventoryLot;
 use App\Models\SalesOrder;
 use App\Models\StockReservation;
 use App\Services\Inventory\StockViewQueryService;
+use App\Services\Sales\Participants\ReserveSoStockParticipantInterface;
 use App\Services\Shared\BcMath;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class DemandSplitterService
 {
     public function __construct(
-        protected ?StockViewQueryService $stockViewQueryService = null
+        protected ?StockViewQueryService $stockViewQueryService = null,
+        protected ?ReserveSoStockParticipantInterface $reserveParticipant = null,
     ) {
         $this->stockViewQueryService = $stockViewQueryService ?? app(StockViewQueryService::class);
+        $this->reserveParticipant = $reserveParticipant ?? app(ReserveSoStockParticipantInterface::class);
     }
 
     /**
      * Check available stock and split order demand into reserved and backordered quantities.
+     * Uses exact Stage 3 lot-interval reservations whenever InventoryLot rows exist for the chapter/variants.
      *
      * @param  array<string, float|int|string>  $availableStockByVariant
      * @return array<string, mixed>
@@ -28,6 +33,80 @@ class DemandSplitterService
     {
         return DB::transaction(function () use ($so, $availableStockByVariant) {
             $lines = $so->lines()->get();
+            $variantIds = $lines->pluck('variant_id')->filter()->unique()->sort()->values()->all();
+
+            $hasLots = Schema::hasTable('inventory_lots')
+                && $variantIds !== []
+                && InventoryLot::where('chapter_id', $so->chapter_id)->whereIn('variant_id', $variantIds)->exists();
+
+            if ($hasLots && Schema::hasTable('so_stock_reservations')) {
+                $participantLines = [];
+                foreach ($lines as $line) {
+                    $variantId = (string) $line->variant_id;
+                    $ordered = BcMath::str($line->ordered_quantity);
+                    $cap = $availableStockByVariant === [] ? $ordered : BcMath::min($ordered, BcMath::str($availableStockByVariant[$variantId] ?? '0'));
+                    $participantLines[] = [
+                        'so_line_id' => $line->id,
+                        'variant_id' => $variantId,
+                        'unit_id' => (string) $line->unit_id,
+                        'quantity_scale' => (int) ($line->quantity_scale ?? 0),
+                        'requested_quantity' => BcMath::format($cap, (int) ($line->quantity_scale ?? 0)),
+                        'protection_mode' => 'unpaid_rsv01',
+                        'preferred_lot_ids' => [],
+                    ];
+                }
+
+                $result = $this->reserveParticipant->reserveSoStock([
+                    'chapter_id' => $so->chapter_id,
+                    'actor_id' => (string) ($so->created_by ?? Str::uuid()),
+                    'so_id' => $so->id,
+                    'committed_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
+                    'lines' => $participantLines,
+                    'candidate_lots' => [],
+                    'allow_legacy_submitted' => true,
+                ]);
+
+                if (($result['outcome'] ?? null) === 'ready') {
+                    $resByLine = collect($result['reservations'])->keyBy('so_line_id');
+                    $allocations = [];
+                    $totalOrdered = BcMath::str('0');
+                    $totalReserved = BcMath::str('0');
+                    $totalBackordered = BcMath::str('0');
+
+                    foreach ($lines->fresh() as $line) {
+                        $ordered = BcMath::str($line->ordered_quantity);
+                        $reserved = BcMath::str($line->reserved_quantity);
+                        $backordered = BcMath::max('0', BcMath::sub($ordered, $reserved));
+                        $line->update([
+                            'shortage_quantity' => $backordered,
+                            'backordered_quantity' => (float) $backordered,
+                        ]);
+                        $totalOrdered = BcMath::add($totalOrdered, $ordered);
+                        $totalReserved = BcMath::add($totalReserved, $reserved);
+                        $totalBackordered = BcMath::add($totalBackordered, $backordered);
+                        $resDto = $resByLine->get($line->id);
+                        $allocations[] = [
+                            'line_id' => $line->id,
+                            'variant_id' => (string) $line->variant_id,
+                            'ordered_quantity' => (float) $ordered,
+                            'reserved_quantity' => (float) $reserved,
+                            'backordered_quantity' => (float) $backordered,
+                            'reservation_id' => $resDto['reservation_id'] ?? null,
+                            'expires_at' => $resDto['rsv_01_expires_at'] ?? null,
+                        ];
+                    }
+
+                    return [
+                        'so_id' => $so->id,
+                        'chapter_id' => $so->chapter_id,
+                        'total_ordered' => (float) $totalOrdered,
+                        'total_reserved' => (float) $totalReserved,
+                        'total_backordered' => (float) $totalBackordered,
+                        'allocations' => $allocations,
+                    ];
+                }
+            }
+
             $stockMap = $this->resolveAvailableStock($so, $lines, $availableStockByVariant);
 
             $allocations = [];
@@ -50,7 +129,6 @@ class DemandSplitterService
                     $stockMap[$variantId] = BcMath::str('0');
                 }
 
-                // Release previous active reservations for this line to prevent double counting
                 $prevActive = StockReservation::where('chapter_id', $so->chapter_id)
                     ->where('source_type', 'SO')
                     ->where('source_id', $so->id)
@@ -136,7 +214,6 @@ class DemandSplitterService
             return [];
         }
 
-        // Lock matching inventory lots deterministically inside transaction
         $stockedVariants = InventoryLot::where('chapter_id', $so->chapter_id)
             ->whereIn('variant_id', $variantIds)
             ->orderBy('id')
@@ -147,7 +224,6 @@ class DemandSplitterService
         foreach ($variantIds as $variantId) {
             $provided = $providedStock === [] ? null : BcMath::str($providedStock[$variantId] ?? '0');
             if ($provided !== null && ! $stockedVariants->has($variantId)) {
-                // Existing sales-only fixtures supply quantities before a variant has an inventory lot.
                 $stockMap[$variantId] = $provided;
 
                 continue;

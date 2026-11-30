@@ -1328,7 +1328,8 @@ class ReservationService
         $consumed = $this->stockViewQuery->getConsumedIntervalsForLot($lot)['consumed_intervals'];
         $holds = $this->stockViewQuery->getActiveHoldRangesForLot($rf->chapter_id, $lot->id);
         $reservations = $this->stockViewQuery->getActiveReservationRangesForLot($rf->chapter_id, $lot->id);
-        foreach ([...$consumed, ...$holds, ...$reservations, ...$saleCommitments] as $blocked) {
+        $soReservations = $this->stockViewQuery->getActiveSoReservationRangesForLot($rf->chapter_id, $lot->id);
+        foreach ([...$consumed, ...$holds, ...$reservations, ...$soReservations, ...$saleCommitments] as $blocked) {
             if (BcMath::intervalsOverlap($offset, $quantity, $blocked['offset'], $blocked['quantity'])) {
                 throw $conflict('availability_conflict', 'The requested range overlaps held, reserved or consumed stock.');
             }

@@ -18,9 +18,10 @@ class ReferenceSequenceService
         'REPF' => 'RepfReferenceSeriesPolicyValue',
         'PO' => 'PoReferenceSeriesPolicyValue',
         'DA' => 'DaReferenceSeriesPolicyValue',
+        'SO' => 'SoReferenceSeriesPolicyValue',
     ];
 
-    private const STAGE_2_SERIES = ['REPF', 'PO', 'DA'];
+    private const STAGE_2_SERIES = ['REPF', 'PO', 'DA', 'SO'];
 
     /**
      * Allocate a strictly monotonic, non-reusable reference number scoped by

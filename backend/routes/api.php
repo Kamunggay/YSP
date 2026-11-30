@@ -25,7 +25,7 @@ use App\Http\Controllers\ReceivingReportController;
 use App\Http\Controllers\RepfController;
 use App\Http\Controllers\RepfMutationController;
 use App\Http\Controllers\ReservationAndHoldController;
-use App\Http\Controllers\SalesOrderAcceptanceController;
+use App\Http\Controllers\SalesOperationController;
 use App\Http\Controllers\SalesOrderController;
 use App\Http\Controllers\Stage2InventoryQueryController;
 use App\Http\Controllers\Stage2ReportController;
@@ -65,6 +65,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/candidates/requesting-units', [CandidateListController::class, 'requestingUnits'])->middleware('stage-one.action:candidates.read');
     Route::get('/candidates/evidence', [CandidateListController::class, 'evidence'])->middleware('stage-one.action:evidence.read');
     Route::get('/candidates/events', [CandidateListController::class, 'events'])->middleware('stage-one.action:candidates.read');
+    Route::get('/candidates/buyers', [CandidateListController::class, 'buyers'])->middleware('stage-one.action:buyers.read');
     Route::get('/replenishment/needs', [Stage2InventoryQueryController::class, 'listReplenishmentNeeds'])->middleware('stage-one.action:replenishment.read');
 });
 
@@ -372,27 +373,39 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority', 'stag
 
 });
 
+// ================= STAGE 3 SALES ORDERS, BUYERS & OPERATIONS =================
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter')->group(function () {
+    Route::get('/buyers', [BuyerController::class, 'index'])->middleware('stage-one.action:buyers.read');
+    Route::get('/buyers/{buyer_id}', [BuyerController::class, 'show'])->middleware('stage-one.action:buyers.read');
+
+    Route::get('/sales-operations/by-key', [SalesOperationController::class, 'byKey'])->middleware('stage-one.action:sales_operations.read');
+    Route::get('/sales-operations/{operation_id}', [SalesOperationController::class, 'show'])->middleware('stage-one.action:sales_operations.read');
+
+    Route::get('/sales-orders', [SalesOrderController::class, 'index'])->middleware('stage-one.action:sales_orders.read');
+    Route::get('/sales-orders/{so_id}', [SalesOrderController::class, 'show'])->middleware('stage-one.action:sales_orders.read');
+    Route::get('/sales-orders/{so_id}/communications', [SalesOrderController::class, 'listCommunications'])->middleware('stage-one.action:sales_orders.read');
+    Route::get('/sales-orders/{so_id}/history', [SalesOrderController::class, 'history'])->middleware('stage-one.action:sales_orders.read');
+    Route::get('/sales-orders/{so_id}/versions/{version}', [SalesOrderController::class, 'version'])->middleware('stage-one.action:sales_orders.read');
+    Route::get('/sales-orders/{so_id}/related', [SalesOrderController::class, 'related'])->middleware('stage-one.action:sales_orders.read');
+    Route::get('/sales-orders/{so_id}/print', [SalesOrderController::class, 'print'])->middleware('stage-one.action:sales_orders.read');
+});
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
+    Route::post('/buyers', [BuyerController::class, 'store'])->name('createBuyer')->middleware('stage-one.action:buyers.manage');
+    Route::put('/buyers/{buyer_id}', [BuyerController::class, 'update'])->name('replaceBuyer')->middleware('stage-one.action:buyers.manage');
+
+    Route::post('/sales-orders', [SalesOrderController::class, 'store'])->name('createSalesOrder')->middleware('stage-one.action:sales_orders.manage');
+    Route::put('/sales-orders/{so_id}', [SalesOrderController::class, 'update'])->name('replaceSalesOrder')->middleware('stage-one.action:sales_orders.manage');
+    Route::post('/sales-orders/{so_id}/submit', [SalesOrderController::class, 'submit'])->name('submitSalesOrder')->middleware('stage-one.action:sales_orders.manage');
+    Route::post('/sales-orders/{so_id}/review', [SalesOrderController::class, 'review'])->name('reviewSalesOrder')->middleware('stage-one.action:sales_orders.review');
+    Route::post('/sales-orders/{so_id}/revise', [SalesOrderController::class, 'revise'])->name('reviseSalesOrder')->middleware('stage-one.action:sales_orders.manage');
+    Route::post('/sales-orders/{so_id}/reservations', [SalesOrderController::class, 'reserve'])->name('reserveSalesOrderStock')->middleware('stage-one.action:sales_orders.reserve');
+    Route::post('/sales-orders/{so_id}/acceptance', [SalesOrderController::class, 'acceptance'])->name('recordSalesOrderAcceptance')->middleware('stage-one.action:sales_orders.manage');
+    Route::post('/sales-orders/{so_id}/communications', [SalesOrderController::class, 'storeCommunication'])->name('recordSalesOrderCommunication')->middleware('stage-one.action:sales_orders.manage');
+    Route::post('/sales-orders/{so_id}/cancel', [SalesOrderController::class, 'cancel'])->name('cancelSalesOrder')->middleware('stage-one.action:sales_orders.cancel');
+});
+
 Route::prefix('v1/chapters/{chapter_id}')->middleware('chapter.context')->group(function () {
-    // ================= SALES ORDERS & BUYERS (Stage 1A/1B) =================
-    Route::get('/buyers', [BuyerController::class, 'index']);
-    Route::post('/buyers', [BuyerController::class, 'store'])->middleware(['duty.authority:SALES_OFFICER,SALES_REVIEWER,INVENTORY_CUSTODIAN', 'idempotent']);
-
-    Route::get('/sales-orders', [SalesOrderController::class, 'index']);
-    Route::get('/sales-orders/{id}', [SalesOrderController::class, 'show']);
-    Route::get('/sales-orders/{id}/print', [SalesOrderController::class, 'print']);
-
-    Route::middleware(['duty.authority:SALES_OFFICER,SALES_REVIEWER,INVENTORY_CUSTODIAN', 'idempotent'])->group(function () {
-        Route::post('/sales-orders', [SalesOrderController::class, 'store']);
-        Route::post('/sales-orders/{id}/submit', [SalesOrderController::class, 'submit']);
-        Route::post('/sales-orders/{id}/review', [SalesOrderController::class, 'review']);
-        Route::post('/sales-orders/{id}/revise', [SalesOrderController::class, 'revise']);
-        Route::post('/sales-orders/{id}/cancel', [SalesOrderController::class, 'cancel']);
-
-        Route::post('/sales-orders/{so_id}/contact-logs', [SalesOrderAcceptanceController::class, 'recordCustomerContact']);
-        Route::post('/sales-orders/{so_id}/acceptance', [SalesOrderAcceptanceController::class, 'recordBuyerAcceptance']);
-        Route::post('/sales-orders/{so_id}/split-demand', [SalesOrderAcceptanceController::class, 'splitDemand']);
-    });
-
     // ================= CHAPTER-SCOPED HANDOVERS =================
     Route::get('/handovers', [HandoverController::class, 'index']);
     Route::post('/handovers', [HandoverController::class, 'store'])->middleware(['duty.authority:INVENTORY,DISPATCH,INVENTORY_CUSTODIAN,SALES_OFFICER', 'idempotent']);

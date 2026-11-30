@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Exceptions\ContractException;
 use App\Http\Requests\OpeningDraftInput;
 use App\Models\ActualIssue;
+use App\Models\Buyer;
 use App\Models\ChapterMembership;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
@@ -285,6 +286,55 @@ class CandidateListController extends Controller
 
         return $this->paginate($request, $authority, 'events', $items, $limit, $selectors['cursor'] ?? null, [
             'q' => $search, 'status' => $status,
+        ]);
+    }
+
+    public function buyers(Request $request): JsonResponse
+    {
+        $authority = $this->authority($request);
+        $selectors = OpeningDraftInput::selectors($request, ['q', 'buyer_type', 'limit', 'cursor']);
+        $limit = $this->parseLimit($selectors['limit'] ?? null);
+        $search = $this->parseSearch($selectors['q'] ?? null);
+        $buyerType = $selectors['buyer_type'] ?? 'all';
+        if (! in_array($buyerType, ['all', 'member', 'external'], true)) {
+            throw new ContractException(400, 'invalid_selector', 'Unsupported buyer_type selector.');
+        }
+
+        $query = Buyer::where('chapter_id', $authority->chapter->id)
+            ->where('status', 'active')
+            ->orderByRaw('COALESCE(display_name, name) asc')
+            ->orderBy('id');
+        if ($buyerType !== 'all') {
+            $query->where('buyer_type', $buyerType);
+        }
+
+        $items = [];
+        foreach ($query->sharedLock()->get() as $buyer) {
+            $displayName = $buyer->display_name ?? $buyer->name;
+            $type = $buyer->buyer_type ?? 'external';
+            if (! $this->matchesSearch($search, [$displayName, $buyer->organization_name, $buyer->contact_person, $buyer->phone, $buyer->email, $buyer->member_reference])) {
+                continue;
+            }
+            $items[] = [
+                'buyer_id' => $buyer->id,
+                'chapter_id' => $buyer->chapter_id,
+                'buyer_type' => $type,
+                'display_name' => $displayName,
+                'organization_name' => $buyer->organization_name,
+                'contact_person' => $buyer->contact_person,
+                'phone' => $buyer->phone,
+                'email' => $buyer->email,
+                'member_reference' => $buyer->member_reference,
+                'material_version' => max(1, (int) ($buyer->material_version ?? 1)),
+                'login_account_supported' => false,
+            ];
+        }
+
+        usort($items, fn (array $a, array $b) => [mb_strtolower($a['display_name']), $a['buyer_id']]
+            <=> [mb_strtolower($b['display_name']), $b['buyer_id']]);
+
+        return $this->paginate($request, $authority, 'buyers', $items, $limit, $selectors['cursor'] ?? null, [
+            'q' => $search, 'buyer_type' => $buyerType,
         ]);
     }
 

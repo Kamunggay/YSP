@@ -7,12 +7,15 @@ use App\Models\CatalogueVariant;
 use App\Models\InternalRf;
 use App\Models\InventoryLot;
 use App\Models\RfReservationAllocation;
+use App\Models\SoReservationLotInterval;
+use App\Models\SoStockReservation;
 use App\Models\StockHoldRange;
 use App\Models\StockReservation;
 use App\Services\Inventory\Participants\OpenProcurementSupplyProvider;
 use App\Services\Shared\BcMath;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 class StockViewQueryService
 {
@@ -38,6 +41,7 @@ class StockViewQueryService
             $ranges['holds'] ?? $this->getActiveHoldRangesForLot($lot->chapter_id, $lot->id),
             [
                 ...($ranges['reservations'] ?? $this->getActiveReservationRangesForLot($lot->chapter_id, $lot->id)),
+                ...($ranges['so_reservations'] ?? ($ranges === null ? $this->getActiveSoReservationRangesForLot($lot->chapter_id, $lot->id) : [])),
                 ...($ranges['sale_commitments'] ?? []),
             ],
             $lot->restrictions_exists ?? $lot->restrictions()->exists(),
@@ -62,6 +66,19 @@ class StockViewQueryService
             ->where('status', 'active')
             ->whereHas('reservation', fn ($query) => $query->where('status', 'ACTIVE'))
             ->orderBy('id')->when($lock, fn ($query) => $query->sharedLock())->get()->groupBy('lot_id');
+        $soIntervals = Schema::hasTable('so_reservation_lot_intervals')
+            ? SoReservationLotInterval::where('chapter_id', $chapterId)->whereIn('lot_id', $ids)
+                ->where('status', 'active')
+                ->whereHas('reservation', fn ($query) => $query->whereIn('status', [
+                    'reserved_unpaid',
+                    'reserved_paid_protected',
+                    'backorder_replenished_protected',
+                ]))
+                ->orderBy('id')
+                ->when($lock, fn ($query) => $query->sharedLock())
+                ->get()
+                ->groupBy('lot_id')
+            : collect();
         $issues = ActualIssueLine::whereIn('lot_id', $ids)
             ->whereHas('actualIssue', fn ($query) => $query->where('chapter_id', $chapterId)->where('status', 'posted'))
             ->orderBy('id')->when($lock, fn ($query) => $query->sharedLock())->get()->groupBy('lot_id');
@@ -76,6 +93,7 @@ class StockViewQueryService
                     'quantity' => BcMath::str($range->quantity),
                 ])->all(),
                 'reservations' => $this->reservationIntervals($reservations->get($lot->id, collect())),
+                'so_reservations' => $this->soReservationIntervals($soIntervals->get($lot->id, collect())),
             ];
         }
 
@@ -203,6 +221,7 @@ class StockViewQueryService
         $rfReserved = BcMath::str('0');
         $soReserved = BcMath::str('0');
         $unallocatedRfReserved = BcMath::str('0');
+        $unallocatedSoReserved = BcMath::str('0');
 
         foreach ($reservations as $res) {
             $rQty = BcMath::str($res->active_quantity ?? $res->quantity);
@@ -215,6 +234,22 @@ class StockViewQueryService
                 }
             } elseif ($type === 'SO') {
                 $soReserved = BcMath::add($soReserved, $rQty);
+                $unallocatedSoReserved = BcMath::add($unallocatedSoReserved, $rQty);
+            }
+        }
+
+        if (Schema::hasTable('so_stock_reservations')) {
+            $soStage3Query = SoStockReservation::where('chapter_id', $chapterId)
+                ->whereIn('status', [
+                    'reserved_unpaid',
+                    'reserved_paid_protected',
+                    'backorder_replenished_protected',
+                ]);
+            if ($variantId) {
+                $soStage3Query->where('variant_id', $variantId);
+            }
+            foreach ($soStage3Query->get(['quantity_active']) as $soRes) {
+                $soReserved = BcMath::add($soReserved, BcMath::str((string) $soRes->quantity_active));
             }
         }
 
@@ -230,7 +265,7 @@ class StockViewQueryService
             $freeOnHand = BcMath::add($freeOnHand, $availability['eligible_free_quantity']);
         }
 
-        $availableToAllocateStr = BcMath::max('0', BcMath::sub($freeOnHand, BcMath::add($unallocatedRfReserved, $soReserved)));
+        $availableToAllocateStr = BcMath::max('0', BcMath::sub($freeOnHand, BcMath::add($unallocatedRfReserved, $unallocatedSoReserved)));
 
         $totalPhysicalStr = BcMath::add(
             BcMath::add($usableOnHand, $boothCustody),
@@ -364,6 +399,47 @@ class StockViewQueryService
             ->sharedLock()->get();
 
         return $this->reservationIntervals($allocs);
+    }
+
+    public function getActiveSoReservationRangesForLot(string $chapterId, string $lotId): array
+    {
+        if (! Schema::hasTable('so_reservation_lot_intervals')) {
+            return [];
+        }
+
+        $intervals = SoReservationLotInterval::where('chapter_id', $chapterId)
+            ->where('lot_id', $lotId)
+            ->where('status', 'active')
+            ->whereHas('reservation', fn ($q) => $q->whereIn('status', [
+                'reserved_unpaid',
+                'reserved_paid_protected',
+                'backorder_replenished_protected',
+            ]))
+            ->sharedLock()
+            ->get();
+
+        return $this->soReservationIntervals($intervals);
+    }
+
+    private function soReservationIntervals(Collection $intervals): array
+    {
+        $result = [];
+        foreach ($intervals as $interval) {
+            $rem = BcMath::sub(
+                $interval->quantity,
+                BcMath::add($interval->consumed_quantity, $interval->released_quantity)
+            );
+            if (BcMath::comp($rem, '0') > 0) {
+                $result[] = [
+                    'reservation_id' => $interval->so_reservation_id,
+                    'interval_id' => $interval->id,
+                    'offset' => BcMath::str($interval->offset_quantity),
+                    'quantity' => $rem,
+                ];
+            }
+        }
+
+        return $result;
     }
 
     private function reservationIntervals(Collection $allocs): array
