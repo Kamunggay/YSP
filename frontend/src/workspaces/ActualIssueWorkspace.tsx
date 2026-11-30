@@ -170,6 +170,8 @@ interface ActualIssueWorkspaceProps {
   chapterId: string;
   refreshSignal: number;
   chapterAccess: ChapterAccessSnapshot | null;
+  initialRfId?: string | null;
+  initialRfLineId?: string | null;
   onBackToDashboard?: () => void;
 }
 
@@ -226,6 +228,8 @@ export function ActualIssueWorkspace({
   chapterId,
   refreshSignal,
   chapterAccess,
+  initialRfId = null,
+  initialRfLineId = null,
   onBackToDashboard,
 }: ActualIssueWorkspaceProps) {
   const [viewTab, setViewTab] = useState<'workflow' | 'inspect' | 'status'>('workflow');
@@ -235,17 +239,23 @@ export function ActualIssueWorkspace({
     const saved = memoryDraftStore.getDraft(userId, chapterId, formKey);
     return saved ? JSON.parse(saved.payloadJson) as IssueDraft : {};
   });
+  const matchesInitialRf = !initialRfId || !initialDraft.rfId || initialDraft.rfId === initialRfId;
   const [dirty, setDirty] = useState(() => Boolean(memoryDraftStore.getDraft(userId, chapterId, formKey)));
-  const [rfId, setRfId] = useState(initialDraft.rfId ?? '');
-  const [issueId, setIssueId] = useState(initialDraft.issueId ?? '');
+  const [rfId, setRfId] = useState(initialRfId ?? initialDraft.rfId ?? '');
+  const [issueId, setIssueId] = useState(matchesInitialRf ? (initialDraft.issueId ?? '') : '');
   const [opKind, setOpKind] = useState<IssueOpKind>(initialDraft.opKind ?? 'prepare');
 
-  const [recipientId, setRecipientId] = useState(initialDraft.recipientId ?? '');
+  const [recipientId, setRecipientId] = useState(matchesInitialRf ? (initialDraft.recipientId ?? '') : '');
   const [handedOverAt, setHandedOverAt] = useState(initialDraft.handedOverAt ?? '');
   const [acknowledgedAt, setAcknowledgedAt] = useState(initialDraft.acknowledgedAt ?? '');
   const [acceptsPartial, setAcceptsPartial] = useState(initialDraft.acceptsPartial ?? false);
   const [reviseReason, setReviseReason] = useState(initialDraft.reviseReason ?? '');
-  const [issueLines, setIssueLines] = useState(initialDraft.issueLines ?? [emptyIssueLine()]);
+  const [issueLines, setIssueLines] = useState(() => {
+    if (matchesInitialRf && initialDraft.issueLines && initialDraft.issueLines.length > 0) {
+      return initialDraft.issueLines;
+    }
+    return [{ ...emptyIssueLine(), rf_line_id: initialRfLineId ?? '' }];
+  });
   const [matchesPaper, setMatchesPaper] = useState(false);
   const [rfs, setRfs] = useState<Rf[]>([]);
   const [workflow, setWorkflow] = useState<{ rf: Rf; issues: Issue[]; reservations: Reservation[] }>();
