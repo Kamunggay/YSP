@@ -14,6 +14,7 @@ use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\PaperEvidenceContent;
 use App\Services\Evidence\PaperEvidenceStore;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
+use App\Services\Evidence\StageThreeEvidenceTarget;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\CanonicalJson;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -114,6 +115,9 @@ class PaperEvidenceController extends Controller
                 $record->save();
             }
             $record->blobs()->saveMany($blobs);
+            if ($previous) {
+                StageThreeEvidenceTarget::onEvidenceReplaced($record, $blobs, $request->user(), (string) $upload->reason, $outbox);
+            }
             AuditLog::create([
                 'chapter_id' => $chapter_id,
                 'user_id' => $actor,

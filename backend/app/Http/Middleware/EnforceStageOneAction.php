@@ -11,6 +11,7 @@ use App\Models\InternalRf;
 use App\Models\OpeningRm;
 use App\Models\StockHold;
 use App\Services\Authority\ChapterAuthority;
+use App\Services\Evidence\StageThreeEvidenceTarget;
 use App\Services\Evidence\StageTwoEvidenceTarget;
 use Closure;
 use Illuminate\Http\Request;
@@ -21,9 +22,11 @@ class EnforceStageOneAction
     public function handle(Request $request, Closure $next, string ...$actions): Response
     {
         $authority = $request->attributes->get(ChapterAuthority::class);
-        foreach ($actions as $action) {
-            if (! array_intersect($authority->duties(), ChapterAuthority::dutiesForAction($action))) {
-                throw new ContractException(403, 'duty_denied', 'Current duty does not permit this action.');
+        if (! $request->routeIs('paper-evidence.*')) {
+            foreach ($actions as $action) {
+                if (! array_intersect($authority->duties(), ChapterAuthority::dutiesForAction($action))) {
+                    throw new ContractException(403, 'duty_denied', 'Current duty does not permit this action.');
+                }
             }
         }
 
@@ -119,44 +122,55 @@ class EnforceStageOneAction
         $unit = null;
         $editable = null;
 
-        if ($targetId !== null && $purpose !== null && StageTwoEvidenceTarget::supports($purpose)) {
-            $editable = StageTwoEvidenceTarget::authorize($authority, $purpose, $targetId, $editing, $evidence);
-        } elseif ($targetId !== null) {
-            $model = match ($purpose) {
-                'opening_receipt' => OpeningRm::class,
-                'hold_clearance' => StockHold::class,
-                'actual_issue' => ActualIssue::class,
-                default => null,
-            };
-            $query = $model === null ? null : $model::where('chapter_id', $chapterId)->whereKey($targetId);
-            $allowed = match ($purpose) {
-                'opening_receipt' => $authority->allows($editing ? 'opening_rm.prepare' : 'opening_rm.read')
-                    && $query !== null,
-                'hold_clearance' => $authority->allows($editing ? 'hold.clear' : 'stock.read')
-                    && $query !== null,
-                default => false,
-            };
-            if ($purpose === 'actual_issue') {
-                $rfId = (clone $query)->value('requisition_id');
-                $rf = $rfId ? InternalRf::where('chapter_id', $chapterId)->whereKey($rfId)->sharedLock()->first() : null;
-                $unit = $rf?->requesting_unit_id;
-                $allowed = $rf && $authority->canReadRf($rf)
-                    && $authority->allows('issue.prepare', $unit) && $authority->allows('stock.read', $unit);
-                $query->where('requisition_id', $rfId);
+        $stageThreeEvidence = false;
+        if ($targetId !== null && $purpose !== null && StageThreeEvidenceTarget::supports($purpose)) {
+            $stageThreeEvidence = true;
+            $editable = StageThreeEvidenceTarget::authorize($authority, $purpose, $targetId, $editing, $evidence);
+        } else {
+            foreach ($actions as $action) {
+                if (! array_intersect($authority->duties(), ChapterAuthority::dutiesForAction($action))) {
+                    throw new ContractException(403, 'duty_denied', 'Current duty does not permit this action.');
+                }
             }
-            if ($allowed) {
-                $target = ($editing ? $query->lockForUpdate() : $query->sharedLock())->first();
-                if ($target) {
-                    $editable = match ($purpose) {
-                        'opening_receipt' => in_array(strtolower((string) $target->status), ['draft', 'inspected', 'matched', 'evidence_matched'], true),
-                        'hold_clearance' => $target->status === 'active',
-                        'actual_issue' => in_array($target->status, ['prepared', 'acknowledged'], true),
-                    };
+            if ($targetId !== null && $purpose !== null && StageTwoEvidenceTarget::supports($purpose)) {
+                $editable = StageTwoEvidenceTarget::authorize($authority, $purpose, $targetId, $editing, $evidence);
+            } elseif ($targetId !== null) {
+                $model = match ($purpose) {
+                    'opening_receipt' => OpeningRm::class,
+                    'hold_clearance' => StockHold::class,
+                    'actual_issue' => ActualIssue::class,
+                    default => null,
+                };
+                $query = $model === null ? null : $model::where('chapter_id', $chapterId)->whereKey($targetId);
+                $allowed = match ($purpose) {
+                    'opening_receipt' => $authority->allows($editing ? 'opening_rm.prepare' : 'opening_rm.read')
+                        && $query !== null,
+                    'hold_clearance' => $authority->allows($editing ? 'hold.clear' : 'stock.read')
+                        && $query !== null,
+                    default => false,
+                };
+                if ($purpose === 'actual_issue') {
+                    $rfId = (clone $query)->value('requisition_id');
+                    $rf = $rfId ? InternalRf::where('chapter_id', $chapterId)->whereKey($rfId)->sharedLock()->first() : null;
+                    $unit = $rf?->requesting_unit_id;
+                    $allowed = $rf && $authority->canReadRf($rf)
+                        && $authority->allows('issue.prepare', $unit) && $authority->allows('stock.read', $unit);
+                    $query->where('requisition_id', $rfId);
+                }
+                if ($allowed) {
+                    $target = ($editing ? $query->lockForUpdate() : $query->sharedLock())->first();
+                    if ($target) {
+                        $editable = match ($purpose) {
+                            'opening_receipt' => in_array(strtolower((string) $target->status), ['draft', 'inspected', 'matched', 'evidence_matched'], true),
+                            'hold_clearance' => $target->status === 'active',
+                            'actual_issue' => in_array($target->status, ['prepared', 'acknowledged'], true),
+                        };
+                    }
                 }
             }
         }
 
-        if ($editable === null || ! $authority->allows($editing ? 'evidence.prepare' : 'evidence.read', $unit)
+        if ($editable === null || (! $stageThreeEvidence && ! $authority->allows($editing ? 'evidence.prepare' : 'evidence.read', $unit))
             || (in_array('history.read', $actions, true) && ! $authority->allows('history.read', $unit))) {
             throw new ContractException(404, 'evidence_not_found', 'Evidence not found.');
         }

@@ -17,6 +17,7 @@ use App\Http\Controllers\OfficerAlertController;
 use App\Http\Controllers\OpeningInventoryController;
 use App\Http\Controllers\PaperEvidenceController;
 use App\Http\Controllers\PaymentAccountCandidateController;
+use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProcurementOperationController;
 use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\QuotationController;
@@ -113,6 +114,8 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
     Route::post('/sales-orders/{so_id}/sales-invoices', [SalesInvoiceController::class, 'store'])->middleware('stage-one.action:sales_invoices.manage');
     Route::post('/sales-invoices/{si_id}/adjustments', [SalesInvoiceController::class, 'adjust'])->middleware('stage-one.action:sales_invoices.adjust');
+    Route::post('/payments', [PaymentController::class, 'store'])->middleware('stage-one.action:payments.submit');
+    Route::post('/payments/{payment_id}/reject', [PaymentController::class, 'reject'])->middleware('stage-one.action:payments.verify');
     Route::post('/internal-rfs/{rf_id}/cancel', [InternalRfController::class, 'cancelInternalRf'])->middleware('stage-one.action:rf.draft', 'idempotent');
     foreach ([
         'createRepf' => ['POST', '/repfs'],
