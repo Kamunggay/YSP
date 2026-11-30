@@ -83,6 +83,8 @@ class SalesOrderLine extends Model
             'approved_procurement_cost_php' => 'decimal:2',
             'verified_designated_funding_php' => 'decimal:2',
             'funding_designation_ids' => 'array',
+            'expiry_alert_active' => 'boolean',
+            'pickup_overdue_alert_active' => 'boolean',
             'rsv_01_expires_at' => 'immutable_datetime',
             'rsv_04_funding_expires_at' => 'immutable_datetime',
             'material_version' => 'integer',

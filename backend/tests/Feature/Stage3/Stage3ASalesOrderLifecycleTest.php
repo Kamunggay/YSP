@@ -524,6 +524,12 @@ class Stage3ASalesOrderLifecycleTest extends TestCase
             ->assertJsonPath('data.status', 'approved')
             ->json('data');
 
+        $this->asBrowserOfficer($this->salesOfficerId)
+            ->get("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soId}/financial-summary")
+            ->assertOk()
+            ->assertJsonPath('data.so_id', $soId)
+            ->assertJsonPath('data.so_reference', $soRef);
+
         // History, immutable version snapshot, related, print HTML escaping + headers, outbox & NotificationSubjectRead
         $historyEntry = $this->asBrowserOfficer($this->salesOfficerId)
             ->get("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soId}/history")

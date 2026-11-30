@@ -75,10 +75,7 @@ class DeliveryDay1BoundaryTest extends TestCase
 
         $forbiddenFragments = [
             '/booths',
-            '/adjustments',
             '/adj',
-            '/sales-invoices',
-            '/payments',
             '/official-receipts',
             '/prepare-receiving',
             '/apply-lot-restriction',
@@ -86,6 +83,9 @@ class DeliveryDay1BoundaryTest extends TestCase
 
         foreach ($forbiddenFragments as $fragment) {
             foreach ($apiUris as $uri) {
+                if ($fragment === '/adj' && str_contains($uri, '/sales-invoices/{si_id}/adjustments')) {
+                    continue;
+                }
                 $this->assertStringNotContainsString(
                     $fragment,
                     $uri,
@@ -100,8 +100,6 @@ class DeliveryDay1BoundaryTest extends TestCase
             ['POST', "/api/v1/chapters/{$chapterId}/booths"],
             ['POST', "/api/v1/chapters/{$chapterId}/adjustments"],
             ['POST', "/api/v1/chapters/{$chapterId}/adj"],
-            ['GET', "/api/v1/chapters/{$chapterId}/sales-invoices"],
-            ['POST', "/api/v1/chapters/{$chapterId}/payments"],
             ['POST', "/api/v1/chapters/{$chapterId}/official-receipts"],
             ['POST', "/api/v1/chapters/{$chapterId}/prepare-receiving"],
             ['POST', "/api/v1/chapters/{$chapterId}/apply-lot-restriction"],

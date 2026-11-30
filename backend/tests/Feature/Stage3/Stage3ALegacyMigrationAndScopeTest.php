@@ -39,6 +39,8 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
 
     private const MIGRATION_PATH = 'database/migrations/2026_11_30_000001_create_stage3_sales_and_so_reservation_tables.php';
 
+    private const FINANCE_MIGRATION_PATH = 'database/migrations/2026_11_30_000002_create_stage3_sales_finance_and_backorder_tables.php';
+
     protected function beforeTruncatingDatabase(): void
     {
         if (DB::getDriverName() === 'sqlite' && ! Schema::hasTable('migrations')) {
@@ -59,6 +61,9 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
             if (! Schema::hasTable('so_stock_reservations')) {
                 Artisan::call('migrate', ['--path' => self::MIGRATION_PATH, '--force' => true]);
             }
+            if (! Schema::hasTable('payments')) {
+                Artisan::call('migrate', ['--path' => self::FINANCE_MIGRATION_PATH, '--force' => true]);
+            }
             $this->truncateTablesForAllConnections();
         } finally {
             parent::tearDown();
@@ -67,6 +72,8 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
 
     public function test_populated_upgrade_canonical_read_rollback_and_reapply_preserves_legacy_schema_uniqueness_and_records(): void
     {
+        $this->assertTrue(Schema::hasTable('payments'));
+        $this->assertSame(0, Artisan::call('migrate:rollback', ['--path' => self::FINANCE_MIGRATION_PATH, '--force' => true]));
         Artisan::call('migrate:rollback', ['--path' => self::MIGRATION_PATH, '--force' => true]);
         $this->assertFalse(Schema::hasTable('so_stock_reservations'));
         $this->assertFalse(Schema::hasColumn('sales_orders', 'so_reference'));
@@ -426,11 +433,32 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
             ->assertJsonPath('data.so_reference', 'CEB-LEGACY-2026-0001')
             ->assertJsonPath('data.buyer_snapshot.buyer_id', $buyerA)
             ->assertJsonPath('data.lines.0.ordered_quantity', '10.500000');
+
+        $tables = ['sales_orders', 'sales_order_lines'];
+        $columns = $isMysql ? $this->mysqlColumnSnapshot() : [];
+        $indexes = array_map(fn ($table) => Schema::getIndexes($table), $tables);
+        $rows = array_map(fn ($table) => DB::table($table)->orderBy('id')->get()->map(fn ($row) => (array) $row)->all(), $tables);
+
+        foreach (['migrate', 'migrate:rollback', 'migrate'] as $command) {
+            $applied = $command === 'migrate';
+            $this->assertSame(0, Artisan::call($command, ['--path' => self::FINANCE_MIGRATION_PATH, '--force' => true]));
+            $this->assertSame($applied, Schema::hasTable('payments'));
+            $this->assertSame($applied, Schema::hasTable('sales_invoices'));
+            $this->assertSame($applied, Schema::hasColumn('sales_order_lines', 'expiry_alert_active'));
+            if ($isMysql) {
+                $this->assertLegacyColumnsUnchanged($columns);
+            }
+            foreach ($tables as $index => $table) {
+                $this->assertSame($indexes[$index], Schema::getIndexes($table));
+                $preserved = DB::table($table)->select(array_keys($rows[$index][0]))->orderBy('id')->get();
+                $this->assertSame($rows[$index], $preserved->map(fn ($row) => (array) $row)->all());
+            }
+        }
     }
 
-    public function test_stage3_cli_policy_and_evidence_purpose_registrations_belong_to_leader3(): void
+    public function test_finance_registers_sales_policy_and_leaves_so_series_and_acceptance_evidence_to_leader3(): void
     {
-        $this->assertArrayNotHasKey('so_sales_policy', SetupPolicy::SCHEMAS);
+        $this->assertSame(['SoSalesPolicyValue'], SetupPolicy::SCHEMAS['so_sales_policy']);
         $this->assertNotContains('SoReferenceSeriesPolicyValue', SetupPolicy::SCHEMAS['reference_series']);
         $this->assertArrayNotHasKey('SO', ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS);
         $this->assertFalse(StageTwoEvidenceTarget::supports('so_buyer_acceptance_evidence'));

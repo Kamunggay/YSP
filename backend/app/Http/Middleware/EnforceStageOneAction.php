@@ -28,7 +28,7 @@ class EnforceStageOneAction
         }
 
         $authority->lockPoliciesFor($request->isMethodSafe()
-            ? array_intersect($actions, ['replenishment.read', 'allocation_queue.read'])
+            ? array_intersect($actions, ['replenishment.read', 'allocation_queue.read', 'payment_accounts.read'])
             : $actions);
 
         if ($request->routeIs('paper-evidence.*')) {
@@ -180,7 +180,7 @@ class EnforceStageOneAction
         if ($response->getStatusCode() === 404) {
             $code = match (true) {
                 $request->routeIs('paper-evidence.*') => 'evidence_not_found',
-                $request->is('*/opening-actions/*', '*/procurement-operations/*', '*/donation-operations/*', '*/receiving-operations/*', '*/sales-operations/*') => 'operation_not_found',
+                $request->is('*/opening-actions/*', '*/procurement-operations/*', '*/donation-operations/*', '*/receiving-operations/*', '*/sales-operations/*', '*/finance-operations/*') => 'operation_not_found',
                 default => 'resource_not_found',
             };
 

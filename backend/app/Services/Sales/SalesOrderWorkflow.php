@@ -1454,12 +1454,10 @@ final class SalesOrderWorkflow
 
         $receipts = collect();
         $allocations = collect();
-        if (Schema::hasTable('payments') && Schema::hasTable('official_receipts') && Schema::hasTable('payment_credit_allocations')) {
-            $paymentIds = DB::table('payments')->where('chapter_id', $chapter)
-                ->where('so_id', $so->id)->where('verification_state', 'verified')
-                ->orderBy('id')->lockForUpdate()->pluck('id');
-            $receipts = DB::table('official_receipts')->where('chapter_id', $chapter)
-                ->whereIn('payment_id', $paymentIds)->orderBy('id')->lockForUpdate()->get()->keyBy('payment_id');
+        if (Schema::hasTable('payments') && Schema::hasTable('payment_credit_allocations')) {
+            $receipts = DB::table('payments')->where('chapter_id', $chapter)
+                ->where('so_id', $so->id)->where('status', 'verified')->whereNotNull('or_reference')
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $allocations = DB::table('payment_credit_allocations')->where('chapter_id', $chapter)
                 ->whereIn('payment_id', $receipts->keys())->orderBy('id')->lockForUpdate()->get();
         }
@@ -1474,11 +1472,11 @@ final class SalesOrderWorkflow
             foreach ($receipts as $paymentId => $receipt) {
                 $paymentAllocations = $allocationsByPayment->get($paymentId, collect());
                 $recorded = $priorObligations->get($receipt->id, collect());
-                $remaining = BcMath::sub((string) $receipt->amount, BcMath::add(
+                $remaining = BcMath::sub((string) $receipt->amount_php, BcMath::add(
                     $this->sumCancellationAmounts($paymentAllocations, 'consumed_release_coverage_php'),
                     $this->sumCancellationAmounts($recorded, 'amount_php')
                 ));
-                $unallocated = BcMath::sub((string) $receipt->amount, BcMath::add(
+                $unallocated = BcMath::sub((string) $receipt->amount_php, BcMath::add(
                     $this->sumCancellationAmounts($paymentAllocations, 'amount_php'),
                     $this->sumCancellationAmounts($recorded->whereNull('so_line_id'), 'amount_php')
                 ));
