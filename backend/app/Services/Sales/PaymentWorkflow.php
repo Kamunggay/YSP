@@ -123,8 +123,8 @@ final class PaymentWorkflow
         }
 
         usort($candidates, static function (array $a, array $b): int {
-            return [$a['account_code'], $a['payment_account_id']]
-                <=> [$b['account_code'], $b['payment_account_id']];
+            return strcmp($a['account_code'], $b['account_code'])
+                ?: strcmp($a['payment_account_id'], $b['payment_account_id']);
         });
 
         return SnapshotPage::response(
@@ -683,6 +683,7 @@ final class PaymentWorkflow
         $payments = Payment::where('chapter_id', $record->chapter_id)
             ->where(fn ($query) => $query->whereKey($record->record_id)->orWhere('so_id', $record->record_id))
             ->where('submission_evidence_binding->bytes->evidence_id', $record->id)
+            ->orderBy('id')
             ->lockForUpdate()
             ->get();
 

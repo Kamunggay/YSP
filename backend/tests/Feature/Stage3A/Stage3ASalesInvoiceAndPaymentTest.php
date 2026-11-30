@@ -57,6 +57,7 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
     private string $cashAccountId;
 
     private string $gcashAccountId;
+
     private string $foreignAccountId;
 
     private string $unitId;
@@ -200,7 +201,7 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
                 [
                     'payment_account_id' => $chapterId === $this->secondChapterId ? $this->foreignAccountId : $this->cashAccountId,
                     'channel' => 'cash',
-                    'account_code' => 'CASH_DESK',
+                    'account_code' => '20',
                     'label' => 'Official Cash Desk',
                     'treasury_or_account_holder' => 'YSP Treasury',
                     'masked_account_number' => null,
@@ -209,7 +210,7 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
                 [
                     'payment_account_id' => $this->gcashAccountId,
                     'channel' => 'gcash',
-                    'account_code' => 'A_GCASH_OFFICIAL',
+                    'account_code' => '100',
                     'label' => 'Official GCash',
                     'treasury_or_account_holder' => 'YSP Treasury',
                     'masked_account_number' => '****-***-0188',
@@ -481,10 +482,23 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
             ->firstOrFail();
         $this->assertTrue(app(NotificationSubjectRead::class)->allows(User::findOrFail($this->dispatchId), $event));
 
-        ['so' => $secondSo] = $this->seedApprovedSo($this->chapterId, 'CEBSO-2026-000012');
+        ['so' => $secondSo, 'line' => $partiallyAccepted] = $this->seedApprovedSo($this->chapterId, 'CEBSO-2026-000012');
+        $partiallyAccepted->update([
+            'shortage_quantity' => '1',
+            'accepted_backorder_quantity' => '1',
+            'canceled_quantity' => '2',
+            'line_net_php' => '500.00',
+        ]);
         $second = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/sales-orders/{$secondSo->id}/sales-invoices", $issueInput)
-            ->assertCreated()->json('data');
+            ->assertCreated()
+            ->assertJsonPath('data.lines.0.ordered_quantity', '2')
+            ->assertJsonPath('data.lines.0.available_quantity', '1')
+            ->assertJsonPath('data.lines.0.backordered_quantity', '1')
+            ->assertJsonPath('data.lines.0.line_gross_php', '500.00')
+            ->assertJsonPath('data.lines.0.discount_amount_php', '0.00')
+            ->assertJsonPath('data.original_invoice_total_php', '500.00')
+            ->json('data');
         DB::table('sales_invoices')->whereIn('id', [$issued['id'], $second['id']])->update(['issued_at' => now('UTC')]);
         $ids = [$issued['id'], $second['id']];
         sort($ids);
@@ -841,6 +855,23 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
             ->assertJsonPath('collections_by_channel.0.collected_php', '400.00')
             ->assertJsonCount(1, 'collections_by_payment_account')
             ->assertJsonPath('collections_by_payment_account.0.collected_php', '400.00');
+
+        // Historical policy revisions can use the same account ID under different channels.
+        $outside->update([
+            'actual_received_at' => '2026-11-29 15:59:59.999999',
+            'payment_account_id' => $this->gcashAccountId,
+        ]);
+        $this->asBrowserOfficer($this->reviewerId)
+            ->get("{$reportUrl}?{$period}&payment_account_id={$this->gcashAccountId}")
+            ->assertOk()->assertJsonCount(1, 'orders')
+            ->assertJsonCount(2, 'collections_by_channel')
+            ->assertJsonPath('collections_by_channel.0.collected_php', '150.00')
+            ->assertJsonPath('collections_by_channel.1.collected_php', '400.00')
+            ->assertJsonCount(2, 'collections_by_payment_account')
+            ->assertJsonPath('collections_by_payment_account.0.channel', 'cash')
+            ->assertJsonPath('collections_by_payment_account.0.collected_php', '150.00')
+            ->assertJsonPath('collections_by_payment_account.1.channel', 'gcash')
+            ->assertJsonPath('collections_by_payment_account.1.collected_php', '400.00');
 
         $filtered = "{$period}&buyer_id={$so->buyer_id}&so_id={$so->id}&status=approved&channel=gcash&payment_account_id={$this->gcashAccountId}";
         $this->asBrowserOfficer($this->reviewerId)

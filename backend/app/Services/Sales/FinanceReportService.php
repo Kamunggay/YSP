@@ -117,16 +117,17 @@ final class FinanceReportService
                 $channelAgg[$ch]['collected_php'] = BcMath::format(BcMath::add($channelAgg[$ch]['collected_php'], $amt), 2);
 
                 $accId = (string) $vp->payment_account_id;
-                if (! isset($accountAgg[$accId])) {
-                    $accountAgg[$accId] = [
+                $accountKey = $accId.':'.$ch;
+                if (! isset($accountAgg[$accountKey])) {
+                    $accountAgg[$accountKey] = [
                         'payment_account_id' => $accId,
                         'channel' => $ch,
                         'receipt_count' => 0,
                         'collected_php' => '0.00',
                     ];
                 }
-                $accountAgg[$accId]['receipt_count']++;
-                $accountAgg[$accId]['collected_php'] = BcMath::format(BcMath::add($accountAgg[$accId]['collected_php'], $amt), 2);
+                $accountAgg[$accountKey]['receipt_count']++;
+                $accountAgg[$accountKey]['collected_php'] = BcMath::format(BcMath::add($accountAgg[$accountKey]['collected_php'], $amt), 2);
             }
 
             $remainingDue = BcMath::format(BcMath::max('0.00', BcMath::sub($netDue, $totalVerified)), 2);

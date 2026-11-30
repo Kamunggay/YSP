@@ -359,9 +359,9 @@ final class SalesInvoiceWorkflow
                     }
 
                     $scale = (int) $line->quantity_scale;
-                    $ordered = BcMath::format((string) $line->ordered_quantity, $scale);
-                    $available = BcMath::format(BcMath::add((string) $line->reserved_quantity, (string) $line->fulfilled_quantity), $scale);
+                    $ordered = BcMath::format(BcMath::sub((string) $line->ordered_quantity, (string) $line->canceled_quantity), $scale);
                     $backordered = BcMath::format((string) $line->shortage_quantity, $scale);
+                    $available = BcMath::format(BcMath::sub($ordered, $backordered), $scale);
 
                     $approvedUnit = BcMath::format((string) $line->approved_unit_price_php, 2);
                     $effectiveUnit = BcMath::format((string) $line->effective_unit_price_php, 2);
