@@ -694,10 +694,14 @@ class Stage3AReservationsAndIsolationTest extends TestCase
     {
         // MySQL commits DDL, so install the Finance fixture on a separate connection.
         $schema = Schema::getFacadeRoot();
+        $fixtureTables = ['payment_credit_allocations', 'official_receipts', 'payments'];
+        foreach ($fixtureTables as $fixtureTable) {
+            $this->assertFalse($schema->hasTable($fixtureTable));
+        }
         if (DB::getDriverName() === 'mysql') {
-            $schema = DB::build(DB::connection()->getConfig())->getSchemaBuilder();
-            $this->beforeApplicationDestroyed(function () use ($schema): void {
-                foreach (['payment_credit_allocations', 'official_receipts', 'payments'] as $fixtureTable) {
+            $schema = DB::build(['name' => 'so_finance_fixture'] + DB::connection()->getConfig())->getSchemaBuilder();
+            $this->beforeApplicationDestroyed(function () use ($schema, $fixtureTables): void {
+                foreach ($fixtureTables as $fixtureTable) {
                     $schema->dropIfExists($fixtureTable);
                 }
             });
@@ -746,6 +750,7 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             ->assertJsonPath('data.blocks_so_closure', true)
             ->assertJsonCount(1, 'data.financial_resolution_obligations');
         $cancel(2, [$second->id])->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        DB::table('payment_credit_allocations')->where('payment_id', $payment)->update(['amount_php' => '200.00']);
         $obligations = $cancel(2, null)->assertOk()->assertJsonPath('data.status', 'canceled')
             ->assertJsonPath('data.blocks_so_closure', true)
             ->assertJsonCount(2, 'data.financial_resolution_obligations')

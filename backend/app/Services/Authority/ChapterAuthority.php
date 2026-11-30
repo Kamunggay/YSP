@@ -89,9 +89,6 @@ final class ChapterAuthority
         'sales_orders.review' => ['SALES_REVIEWER', 'FINANCE'],
         'sales_orders.reserve' => ['SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'CHAPTER_HEAD'],
         'sales_orders.cancel' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
-        'sales_invoices.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
-        'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
-        'customer_releases.prepare' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
         'sales_operations.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
     ];
@@ -122,9 +119,16 @@ final class ChapterAuthority
         'allocation_queue.read' => ['allocation_priority' => ['CHAPTER_HEAD', 'AllocationPriorityPolicyValue']],
     ];
 
+    // SO pickers check these duties before the downstream actions are exposed in /access.
+    private const SALES_PICKER_ACTION_DUTIES = [
+        'sales_invoices.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'customer_releases.prepare' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
+    ];
+
     public static function dutiesForAction(string $action): array
     {
-        return self::ACTION_DUTIES[$action] ?? [];
+        return self::ACTION_DUTIES[$action] ?? self::SALES_PICKER_ACTION_DUTIES[$action] ?? [];
     }
 
     public const DUTIES = [

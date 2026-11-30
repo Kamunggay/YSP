@@ -123,11 +123,27 @@ final class SalesOrderWorkflow
             $query->where('buyer_id', $buyerId);
         }
 
-        $rows = $query->sharedLock()->get();
-        $items = [];
         $allowed = $eligibleFor === null || $authority->allows(self::PICKER_ACTIONS[$eligibleFor]);
+        if ($allowed && $eligibleFor === 'invoice' && Schema::hasTable('sales_invoices')) {
+            $query->whereNotExists(fn ($invoices) => $invoices->selectRaw('1')->from('sales_invoices')
+                ->whereColumn('sales_invoices.chapter_id', 'sales_orders.chapter_id')
+                ->whereColumn('sales_invoices.so_id', 'sales_orders.id'));
+        }
+
+        $rows = $query->sharedLock()->get();
+        $reserveCredit = collect();
+        if ($allowed && $eligibleFor === 'reserve' && Schema::hasTable('payment_credit_allocations')) {
+            $expiredLineIds = $rows->flatMap(fn (SalesOrder $so) => $so->lines
+                ->where('demand_state', 'payment_hold_reservation_expired')->pluck('id'));
+            $reserveCredit = DB::table('payment_credit_allocations')->where('chapter_id', $authority->chapter->id)
+                ->whereIn('so_line_id', $expiredLineIds)->whereRaw('amount_php > consumed_release_coverage_php')
+                ->selectRaw('so_line_id, SUM(amount_php - consumed_release_coverage_php) AS remaining_credit')
+                ->groupBy('so_line_id')->pluck('remaining_credit', 'so_line_id');
+        }
+
+        $items = [];
         foreach ($allowed ? $rows : [] as $so) {
-            if ($eligibleFor !== null && ! $this->isEligibleFor($so, $eligibleFor, $authority->membership->user_id)) {
+            if ($eligibleFor !== null && ! $this->isEligibleFor($so, $eligibleFor, $authority->membership->user_id, $reserveCredit)) {
                 continue;
             }
             if ($search !== null && ! $this->matchesSearch($so, $search)) {
@@ -933,13 +949,7 @@ final class SalesOrderWorkflow
                 continue;
             }
 
-            $openQty = BcMath::sub(
-                (string) $line->ordered_quantity,
-                BcMath::add(
-                    BcMath::add((string) $line->reserved_quantity, (string) $line->fulfilled_quantity),
-                    BcMath::add((string) $line->canceled_quantity, (string) $line->accepted_backorder_quantity)
-                )
-            );
+            $openQty = $this->openReservationQuantity($line);
             if (! BcMath::isPositive($openQty)) {
                 continue;
             }
@@ -1438,6 +1448,35 @@ final class SalesOrderWorkflow
         }
 
         $fundedObligationCreated = false;
+        $remainingCredit = [];
+        if ($receipts->isNotEmpty()) {
+            $allocationsByPayment = $allocations->groupBy('payment_id');
+            $priorObligations = FinancialResolutionObligation::where('chapter_id', $chapter)
+                ->where('so_id', $so->id)->where('kind', 'funded_so_cancellation')
+                ->orderBy('id')->lockForUpdate()->get()->groupBy(fn (FinancialResolutionObligation $obligation) => $obligation->or_ids[0] ?? '');
+            foreach ($receipts as $paymentId => $receipt) {
+                $paymentAllocations = $allocationsByPayment->get($paymentId, collect());
+                $recorded = $priorObligations->get($receipt->id, collect());
+                $remaining = BcMath::sub((string) $receipt->amount, BcMath::add(
+                    $this->sumCancellationAmounts($paymentAllocations, 'consumed_release_coverage_php'),
+                    $this->sumCancellationAmounts($recorded, 'amount_php')
+                ));
+                $unallocated = BcMath::sub((string) $receipt->amount, BcMath::add(
+                    $this->sumCancellationAmounts($paymentAllocations, 'amount_php'),
+                    $this->sumCancellationAmounts($recorded->whereNull('so_line_id'), 'amount_php')
+                ));
+                $outstanding = BcMath::max('0', BcMath::min($remaining, $unallocated));
+                $remainingCredit[$paymentId] = BcMath::max('0', BcMath::sub($remaining, $outstanding));
+                if (BcMath::isPositive($outstanding)) {
+                    $fundedObligationCreated = true;
+                    $this->transitions->recordFinancialResolutionObligation(
+                        $chapter, $so->id, null, 'funded_so_cancellation', $outstanding, [$receipt->id],
+                        null, null, false, 'Canceled demand has verified unallocated buyer credit.', $now, $actorId
+                    );
+                }
+            }
+        }
+
         foreach ($so->lines as $line) {
             if (! in_array($line->id, $targetLineIds, true)) {
                 continue;
@@ -1462,38 +1501,40 @@ final class SalesOrderWorkflow
             }
 
             $lineAllocations = $allocations->where('so_line_id', $line->id);
-            $outstandingAllocations = $lineAllocations->filter(
-                fn ($allocation) => BcMath::comp((string) $allocation->amount_php, (string) $allocation->consumed_release_coverage_php) > 0
-            );
-            $outstandingCredit = $outstandingAllocations->reduce(
-                fn (string $total, $allocation) => BcMath::add($total, BcMath::sub((string) $allocation->amount_php, (string) $allocation->consumed_release_coverage_php)),
-                '0.00'
-            );
             $verifiedFunding = (string) ($line->verified_designated_funding_php ?? '0.00');
-            $lineRepfs = array_values(array_unique($repfIdsBySoLine[$line->id] ?? []));
-            $linePos = array_values(array_unique($poIdsBySoLine[$line->id] ?? []));
-            $linkedProcurement = $lineRepfs !== [] || $linePos !== [];
+            $repfId = $repfIdsBySoLine[$line->id][0] ?? null;
+            $poId = $poIdsBySoLine[$line->id][0] ?? null;
+            $linkedProcurement = $repfId !== null || $poId !== null;
 
-            if (BcMath::isPositive($outstandingCredit) || BcMath::isPositive($verifiedFunding) || BcMath::isPositive($protectedQty) || $linkedProcurement) {
+            $lineCredits = [];
+            foreach ($lineAllocations->groupBy('payment_id') as $paymentId => $paymentAllocations) {
+                $unconsumed = BcMath::sub(
+                    $this->sumCancellationAmounts($paymentAllocations, 'amount_php'),
+                    $this->sumCancellationAmounts($paymentAllocations, 'consumed_release_coverage_php')
+                );
+                $outstanding = BcMath::min($remainingCredit[$paymentId], $unconsumed);
+                if (BcMath::isPositive($outstanding)) {
+                    $remainingCredit[$paymentId] = BcMath::sub($remainingCredit[$paymentId], $outstanding);
+                    $lineCredits[] = [$outstanding, [$receipts[$paymentId]->id]];
+                }
+            }
+            if ($lineCredits === [] && (BcMath::isPositive($verifiedFunding) || BcMath::isPositive($protectedQty) || $linkedProcurement)) {
+                $linkedReceipts = $receipts->only([...$protectedPaymentIds, ...$lineAllocations->pluck('payment_id')->all()]);
+                $amount = '0.00';
+                if ($linkedReceipts->isEmpty()) {
+                    $amount = BcMath::isPositive($verifiedFunding) ? $verifiedFunding : (string) BigDecimal::of($protectedQty)
+                        ->multipliedBy((string) ($line->effective_unit_price_php ?? '0.00'))->toScale(2, RoundingMode::HalfUp);
+                }
+                $lineCredits[] = [$amount, $linkedReceipts->pluck('id')->all()];
+            }
+
+            foreach ($lineCredits as [$amount, $orIds]) {
                 $fundedObligationCreated = true;
-                $orIds = $receipts->only([...$protectedPaymentIds, ...$outstandingAllocations->pluck('payment_id')->all()])->pluck('id')->all();
-                $amountPhp = $lineAllocations->isNotEmpty()
-                    ? $outstandingCredit
-                    : (BcMath::isPositive($verifiedFunding) ? $verifiedFunding : (string) BigDecimal::of($protectedQty)
-                        ->multipliedBy((string) ($line->effective_unit_price_php ?? '0.00'))->toScale(2, RoundingMode::HalfUp));
                 $this->transitions->recordFinancialResolutionObligation(
-                    $chapter,
-                    $so->id,
-                    $line->id,
-                    'funded_so_cancellation',
-                    $amountPhp,
-                    $orIds,
-                    $lineRepfs[0] ?? null,
-                    $linePos[0] ?? null,
-                    $linkedProcurement,
+                    $chapter, $so->id, $line->id, 'funded_so_cancellation', $amount, $orIds,
+                    $repfId, $poId, $linkedProcurement,
                     'Funded SO canceled with verified deposit or protected stock/procurement; requires Stage 4 Finance resolution (PAY-12, AC-20).',
-                    $now,
-                    $actorId
+                    $now, $actorId
                 );
             }
 
@@ -1533,30 +1574,6 @@ final class SalesOrderWorkflow
             }
         }
         $allCanceled = $input['cancel_line_ids'] === null || $freshLines->every(fn (SalesOrderLine $l) => $l->demand_state === 'canceled');
-        if ($receipts->isNotEmpty()) {
-            $allocationsByPayment = $allocations->groupBy('payment_id');
-            $priorCredit = FinancialResolutionObligation::where('chapter_id', $chapter)
-                ->where('so_id', $so->id)->whereNull('so_line_id')->where('kind', 'funded_so_cancellation')
-                ->orderBy('id')->lockForUpdate()->get()->groupBy(fn (FinancialResolutionObligation $obligation) => $obligation->or_ids[0] ?? '');
-            foreach ($receipts as $paymentId => $receipt) {
-                $allocated = $allocationsByPayment->get($paymentId, collect())->reduce(
-                    fn (string $total, $allocation) => BcMath::add($total, (string) $allocation->amount_php),
-                    '0.00'
-                );
-                $recorded = $priorCredit->get($receipt->id, collect())->reduce(
-                    fn (string $total, FinancialResolutionObligation $obligation) => BcMath::add($total, $obligation->amount_php),
-                    '0.00'
-                );
-                $outstanding = BcMath::sub((string) $receipt->amount, BcMath::add($allocated, $recorded));
-                if (BcMath::isPositive($outstanding)) {
-                    $fundedObligationCreated = true;
-                    $this->transitions->recordFinancialResolutionObligation(
-                        $chapter, $so->id, null, 'funded_so_cancellation', $outstanding, [$receipt->id],
-                        null, null, false, 'Canceled demand has verified unallocated buyer credit.', $now, $actorId
-                    );
-                }
-            }
-        }
         $fromStatus = $so->status;
         $nextStatus = $allCanceled ? 'canceled' : $fromStatus;
 
@@ -1576,6 +1593,11 @@ final class SalesOrderWorkflow
         $this->recordVersionAndHistory($so->fresh(['preparer', 'reviewer', 'canceler', 'lines', 'soReservations.intervals', 'financialResolutionObligations']), 'canceled', $fromStatus, $nextStatus, $actorId, $input['reason'], $now);
 
         return $so;
+    }
+
+    private function sumCancellationAmounts(Collection $records, string $field): string
+    {
+        return $records->reduce(fn (string $total, $row) => BcMath::add($total, (string) $row->$field), '0.00');
     }
 
     /** @param Collection<int, SoStockReservation> $reservations */
@@ -1828,16 +1850,35 @@ final class SalesOrderWorkflow
         return $so;
     }
 
-    private function isEligibleFor(SalesOrder $so, string $eligibleFor, string $actorId): bool
+    private function openReservationQuantity(SalesOrderLine $line): string
+    {
+        return BcMath::sub(
+            (string) $line->ordered_quantity,
+            BcMath::add(
+                BcMath::add((string) $line->reserved_quantity, (string) $line->fulfilled_quantity),
+                BcMath::add((string) $line->canceled_quantity, (string) $line->accepted_backorder_quantity)
+            )
+        );
+    }
+
+    private function isEligibleFor(SalesOrder $so, string $eligibleFor, string $actorId, Collection $reserveCredit): bool
     {
         return match ($eligibleFor) {
             'review' => $so->status === 'pending_review' && ($so->prepared_by ?? $so->created_by) !== $actorId,
             'reserve' => in_array($so->status, ['approved', 'partially_fulfilled'], true)
-                && $so->lines->contains(fn (SalesOrderLine $l) => in_array($l->demand_state ?? 'unsplit', ['unsplit', 'payment_hold_reservation_expired'], true)
-                    && BcMath::isPositive(BcMath::sub(
-                        (string) $l->ordered_quantity,
-                        BcMath::add(BcMath::add((string) $l->reserved_quantity, (string) $l->fulfilled_quantity), (string) $l->canceled_quantity)
-                    ))),
+                && $so->lines->contains(function (SalesOrderLine $line) use ($reserveCredit): bool {
+                    if (! BcMath::isPositive($this->openReservationQuantity($line))) {
+                        return false;
+                    }
+
+                    return match ($line->demand_state ?? 'unsplit') {
+                        'unsplit' => true,
+                        'payment_hold_reservation_expired' => BcMath::isPositive((string) $line->effective_unit_price_php)
+                            && BigDecimal::of((string) $reserveCredit->get($line->id, '0'))
+                                ->dividedBy($line->effective_unit_price_php, (int) $line->quantity_scale, RoundingMode::Floor)->isPositive(),
+                        default => false,
+                    };
+                }),
             'acceptance' => in_array($so->status, ['approved', 'partially_fulfilled'], true)
                 && $so->lines->contains(fn (SalesOrderLine $l) => in_array($l->demand_state, self::ACCEPTANCE_STATES, true)
                     && BcMath::comp((string) $l->ordered_quantity, BcMath::add((string) $l->fulfilled_quantity, (string) $l->canceled_quantity)) > 0),
