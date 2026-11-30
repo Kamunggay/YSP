@@ -15,13 +15,27 @@ class Buyer extends Model
 
     protected $fillable = [
         'chapter_id',
+        'status',
+        'buyer_type',
         'name',
         'organization_name',
         'contact_person',
         'phone',
         'email',
         'address',
+        'member_reference',
+        'notes',
+        'version',
+        'material_version',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'version' => 'integer',
+            'material_version' => 'integer',
+        ];
+    }
 
     public function salesOrders(): HasMany
     {

@@ -18,13 +18,21 @@ class ReferenceSequenceService
         'REPF' => 'RepfReferenceSeriesPolicyValue',
         'PO' => 'PoReferenceSeriesPolicyValue',
         'DA' => 'DaReferenceSeriesPolicyValue',
+        'SI' => 'SiReferenceSeriesPolicyValue',
+        'OR' => 'OrReferenceSeriesPolicyValue',
     ];
 
-    private const STAGE_2_SERIES = ['REPF', 'PO', 'DA'];
+    private const REQUIRED_SERIES_OWNERS = [
+        'REPF' => 'CHAPTER_HEAD',
+        'PO' => 'CHAPTER_HEAD',
+        'DA' => 'CHAPTER_HEAD',
+        'SI' => 'FINANCE',
+        'OR' => 'FINANCE',
+    ];
 
     /**
      * Allocate a strictly monotonic, non-reusable reference number scoped by
-     * chapter, document_kind (IPC|RM|RF|IS_AR|REPF|PO|DA), and Asia/Manila sequence year.
+     * chapter, document_kind, and Asia/Manila sequence year.
      *
      * @param  ?array{prefix: string, width: ?int, policy_id: ?string, policy_version: ?int}  $policyOverride
      * @return array{reference: string, sequence: int, year: int, prefix: string, policy_id: ?string, policy_version: ?int}
@@ -38,7 +46,7 @@ class ReferenceSequenceService
     ): array {
         $run = function () use ($chapterId, $documentKind, $width, $policyOverride, $requireApprovedPolicy): array {
             $year = now('Asia/Manila')->year;
-            $required = $requireApprovedPolicy || in_array($documentKind, self::STAGE_2_SERIES, true);
+            $required = $requireApprovedPolicy || isset(self::REQUIRED_SERIES_OWNERS[$documentKind]);
             $policy = $required ? $this->resolveSeriesPolicy($chapterId, $documentKind, required: true) :
                 ($policyOverride ?? $this->resolveSeriesPolicy($chapterId, $documentKind));
             $prefix = $policy['prefix'];
@@ -92,7 +100,8 @@ class ReferenceSequenceService
      */
     public function resolveSeriesPolicy(string $chapterId, string $documentKind, bool $required = false): array
     {
-        $required = $required || in_array($documentKind, self::STAGE_2_SERIES, true);
+        $owner = self::REQUIRED_SERIES_OWNERS[$documentKind] ?? 'CHAPTER_HEAD';
+        $required = $required || isset(self::REQUIRED_SERIES_OWNERS[$documentKind]);
         $schema = in_array($documentKind, ['IPC', 'RM'], true)
             ? 'OpeningReferencePolicyValue'
             : (self::NUMBERED_SERIES_SCHEMAS[$documentKind] ?? null);
@@ -104,16 +113,16 @@ class ReferenceSequenceService
                 ->where(fn ($q) => $q->whereNull('effective_until')->orWhere('effective_until', '>', $now));
         }
         $policies = $query->orderBy('id')->sharedLock()->get()->sortByDesc('policy_version');
-        if ($schema && $approved = $policies->first(function (PolicyRecord $row) use ($schema, $required, $at) {
+        if ($schema && $approved = $policies->first(function (PolicyRecord $row) use ($schema, $required, $at, $owner) {
             if ($required) {
-                return ChapterAuthority::policyState($row, 'CHAPTER_HEAD', $schema, at: $at) === 'effective';
+                return ChapterAuthority::policyState($row, $owner, $schema, at: $at) === 'effective';
             }
 
             $evidence = $row->setupEvidence();
 
             return ($evidence['value_schema_reference'] ?? null) === '#/components/schemas/'.$schema
                 && ($evidence['subject_id'] ?? null) === null
-                && collect($evidence['approvals'] ?? [])->contains('authority', 'CHAPTER_HEAD');
+                && collect($evidence['approvals'] ?? [])->contains('authority', $owner);
         })) {
             $value = $approved->rules_json;
 
@@ -132,7 +141,7 @@ class ReferenceSequenceService
         }
 
         if ($required) {
-            $blocker = ChapterAuthority::policyBlocker($policies, 'reference_series', 'CHAPTER_HEAD', $schema, at: $at);
+            $blocker = ChapterAuthority::policyBlocker($policies, 'reference_series', $owner, $schema, at: $at);
             $message = 'Current approved setup is required for this action.';
             $details = $documentKind === 'DA'
                 ? ['error' => ['code' => 'setup_blocked', 'message' => $message, 'blockers' => [$blocker]]]

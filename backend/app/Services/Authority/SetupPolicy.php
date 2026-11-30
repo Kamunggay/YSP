@@ -31,6 +31,7 @@ final class SetupPolicy
         'allocation_priority' => ['AllocationPriorityPolicyValue'],
         'purchasing_quotation_policy' => ['PurchasingQuotationPolicyValue'],
         'da_authorization' => ['DaAuthorizationPolicyValue'],
+        'payment_accounts' => ['PaymentAccountsPolicyValue'],
         'reference_series' => ['OpeningReferencePolicyValue', ...ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS],
     ];
 
@@ -45,7 +46,11 @@ final class SetupPolicy
         $schema = $input['value_schema_reference'];
         $subject = $input['subject_id'];
         $expected = $payload['expected_version'];
-        $financial = in_array($key, ['price', 'valuation_rounding'], true);
+        $financial = in_array($key, ['price', 'valuation_rounding', 'payment_accounts'], true)
+            || in_array($schema, [
+                '#/components/schemas/SiReferenceSeriesPolicyValue',
+                '#/components/schemas/OrReferenceSeriesPolicyValue',
+            ], true);
 
         if ($input['ownership'] !== ($financial ? 'financial' : 'operational')
             || ! in_array($schema, array_map(fn ($name) => '#/components/schemas/'.$name, self::SCHEMAS[$key]), true)) {
@@ -158,11 +163,23 @@ final class SetupPolicy
                 'minimum_digits' => 'required|integer:strict|between:1,12',
             ],
             'RfReferenceSeriesPolicyValue', 'IssueReferenceSeriesPolicyValue',
-            'RepfReferenceSeriesPolicyValue', 'PoReferenceSeriesPolicyValue', 'DaReferenceSeriesPolicyValue' => [
+            'RepfReferenceSeriesPolicyValue', 'PoReferenceSeriesPolicyValue', 'DaReferenceSeriesPolicyValue',
+            'SiReferenceSeriesPolicyValue', 'OrReferenceSeriesPolicyValue' => [
                 'document_kind' => 'required|in:'.array_search($schema, ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS, true),
                 'prefix' => 'required|string|regex:/\A[A-Z0-9]{1,12}\z/',
                 'year_basis' => 'required|in:Asia/Manila',
                 'sequence_width' => 'required|integer:strict|between:6,12',
+            ],
+            'PaymentAccountsPolicyValue' => [
+                'accounts' => 'required|array|list|between:1,50',
+                'accounts.*' => 'required|array:payment_account_id,channel,account_code,label,treasury_or_account_holder,masked_account_number,active',
+                'accounts.*.payment_account_id' => [...$id, 'distinct:strict'],
+                'accounts.*.channel' => 'required|in:cash,gcash',
+                'accounts.*.account_code' => ['required', 'string', 'distinct:strict', 'regex:/\A[A-Z0-9_-]{2,40}\z/'],
+                'accounts.*.label' => 'required|string|min:1|max:120|regex:/\S/',
+                'accounts.*.treasury_or_account_holder' => 'required|string|min:1|max:120|regex:/\S/',
+                'accounts.*.masked_account_number' => ['present', 'nullable', 'string', 'min:4', 'max:40', 'regex:/\S/'],
+                'accounts.*.active' => 'required|boolean:strict',
             ],
             'PurchasingQuotationPolicyValue' => [
                 'currency' => 'required|in:PHP',
@@ -222,9 +239,25 @@ final class SetupPolicy
 
         if ($schema === 'PurchasingQuotationPolicyValue') {
             self::verifyQuotationTiers($value);
+        } elseif ($schema === 'PaymentAccountsPolicyValue') {
+            self::verifyPaymentAccounts($value['accounts']);
         }
 
         return $value;
+    }
+
+    private static function verifyPaymentAccounts(array $accounts): void
+    {
+        foreach ($accounts as $account) {
+            $valid = match ($account['channel']) {
+                'cash' => $account['masked_account_number'] === null,
+                'gcash' => is_string($account['masked_account_number']) && trim($account['masked_account_number']) !== '',
+                default => false,
+            };
+            if (! $valid) {
+                throw new DomainException('invalid_input');
+            }
+        }
     }
 
     private static function verifyQuotationTiers(array $value): void

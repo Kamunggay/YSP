@@ -17,15 +17,24 @@ class SalesOrder extends Model
     protected $fillable = [
         'chapter_id',
         'so_number',
+        'so_reference',
         'buyer_id',
+        'buyer_snapshot',
+        'order_kind',
         'order_date',
         'target_delivery_date',
         'status',
         'buyer_acceptance_status',
+        'accepted_at',
+        'canceled_at',
         'rejection_reason',
         'terms_conditions',
         'terms_version',
+        'gross_total_php',
+        'discount_total_php',
+        'net_total_php',
         'version',
+        'material_version',
         'created_by',
         'approved_by',
     ];
@@ -33,10 +42,14 @@ class SalesOrder extends Model
     protected function casts(): array
     {
         return [
+            'buyer_snapshot' => 'array',
             'order_date' => 'date',
             'target_delivery_date' => 'date',
+            'accepted_at' => 'datetime',
+            'canceled_at' => 'datetime',
             'terms_version' => 'integer',
             'version' => 'integer',
+            'material_version' => 'integer',
         ];
     }
 

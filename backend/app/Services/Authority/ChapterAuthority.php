@@ -82,6 +82,18 @@ final class ChapterAuthority
         'reports.inventory.read' => ['INVENTORY', 'DISPATCH', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'reports.procurement.read' => ['INVENTORY', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'reports.control.read' => ['INVENTORY', 'RECEIVING', 'BUDGET_APPROVER', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'payment_accounts.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'sales_invoices.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'sales_invoices.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'sales_invoices.adjust' => ['FINANCE', 'CHAPTER_HEAD'],
+        'payments.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'DISPATCH', 'PURCHASING', 'BUDGET_APPROVER', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'payments.verify' => ['FINANCE'],
+        'payments.allocate' => ['FINANCE'],
+        'sales_orders.approve_backorder_cost' => ['FINANCE'],
+        'sales_orders.resolve_backorder_cost' => ['SALES_REVIEWER', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
+        'finance_operations.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'reports.finance.read' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
     ];
 
@@ -275,6 +287,9 @@ final class ChapterAuthority
                 'po.amend_approve' => ['purchasing_quotation_policy', 'quantity_scale'],
                 'da.acknowledge' => ['quantity_scale', 'reference_series', 'valuation_rounding'],
                 'po.draft', 'da.draft', 'da.submit', 'receiving.draft', 'receiving.inspect', 'receiving.post', 'allocation_queue.read' => ['quantity_scale'],
+                'payment_accounts.read', 'payments.submit' => ['payment_accounts'],
+                'sales_invoices.manage' => ['reference_series', 'price', 'valuation_rounding'],
+                'payments.verify' => ['payment_accounts', 'reference_series'],
                 default => [],
             },
         ])->unique()->sort()->values();

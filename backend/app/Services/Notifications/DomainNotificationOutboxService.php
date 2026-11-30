@@ -38,6 +38,9 @@ class DomainNotificationOutboxService
         'stage2.receiving-report.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'receiving_report'],
         'stage2.receiving-discrepancy.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'receiving_discrepancy'],
         'stage2.receiving-hold.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'receiving_hold'],
+        'stage3.sales-order.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'sales_order'],
+        'stage3.sales-invoice.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'sales_invoice'],
+        'stage3.payment.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'payment'],
     ];
 
     /**
@@ -56,13 +59,13 @@ class DomainNotificationOutboxService
             throw new InvalidArgumentException("Unsupported notification event: {$eventName}");
         }
 
-        if (str_starts_with($eventName, 'stage2.') && (
+        if ((str_starts_with($eventName, 'stage2.') || str_starts_with($eventName, 'stage3.')) && (
             DB::transactionLevel() === 0 || $targetUserId !== null
             || ! $this->isLowercaseUuidV4($chapterId) || ! $this->isLowercaseUuidV4($resourceId)
             || $resourceVersion === null || $resourceVersion < 1 || $resourceVersion > 2147483647
             || $materialVersion === null || $materialVersion < 1 || $materialVersion > 2147483647
         )) {
-            throw new InvalidArgumentException('Invalid Stage 2 notification intent.');
+            throw new InvalidArgumentException('Invalid committed notification intent.');
         }
 
         $meta = self::EVENT_MAP[$eventName];

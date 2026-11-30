@@ -56,7 +56,7 @@ final class ControlledSetupInput
                 'setting_key' => 'required|in:'.implode(',', array_keys(SetupPolicy::SCHEMAS)),
                 'subject_id' => ['present', 'nullable', 'string', self::UUID],
                 'ownership' => 'required|in:operational,financial',
-                'value' => 'required|string|min:1|max:2000',
+                'value' => 'required|string|min:1|max:16384',
                 'value_schema_reference' => $text,
                 'effective_from' => $time,
                 'effective_until' => ['present', 'nullable', 'string', self::INSTANT],
