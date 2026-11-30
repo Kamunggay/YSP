@@ -20,12 +20,14 @@ class ReferenceSequenceService
         'DA' => 'DaReferenceSeriesPolicyValue',
         'SI' => 'SiReferenceSeriesPolicyValue',
         'OR' => 'OrReferenceSeriesPolicyValue',
+        'DR' => 'DrReferenceSeriesPolicyValue',
     ];
 
     private const REQUIRED_SERIES_OWNERS = [
         'REPF' => 'CHAPTER_HEAD',
         'PO' => 'CHAPTER_HEAD',
         'DA' => 'CHAPTER_HEAD',
+        'DR' => 'CHAPTER_HEAD',
         'SI' => 'FINANCE',
         'OR' => 'FINANCE',
     ];

@@ -94,6 +94,12 @@ final class ChapterAuthority
         'sales_orders.resolve_backorder_cost' => ['SALES_REVIEWER', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
         'finance_operations.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'reports.finance.read' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'customer_releases.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'customer_releases.prepare' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
+        'customer_releases.acknowledge' => ['DISPATCH', 'CHAPTER_HEAD'],
+        'customer_releases.post' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
+        'customer_releases.reconcile' => ['DISPATCH', 'INVENTORY', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'customer_release_operations.read' => ['DISPATCH', 'INVENTORY', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
     ];
 
@@ -290,6 +296,7 @@ final class ChapterAuthority
                 'payment_accounts.read', 'payments.submit' => ['payment_accounts'],
                 'sales_invoices.manage' => ['reference_series', 'price', 'valuation_rounding'],
                 'payments.verify' => ['payment_accounts', 'reference_series'],
+                'customer_releases.prepare', 'customer_releases.post' => ['reference_series'],
                 default => [],
             },
         ])->unique()->sort()->values();

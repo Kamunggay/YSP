@@ -41,6 +41,7 @@ class DomainNotificationOutboxService
         'stage3.sales-order.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'sales_order'],
         'stage3.sales-invoice.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'sales_invoice'],
         'stage3.payment.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'payment'],
+        'stage3.customer-release.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'customer_release'],
     ];
 
     /**
