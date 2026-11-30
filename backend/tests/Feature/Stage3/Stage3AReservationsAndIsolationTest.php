@@ -35,6 +35,7 @@ use App\Services\Sales\SoDemandTransitionService;
 use App\Services\Shared\CanonicalJson;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Schema\Builder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -46,7 +47,9 @@ use Tests\TestCase;
 class Stage3AReservationsAndIsolationTest extends TestCase
 {
     use AuthenticatesBrowserOfficer;
-    use RefreshDatabase;
+    use RefreshDatabase {
+        beginDatabaseTransaction as private beginTestTransaction;
+    }
 
     private string $chapterId;
 
@@ -690,22 +693,32 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->assertSame(1, FinancialResolutionObligation::where('so_id', $fundedSo->id)->where('status', 'pending_stage4_resolution')->count());
     }
 
-    public function test_funded_cancellation_records_verified_credit_and_receipt_ids(): void
+    public function beginDatabaseTransaction(): void
     {
-        // MySQL commits DDL, so install the Finance fixture on a separate connection.
-        $schema = Schema::getFacadeRoot();
-        $fixtureTables = ['payment_credit_allocations', 'official_receipts', 'payments'];
-        foreach ($fixtureTables as $fixtureTable) {
-            $this->assertFalse($schema->hasTable($fixtureTable));
+        $needsFinanceFixture = DB::getDriverName() === 'mysql'
+            && $this->name() === 'test_funded_cancellation_records_verified_credit_and_receipt_ids';
+        if ($needsFinanceFixture) {
+            // Install before the repeatable-read test transaction takes its schema snapshot.
+            $this->createFinanceFixture(Schema::getFacadeRoot());
         }
-        if (DB::getDriverName() === 'mysql') {
-            $schema = DB::build(['name' => 'so_finance_fixture'] + DB::connection()->getConfig())->getSchemaBuilder();
-            $this->beforeApplicationDestroyed(function () use ($schema, $fixtureTables): void {
-                foreach ($fixtureTables as $fixtureTable) {
-                    $schema->dropIfExists($fixtureTable);
+
+        $this->beginTestTransaction();
+
+        if ($needsFinanceFixture) {
+            $this->beforeApplicationDestroyed(function (): void {
+                foreach (['payment_credit_allocations', 'official_receipts', 'payments'] as $table) {
+                    Schema::drop($table);
                 }
             });
         }
+    }
+
+    private function createFinanceFixture(Builder $schema): void
+    {
+        foreach (['payment_credit_allocations', 'official_receipts', 'payments'] as $table) {
+            $this->assertFalse($schema->hasTable($table));
+        }
+
         $schema->create('payments', function ($table): void {
             $table->uuid('id')->primary();
             $table->uuid('chapter_id');
@@ -726,6 +739,13 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             $table->decimal('amount_php', 14, 2);
             $table->decimal('consumed_release_coverage_php', 14, 2);
         });
+    }
+
+    public function test_funded_cancellation_records_verified_credit_and_receipt_ids(): void
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            $this->createFinanceFixture(Schema::getFacadeRoot());
+        }
 
         $order = $this->seedApprovedOrder('5');
         $line = $order->lines->firstOrFail();
