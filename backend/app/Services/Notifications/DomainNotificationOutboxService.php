@@ -3,6 +3,7 @@
 namespace App\Services\Notifications;
 
 use App\Models\DomainNotificationOutbox;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -38,6 +39,8 @@ class DomainNotificationOutboxService
         'stage2.receiving-report.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'receiving_report'],
         'stage2.receiving-discrepancy.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'receiving_discrepancy'],
         'stage2.receiving-hold.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'receiving_hold'],
+        'stage3.buyer.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'buyer'],
+        'stage3.sales-order.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'sales_order'],
     ];
 
     /**
@@ -50,26 +53,29 @@ class DomainNotificationOutboxService
         string $resourceId,
         ?int $resourceVersion = null,
         ?int $materialVersion = null,
-        ?string $targetUserId = null
+        ?string $targetUserId = null,
+        ?CarbonInterface $committedAt = null,
     ): DomainNotificationOutbox {
         if (! isset(self::EVENT_MAP[$eventName])) {
             throw new InvalidArgumentException("Unsupported notification event: {$eventName}");
         }
 
-        if (str_starts_with($eventName, 'stage2.') && (
+        if ((str_starts_with($eventName, 'stage2.') || str_starts_with($eventName, 'stage3.')) && (
             DB::transactionLevel() === 0 || $targetUserId !== null
             || ! $this->isLowercaseUuidV4($chapterId) || ! $this->isLowercaseUuidV4($resourceId)
             || $resourceVersion === null || $resourceVersion < 1 || $resourceVersion > 2147483647
             || $materialVersion === null || $materialVersion < 1 || $materialVersion > 2147483647
         )) {
-            throw new InvalidArgumentException('Invalid Stage 2 notification intent.');
+            throw new InvalidArgumentException('Invalid Stage 2/3 notification intent.');
         }
 
         $meta = self::EVENT_MAP[$eventName];
         $eventId = (string) Str::uuid();
-        $committedAt = DB::connection()->getDriverName() === 'mysql'
-            ? Carbon::parse(DB::scalar('SELECT UTC_TIMESTAMP(6)'), 'UTC')
-            : now('UTC');
+        $committedAt = $committedAt !== null
+            ? Carbon::instance($committedAt->toDateTime())->utc()
+            : (DB::connection()->getDriverName() === 'mysql'
+                ? Carbon::parse(DB::scalar('SELECT UTC_TIMESTAMP(6)'), 'UTC')
+                : now('UTC'));
         if (in_array($eventName, ['stage1.authority.changed.v1', 'stage1.opening-baseline.changed.v1'], true)) {
             $resourceVersion = $materialVersion = null;
         }

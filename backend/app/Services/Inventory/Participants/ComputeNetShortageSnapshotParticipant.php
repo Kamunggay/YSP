@@ -8,6 +8,8 @@ use App\Exceptions\ContractException;
 use App\Models\CatalogueVariant;
 use App\Models\InternalRfLine;
 use App\Models\InventoryLot;
+use App\Models\SalesOrderLine;
+use App\Models\SoStockReservation;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Inventory\InventoryPolicyResolver;
@@ -17,6 +19,7 @@ use App\Services\Inventory\StockViewQueryService;
 use App\Services\Shared\BcMath;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshotParticipant
 {
@@ -114,18 +117,42 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
             $chapterId, $variantIds, $input['exclude_repf_id'], $observedAt, lock: false,
         ))->groupBy('variant_id');
 
+        $soReservationsByVariant = Schema::hasTable('so_stock_reservations')
+            ? SoStockReservation::where('chapter_id', $chapterId)
+                ->whereIn('variant_id', $variantIds)
+                ->whereIn('status', ['reserved_unpaid', 'reserved_paid_protected', 'backorder_replenished_protected'])
+                ->get(['variant_id', 'unit_id', 'quantity_active', 'version'])
+                ->groupBy('variant_id')
+            : collect();
+
+        $fundedSoLinesByVariant = Schema::hasTable('sales_order_lines') && Schema::hasColumn('sales_order_lines', 'demand_state')
+            ? SalesOrderLine::whereIn('variant_id', $variantIds)
+                ->whereIn('demand_state', ['backorder_funded', 'backorder_replenished_protected'])
+                ->where('accepted_backorder_quantity', '>', 0)
+                ->whereHas('salesOrder', fn ($q) => $q->where('chapter_id', $chapterId)->whereIn('status', ['approved', 'partially_fulfilled']))
+                ->with('salesOrder')
+                ->get()
+                ->groupBy('variant_id')
+            : collect();
+
         $lotsByVariant = $lots->groupBy('variant_id');
         $linesByVariant = $lines->groupBy('variant_id');
         $summaries = $variants->mapWithKeys(function (CatalogueVariant $variant) use (
-            $scales, $lotsByVariant, $linesByVariant, $ranges, $inbound, $priority, $at, $input
+            $scales, $lotsByVariant, $linesByVariant, $ranges, $inbound, $soReservationsByVariant, $fundedSoLinesByVariant, $priority, $at, $input
         ): array {
             $scale = $scales[$variant->id] ?? $variant->quantity_scale;
             $stock = $this->summarizeStock(
                 $variant, $lotsByVariant->get($variant->id, collect()), $ranges,
                 $linesByVariant->get($variant->id, collect()), $priority, $at, $scale, $input['include_rf_line_breakdown'],
             );
+            $soSummary = $this->summarizeSalesOrders(
+                $variant,
+                $soReservationsByVariant->get($variant->id, collect()),
+                $fundedSoLinesByVariant->get($variant->id, collect()),
+                $scale,
+            );
 
-            return [$variant->id => $stock + $this->summarizeInbound($inbound->get($variant->id, collect()), $variant, $scale)];
+            return [$variant->id => $stock + $soSummary + $this->summarizeInbound($inbound->get($variant->id, collect()), $variant, $scale)];
         });
 
         $targets = $this->allocateItemTopUps($variants, $summaries, $thresholds);
@@ -139,10 +166,13 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
             $format = fn ($quantity) => BcMath::format($quantity, $scale);
             $target = $targets[$variantId];
             $rfShortage = $summary['unreserved_approved_rf_shortage'];
-            $inboundCoverage = $summary['total_open_inbound_coverage'];
-            $uncoveredRf = BcMath::max('0', BcMath::sub($rfShortage, $inboundCoverage));
-            $inboundAfterRf = BcMath::max('0', BcMath::sub($inboundCoverage, $rfShortage));
+            $chapterInbound = $summary['open_chapter_inbound_coverage'];
+            $soFundedInbound = $summary['open_so_funded_inbound_coverage'];
+            $fundedSoNeed = $summary['gross_funded_so_shortage_need'];
+            $uncoveredRf = BcMath::max('0', BcMath::sub($rfShortage, $chapterInbound));
+            $inboundAfterRf = BcMath::max('0', BcMath::sub($chapterInbound, $rfShortage));
             $uncoveredRop = BcMath::max('0', BcMath::sub($target['quantity'], $inboundAfterRf));
+            $uncoveredFundedSo = BcMath::max('0', BcMath::sub($fundedSoNeed, $soFundedInbound));
 
             $items[] = [
                 'chapter_id' => $chapterId,
@@ -161,22 +191,35 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
                 'low_stock_breach' => $target['breach'],
                 'gross_rf_shortage_need' => $format($rfShortage),
                 'gross_rop_replenishment_need' => $format($target['quantity']),
-                'gross_combined_need' => $format(BcMath::add($rfShortage, $target['quantity'])),
+                'gross_funded_so_shortage_need' => $format($fundedSoNeed),
+                'gross_combined_need' => $format(BcMath::add(BcMath::add($rfShortage, $target['quantity']), $fundedSoNeed)),
                 'uncovered_rf_shortage_quantity' => $format($uncoveredRf),
                 'uncovered_rop_replenishment_quantity' => $format($uncoveredRop),
-                'proposed_uncovered_quantity' => $format(BcMath::add($uncoveredRf, $uncoveredRop)),
+                'uncovered_funded_so_shortage_quantity' => $format($uncoveredFundedSo),
+                'proposed_uncovered_quantity' => $format(BcMath::add(BcMath::add($uncoveredRf, $uncoveredRop), $uncoveredFundedSo)),
                 'contributing_rf_lines' => $summary['contributing_rf_lines'],
+                'contributing_funded_so_lines' => $summary['contributing_funded_so_lines'],
                 'inbound_sources' => $summary['inbound_sources'],
                 'setup_blockers' => $threshold['blockers'],
+                'unfunded_so_shortage_excluded' => true,
+                'so_funded_inbound_isolated_from_chapter_inbound' => true,
                 'observed_at' => $observedAt,
-            ] + array_map($format, array_diff_key($summary, ['contributing_rf_lines' => true, 'inbound_sources' => true]));
+            ] + array_map($format, array_diff_key($summary, [
+                'contributing_rf_lines' => true,
+                'contributing_funded_so_lines' => true,
+                'inbound_sources' => true,
+            ]));
         }
+
+        $soVersionBump = (int) $soReservationsByVariant->flatten()->sum('version')
+            + (int) $fundedSoLinesByVariant->flatten()->sum(fn (SalesOrderLine $l) => (int) ($l->salesOrder?->version ?? 0));
 
         return [
             'outcome' => 'ready',
             'snapshot_version' => min(2147483647, max(1, (int) $authority->chapter->version
                 + (int) $policies->sum('policy_version') + (int) $lots->sum('stock_version')
-                + (int) $lines->sum(fn (InternalRfLine $line) => $line->rf->version))),
+                + (int) $lines->sum(fn (InternalRfLine $line) => $line->rf->version)
+                + $soVersionBump)),
             'observed_at' => $observedAt,
             'items' => $items,
         ];
@@ -297,32 +340,92 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
         return $eligible;
     }
 
+    /**
+     * @param  Collection<int, SoStockReservation>  $soReservations
+     * @param  Collection<int, SalesOrderLine>  $fundedLines
+     * @return array<string, mixed>
+     */
+    private function summarizeSalesOrders(CatalogueVariant $variant, Collection $soReservations, Collection $fundedLines, int $scale): array
+    {
+        $activeSo = '0';
+        foreach ($soReservations->where('unit_id', $variant->unit_id) as $res) {
+            $activeSo = BcMath::add($activeSo, (string) $res->quantity_active);
+        }
+
+        $grossFundedNeed = '0';
+        $contributing = [];
+        foreach ($fundedLines->where('unit_id', $variant->unit_id)->sortBy([
+            [fn (SalesOrderLine $l) => $l->salesOrder?->so_reference ?? '', 'asc'],
+            ['id', 'asc'],
+        ]) as $line) {
+            $qty = (string) $line->accepted_backorder_quantity;
+            $cost = $line->approved_procurement_cost_php !== null ? (string) $line->approved_procurement_cost_php : '0';
+            $funding = (string) $line->verified_designated_funding_php;
+            $designations = is_array($line->funding_designation_ids) ? array_values($line->funding_designation_ids) : [];
+            if (! BcMath::isPositive($qty) || ! BcMath::isPositive($cost)
+                || BcMath::comp($funding, $cost) < 0 || $designations === []
+                || ! $line->salesOrder?->so_reference) {
+                continue;
+            }
+            $grossFundedNeed = BcMath::add($grossFundedNeed, $qty);
+            if (count($contributing) < 200) {
+                $contributing[] = [
+                    'so_id' => $line->salesOrder->id,
+                    'so_reference' => $line->salesOrder->so_reference,
+                    'so_line_id' => $line->id,
+                    'variant_id' => $variant->id,
+                    'quantity_scale' => $scale,
+                    'funded_backorder_quantity' => BcMath::format($qty, $scale),
+                    'verified_designated_funding_php' => BcMath::format($funding, 2),
+                    'approved_procurement_cost_php' => BcMath::format($cost, 2),
+                    'funding_designation_ids' => $designations,
+                ];
+            }
+        }
+
+        return [
+            'active_so_reservations' => $activeSo,
+            'gross_funded_so_shortage_need' => $grossFundedNeed,
+            'contributing_funded_so_lines' => $contributing,
+        ];
+    }
+
     private function summarizeInbound(Collection $sources, CatalogueVariant $variant, int $scale): array
     {
-        $repf = $po = $excluded = '0';
+        $repf = $po = $excluded = $chapterInbound = $soFundedInbound = '0';
         $details = [];
         foreach ($sources->where('unit_id', $variant->unit_id)->sortBy([
             ['source_kind', 'asc'], ['source_reference', 'asc'], ['source_id', 'asc'], ['coverage_state', 'asc'], ['exclusion_reason', 'asc'],
         ]) as $source) {
             $quantity = $source['open_quantity'];
+            $bucket = $source['funding_bucket'] ?? 'chapter_funded';
             if ($source['coverage_state'] !== 'counted') {
                 $excluded = BcMath::add($excluded, $quantity);
-            } elseif ($source['source_kind'] === 'repf') {
-                $repf = BcMath::add($repf, $quantity);
             } else {
-                $po = BcMath::add($po, $quantity);
+                if ($source['source_kind'] === 'repf') {
+                    $repf = BcMath::add($repf, $quantity);
+                } else {
+                    $po = BcMath::add($po, $quantity);
+                }
+                if ($bucket === 'so_funded') {
+                    $soFundedInbound = BcMath::add($soFundedInbound, $quantity);
+                } else {
+                    $chapterInbound = BcMath::add($chapterInbound, $quantity);
+                }
             }
 
             if (count($details) < 200 && $source['source_reference'] !== null) {
                 $source['open_quantity'] = BcMath::format($quantity, $scale);
-                $details[] = array_diff_key($source, ['variant_id' => true, 'unit_id' => true]);
+                $details[] = array_diff_key($source, ['variant_id' => true, 'unit_id' => true, 'funding_bucket' => true]);
             }
         }
 
         return [
             'open_repf_quantity' => $repf,
             'open_po_inbound_quantity' => $po,
-            'total_open_inbound_coverage' => BcMath::add($repf, $po),
+            'open_chapter_inbound_coverage' => $chapterInbound,
+            'open_so_funded_inbound_coverage' => $soFundedInbound,
+            'total_open_inbound_coverage' => BcMath::add($chapterInbound, $soFundedInbound),
             'excluded_inbound_quantity' => $excluded,
             'inbound_sources' => $details,
         ];
@@ -351,7 +454,7 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
             foreach ($siblings as $variant) {
                 $summary = $summaries[$variant->id];
                 $leftoverInbound = BcMath::max('0', BcMath::sub(
-                    $summary['total_open_inbound_coverage'], $summary['unreserved_approved_rf_shortage'],
+                    $summary['open_chapter_inbound_coverage'], $summary['unreserved_approved_rf_shortage'],
                 ));
                 $topUp = BcMath::min($remaining, $leftoverInbound);
                 $targets[$variant->id] = ['breach' => $breach, 'quantity' => $topUp];

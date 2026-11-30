@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\Stage2;
 
+use App\Http\Resources\BuyerResource;
 use App\Models\AuditLog;
+use App\Models\Buyer;
 use App\Models\CatalogueItem;
 use App\Models\CatalogueLocation;
 use App\Models\CatalogueUnit;
@@ -15,12 +17,21 @@ use App\Models\PolicyRecord;
 use App\Models\PurchaseOrderLine;
 use App\Models\ReferenceSequence;
 use App\Models\Repf;
+use App\Models\RfReservationAllocation;
+use App\Models\SalesOrder;
+use App\Models\SalesOrderLine;
+use App\Models\SoReservationLotInterval;
+use App\Models\SoStockReservation;
 use App\Models\User;
+use App\Services\Inventory\PhysicalPostingService;
+use App\Services\Inventory\StockViewQueryService;
+use App\Services\Sales\SoDemandTransitionService;
 use App\Services\Shared\CanonicalJson;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use LogicException;
 use PDO;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
@@ -43,6 +54,103 @@ class Stage2MysqlConcurrencyTest extends TestCase
         config(['app.url' => $this->origin]);
         app('url')->useOrigin($this->origin);
         app('url')->forceScheme('https');
+    }
+
+    public function test_concurrent_rf_and_so_reservations_share_one_lot_without_overlap(): void
+    {
+        $ctx = $this->seedChapterContext();
+        $chapterId = $ctx['chapter']->id;
+        $actor = $ctx['inventory']->id;
+        $variantId = $ctx['variant']->id;
+        $unitId = $ctx['unit']->id;
+        $base = "/api/v1/chapters/{$chapterId}";
+        $rf = $this->createAndApproveRf($ctx, '4');
+        app(PhysicalPostingService::class)->createPosting($chapterId, 'IPC', (string) Str::uuid(), $actor, [[
+            'variant_id' => $variantId, 'unit_id' => $unitId, 'location_id' => $ctx['location']->id,
+            'condition' => 'USABLE', 'custody' => 'STOCKROOM', 'lot_code' => 'SHARED-LOT', 'quantity' => 8,
+        ]]);
+        $lot = InventoryLot::where('chapter_id', $chapterId)->sole();
+        $rfVersions = [
+            'expected_rf_version' => $rf['version'],
+            'expected_rf_material_version' => $rf['material_version'],
+            'expected_rf_progress_version' => $rf['progress_version'],
+        ];
+        $prep = $this->asBrowserOfficer($actor, (string) Str::uuid())
+            ->postJson("{$base}/internal-rfs/{$rf['id']}/reservation-preparations", $rfVersions + [
+                'rf_line_id' => $rf['lines'][0]['id'],
+                'targets' => [[
+                    'stock_lot_id' => $lot->id, 'basis_segment_id' => $lot->basis_segment_id,
+                    'offset_quantity' => '0', 'quantity' => '4',
+                    'expected_lot_material_version' => $lot->material_version, 'expected_stock_version' => $lot->stock_version,
+                ]],
+                'override_policy_id' => null, 'reason' => 'Reserve the lower half of the shared lot',
+            ])->assertCreated()->json('data.resource_id');
+
+        $buyer = Buyer::create([
+            'chapter_id' => $chapterId, 'buyer_type' => 'external', 'status' => 'active',
+            'name' => 'Race Buyer', 'display_name' => 'Race Buyer', 'created_by' => $actor,
+        ]);
+        $so = SalesOrder::create([
+            'chapter_id' => $chapterId, 'buyer_id' => $buyer->id, 'buyer_snapshot' => BuyerResource::snapshot($buyer),
+            'so_number' => 'SO-RACE', 'so_reference' => 'SO-RACE', 'status' => 'approved', 'order_kind' => 'standard',
+            'price_policy_status' => 'bound_from_stage1_price', 'prepared_by' => $actor, 'created_by' => $actor,
+        ]);
+        SalesOrderLine::create([
+            'so_id' => $so->id, 'line_number' => 1, 'variant_id' => $variantId, 'unit_id' => $unitId,
+            'quantity_scale' => 0, 'ordered_quantity' => '4', 'demand_state' => 'unsplit', 'unit_price' => 100,
+            'line_total' => 400, 'approved_unit_price_php' => '100', 'effective_unit_price_php' => '100', 'line_net_php' => '400',
+        ]);
+
+        $jobs = [];
+        foreach ([
+            ["{$base}/internal-rfs/{$rf['id']}/reservation-preparations/{$prep}/commit", $rfVersions + ['expected_preparation_version' => 1]],
+            ["{$base}/sales-orders/{$so->id}/reservations", [
+                'expected_version' => 1, 'expected_material_version' => 1, 'mode' => 'deterministic', 'targets' => [],
+            ]],
+        ] as [$path, $body]) {
+            $session = $this->browserSessionFor($actor);
+            $jobs[] = [
+                'origin' => $this->origin, 'path' => $path, 'body' => $body,
+                'token' => $session['token'], 'csrf' => $session['csrf'], 'action_key' => (string) Str::uuid(),
+            ];
+        }
+
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM inventory_lots WHERE id = ? FOR UPDATE', [$lot->id], $jobs, queueInOrder: true,
+        );
+
+        $this->assertGreaterThanOrEqual(2, $waiters);
+        $this->assertSame([201, 200], array_column($results, 'status'), json_encode($results));
+        $rfRange = RfReservationAllocation::where('lot_id', $lot->id)->sole();
+        $soRange = SoReservationLotInterval::where('lot_id', $lot->id)->sole();
+        $this->assertSame([0.0, 4.0], [(float) $rfRange->offset_quantity, (float) $rfRange->quantity]);
+        $this->assertSame([4.0, 4.0], [(float) $soRange->offset_quantity, (float) $soRange->quantity]);
+        $metrics = app(StockViewQueryService::class)->getRawMetrics($chapterId, $variantId, 'sale');
+        $this->assertSame(4.0, $metrics['rf_reserved']);
+        $this->assertSame(4.0, $metrics['so_reserved']);
+        $this->assertSame(0.0, $metrics['available_to_allocate']);
+
+        $reservation = SoStockReservation::findOrFail($soRange->so_reservation_id);
+        $transitions = app(SoDemandTransitionService::class);
+        foreach ([
+            'expireUnpaidReservation' => $reservation->id,
+            'expireBackorderFundingWindow' => $reservation->so_line_id,
+        ] as $method => $id) {
+            try {
+                $transitions->{$method}($chapterId, $id, $reservation->rsv_01_expires_at);
+                $this->fail("{$method} ran without a caller transaction.");
+            } catch (LogicException $exception) {
+                $this->assertSame('Sales Order deadline transitions require an active transaction.', $exception->getMessage());
+            }
+        }
+        $expired = DB::transaction(fn () => $transitions
+            ->expireUnpaidReservation($chapterId, $reservation->id, $reservation->rsv_01_expires_at));
+        $this->assertTrue($expired['expired']);
+        $this->assertSame($rfRange->getAttributes(), $rfRange->fresh()->getAttributes());
+        $metrics = app(StockViewQueryService::class)->getRawMetrics($chapterId, $variantId, 'sale');
+        $this->assertSame(4.0, $metrics['rf_reserved']);
+        $this->assertSame(0.0, $metrics['so_reserved']);
+        $this->assertSame(4.0, $metrics['available_to_allocate']);
     }
 
     public function test_concurrent_repf_submissions_serialize_on_variant_guard_with_duplicate_supply_coverage(): void
@@ -536,7 +644,7 @@ class Stage2MysqlConcurrencyTest extends TestCase
      * @param  array<int, array<string, mixed>>  $jobs
      * @return array{0: list<array<string, mixed>>, 1: int}
      */
-    private function runOverlappingWorkers(string $lockSql, array $lockParams, array $jobs): array
+    private function runOverlappingWorkers(string $lockSql, array $lockParams, array $jobs, bool $queueInOrder = false): array
     {
         $cfg = config('database.connections.mysql');
         $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $cfg['host'], $cfg['port'], $cfg['database']);
@@ -546,6 +654,15 @@ class Stage2MysqlConcurrencyTest extends TestCase
         $observer = ($rootPass !== false && $rootPass !== '')
             ? new PDO($dsn, 'root', $rootPass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION])
             : new PDO($dsn, $cfg['username'], $cfg['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+
+        $countWaiters = static function () use ($observer, $rootPass): int {
+            $trxWaiters = (int) $observer->query("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'")->fetchColumn();
+            $psWaiters = ($rootPass !== false && $rootPass !== '')
+                ? (int) $observer->query('SELECT COUNT(DISTINCT REQUESTING_ENGINE_TRANSACTION_ID) FROM performance_schema.data_lock_waits')->fetchColumn()
+                : 0;
+
+            return max($trxWaiters, $psWaiters);
+        };
 
         $holder->beginTransaction();
         $stmt = $holder->prepare($lockSql);
@@ -566,17 +683,20 @@ class Stage2MysqlConcurrencyTest extends TestCase
             fclose($pipes[0]);
             $procs[$i] = $proc;
             $pipesList[$i] = $pipes;
+
+            if ($queueInOrder && $i + 1 < count($jobs)) {
+                $deadline = microtime(true) + 15.0;
+                while ($countWaiters() <= $i && proc_get_status($proc)['running'] && microtime(true) < $deadline) {
+                    usleep(50_000);
+                }
+            }
         }
 
         $targetCount = count($jobs);
         $observedWaiters = 0;
         $deadline = microtime(true) + 15.0;
         while (microtime(true) < $deadline) {
-            $trxWaiters = (int) $observer->query("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'")->fetchColumn();
-            $psWaiters = ($rootPass !== false && $rootPass !== '')
-                ? (int) $observer->query('SELECT COUNT(DISTINCT REQUESTING_ENGINE_TRANSACTION_ID) FROM performance_schema.data_lock_waits')->fetchColumn()
-                : 0;
-            $observedWaiters = max($observedWaiters, $trxWaiters, $psWaiters);
+            $observedWaiters = max($observedWaiters, $countWaiters());
             if ($observedWaiters >= $targetCount) {
                 break;
             }

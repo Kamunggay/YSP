@@ -10,6 +10,10 @@ use App\Services\Inventory\Participants\NetShortageSnapshotParticipant;
 use App\Services\Inventory\Participants\OpenProcurementSupplyProvider;
 use App\Services\Inventory\Participants\PrepareReceivingInventoryParticipant;
 use App\Services\Inventory\Participants\ReceivingInventoryParticipant;
+use App\Services\Sales\Participants\ConsumeSoReservationParticipant;
+use App\Services\Sales\Participants\ConsumeSoReservationParticipantInterface;
+use App\Services\Sales\Participants\ReserveSoStockParticipant;
+use App\Services\Sales\Participants\ReserveSoStockParticipantInterface;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -23,6 +27,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(NetShortageSnapshotParticipant::class, ComputeNetShortageSnapshotParticipant::class);
         $this->app->bind(ReceivingInventoryParticipant::class, PrepareReceivingInventoryParticipant::class);
         $this->app->bind(LotRestrictionResolutionParticipant::class, ApplyLotRestrictionResolutionParticipant::class);
+        $this->app->bind(ReserveSoStockParticipantInterface::class, ReserveSoStockParticipant::class);
+        $this->app->bind(ConsumeSoReservationParticipantInterface::class, ConsumeSoReservationParticipant::class);
     }
 
     /**

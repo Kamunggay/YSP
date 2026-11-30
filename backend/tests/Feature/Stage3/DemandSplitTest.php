@@ -2,425 +2,388 @@
 
 namespace Tests\Feature\Stage3;
 
+use App\Http\Resources\BuyerResource;
 use App\Models\Buyer;
+use App\Models\CatalogueItem;
+use App\Models\CatalogueLocation;
+use App\Models\CatalogueUnit;
+use App\Models\CatalogueVariant;
 use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DutyGrant;
 use App\Models\SalesOrder;
+use App\Models\SalesOrderHistory;
 use App\Models\SalesOrderLine;
-use App\Models\SalesOrderRevision;
-use App\Models\StockReservation;
+use App\Models\SoStockReservation;
 use App\Models\User;
+use App\Services\Inventory\PhysicalPostingService;
+use Brick\Math\BigDecimal;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
 
 class DemandSplitTest extends TestCase
 {
+    use AuthenticatesBrowserOfficer;
     use RefreshDatabase;
 
-    private string $chapterId = 'chap-cebu-01';
+    private string $chapterId;
 
-    private string $userId = 'user-sales-split-01';
+    private string $foreignChapterId;
+
+    private string $officerId;
+
+    private string $reviewerId;
+
+    private string $unitId;
+
+    private string $locationId;
+
+    private string $shirtVariantId;
+
+    private string $hoodieVariantId;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        Chapter::create([
-            'id' => $this->chapterId,
-            'code' => 'CEB-SPLIT',
-            'name' => 'Cebu Chapter',
-            'status' => 'live',
-            'version' => 1,
-        ]);
+        $this->chapterId = (string) Str::uuid();
+        $this->foreignChapterId = (string) Str::uuid();
+        $this->officerId = (string) Str::uuid();
+        $this->reviewerId = (string) Str::uuid();
+        $this->unitId = (string) Str::uuid();
+        $this->locationId = (string) Str::uuid();
+        $this->shirtVariantId = (string) Str::uuid();
+        $this->hoodieVariantId = (string) Str::uuid();
 
-        Chapter::create([
-            'id' => 'chap-manila-02',
-            'code' => 'MNL-02',
-            'name' => 'Manila Chapter',
-            'status' => 'live',
-            'version' => 1,
-        ]);
+        Chapter::create(['id' => $this->chapterId, 'code' => 'CEB-SPLIT', 'name' => 'Cebu Chapter', 'status' => 'live', 'version' => 1]);
+        Chapter::create(['id' => $this->foreignChapterId, 'code' => 'MNL-02', 'name' => 'Manila Chapter', 'status' => 'live', 'version' => 1]);
 
-        User::create([
-            'id' => $this->userId,
-            'public_id' => 'sales.split@example.invalid',
-            'name' => 'Sales Officer',
-            'email' => 'sales.split@example.invalid',
-            'password_hash' => hash('sha256', 'Password123!'),
-            'status' => 'active',
-            'version' => 1,
-        ]);
-
-        foreach ([$this->chapterId, 'chap-manila-02'] as $cid) {
-            ChapterMembership::create([
-                'id' => (string) Str::uuid(),
-                'chapter_id' => $cid,
-                'user_id' => $this->userId,
-                'membership_status' => 'active',
+        foreach ([$this->officerId => 'sales.split@example.invalid', $this->reviewerId => 'sales.rev@example.invalid'] as $uid => $email) {
+            User::create([
+                'id' => $uid,
+                'public_id' => $email,
+                'name' => 'Sales User',
+                'email' => $email,
+                'password_hash' => hash('sha256', 'Password123!'),
+                'status' => 'active',
                 'version' => 1,
             ]);
+            foreach ([$this->chapterId, $this->foreignChapterId] as $cid) {
+                ChapterMembership::create([
+                    'id' => (string) Str::uuid(),
+                    'chapter_id' => $cid,
+                    'user_id' => $uid,
+                    'membership_status' => 'active',
+                    'version' => 1,
+                ]);
+            }
+        }
 
+        foreach ([$this->chapterId, $this->foreignChapterId] as $cid) {
             DutyGrant::create([
                 'id' => (string) Str::uuid(),
                 'chapter_id' => $cid,
-                'user_id' => $this->userId,
+                'user_id' => $this->officerId,
                 'duty_code' => 'SALES_OFFICER',
                 'status' => 'active',
-                'valid_from' => Carbon::parse('2020-01-01 00:00:00'),
+                'is_alternate' => false,
+                'valid_from' => CarbonImmutable::parse('2026-01-01T00:00:00Z'),
                 'version' => 1,
             ]);
         }
 
-        $this->withHeader('X-User-Id', $this->userId);
+        CatalogueUnit::create([
+            'id' => $this->unitId,
+            'chapter_id' => $this->chapterId,
+            'code' => 'PCS',
+            'name' => 'Pieces',
+            'quantity_kind' => 'piece',
+            'quantity_scale' => 0,
+            'state' => 'active',
+            'material_version' => 1,
+        ]);
+
+        $itemId = (string) Str::uuid();
+        CatalogueItem::create([
+            'id' => $itemId,
+            'chapter_id' => $this->chapterId,
+            'code' => 'ITEM-APPAREL',
+            'name' => 'Chapter Apparel',
+            'unit_id' => $this->unitId,
+            'state' => 'active',
+            'material_version' => 1,
+        ]);
+
+        CatalogueVariant::create([
+            'id' => $this->shirtVariantId,
+            'chapter_id' => $this->chapterId,
+            'item_id' => $itemId,
+            'code' => 'VAR-SHIRT-M-BLU',
+            'sku' => 'VAR-SHIRT-M-BLU',
+            'name' => 'Shirt M Blue',
+            'label' => 'Shirt M Blue',
+            'unit_id' => $this->unitId,
+            'quantity_scale' => 0,
+            'state' => 'active',
+            'material_version' => 1,
+        ]);
+
+        CatalogueVariant::create([
+            'id' => $this->hoodieVariantId,
+            'chapter_id' => $this->chapterId,
+            'item_id' => $itemId,
+            'code' => 'VAR-HOODIE-L',
+            'sku' => 'VAR-HOODIE-L',
+            'name' => 'Hoodie L',
+            'label' => 'Hoodie L',
+            'unit_id' => $this->unitId,
+            'quantity_scale' => 0,
+            'state' => 'active',
+            'material_version' => 1,
+        ]);
+
+        CatalogueLocation::create([
+            'id' => $this->locationId,
+            'chapter_id' => $this->chapterId,
+            'code' => 'LOC-MAIN',
+            'name' => 'Main Stockroom',
+            'kind' => 'stockroom',
+            'state' => 'active',
+            'material_version' => 1,
+        ]);
     }
 
-    private function createSalesOrderWithLines(array $lines): SalesOrder
+    private function seedApprovedOrder(string $variantId, string $qty): SalesOrder
     {
         $buyer = Buyer::create([
             'chapter_id' => $this->chapterId,
+            'buyer_type' => 'external',
+            'status' => 'active',
+            'display_name' => 'St. Ignatius Parish',
             'name' => 'St. Ignatius Parish',
-            'organization_name' => 'Parish Pastoral Council',
+            'version' => 1,
+            'material_version' => 1,
+            'created_by' => $this->officerId,
         ]);
 
         $so = SalesOrder::create([
             'chapter_id' => $this->chapterId,
-            'so_number' => 'SO-CEBU-TEST-'.uniqid(),
+            'so_number' => 'SO-2026-'.random_int(100000, 999999),
+            'so_reference' => 'SO-2026-'.random_int(100000, 999999),
             'buyer_id' => $buyer->id,
-            'order_date' => '2026-11-03',
-            'target_delivery_date' => '2026-11-15',
-            'status' => 'SUBMITTED',
-            'created_by' => 'officer-01',
+            'buyer_snapshot' => BuyerResource::snapshot($buyer),
+            'order_kind' => 'standard',
+            'status' => 'approved',
+            'version' => 1,
+            'material_version' => 1,
+            'currency' => 'PHP',
+            'gross_total_php' => '2500.00',
+            'discount_total_php' => '0.00',
+            'net_total_php' => '2500.00',
+            'price_policy_status' => 'bound_from_stage1_price',
+            'prepared_by' => $this->officerId,
+            'created_by' => $this->officerId,
+            'approved_by' => $this->reviewerId,
+            'financial_resolution_status' => 'none',
+            'blocks_so_closure' => false,
         ]);
 
-        foreach ($lines as $line) {
-            SalesOrderLine::create([
-                'so_id' => $so->id,
-                'variant_id' => $line['variant_id'],
-                'unit_id' => $line['unit_id'] ?? 'PCS',
-                'ordered_quantity' => $line['ordered_quantity'],
-                'unit_price' => $line['unit_price'] ?? 250.00,
-                'line_total' => round($line['ordered_quantity'] * ($line['unit_price'] ?? 250.00), 2),
-                'reserved_quantity' => 0,
-                'backordered_quantity' => 0,
-                'delivered_quantity' => 0,
-                'line_status' => 'ACTIVE',
-                'material_version' => 1,
-            ]);
-        }
+        SalesOrderLine::create([
+            'so_id' => $so->id,
+            'line_number' => 1,
+            'variant_id' => $variantId,
+            'unit_id' => $this->unitId,
+            'quantity_scale' => 0,
+            'ordered_quantity' => $qty,
+            'discount_percent' => '0.00',
+            'approved_unit_price_php' => '250.00',
+            'effective_unit_price_php' => '250.00',
+            'line_net_php' => (string) BigDecimal::of($qty)->multipliedBy('250.00')->toScale(2),
+            'unit_price' => 250.00,
+            'line_total' => (float) (string) BigDecimal::of($qty)->multipliedBy('250.00')->toScale(2),
+            'demand_state' => 'unsplit',
+            'material_version' => 1,
+        ]);
 
-        return $so->fresh(['buyer', 'lines']);
+        return $so->fresh(['lines']);
     }
 
-    /**
-     * Test 1: Stock Splitting Test (order 10 shirts when available stock is 6 -> assert 6 reserved in stock_reservations, 4 backordered shortage, and 48h unpaid expiry timer set).
-     */
-    public function test_stock_splitting_partial_availability(): void
+    private function seedUsableStock(string $variantId, int $qty): void
     {
-        $so = $this->createSalesOrderWithLines([
-            [
-                'variant_id' => 'VAR-SHIRT-M-BLU',
-                'ordered_quantity' => 10,
-            ],
-        ]);
-
-        $payload = [
-            'available_stock' => [
-                'VAR-SHIRT-M-BLU' => 6,
-            ],
-        ];
-
-        $response = $this->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/split-demand", $payload);
-
-        $response->assertStatus(200)
-            ->assertJsonPath('data.lines.0.reserved_quantity', '6.00')
-            ->assertJsonPath('data.lines.0.backordered_quantity', '4.00')
-            ->assertJsonPath('summary.total_reserved', 6)
-            ->assertJsonPath('summary.total_backordered', 4);
-
-        $line = $so->lines()->first();
-        $this->assertEquals(6.00, (float) $line->reserved_quantity);
-        $this->assertEquals(4.00, (float) $line->backordered_quantity);
-
-        $this->assertDatabaseHas('stock_reservations', [
-            'chapter_id' => $this->chapterId,
-            'source_type' => 'SO',
-            'source_id' => $so->id,
-            'source_line_id' => $line->id,
-            'quantity' => 6.00,
-            'status' => 'ACTIVE',
-        ]);
-
-        $reservation = StockReservation::where('source_id', $so->id)->first();
-        $this->assertNotNull($reservation);
-        $this->assertNotNull($reservation->expires_at);
-        $this->assertTrue(
-            $reservation->expires_at->isAfter(now()->addHours(47)) &&
-            $reservation->expires_at->isBefore(now()->addHours(49))
+        app(PhysicalPostingService::class)->createPosting(
+            $this->chapterId,
+            'IPC',
+            (string) Str::uuid(),
+            $this->officerId,
+            [[
+                'variant_id' => $variantId,
+                'unit_id' => $this->unitId,
+                'location_id' => $this->locationId,
+                'condition' => 'USABLE',
+                'custody' => 'STOCKROOM',
+                'lot_code' => 'LOT-'.substr((string) Str::uuid(), 0, 6),
+                'quantity' => $qty,
+            ]]
         );
     }
 
-    /**
-     * Test 2: Full Availability Test (order 5 when 10 available -> 5 reserved, 0 backordered).
-     */
-    public function test_stock_splitting_full_availability(): void
+    public function test_deterministic_reservation_splits_available_stock_with_48h_rsv01_expiry(): void
     {
-        $so = $this->createSalesOrderWithLines([
-            [
-                'variant_id' => 'VAR-CAP-BLK',
-                'ordered_quantity' => 5,
-            ],
-        ]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-03T09:00:00.000000Z'));
+        $this->seedUsableStock($this->shirtVariantId, 6);
+        $so = $this->seedApprovedOrder($this->shirtVariantId, '10');
 
-        $payload = [
-            'available_stock' => [
-                'VAR-CAP-BLK' => 10,
-            ],
-        ];
+        $res = $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/reservations", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'mode' => 'deterministic',
+                'targets' => [],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.lines.0.reserved_quantity', '6')
+            ->assertJsonPath('data.lines.0.shortage_quantity', '4')
+            ->assertJsonPath('data.lines.0.demand_state', 'reserved_unpaid')
+            ->json('data');
 
-        $response = $this->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/split-demand", $payload);
-
-        $response->assertStatus(200)
-            ->assertJsonPath('data.lines.0.reserved_quantity', '5.00')
-            ->assertJsonPath('data.lines.0.backordered_quantity', '0.00')
-            ->assertJsonPath('summary.total_reserved', 5)
-            ->assertJsonPath('summary.total_backordered', 0);
-
-        $this->assertDatabaseHas('stock_reservations', [
+        $lineId = $res['lines'][0]['id'];
+        $this->assertDatabaseHas('so_stock_reservations', [
             'chapter_id' => $this->chapterId,
-            'source_type' => 'SO',
-            'source_id' => $so->id,
-            'quantity' => 5.00,
-            'status' => 'ACTIVE',
-        ]);
-    }
-
-    /**
-     * Test 3: Zero Availability Test (order 5 when 0 available -> 0 reserved, 5 backordered).
-     */
-    public function test_stock_splitting_zero_availability(): void
-    {
-        $so = $this->createSalesOrderWithLines([
-            [
-                'variant_id' => 'VAR-HOODIE-L',
-                'ordered_quantity' => 5,
-            ],
-        ]);
-
-        $payload = [
-            'available_stock' => [
-                'VAR-HOODIE-L' => 0,
-            ],
-        ];
-
-        $response = $this->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/split-demand", $payload);
-
-        $response->assertStatus(200)
-            ->assertJsonPath('data.lines.0.reserved_quantity', '0.00')
-            ->assertJsonPath('data.lines.0.backordered_quantity', '5.00')
-            ->assertJsonPath('summary.total_reserved', 0)
-            ->assertJsonPath('summary.total_backordered', 5);
-
-        // No active reservations created when 0 reserved
-        $this->assertEquals(0, StockReservation::where('source_id', $so->id)->count());
-    }
-
-    /**
-     * Test 4: Customer Contact Logging (saves contact log with method, timestamp, buyer response).
-     */
-    public function test_customer_contact_logging(): void
-    {
-        $so = $this->createSalesOrderWithLines([
-            [
-                'variant_id' => 'VAR-SHIRT-M-BLU',
-                'ordered_quantity' => 10,
-            ],
-        ]);
-
-        $payload = [
-            'contact_method' => 'PHONE',
-            'officer_id' => 'officer-sales-01',
-            'buyer_response' => 'Customer agreed to wait for backorder shipment after discussing lead time.',
-            'contact_timestamp' => '2026-11-03 14:30:00',
-            'notes' => 'Spoke with church parish representative Mr. Santos.',
-        ];
-
-        $response = $this->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/contact-logs", $payload);
-
-        $response->assertStatus(201)
-            ->assertJsonPath('data.contact_method', 'PHONE')
-            ->assertJsonPath('data.officer_id', 'officer-sales-01')
-            ->assertJsonPath('data.buyer_response', 'Customer agreed to wait for backorder shipment after discussing lead time.')
-            ->assertJsonPath('data.so_id', $so->id);
-
-        $this->assertDatabaseHas('customer_contact_logs', [
             'so_id' => $so->id,
-            'contact_method' => 'PHONE',
-            'officer_id' => 'officer-sales-01',
-            'buyer_response' => 'Customer agreed to wait for backorder shipment after discussing lead time.',
+            'so_line_id' => $lineId,
+            'status' => 'reserved_unpaid',
+            'quantity_active' => 6,
         ]);
+        $reservation = SoStockReservation::where('so_id', $so->id)->firstOrFail();
+        $this->assertSame('2026-11-05T09:00:00.000000Z', $reservation->rsv_01_expires_at?->utc()->format('Y-m-d\TH:i:s.u\Z'));
 
-        $this->assertCount(1, $so->fresh()->contactLogs);
+        // Legacy placeholder endpoints must stay removed (404)
+        $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/split-demand", [])
+            ->assertNotFound();
+        $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/contact-logs", [])
+            ->assertNotFound();
     }
 
-    /**
-     * Test 5: Buyer Decline Cancellation & Reservation Release (declining backorder cancels SO, releases reservations to RELEASED, creates audit revision with reason BUYER_DECLINED_TERMS per T-04).
-     */
-    public function test_buyer_decline_cancellation_and_reservation_release(): void
+    public function test_buyer_acceptance_backorder_decline_communications_and_chapter_scoping(): void
     {
-        $so = $this->createSalesOrderWithLines([
-            [
-                'variant_id' => 'VAR-SHIRT-M-BLU',
-                'ordered_quantity' => 10,
-            ],
-        ]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-03T10:00:00.000000Z'));
+        $this->seedUsableStock($this->shirtVariantId, 6);
+        $so = $this->seedApprovedOrder($this->shirtVariantId, '10');
+        $lineId = $so->lines->first()->id;
 
-        // First reserve 6 units
-        $this->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/split-demand", [
-            'available_stock' => ['VAR-SHIRT-M-BLU' => 6],
-        ])->assertStatus(200);
+        $reserved = $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/reservations", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'mode' => 'deterministic',
+                'targets' => [],
+            ])
+            ->assertOk()
+            ->json('data');
 
-        $this->assertDatabaseHas('stock_reservations', [
-            'source_id' => $so->id,
-            'quantity' => 6.00,
-            'status' => 'ACTIVE',
-        ]);
+        // Communication logged append-only at parent version
+        $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/communications", [
+                'expected_so_version' => $reserved['version'],
+                'channel' => 'phone',
+                'purpose' => 'shortage_lead_time_notice',
+                'outcome' => 'reached_confirmed',
+                'communicated_at' => '2026-11-03T10:30:00.000000Z',
+                'summary' => 'Customer agreed to backorder wait time.',
+                'next_follow_up_at' => null,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.channel', 'phone');
 
-        // Buyer declines terms
-        $declinePayload = [
-            'acceptance_status' => 'DECLINED',
-            'reason' => 'Customer refused waiting for 4-week backorder replenishment.',
-            'officer_id' => 'officer-sales-02',
-        ];
+        SalesOrderLine::findOrFail($lineId)->update(['approved_procurement_cost_php' => '300.00']);
 
-        $response = $this->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/acceptance", $declinePayload);
+        // Record backorder acceptance -> sets rsv_04_funding_expires_at = accepted_at + 48h
+        $accepted = $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/acceptance", [
+                'expected_version' => $reserved['version'],
+                'expected_material_version' => $reserved['material_version'],
+                'decision' => 'backorder',
+                'accepted_at' => '2026-11-03T11:00:00.000000Z',
+                'channel' => 'phone',
+                'evidence_id' => null,
+                'evidence_version_id' => null,
+                'evidence_sha256' => null,
+                'line_decisions' => [[
+                    'so_line_id' => $lineId,
+                    'accepted_available_quantity' => '6',
+                    'accepted_backorder_quantity' => '4',
+                    'declined_quantity' => '0',
+                ]],
+                'notes' => 'Backorder accepted.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.lines.0.demand_state', 'backorder_awaiting_deposit')
+            ->assertJsonPath('data.lines.0.rsv_04_funding_expires_at', '2026-11-05T11:00:00.000000Z')
+            ->json('data');
 
-        $response->assertStatus(200)
-            ->assertJsonPath('data.status', 'CANCELLED')
-            ->assertJsonPath('data.buyer_acceptance_status', 'DECLINED');
+        // Cross-chapter scoping returns 404
+        $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->foreignChapterId}/sales-orders/{$so->id}/acceptance", [
+                'expected_version' => $accepted['version'],
+                'expected_material_version' => $accepted['material_version'],
+                'decision' => 'decline',
+                'accepted_at' => '2026-11-03T11:05:00.000000Z',
+                'channel' => 'phone',
+                'evidence_id' => null,
+                'evidence_version_id' => null,
+                'evidence_sha256' => null,
+                'line_decisions' => [[
+                    'so_line_id' => $lineId,
+                    'accepted_available_quantity' => '0',
+                    'accepted_backorder_quantity' => '0',
+                    'declined_quantity' => '10',
+                ]],
+                'notes' => null,
+            ])
+            ->assertNotFound();
 
-        // Verify SO status is CANCELLED
-        $freshSo = $so->fresh(['lines', 'reservations', 'revisions']);
-        $this->assertEquals('CANCELLED', $freshSo->status);
-        $this->assertEquals('DECLINED', $freshSo->buyer_acceptance_status);
+        // Decline on a fresh split SO releases unpaid reservation & cancels SO (per x-stage3-so-transitions)
+        $this->seedUsableStock($this->hoodieVariantId, 4);
+        $soDecline = $this->seedApprovedOrder($this->hoodieVariantId, '10');
+        $declineLineId = $soDecline->lines->first()->id;
+        $declReserved = $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soDecline->id}/reservations", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'mode' => 'deterministic',
+                'targets' => [],
+            ])
+            ->assertOk()
+            ->json('data');
 
-        // Verify reserved_quantity is reset to 0 on active lines
-        $this->assertEquals(0.00, (float) $freshSo->lines->first()->reserved_quantity);
+        $this->asBrowserOfficer($this->officerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soDecline->id}/acceptance", [
+                'expected_version' => $declReserved['version'],
+                'expected_material_version' => $declReserved['material_version'],
+                'decision' => 'decline',
+                'accepted_at' => '2026-11-03T11:10:00.000000Z',
+                'channel' => 'phone',
+                'evidence_id' => null,
+                'evidence_version_id' => null,
+                'evidence_sha256' => null,
+                'line_decisions' => [[
+                    'so_line_id' => $declineLineId,
+                    'accepted_available_quantity' => '0',
+                    'accepted_backorder_quantity' => '0',
+                    'declined_quantity' => '10',
+                ]],
+                'notes' => 'Customer declined backorder terms.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'canceled')
+            ->assertJsonPath('data.lines.0.reserved_quantity', '0');
 
-        // Verify all active reservations for this SO were transitioned to RELEASED
-        $this->assertDatabaseHas('stock_reservations', [
-            'source_id' => $so->id,
-            'status' => 'RELEASED',
-        ]);
-        $this->assertEquals(0, StockReservation::where('source_id', $so->id)->where('status', 'ACTIVE')->count());
-
-        // Verify SalesOrderRevision created with reason BUYER_DECLINED_TERMS
-        $this->assertDatabaseHas('sales_order_revisions', [
-            'so_id' => $so->id,
-            'reason' => 'BUYER_DECLINED_TERMS',
-            'created_by' => 'officer-sales-02',
-        ]);
-
-        $revision = SalesOrderRevision::where('so_id', $so->id)->first();
-        $this->assertNotNull($revision);
-        $this->assertIsArray($revision->snapshot);
-    }
-
-    /**
-     * Test 6: Chapter Scoping & Multitenancy (404/403 when accessing sales orders across different chapters).
-     */
-    public function test_chapter_scoping_and_multitenancy(): void
-    {
-        $so = $this->createSalesOrderWithLines([
-            [
-                'variant_id' => 'VAR-SHIRT-M-BLU',
-                'ordered_quantity' => 10,
-            ],
-        ]);
-
-        $foreignChapter = 'chap-manila-02';
-
-        // 1. Demand split under wrong chapter returns 404
-        $splitResponse = $this->postJson("/api/v1/chapters/{$foreignChapter}/sales-orders/{$so->id}/split-demand", [
-            'available_stock' => ['VAR-SHIRT-M-BLU' => 6],
-        ]);
-        $splitResponse->assertStatus(404);
-
-        // 2. Contact logs under wrong chapter returns 404
-        $contactResponse = $this->postJson("/api/v1/chapters/{$foreignChapter}/sales-orders/{$so->id}/contact-logs", [
-            'contact_method' => 'EMAIL',
-            'officer_id' => 'officer-01',
-            'buyer_response' => 'Acknowledged via email.',
-        ]);
-        $contactResponse->assertStatus(404);
-
-        // 3. Acceptance recording under wrong chapter returns 404
-        $acceptanceResponse = $this->postJson("/api/v1/chapters/{$foreignChapter}/sales-orders/{$so->id}/acceptance", [
-            'acceptance_status' => 'FULL_ACCEPTED',
-        ]);
-        $acceptanceResponse->assertStatus(404);
-    }
-
-    /**
-     * Test 7: Expiry Invariant (assert expires_at is set to exactly ~48 hours in future for active reservations).
-     */
-    public function test_reservation_48_hour_expiry_invariant(): void
-    {
-        $fixedNow = Carbon::parse('2026-11-03 09:00:00');
-        Carbon::setTestNow($fixedNow);
-
-        try {
-            $so = $this->createSalesOrderWithLines([
-                [
-                    'variant_id' => 'VAR-JACKET-XL',
-                    'ordered_quantity' => 8,
-                ],
-            ]);
-
-            $this->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/split-demand", [
-                'available_stock' => ['VAR-JACKET-XL' => 8],
-            ])->assertStatus(200);
-
-            $reservation = StockReservation::where('source_id', $so->id)->first();
-            $this->assertNotNull($reservation);
-            $this->assertEquals('2026-11-05 09:00:00', $reservation->expires_at->toDateTimeString());
-
-            // Active query scope
-            $this->assertEquals(1, StockReservation::active()->where('source_id', $so->id)->count());
-            $this->assertEquals(0, StockReservation::expired()->where('source_id', $so->id)->count());
-
-            // Advance time past 48 hours
-            Carbon::setTestNow(Carbon::parse('2026-11-05 09:00:01'));
-            $this->assertEquals(1, StockReservation::expired()->where('source_id', $so->id)->count());
-        } finally {
-            Carbon::setTestNow();
-        }
-    }
-
-    /**
-     * Additional Test: Buyer Acceptance for non-declined statuses (BACKORDER_ACCEPTED).
-     */
-    public function test_buyer_acceptance_backorder_accepted(): void
-    {
-        $so = $this->createSalesOrderWithLines([
-            [
-                'variant_id' => 'VAR-SHIRT-M-BLU',
-                'ordered_quantity' => 10,
-            ],
-        ]);
-
-        $response = $this->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/acceptance", [
-            'acceptance_status' => 'BACKORDER_ACCEPTED',
-            'reason' => 'Buyer agreed to wait for partial backorder.',
-        ]);
-
-        $response->assertStatus(200)
-            ->assertJsonPath('data.buyer_acceptance_status', 'BACKORDER_ACCEPTED')
-            ->assertJsonPath('data.status', 'SUBMITTED');
-
-        $this->assertEquals('BACKORDER_ACCEPTED', $so->fresh()->buyer_acceptance_status);
-        $this->assertEquals('SUBMITTED', $so->fresh()->status);
+        $this->assertSame(0, SoStockReservation::where('so_id', $soDecline->id)->where('status', 'reserved_unpaid')->count());
+        $this->assertSame(1, SalesOrderHistory::where('so_id', $soDecline->id)->where('to_status', 'canceled')->count());
     }
 }

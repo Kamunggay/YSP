@@ -23,8 +23,8 @@ final class ChapterAuthority
         'catalogue.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'COMMITTEE_REQUESTER', 'RF_APPROVER'],
         'catalogue.maintain' => ['INVENTORY'],
         'stock.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH'],
-        'evidence.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'RF_APPROVER'],
-        'evidence.prepare' => ['INVENTORY', 'RECEIVING', 'DISPATCH'],
+        'evidence.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'RF_APPROVER', 'SALES_OFFICER', 'SALES_REVIEWER'],
+        'evidence.prepare' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'SALES_OFFICER', 'SALES_REVIEWER'],
         'ipc.draft' => ['INVENTORY'],
         'ipc.authorize' => ['CHAPTER_HEAD', 'FINANCE'],
         'opening_rm.prepare' => ['RECEIVING'],
@@ -82,6 +82,14 @@ final class ChapterAuthority
         'reports.inventory.read' => ['INVENTORY', 'DISPATCH', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'reports.procurement.read' => ['INVENTORY', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'reports.control.read' => ['INVENTORY', 'RECEIVING', 'BUDGET_APPROVER', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'buyers.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'buyers.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'CHAPTER_HEAD'],
+        'sales_orders.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INVENTORY', 'DISPATCH', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'sales_orders.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'CHAPTER_HEAD'],
+        'sales_orders.review' => ['SALES_REVIEWER', 'FINANCE'],
+        'sales_orders.reserve' => ['SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'CHAPTER_HEAD'],
+        'sales_orders.cancel' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'sales_operations.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
     ];
 
@@ -111,9 +119,16 @@ final class ChapterAuthority
         'allocation_queue.read' => ['allocation_priority' => ['CHAPTER_HEAD', 'AllocationPriorityPolicyValue']],
     ];
 
+    // SO pickers check these duties before the downstream actions are exposed in /access.
+    private const SALES_PICKER_ACTION_DUTIES = [
+        'sales_invoices.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'customer_releases.prepare' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
+    ];
+
     public static function dutiesForAction(string $action): array
     {
-        return self::ACTION_DUTIES[$action] ?? [];
+        return self::ACTION_DUTIES[$action] ?? self::SALES_PICKER_ACTION_DUTIES[$action] ?? [];
     }
 
     public const DUTIES = [

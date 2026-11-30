@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Stage1B;
 
+use App\Http\Resources\BuyerResource;
 use App\Models\Buyer;
 use App\Models\CatalogueItem;
 use App\Models\CatalogueLocation;
@@ -13,8 +14,9 @@ use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\InventoryLot;
 use App\Models\SalesOrder;
+use App\Models\SalesOrderHistory;
 use App\Models\SalesOrderLine;
-use App\Models\StockReservation;
+use App\Models\SoStockReservation;
 use App\Models\User;
 use App\Services\Inventory\PhysicalPostingService;
 use App\Services\Inventory\StockViewQueryService;
@@ -193,67 +195,101 @@ class Stage1CrossDomainAndOutboxTest extends TestCase
         // Create buyer with XSS payload in name to verify print escaping
         $buyer = Buyer::create([
             'chapter_id' => $this->chapterId,
+            'buyer_type' => 'external',
+            'status' => 'active',
+            'member_reference' => null,
+            'display_name' => '<script>alert("xss")</script>Parish',
             'name' => '<script>alert("xss")</script>Parish',
+            'phone' => '09170000001',
+            'version' => 1,
+            'material_version' => 1,
+            'created_by' => $this->userId,
         ]);
 
         $so = SalesOrder::create([
             'chapter_id' => $this->chapterId,
-            'so_number' => 'SO-LIVE-001',
+            'so_number' => 'SO-2026-000001',
+            'so_reference' => 'SO-2026-000001',
             'buyer_id' => $buyer->id,
+            'buyer_snapshot' => BuyerResource::snapshot($buyer),
+            'order_kind' => 'standard',
             'order_date' => '2026-11-10',
             'target_delivery_date' => '2026-11-20',
-            'status' => 'SUBMITTED',
+            'status' => 'approved',
+            'version' => 1,
+            'material_version' => 1,
+            'currency' => 'PHP',
+            'gross_total_php' => '1000.00',
+            'discount_total_php' => '0.00',
+            'net_total_php' => '1000.00',
+            'price_policy_status' => 'bound_from_stage1_price',
+            'prepared_by' => $this->userId,
             'created_by' => $this->userId,
+            'approved_by' => $this->otherUserId,
+            'financial_resolution_status' => 'none',
+            'blocks_so_closure' => false,
         ]);
 
         SalesOrderLine::create([
             'so_id' => $so->id,
+            'line_number' => 1,
             'variant_id' => $this->variantId,
             'unit_id' => $this->unitId,
+            'quantity_scale' => 0,
             'ordered_quantity' => 10,
+            'discount_percent' => '0.00',
+            'approved_unit_price_php' => '100.00',
+            'effective_unit_price_php' => '100.00',
+            'line_net_php' => '1000.00',
             'unit_price' => 100.00,
             'line_total' => 1000.00,
-            'line_status' => 'ACTIVE',
+            'demand_state' => 'unsplit',
+            'material_version' => 1,
         ]);
 
-        // Call split-demand WITHOUT available_stock override -> must read live inventory (6 available)
-        $splitResp = $this->withHeaders([
-            'X-User-Id' => $this->userId,
-            'X-Action-Key' => (string) Str::uuid(),
-        ])->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/split-demand", [])
+        // Reserve against live inventory (6 available out of 8 because 2 are held)
+        $this->asBrowserOfficer($this->userId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/reservations", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'mode' => 'deterministic',
+                'targets' => [],
+            ])
             ->assertStatus(200)
-            ->assertJsonPath('summary.total_reserved', 6)
-            ->assertJsonPath('summary.total_backordered', 4);
+            ->assertJsonPath('data.lines.0.reserved_quantity', '6')
+            ->assertJsonPath('data.lines.0.shortage_quantity', '4');
 
         $this->assertEquals(0.0, app(StockViewQueryService::class)->getRawMetrics($this->chapterId, $this->variantId)['available_to_allocate']);
 
-        // Print SO escapes HTML & sets Cache-Control: no-store
-        $printResp = $this->withHeaders(['X-User-Id' => $this->userId])
-            ->getJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/print")
+        // Print SO escapes HTML & sets security + no-store headers
+        $printResp = $this->asBrowserOfficer($this->userId)
+            ->get("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/print")
             ->assertStatus(200);
+        $this->assertStringContainsString('text/html', (string) $printResp->headers->get('Content-Type'));
         $this->assertStringContainsString('no-store', (string) $printResp->headers->get('Cache-Control'));
-        $html = (string) $printResp->json('data.printable_html');
+        $this->assertNotEmpty($printResp->headers->get('Content-Security-Policy'));
+        $this->assertSame('nosniff', $printResp->headers->get('X-Content-Type-Options'));
+        $html = (string) $printResp->getContent();
         $this->assertStringNotContainsString('<script>', $html);
         $this->assertStringContainsString('&lt;script&gt;', $html);
 
-        // Cancel SO -> releases active SO reservations, resets reserved_quantity=0, writes SalesOrderRevision
-        $this->withHeaders([
-            'X-User-Id' => $this->userId,
-            'X-Action-Key' => (string) Str::uuid(),
-        ])->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/cancel", [
-            'reason' => 'Buyer withdrew',
-        ])->assertStatus(200);
+        // Cancel SO -> releases active SO reservations, resets reserved_quantity=0, writes SalesOrderHistory
+        $this->asBrowserOfficer($this->userId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/cancel", [
+                'expected_version' => 2,
+                'expected_material_version' => 2,
+                'reason' => 'Buyer withdrew',
+                'cancel_line_ids' => null,
+            ])->assertStatus(200)
+            ->assertJsonPath('data.status', 'canceled');
 
-        $this->assertSame(0, StockReservation::where('source_id', $so->id)->where('status', 'ACTIVE')->count());
+        $this->assertSame(0, SoStockReservation::where('so_id', $so->id)->where('status', 'reserved_unpaid')->count());
         $this->assertDatabaseHas('sales_order_lines', [
             'so_id' => $so->id,
             'reserved_quantity' => 0,
-            'line_status' => 'CANCELLED',
+            'demand_state' => 'canceled',
         ]);
-        $this->assertDatabaseHas('sales_order_revisions', [
-            'so_id' => $so->id,
-            'reason' => 'Buyer withdrew',
-        ]);
+        $this->assertSame(1, SalesOrderHistory::where('so_id', $so->id)->where('action', 'canceled')->where('reason', 'Buyer withdrew')->count());
         $this->assertEquals(6.0, app(StockViewQueryService::class)->getRawMetrics($this->chapterId, $this->variantId)['available_to_allocate']);
     }
 
@@ -428,7 +464,7 @@ class Stage1CrossDomainAndOutboxTest extends TestCase
 
         $this->getJson("/api/v1/chapters/{$this->chapterId}/sales-orders")
             ->assertStatus(401)
-            ->assertJsonPath('error', 'AUTHENTICATION_REQUIRED');
+            ->assertJsonPath('error.code', 'unauthenticated');
 
         $this->get("/api/v1/chapters/{$this->chapterId}/stock", ['Accept' => 'application/json'])
             ->assertStatus(401)

@@ -2,53 +2,36 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Buyer;
+use App\Http\Requests\BuyerInput;
+use App\Services\Sales\BuyerWorkflow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class BuyerController extends Controller
 {
+    public function __construct(private readonly BuyerWorkflow $buyers) {}
+
     public function index(Request $request, string $chapterId): JsonResponse
     {
-        $query = Buyer::query()->where('chapter_id', $chapterId);
-
-        if ($request->filled('q') || $request->filled('search')) {
-            $search = $request->input('q') ?? $request->input('search');
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('organization_name', 'like', "%{$search}%")
-                    ->orWhere('contact_person', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%")
-                    ->orWhere('phone', 'like', "%{$search}%");
-            });
-        }
-
-        $buyers = $query->orderBy('name')->get();
-
-        return response()->json([
-            'data' => $buyers,
-        ]);
+        return $this->buyers->list($request, $chapterId);
     }
 
     public function store(Request $request, string $chapterId): JsonResponse
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'organization_name' => ['nullable', 'string', 'max:255'],
-            'contact_person' => ['nullable', 'string', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:50'],
-            'email' => ['nullable', 'email', 'max:255'],
-            'address' => ['nullable', 'string'],
-        ]);
+        [$key, $input] = BuyerInput::write($request, 'createBuyer');
 
-        $buyer = Buyer::create([
-            'chapter_id' => $chapterId,
-            ...$validated,
-        ]);
+        return $this->buyers->mutate($request, $chapterId, null, 'createBuyer', $key, $input);
+    }
 
-        return response()->json([
-            'data' => $buyer,
-            'message' => 'Buyer created successfully.',
-        ], 201);
+    public function show(Request $request, string $chapterId, string $buyerId): JsonResponse
+    {
+        return $this->buyers->show($request, $chapterId, $buyerId);
+    }
+
+    public function update(Request $request, string $chapterId, string $buyerId): JsonResponse
+    {
+        [$key, $input] = BuyerInput::write($request, 'replaceBuyer');
+
+        return $this->buyers->mutate($request, $chapterId, $buyerId, 'replaceBuyer', $key, $input);
     }
 }
