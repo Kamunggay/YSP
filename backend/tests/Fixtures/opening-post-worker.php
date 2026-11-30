@@ -24,6 +24,7 @@ if (isset($job['now'])) {
 }
 
 if (isset($job['deadline_options'])) {
+    $kernel->bootstrap();
     $exit = \Illuminate\Support\Facades\Artisan::call('sales-orders:process-due-deadlines', $job['deadline_options']);
     echo \Illuminate\Support\Facades\Artisan::output();
     exit($exit);
