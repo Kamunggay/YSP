@@ -692,24 +692,29 @@ class Stage3AReservationsAndIsolationTest extends TestCase
 
     public function test_funded_cancellation_records_verified_credit_and_receipt_ids(): void
     {
-        if (DB::getDriverName() !== 'sqlite') {
-            $this->markTestSkipped('Finance producer is absent; SQLite fixture DDL is rolled back with the test.');
+        // MySQL commits DDL, so install the Finance fixture on a separate connection.
+        $schema = Schema::getFacadeRoot();
+        if (DB::getDriverName() === 'mysql') {
+            $schema = DB::build(DB::connection()->getConfig())->getSchemaBuilder();
+            $this->beforeApplicationDestroyed(function () use ($schema): void {
+                foreach (['payment_credit_allocations', 'official_receipts', 'payments'] as $fixtureTable) {
+                    $schema->dropIfExists($fixtureTable);
+                }
+            });
         }
-
-        // The Finance producer owns these tables once its implementation lands.
-        Schema::create('payments', function ($table): void {
+        $schema->create('payments', function ($table): void {
             $table->uuid('id')->primary();
             $table->uuid('chapter_id');
             $table->uuid('so_id');
             $table->string('verification_state');
         });
-        Schema::create('official_receipts', function ($table): void {
+        $schema->create('official_receipts', function ($table): void {
             $table->uuid('id')->primary();
             $table->uuid('chapter_id');
             $table->uuid('payment_id');
             $table->decimal('amount', 14, 2);
         });
-        Schema::create('payment_credit_allocations', function ($table): void {
+        $schema->create('payment_credit_allocations', function ($table): void {
             $table->uuid('id')->primary();
             $table->uuid('chapter_id');
             $table->uuid('payment_id');
@@ -720,6 +725,8 @@ class Stage3AReservationsAndIsolationTest extends TestCase
 
         $order = $this->seedApprovedOrder('5');
         $line = $order->lines->firstOrFail();
+        $second = $line->replicate()->fill(['line_number' => 2]);
+        $second->save();
         $chapter = ['chapter_id' => $this->chapterId];
         $payment = (string) Str::uuid();
         $receipt = (string) Str::uuid();
@@ -729,12 +736,18 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             'id' => (string) Str::uuid(), 'payment_id' => $payment, 'so_line_id' => $line->id,
             'amount_php' => '140.00', 'consumed_release_coverage_php' => '40.00',
         ]);
-        $obligations = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
-            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$order->id}/cancel", [
-                'expected_version' => 1, 'expected_material_version' => 1,
-                'reason' => 'Buyer canceled after verification.', 'cancel_line_ids' => null,
-            ])
-            ->assertOk()->assertJsonPath('data.blocks_so_closure', true)
+        $url = "/api/v1/chapters/{$this->chapterId}/sales-orders/{$order->id}/cancel";
+        $cancel = fn (int $version, ?array $lineIds) => $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+            ->postJson($url, [
+                'expected_version' => $version, 'expected_material_version' => $version,
+                'reason' => 'Buyer canceled after verification.', 'cancel_line_ids' => $lineIds,
+            ]);
+        $cancel(1, [$second->id])->assertOk()->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.blocks_so_closure', true)
+            ->assertJsonCount(1, 'data.financial_resolution_obligations');
+        $cancel(2, [$second->id])->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $obligations = $cancel(2, null)->assertOk()->assertJsonPath('data.status', 'canceled')
+            ->assertJsonPath('data.blocks_so_closure', true)
             ->assertJsonCount(2, 'data.financial_resolution_obligations')
             ->json('data.financial_resolution_obligations');
 
@@ -760,6 +773,13 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $first->update(['status' => 'pending_review', 'created_at' => now()->subDay()]);
         $other->update(['status' => 'pending_review']);
         $self->update(['status' => 'pending_review', 'prepared_by' => $this->salesReviewerId]);
+        $invoice = "/api/v1/chapters/{$this->chapterId}/sales-orders?eligible_for=invoice";
+        $this->asBrowserOfficer($this->salesOfficerId)->get($invoice)->assertOk()->assertJsonCount(0, 'data');
+        $approved->lines()->update(['demand_state' => 'reserved_unpaid']);
+        $this->asBrowserOfficer($this->salesOfficerId)->get($invoice)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $approved->id);
+        $this->asBrowserOfficer($this->purchasingId)->get($invoice)->assertOk()->assertJsonCount(0, 'data');
+
         $url = "/api/v1/chapters/{$this->chapterId}/sales-orders?eligible_for=review&limit=1";
         $this->asBrowserOfficer($this->salesOfficerId)->get($url)->assertOk()->assertJsonCount(0, 'data');
         $pageUrl = $url.'&q=PARISH';
