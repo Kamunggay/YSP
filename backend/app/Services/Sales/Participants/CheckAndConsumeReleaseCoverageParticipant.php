@@ -15,9 +15,9 @@ use Illuminate\Support\Facades\DB;
 
 final class CheckAndConsumeReleaseCoverageParticipant implements CheckAndConsumeReleaseCoverageParticipantInterface
 {
-    public function checkAndConsumeReleaseCoverage(array $input): array
+    public function checkAndConsumeReleaseCoverage(array $input, bool $consume = true): array
     {
-        $run = fn (): array => $this->execute($input);
+        $run = fn (): array => $this->execute($input, $consume);
         if (DB::transactionLevel() > 0) {
             return $run();
         }
@@ -29,7 +29,7 @@ final class CheckAndConsumeReleaseCoverageParticipant implements CheckAndConsume
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
      */
-    private function execute(array $input): array
+    private function execute(array $input, bool $consume): array
     {
         $chapterId = (string) $input['chapter_id'];
         $soId = (string) $input['so_id'];
@@ -47,9 +47,6 @@ final class CheckAndConsumeReleaseCoverageParticipant implements CheckAndConsume
         if (! $so || $so->status === 'canceled') {
             return $this->rejected('so_canceled');
         }
-
-        $lineIds = array_values(array_unique(array_column($items, 'so_line_id')));
-        sort($lineIds);
 
         $soLines = SalesOrderLine::where('so_id', $so->id)
             ->orderBy('id')
@@ -90,9 +87,14 @@ final class CheckAndConsumeReleaseCoverageParticipant implements CheckAndConsume
         $allocsByLine = $allSoAllocations->groupBy('so_line_id');
         $plans = [];
 
+        $requiredByLine = [];
         foreach ($items as $item) {
             $lineId = (string) $item['so_line_id'];
-            $required = BcMath::format((string) $item['required_merchandise_value_php'], 2);
+            $requiredByLine[$lineId] = BcMath::add($requiredByLine[$lineId] ?? '0.00', (string) $item['required_merchandise_value_php']);
+        }
+
+        foreach ($requiredByLine as $lineId => $lineRequired) {
+            $required = BcMath::format($lineRequired, 2);
 
             if (! $soLines->has($lineId)) {
                 return $this->rejected('insufficient_release_coverage');
@@ -156,11 +158,13 @@ final class CheckAndConsumeReleaseCoverageParticipant implements CheckAndConsume
                 $newConsumed = BcMath::format(BcMath::add((string) $alloc->consumed_release_coverage_php, $take), 2);
                 $newUnconsumed = BcMath::format(BcMath::max('0.00', BcMath::sub($unconsumed, $take)), 2);
 
-                $alloc->update([
-                    'consumed_release_coverage_php' => $newConsumed,
-                    'unconsumed_release_coverage_php' => $newUnconsumed,
-                    'updated_at' => $committedAt,
-                ]);
+                if ($consume) {
+                    $alloc->update([
+                        'consumed_release_coverage_php' => $newConsumed,
+                        'unconsumed_release_coverage_php' => $newUnconsumed,
+                        'updated_at' => $committedAt,
+                    ]);
+                }
 
                 $sourceIds[] = $alloc->id;
                 if ($alloc->purpose === 'procurement_funding') {

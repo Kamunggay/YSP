@@ -466,6 +466,15 @@ final class PaymentWorkflow
                     return $this->replay($existing, $fingerprint, $authority);
                 }
 
+                $so = SalesOrder::where('chapter_id', $chapterId)
+                    ->whereKey($input['so_id'])
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $so) {
+                    throw new ContractException(404, 'resource_not_found', 'Sales Order not found.');
+                }
+
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
 
                 $policies = SalesFinancePolicyResolver::lockChapterPolicies($chapterId);
@@ -494,15 +503,6 @@ final class PaymentWorkflow
                     throw OpeningDraftInput::invalidInput([
                         RepfInput::field('/payment_account_id', 'Select an active FINANCE-approved chapter payment account matching the channel.'),
                     ]);
-                }
-
-                $so = SalesOrder::where('chapter_id', $chapterId)
-                    ->whereKey($input['so_id'])
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $so) {
-                    throw new ContractException(404, 'resource_not_found', 'Sales Order not found.');
                 }
 
                 if (! in_array($so->status, ['approved', 'partially_fulfilled', 'fulfilled'], true)) {
@@ -765,25 +765,13 @@ final class PaymentWorkflow
                     return $this->replay($existing, $fingerprint, $authority);
                 }
 
-                $now = CarbonImmutable::instance(now('UTC'))->utc();
+                $now = $this->evaluatePaymentDeadlines($chapterId, $payUuid);
 
                 $payment = Payment::where('chapter_id', $chapterId)
                     ->whereKey($payUuid)
                     ->with(['allocations'])
                     ->lockForUpdate()
-                    ->first();
-
-                if (! $payment) {
-                    throw new ContractException(404, 'resource_not_found', 'Payment not found.');
-                }
-
-                // Inline RSV-01/RSV-04 catch-up on this SO before verification commit.
-                $this->deadlineParticipant->processDueSoDeadlines([
-                    'chapter_id' => $chapterId,
-                    'evaluated_at' => $now->format('Y-m-d\TH:i:s.u\Z'),
-                    'so_ids' => [$payment->so_id],
-                    'candidate_commitments' => [],
-                ]);
+                    ->firstOrFail();
 
                 $current = PaymentResource::serialize($payment, $authority);
 
@@ -853,6 +841,12 @@ final class PaymentWorkflow
                         'Only pending_verification payments can be verified.',
                         $current,
                     );
+                }
+
+                if (BcMath::comp($input['verified_amount_php'], (string) $payment->amount_php) !== 0) {
+                    throw OpeningDraftInput::invalidInput([
+                        RepfInput::field('/verified_amount_php', 'Verified amount must equal the submitted payment amount.'),
+                    ]);
                 }
 
                 $accountCandidate = collect(SalesFinancePolicyResolver::activeAccountsFromPolicy($accountsPolicy, $chapterId))
@@ -1195,30 +1189,13 @@ final class PaymentWorkflow
                     return $this->replay($existing, $fingerprint, $authority);
                 }
 
-                $now = CarbonImmutable::instance(now('UTC'))->utc();
-
-                // Lock payment row first to read so_id, then process deadlines under canonical lock order.
-                $paymentPre = Payment::where('chapter_id', $chapterId)
+                $now = $this->evaluatePaymentDeadlines($chapterId, $payUuid);
+                $payment = Payment::where('chapter_id', $chapterId)
                     ->whereKey($payUuid)
+                    ->with(['allocations'])
                     ->lockForUpdate()
-                    ->first();
-
-                if (! $paymentPre) {
-                    throw new ContractException(404, 'resource_not_found', 'Payment not found.');
-                }
-
-                $this->deadlineParticipant->processDueSoDeadlines([
-                    'chapter_id' => $chapterId,
-                    'evaluated_at' => $now->format('Y-m-d\TH:i:s.u\Z'),
-                    'so_ids' => [$paymentPre->so_id],
-                    'candidate_commitments' => [],
-                ]);
-
-                // Canonical lock order: SO -> lines -> reservations -> payment -> allocations
-                $so = SalesOrder::where('chapter_id', $chapterId)
-                    ->whereKey($paymentPre->so_id)
-                    ->lockForUpdate()
-                    ->first();
+                    ->firstOrFail();
+                $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($payment->so_id)->lockForUpdate()->firstOrFail();
                 $lines = SalesOrderLine::where('so_id', $so->id)
                     ->orderBy('id')
                     ->lockForUpdate()
@@ -1229,11 +1206,6 @@ final class PaymentWorkflow
                     ->lockForUpdate()
                     ->get()
                     ->groupBy('so_line_id');
-                $payment = Payment::where('chapter_id', $chapterId)
-                    ->whereKey($payUuid)
-                    ->with(['allocations'])
-                    ->lockForUpdate()
-                    ->first();
                 $allVerifiedSoAllocs = PaymentCreditAllocation::where('chapter_id', $chapterId)
                     ->where('so_id', $so->id)
                     ->whereHas('payment', fn ($q) => $q->where('status', 'verified'))
@@ -1354,6 +1326,7 @@ final class PaymentWorkflow
                             $fundingIds,
                             $now,
                         );
+                        $lines->put($line->id, $updatedLine);
                         $soMutated = true;
                         $effects[] = [
                             'so_line_id' => $line->id,
@@ -1377,10 +1350,13 @@ final class PaymentWorkflow
                                     $lineActiveUnpaid = BcMath::add($lineActiveUnpaid, (string) $res->quantity_active);
                                 }
                             }
-                            $protectedQty = BcMath::min(
-                                $lineActiveUnpaid,
-                                Stage3FinanceInput::floorQuantityForCredit($unconsumedOnLine, $unitPrice, $scale)
-                            );
+                            $alreadyProtected = $reservationsByLine->get($line->id, collect())
+                                ->where('status', 'reserved_paid_protected')
+                                ->reduce(fn (string $total, SoStockReservation $reservation): string => BcMath::add($total, (string) $reservation->quantity_active), '0');
+                            $protectedQty = BcMath::min($lineActiveUnpaid, BcMath::max('0', BcMath::sub(
+                                Stage3FinanceInput::floorQuantityForCredit($unconsumedOnLine, $unitPrice, $scale),
+                                $alreadyProtected,
+                            )));
                             if (BcMath::isPositive($protectedQty)) {
                                 $this->transitions->promotePaidProtectedReservations(
                                     $chapterId,
@@ -1389,6 +1365,8 @@ final class PaymentWorkflow
                                     $payment->id,
                                     $now,
                                 );
+                                $reservationsByLine->put($line->id, SoStockReservation::where('so_line_id', $line->id)
+                                    ->orderBy('id')->lockForUpdate()->get());
                                 $soMutated = true;
                             }
                             $line->refresh();
@@ -1508,6 +1486,24 @@ final class PaymentWorkflow
 
             return $this->replay($existing, $fingerprint, $authority);
         }
+    }
+
+    private function evaluatePaymentDeadlines(string $chapterId, string $paymentId): CarbonImmutable
+    {
+        $soId = Payment::where('chapter_id', $chapterId)->whereKey($paymentId)->value('so_id');
+        if ($soId === null) {
+            throw new ContractException(404, 'resource_not_found', 'Payment not found.');
+        }
+
+        $result = $this->deadlineParticipant->processDueSoDeadlines([
+            'chapter_id' => $chapterId,
+            'trigger_mode' => 'inline_commit_time_lock',
+            'target_so_ids' => [$soId],
+            'public_http_bypass_used' => false,
+            'candidate_commitments' => [],
+        ]);
+
+        return CarbonImmutable::parse($result['evaluated_at'])->utc();
     }
 
     /**

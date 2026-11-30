@@ -14,5 +14,5 @@ interface CheckAndConsumeReleaseCoverageParticipantInterface
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
      */
-    public function checkAndConsumeReleaseCoverage(array $input): array;
+    public function checkAndConsumeReleaseCoverage(array $input, bool $consume = true): array;
 }

@@ -183,9 +183,10 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
         ]);
         $intent['approvals'] = [$approval];
 
-        $tester = new CommandTester(Artisan::all()['app:record-policy']);
-        $tester->setInputs([$this->operatorToken]);
-        $tester->execute(['--payload' => json_encode($intent, JSON_THROW_ON_ERROR)], ['interactive' => true]);
+        $result = app(\App\Services\Authority\ControlledSetup::class)->execute(
+            'recordPolicy', json_decode(json_encode($intent, JSON_THROW_ON_ERROR), flags: JSON_THROW_ON_ERROR), $this->operatorToken,
+        );
+        $this->assertSame('committed', $result['outcome'], json_encode($result));
 
         return $targetId;
     }
@@ -226,6 +227,7 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
             'net_total_php' => '750.00',
             'price_policy_status' => 'approved',
             'prepared_by' => $this->salesOfficerId,
+            'acceptance_summary' => ['accepted_at' => now('UTC')->subHour()->toISOString()],
         ]);
 
         $line = SalesOrderLine::create([
@@ -276,7 +278,9 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
             ->assertJsonPath('data.cost_exceeds_agreed_selling_amount', false)
             ->assertJsonPath('data.deposit_request_permitted', true)
             ->assertJsonPath('data.repf_funding_gate_eligible', false);
-        $this->assertNotNull($line1->fresh()->rsv_04_funding_expires_at);
+        $this->assertTrue($line1->fresh()->rsv_04_funding_expires_at->equalTo(
+            CarbonImmutable::parse($so1->acceptance_summary['accepted_at'])->addHours(48),
+        ));
 
         // 2) Cost exceedance (900.00 > 750.00) -> backorder_cost_review_required (RSV-06)
         [$so2, $line2] = $this->seedOrderLine('backorder_pending_cost', '3', '3', '250.00', 'CEBSO-2026-000052');
@@ -432,12 +436,27 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
         ]);
         $this->assertSame('cross_line_credit_forbidden', $crossLine['rejection_code']);
 
-        // PAY-06: consuming 1000.00 on line1 consumes BOTH procurement_funding (400) + release_coverage (600) once
-        $consumed = $releaseCoverage->checkAndConsumeReleaseCoverage([
+        $coverageInput = [
             'chapter_id' => $this->chapterId, 'actor_id' => $this->salesOfficerId, 'so_id' => $so->id,
             'customer_release_id' => (string) Str::uuid(), 'committed_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
-            'items' => [['so_line_id' => $line1->id, 'release_quantity' => '4', 'required_merchandise_value_php' => '1000.00']],
-        ]);
+            'items' => array_fill(0, 2, ['so_line_id' => $line1->id, 'release_quantity' => '2', 'required_merchandise_value_php' => '500.00']),
+        ];
+        $this->assertSame('ready', $releaseCoverage->checkAndConsumeReleaseCoverage($coverageInput, consume: false)['outcome']);
+        $this->assertSame('400.00', (string) $allocFunding->fresh()->unconsumed_release_coverage_php);
+        $this->assertSame('600.00', (string) $allocRelease->fresh()->unconsumed_release_coverage_php);
+
+        $overdraw = $coverageInput;
+        $overdraw['items'][1]['required_merchandise_value_php'] = '500.01';
+        $this->assertSame('insufficient_release_coverage', $releaseCoverage->checkAndConsumeReleaseCoverage($overdraw)['rejection_code']);
+        $this->assertSame('400.00', (string) $allocFunding->fresh()->unconsumed_release_coverage_php);
+
+        DB::beginTransaction();
+        $this->assertSame('ready', $releaseCoverage->checkAndConsumeReleaseCoverage($coverageInput)['outcome']);
+        DB::rollBack();
+        $this->assertSame('400.00', (string) $allocFunding->fresh()->unconsumed_release_coverage_php);
+        $this->assertSame('600.00', (string) $allocRelease->fresh()->unconsumed_release_coverage_php);
+
+        $consumed = $releaseCoverage->checkAndConsumeReleaseCoverage($coverageInput);
         $this->assertSame('ready', $consumed['outcome']);
         $this->assertTrue($consumed['consumed_items'][0]['includes_procurement_funding_credit']);
         $this->assertFalse($consumed['consumed_items'][0]['double_charged']);
@@ -446,40 +465,80 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
         $this->assertSame('0.00', (string) $allocRelease->fresh()->unconsumed_release_coverage_php);
     }
 
-    public function test_two_clocks_cli_partial_floor_protection_rsv04_lapse_si_adj_and_untouched_commitments(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([0, '250.00', '2', '3', '100.00'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([3, '250.01', '2.399', '2.601', '0.23'])]
+    public function test_two_clocks_cli_partial_floor_protection_rsv04_lapse_si_adj_and_untouched_commitments(
+        int $scale, string $price, string $protected, string $released, string $retained,
+    ): void
     {
         $now = CarbonImmutable::parse('2026-12-01T04:15:00.000000Z');
 
         $lotA = InventoryLot::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'variant_id' => $this->variantId,
             'location_id' => $this->locationId, 'unit_id' => $this->unitId, 'lot_code' => 'LOT-A',
-            'condition' => 'usable', 'custody' => 'stockroom', 'received_at' => $now->subDays(2), 'on_hand_quantity' => '9',
+            'condition' => 'USABLE', 'custody' => 'STOCKROOM', 'immediately_allocatable' => true, 'received_at' => $now->subDays(2), 'quantity_on_hand' => '5', 'original_quantity' => '5',
         ]);
 
+        $rfLot = InventoryLot::create([
+            'chapter_id' => $this->chapterId, 'variant_id' => $this->variantId, 'location_id' => $this->locationId,
+            'unit_id' => $this->unitId, 'lot_code' => 'LOT-RF', 'condition' => 'usable', 'custody' => 'booth',
+            'received_at' => $now->subDays(2), 'quantity_on_hand' => '4', 'original_quantity' => '4',
+        ]);
         // Untouched RF reservation
         $rf = InternalRf::create(['id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'requesting_unit_id' => (string) Str::uuid(), 'requester_user_id' => $this->salesOfficerId, 'status' => 'approved', 'version' => 1]);
         $rfLine = InternalRfLine::create(['id' => (string) Str::uuid(), 'rf_id' => $rf->id, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId, 'requested_quantity' => '4', 'approved_quantity' => '4']);
         StockReservation::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'source_type' => 'RF', 'source_id' => $rf->id, 'source_line_id' => $rfLine->id, 'rf_line_id' => $rfLine->id,
-            'lot_id' => $lotA->id, 'status' => 'ACTIVE', 'state' => 'active',
+            'lot_id' => $rfLot->id, 'status' => 'ACTIVE', 'state' => 'active',
             'quantity' => '4', 'committed_quantity' => '4', 'active_quantity' => '4', 'fulfilled_quantity' => '0', 'released_quantity' => '0',
         ]);
 
         // SO A: reserved_unpaid (5 units @ 250 = 1250), verified allocated 600.00 + unverified pending 650.00
         // At exact now == rsv_01_expires_at: pending does NOT extend clock; floor(600/250) = 2 protected, 3 released, 100.00 retained, 0.00 forfeited!
-        [$soA, $lineA] = $this->seedOrderLine('reserved_unpaid', '5', '0', '250.00', 'CEBSO-2026-000061');
-        $lineA->update(['reserved_quantity' => '5', 'rsv_01_expires_at' => $now]);
+        [$soA, $lineA] = $this->seedOrderLine('reserved_unpaid', '5', '0', $price, 'CEBSO-2026-000061');
+        $lineA->update(['quantity_scale' => $scale, 'reserved_quantity' => '5', 'rsv_01_expires_at' => $now]);
 
+        $priorProtected = null;
+        if ($scale === 3) {
+            $priorProtected = SoStockReservation::create([
+                'chapter_id' => $this->chapterId, 'so_id' => $soA->id, 'so_line_id' => $lineA->id,
+                'variant_id' => $this->variantId, 'unit_id' => $this->unitId, 'quantity_scale' => $scale,
+                'status' => 'reserved_paid_protected', 'quantity_reserved' => '1', 'quantity_active' => '1',
+                'quantity_consumed' => '0', 'quantity_released' => '0', 'version' => 1,
+            ]);
+            SoReservationLotInterval::create([
+                'chapter_id' => $this->chapterId, 'so_reservation_id' => $priorProtected->id,
+                'so_id' => $soA->id, 'so_line_id' => $lineA->id, 'lot_id' => $lotA->id,
+                'basis_segment_id' => $lotA->basis_segment_id ?? $lotA->id,
+                'offset_quantity' => '0', 'quantity' => '1', 'consumed_quantity' => '0',
+                'released_quantity' => '0', 'status' => 'active',
+            ]);
+            $secondDue = SoStockReservation::create([
+                'chapter_id' => $this->chapterId, 'so_id' => $soA->id, 'so_line_id' => $lineA->id,
+                'variant_id' => $this->variantId, 'unit_id' => $this->unitId, 'quantity_scale' => $scale,
+                'status' => 'reserved_unpaid', 'quantity_reserved' => '1', 'quantity_active' => '1',
+                'quantity_consumed' => '0', 'quantity_released' => '0', 'rsv_01_expires_at' => $now,
+                'version' => 1, 'created_at' => $now->subDays(2),
+            ]);
+            SoReservationLotInterval::create([
+                'chapter_id' => $this->chapterId, 'so_reservation_id' => $secondDue->id,
+                'so_id' => $soA->id, 'so_line_id' => $lineA->id, 'lot_id' => $lotA->id,
+                'basis_segment_id' => $lotA->basis_segment_id ?? $lotA->id,
+                'offset_quantity' => '1', 'quantity' => '1', 'consumed_quantity' => '0',
+                'released_quantity' => '0', 'status' => 'active',
+            ]);
+        }
+        $originalUnpaidQty = $scale === 3 ? '3' : '5';
         $resA = SoStockReservation::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'so_id' => $soA->id, 'so_line_id' => $lineA->id,
-            'variant_id' => $this->variantId, 'unit_id' => $this->unitId, 'quantity_scale' => 0, 'status' => 'reserved_unpaid',
-            'quantity_reserved' => '5', 'quantity_consumed' => '0', 'quantity_released' => '0', 'quantity_active' => '5',
-            'rsv_01_expires_at' => $now, 'version' => 1,
+            'variant_id' => $this->variantId, 'unit_id' => $this->unitId, 'quantity_scale' => $scale, 'status' => 'reserved_unpaid',
+            'quantity_reserved' => $originalUnpaidQty, 'quantity_consumed' => '0', 'quantity_released' => '0', 'quantity_active' => $originalUnpaidQty,
+            'rsv_01_expires_at' => $now, 'version' => 1, 'created_at' => $now->subDay(),
         ]);
         SoReservationLotInterval::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'so_reservation_id' => $resA->id,
-            'so_id' => $soA->id, 'so_line_id' => $lineA->id, 'lot_id' => $lotA->id, 'basis_segment_id' => (string) Str::uuid(),
-            'offset_quantity' => '0', 'quantity' => '5', 'consumed_quantity' => '0', 'released_quantity' => '0', 'status' => 'active',
+            'so_id' => $soA->id, 'so_line_id' => $lineA->id, 'lot_id' => $lotA->id, 'basis_segment_id' => $lotA->basis_segment_id ?? $lotA->id,
+            'offset_quantity' => $scale === 3 ? '2' : '0', 'quantity' => $originalUnpaidQty, 'consumed_quantity' => '0', 'released_quantity' => '0', 'status' => 'active',
         ]);
 
         $payA = Payment::create([
@@ -544,6 +603,59 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
             'allocated_by' => $this->financeId, 'allocated_by_json' => ['user_id' => $this->financeId, 'display_name' => 'Efren'], 'allocated_at' => $now->subDay(),
         ]);
 
+        $this->travelTo($now);
+        $deadlines = app(\App\Services\Sales\Participants\ProcessDueSoDeadlinesParticipantInterface::class);
+        $inline = $deadlines->processDueSoDeadlines([
+            'chapter_id' => $this->chapterId, 'trigger_mode' => 'inline_commit_time_lock',
+            'target_so_ids' => [$soA->id], 'candidate_commitments' => [], 'public_http_bypass_used' => false,
+        ]);
+        $this->assertSame('backorder_awaiting_deposit', $lineB->fresh()->demand_state);
+        $this->assertSame('reserved_paid_protected', $resA->fresh()->status);
+        $unpaid = SoStockReservation::where('so_line_id', $lineA->id)->where('status', 'payment_hold_reservation_expired')->sole();
+        $this->assertSame('payment_hold_reservation_expired', $unpaid->status);
+        $this->assertSame((float) $protected, (float) SoStockReservation::where('so_line_id', $lineA->id)
+            ->where('status', 'reserved_paid_protected')->sum('quantity_active'));
+        if ($priorProtected !== null) {
+            $this->assertSame(1.0, (float) $priorProtected->fresh()->quantity_active);
+        }
+        $this->assertSame((float) $released, (float) $unpaid->quantity_released);
+        $this->assertDatabaseHas('so_reservation_lot_intervals', [
+            'so_reservation_id' => $unpaid->id, 'status' => 'expired', 'released_quantity' => $released,
+        ]);
+
+        [$reuseSo, $reuseLine] = $this->seedOrderLine('unsplit', $released, '0', $price, 'CEBSO-2026-000063');
+        $reuseLine->update(['quantity_scale' => $scale]);
+        $stock = app(\App\Services\Sales\Participants\ReserveSoStockParticipantInterface::class);
+        $reuse = $stock->reserveSoStock([
+            'chapter_id' => $this->chapterId, 'so_id' => $reuseSo->id, 'actor_id' => $this->salesOfficerId,
+            'committed_at' => $now->toISOString(), 'candidate_lots' => [],
+            'lines' => [[
+                'so_line_id' => $reuseLine->id, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
+                'quantity_scale' => $scale, 'requested_quantity' => $released, 'protection_mode' => 'unpaid_rsv01',
+                'preferred_lot_ids' => [$lotA->id],
+            ]],
+        ]);
+        $this->assertSame('ready', $reuse['outcome'], json_encode($reuse));
+        $this->assertSame($released, $reuse['line_outcomes'][0]['reserved_quantity']);
+
+        $latePayments = app(\App\Services\Sales\ProcessDueSoDeadlinesService::class);
+        $soA->update(['order_kind' => 'preorder']);
+        $late = $latePayments->routeLateVerifiedPayment($soA, $lineA->fresh(), $payA, '300.00', $now, User::findOrFail($this->financeId));
+        $this->assertSame('routed_to_backorder_acceptance', $late['route_taken']);
+        $this->assertSame('backorder_awaiting_acceptance', $lineA->fresh()->demand_state);
+        $this->assertSame('payment_hold_reservation_expired', $unpaid->fresh()->status);
+
+        InventoryLot::create([
+            'chapter_id' => $this->chapterId, 'variant_id' => $this->variantId, 'location_id' => $this->locationId,
+            'unit_id' => $this->unitId, 'lot_code' => 'LOT-RESTOCK', 'condition' => 'USABLE', 'custody' => 'STOCKROOM', 'immediately_allocatable' => true,
+            'received_at' => $now, 'quantity_on_hand' => '2', 'original_quantity' => '2',
+        ]);
+        $lineA->update(['demand_state' => 'payment_hold_reservation_expired']);
+        $late = $latePayments->routeLateVerifiedPayment($soA, $lineA->fresh(), $payA, '300.00', $now, User::findOrFail($this->financeId));
+        $this->assertSame('new_reserved_paid_protected', $late['route_taken']);
+        $this->assertSame('reserved_paid_protected', $lineA->fresh()->demand_state);
+        $this->assertSame($unpaid->rsv_01_expires_at->toISOString(), $late['expired_at']);
+
         // Run durable Artisan CLI catch-up seam with --evaluated-at and --json
         $cliTester = new CommandTester(Artisan::all()['sales-orders:process-due-deadlines']);
         $exit = $cliTester->execute([
@@ -555,22 +667,24 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
 
         $out = json_decode(trim($cliTester->getDisplay(true)), true, flags: JSON_THROW_ON_ERROR);
         $this->assertSame('now >= expires_at', $out['boundary_rule_applied']);
-        $this->assertSame('partial_floor_protected_and_unpaid_released', $out['rsv_01_outcomes'][0]['action']);
-        $this->assertSame('2', $out['rsv_01_outcomes'][0]['protected_paid_quantity']);
-        $this->assertSame('3', $out['rsv_01_outcomes'][0]['released_unpaid_quantity']);
-        $this->assertSame('100.00', $out['rsv_01_outcomes'][0]['retained_fractional_credit_php']);
-        $this->assertSame('0.00', $out['rsv_01_outcomes'][0]['credit_forfeited_php']);
-        $this->assertTrue($out['rsv_01_outcomes'][0]['expiry_alert_active']);
+        $partial = collect($inline['rsv_01_outcomes'])->firstWhere('reservation_id', $resA->id);
+        $this->assertSame('partial_floor_protected_and_unpaid_released', $partial['action']);
+        $this->assertSame($released, $partial['released_unpaid_quantity']);
+        $this->assertSame($retained, $partial['retained_fractional_credit_php']);
+        $this->assertSame('0.00', $partial['credit_forfeited_php']);
+        $this->assertTrue($partial['expiry_alert_active']);
 
         $this->assertSame('lapsed_with_partial_deposit_obligation', $out['rsv_04_outcomes'][0]['action']);
+        $this->assertSame('backorder_unfunded_lapsed', $out['rsv_04_outcomes'][0]['to_demand_state']);
+        $this->assertSame('backorder_unfunded_lapsed', $lineB->fresh()->demand_state);
         $this->assertTrue($out['rsv_04_outcomes'][0]['automatic_si_adjustment_posted']);
         $this->assertSame('-750.00', $out['rsv_04_outcomes'][0]['si_adjustment_amount_php']);
         $this->assertSame('partial_deposit_unfunded_lapse', $out['rsv_04_outcomes'][0]['stage4_obligation']['kind']);
         $this->assertSame('200.00', $out['rsv_04_outcomes'][0]['stage4_obligation']['amount_php']);
         $this->assertSame('0.00', $out['rsv_04_outcomes'][0]['credit_forfeited_php']);
 
-        $this->assertSame('rf_reservation', $out['untouched_commitments'][0]['commitment_kind']);
-        $this->assertSame('0', $out['untouched_commitments'][0]['released_quantity']);
+        $rfOutcome = collect($out['untouched_commitments'])->firstWhere('commitment_kind', 'rf_reservation');
+        $this->assertSame('0', $rfOutcome['released_quantity']);
 
         // SI B automatically adjusted in DB, and RF reservation completely untouched in DB
         $this->assertSame('adjusted', $siB->fresh()->status);

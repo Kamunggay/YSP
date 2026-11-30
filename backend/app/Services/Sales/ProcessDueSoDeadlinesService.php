@@ -63,9 +63,12 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
         CarbonImmutable $evaluatedAt,
         User $actor,
     ): array {
-        $expiredAt = $line->rsv_01_expires_at
-            ? CarbonImmutable::instance($line->rsv_01_expires_at)->utc()
-            : $evaluatedAt;
+        $originalExpiry = SoStockReservation::where('so_line_id', $line->id)
+            ->where('status', 'payment_hold_reservation_expired')
+            ->orderByDesc('rsv_01_expires_at')
+            ->lockForUpdate()
+            ->first()?->rsv_01_expires_at;
+        $expiredAt = $originalExpiry?->toImmutable()->utc() ?? $evaluatedAt;
         $verifiedAt = $payment->verified_at
             ? CarbonImmutable::instance($payment->verified_at)->utc()
             : $evaluatedAt;
@@ -89,11 +92,14 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
         $stage4Obligation = null;
 
         if (BcMath::isPositive($qtyToReserve)) {
+            $priorShortage = $line->shortage_quantity;
+            $priorBackordered = $line->backordered_quantity;
             $resResult = $this->reserveParticipant->reserveSoStock([
                 'chapter_id' => $so->chapter_id,
                 'so_id' => $so->id,
                 'actor_id' => $actor->id,
-                'evaluated_at' => $evaluatedAt->format('Y-m-d\TH:i:s.u\Z'),
+                'committed_at' => $evaluatedAt->format('Y-m-d\TH:i:s.u\Z'),
+                'candidate_lots' => [],
                 'lines' => [
                     [
                         'so_line_id' => $line->id,
@@ -101,25 +107,31 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
                         'unit_id' => $line->unit_id,
                         'quantity_scale' => $scale,
                         'requested_quantity' => $qtyToReserve,
-                        'protect_as_paid' => true,
-                        'payment_id' => $payment->id,
+                        'protection_mode' => 'paid_protected',
+                        'preferred_lot_ids' => [],
+                        'protected_by_payment_id' => $payment->id,
                     ],
                 ],
             ]);
 
-            $lineResult = $resResult['lines'][0] ?? null;
+            $lineResult = $resResult['line_outcomes'][0] ?? null;
             $reservedNow = is_array($lineResult) ? BcMath::format((string) ($lineResult['reserved_quantity'] ?? '0'), $scale) : BcMath::format('0', $scale);
 
             if (BcMath::isPositive($reservedNow)) {
                 $routeTaken = 'new_reserved_paid_protected';
                 $line->refresh();
                 $line->update([
-                    'demand_state' => 'reserved_paid_protected',
                     'expiry_alert_active' => true,
                     'updated_at' => $evaluatedAt,
                 ]);
-            } elseif (($resResult['shortage_detected'] ?? false) === true && ($line->demand_state ?? '') === 'backorder_awaiting_acceptance') {
+            } elseif (($lineResult['demand_state'] ?? null) === 'backorder_awaiting_acceptance' && $so->order_kind === 'preorder') {
                 $routeTaken = 'routed_to_backorder_acceptance';
+            } elseif (is_array($lineResult)) {
+                $line->refresh()->update([
+                    'demand_state' => 'payment_hold_reservation_expired',
+                    'shortage_quantity' => $priorShortage,
+                    'backordered_quantity' => $priorBackordered,
+                ]);
             }
         }
 
@@ -351,7 +363,7 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
                         'quantity_scale' => $scale,
                         'action' => $hasPartialDeposit ? 'lapsed_with_partial_deposit_obligation' : 'lapsed_unfunded',
                         'from_demand_state' => 'backorder_awaiting_deposit',
-                        'to_demand_state' => 'backorder_funding_expired',
+                        'to_demand_state' => 'backorder_unfunded_lapsed',
                         'lapsed_backorder_quantity' => $qty,
                         'approved_procurement_cost_php' => $approvedCost,
                         'verified_designated_funding_php' => $designated,
@@ -387,17 +399,19 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
      */
     private function evaluateLiveDatabase(array $input): array
     {
+        $mode = $input['trigger_mode'] ?? 'scheduled_catch_up';
         $evaluatedAt = isset($input['evaluated_at']) && is_string($input['evaluated_at']) && $input['evaluated_at'] !== ''
             ? CarbonImmutable::parse($input['evaluated_at'])->utc()
             : CarbonImmutable::instance(now('UTC'))->utc();
         $chapterId = is_string($input['chapter_id'] ?? null) && $input['chapter_id'] !== '' ? (string) $input['chapter_id'] : null;
-        $soIds = is_array($input['so_ids'] ?? null) && $input['so_ids'] !== [] ? array_values($input['so_ids']) : null;
+        $soIds = is_array($input['target_so_ids'] ?? null) ? array_values($input['target_so_ids']) : null;
         $actorId = is_string($input['actor_id'] ?? null) && $input['actor_id'] !== '' ? (string) $input['actor_id'] : null;
 
         // Canonical Lock 1: sales_orders
-        $soQuery = SalesOrder::query()
-            ->whereIn('status', ['approved', 'partially_fulfilled'])
-            ->orderBy('id');
+        $soQuery = SalesOrder::query()->orderBy('id');
+        if ($mode !== 'inline_commit_time_lock') {
+            $soQuery->whereIn('status', ['approved', 'partially_fulfilled']);
+        }
         if ($chapterId !== null) {
             $soQuery->where('chapter_id', $chapterId);
         }
@@ -413,7 +427,9 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
         $emitted = [];
 
         if ($targetSoIds === []) {
-            $this->collectUntouchedRfCommitments($chapterId, $untouched);
+            if ($mode !== 'inline_commit_time_lock') {
+                $this->collectUntouchedRfCommitments($chapterId, $untouched);
+            }
 
             return [
                 'outcome' => 'ready',
@@ -470,10 +486,18 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
             ->get();
         unset($existingObligations);
 
+        if (! isset($input['evaluated_at'])) {
+            $evaluatedAt = CarbonImmutable::instance(now('UTC'))->utc();
+        }
+
         $mutatedSoIds = [];
+        $protectedByLine = $reservations->where('status', 'reserved_paid_protected')->groupBy('so_line_id');
+        $creditByLine = [];
+        $protectedQuantityByLine = [];
+        $protectionBudget = [];
 
         // 1) Process due RSV-01 unpaid available-stock reservations (now >= rsv_01_expires_at)
-        foreach ($reservations as $res) {
+        foreach ($reservations->sortBy([['created_at', 'asc'], ['id', 'asc']]) as $res) {
             if ($res->status === 'reserved_paid_protected' || $res->status === 'backorder_replenished_protected') {
                 $so = $orders->get($res->so_id);
                 $line = $linesById->get($res->so_line_id);
@@ -517,7 +541,7 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
 
             $so = $orders->get($res->so_id);
             $line = $linesById->get($res->so_line_id);
-            if (! $so || ! $line) {
+            if (! $so || ! $line || ! in_array($so->status, ['approved', 'partially_fulfilled'], true)) {
                 continue;
             }
 
@@ -526,40 +550,48 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
             $unitPrice = BcMath::format((string) ($line->effective_unit_price_php ?? '0.00'), 2);
             $lineAllocs = $allocationsByLine->get($line->id, collect());
 
-            $unconsumedCredit = '0.00';
-            foreach ($lineAllocs as $al) {
-                if ($al->purpose === 'release_coverage') {
-                    $unconsumedCredit = BcMath::add($unconsumedCredit, (string) $al->unconsumed_release_coverage_php);
-                }
+            if (! isset($protectionBudget[$line->id])) {
+                $creditByLine[$line->id] = $lineAllocs->where('purpose', 'release_coverage')
+                    ->reduce(fn (string $total, PaymentCreditAllocation $allocation): string => BcMath::add($total, (string) $allocation->unconsumed_release_coverage_php), '0.00');
+                $protectedQuantityByLine[$line->id] = $protectedByLine->get($line->id, collect())
+                    ->reduce(fn (string $total, SoStockReservation $reservation): string => BcMath::add($total, (string) $reservation->quantity_active), '0');
+                $protectionBudget[$line->id] = BcMath::max('0', BcMath::sub(
+                    Stage3FinanceInput::floorQuantityForCredit($creditByLine[$line->id], $unitPrice, $scale),
+                    $protectedQuantityByLine[$line->id],
+                ));
             }
-            $unconsumedCredit = BcMath::format($unconsumedCredit, 2);
 
-            $protectedQty = BcMath::min($origActive, Stage3FinanceInput::floorQuantityForCredit($unconsumedCredit, $unitPrice, $scale));
-            $releasedQty = BcMath::max('0', BcMath::sub($origActive, $protectedQty));
+            $protectedQty = BcMath::min($origActive, $protectionBudget[$line->id]);
+            $protectionBudget[$line->id] = BcMath::sub($protectionBudget[$line->id], $protectedQty);
+            $protectedQuantityByLine[$line->id] = BcMath::add($protectedQuantityByLine[$line->id], $protectedQty);
+            $releasedQty = BcMath::sub($origActive, $protectedQty);
 
-            $usedCredit = BigDecimal::of($protectedQty)->multipliedBy(BigDecimal::of($unitPrice))->toScale(2, RoundingMode::HalfUp);
-            $retained = BigDecimal::of($unconsumedCredit)->minus($usedCredit)->toScale(2);
+            $usedCredit = BigDecimal::of($protectedQuantityByLine[$line->id])->multipliedBy($unitPrice);
+            $retained = BigDecimal::of($creditByLine[$line->id])->minus($usedCredit)->toScale(2, RoundingMode::HalfUp);
             if ($retained->isNegative()) {
                 $retained = BigDecimal::zero()->toScale(2);
             }
 
             $fromState = (string) ($line->demand_state ?? 'reserved_unpaid');
-            $winningPaymentId = $lineAllocs->first()?->payment_id;
+            $winningPaymentId = $lineAllocs->firstWhere('purpose', 'release_coverage')?->payment_id;
+            $unpaidId = $res->id;
 
             if (BcMath::isPositive($protectedQty) && $winningPaymentId !== null) {
-                $this->transitions->promotePaidProtectedReservations(
+                $promotion = $this->transitions->promotePaidProtectedReservations(
                     $so->chapter_id,
                     $so->id,
                     [$line->id => $protectedQty],
                     $winningPaymentId,
                     $evaluatedAt,
+                    $res->id,
                 );
+                $unpaidId = $promotion['split_unpaid_ids'][0] ?? $res->id;
             }
 
             if (BcMath::isPositive($releasedQty)) {
                 $this->transitions->expireUnpaidReservation(
                     $so->chapter_id,
-                    $res->id,
+                    $unpaidId,
                     $evaluatedAt,
                     'RSV-01 unpaid 48-hour hold window elapsed without full verified payment.',
                 );
@@ -588,7 +620,7 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
                 'original_reserved_quantity' => $origActive,
                 'protected_paid_quantity' => BcMath::format($protectedQty, $scale),
                 'released_unpaid_quantity' => BcMath::format($releasedQty, $scale),
-                'allocated_line_credit_php' => $unconsumedCredit,
+                'allocated_line_credit_php' => BcMath::format($creditByLine[$line->id], 2),
                 'retained_fractional_credit_php' => BcMath::format($retained->__toString(), 2),
                 'credit_forfeited_php' => '0.00',
                 'protected_reservation_expires_at' => null,
@@ -602,7 +634,7 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
         // 2) Process due RSV-04 backorder funding deadlines & untouched funded backorders
         foreach ($lines as $line) {
             $so = $orders->get($line->so_id);
-            if (! $so) {
+            if (! $so || ! in_array($so->status, ['approved', 'partially_fulfilled'], true)) {
                 continue;
             }
             $scale = (int) $line->quantity_scale;
@@ -744,7 +776,7 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
                 'quantity_scale' => $scale,
                 'action' => BcMath::isPositive($designated) ? 'lapsed_with_partial_deposit_obligation' : 'lapsed_unfunded',
                 'from_demand_state' => 'backorder_awaiting_deposit',
-                'to_demand_state' => 'backorder_funding_expired',
+                'to_demand_state' => 'backorder_unfunded_lapsed',
                 'lapsed_backorder_quantity' => $lapsedQty,
                 'approved_procurement_cost_php' => BcMath::isPositive($approvedCost) ? $approvedCost : '0.01',
                 'verified_designated_funding_php' => $designated,

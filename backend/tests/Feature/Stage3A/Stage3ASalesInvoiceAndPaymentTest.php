@@ -20,13 +20,11 @@ use App\Models\User;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use OTPHP\TOTP;
-use Symfony\Component\Console\Tester\CommandTester;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
 
@@ -259,9 +257,10 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
         ]);
         $intent['approvals'] = [$approval];
 
-        $tester = new CommandTester(Artisan::all()['app:record-policy']);
-        $tester->setInputs([$this->operatorToken]);
-        $tester->execute(['--payload' => json_encode($intent, JSON_THROW_ON_ERROR)], ['interactive' => true]);
+        $result = app(\App\Services\Authority\ControlledSetup::class)->execute(
+            'recordPolicy', json_decode(json_encode($intent, JSON_THROW_ON_ERROR), flags: JSON_THROW_ON_ERROR), $this->operatorToken,
+        );
+        $this->assertSame('committed', $result['outcome'], json_encode($result));
     }
 
     /** @return array{so: SalesOrder, line: SalesOrderLine} */
@@ -624,6 +623,32 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
 
         // 5) Verify GCash submission $payId & allocate to procurement_funding
         $verPaper = $this->uploadEvidence($this->chapterId, $this->financeId, 'payment_verification_proof', $payId, 'Bank match');
+        $beforeMismatch = [];
+        foreach (['payment_histories', 'payment_credit_allocations', 'verified_payment_references', 'reference_sequences', 'domain_notification_outbox'] as $table) {
+            $beforeMismatch[$table] = DB::table($table)->count();
+        }
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/payments/{$payId}/verify", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'payment_account_id' => $this->gcashAccountId,
+                'channel' => 'gcash',
+                'verified_amount_php' => '399.99',
+                'channel_transaction_reference' => 'GCASH-SHARED-REF-001',
+                'actual_received_at' => '2026-11-29T04:25:00.000000Z',
+                'direct_finance_cash_self_verification' => false,
+                'evidence_id' => $verPaper['evidence_id'],
+                'evidence_version_id' => $verPaper['version_id'],
+                'evidence_sha256' => $verPaper['sha256'],
+                'verification_notes' => 'GCash matched and OR issued.',
+            ])
+            ->assertUnprocessable();
+        $this->assertDatabaseHas('payments', ['id' => $payId, 'status' => 'pending_verification', 'amount_php' => '400.00', 'or_reference' => null]);
+
+        foreach ($beforeMismatch as $table => $count) {
+            $this->assertDatabaseCount($table, $count);
+        }
+
         $verified = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/payments/{$payId}/verify", [
                 'expected_version' => 1,
