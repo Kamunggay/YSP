@@ -89,6 +89,9 @@ final class ChapterAuthority
         'sales_orders.review' => ['SALES_REVIEWER', 'FINANCE'],
         'sales_orders.reserve' => ['SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'CHAPTER_HEAD'],
         'sales_orders.cancel' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'sales_invoices.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'customer_releases.prepare' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
         'sales_operations.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
     ];

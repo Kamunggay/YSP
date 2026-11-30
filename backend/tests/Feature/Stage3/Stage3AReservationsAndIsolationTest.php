@@ -36,6 +36,8 @@ use App\Services\Shared\CanonicalJson;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
@@ -312,6 +314,7 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->postLot('LOT-PARTIAL', 3);
         $so = $this->seedApprovedOrder('5');
         $lineId = $so->lines->first()->id;
+        SalesOrderLine::findOrFail($lineId)->update(['approved_procurement_cost_php' => '200.00']);
 
         $reserved = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/reservations", [
@@ -416,6 +419,8 @@ class Stage3AReservationsAndIsolationTest extends TestCase
                 'notes' => 'Head records acceptance without evidence.read.',
             ])
             ->assertOk()
+            ->assertJsonPath('data.lines.0.demand_state', 'backorder_pending_cost')
+            ->assertJsonPath('data.lines.0.rsv_04_funding_expires_at', null)
             ->assertJsonPath('data.acceptance_summary.evidence_binding', null);
 
         // Replay & recovery by CHAPTER_HEAD also redact evidence_binding while SALES_OFFICER retains access on GET
@@ -683,6 +688,148 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->assertSame(1, DomainNotificationOutbox::where('event_name', 'stage2.repf.changed.v1')->where('resource_id', $repf->id)->count());
         $this->assertSame(1, DomainNotificationOutbox::where('event_name', 'stage2.purchase-order.changed.v1')->where('resource_id', $po->id)->count());
         $this->assertSame(1, FinancialResolutionObligation::where('so_id', $fundedSo->id)->where('status', 'pending_stage4_resolution')->count());
+    }
+
+    public function test_funded_cancellation_records_verified_credit_and_receipt_ids(): void
+    {
+        if (DB::getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('Finance producer is absent; SQLite fixture DDL is rolled back with the test.');
+        }
+
+        // The Finance producer owns these tables once its implementation lands.
+        Schema::create('payments', function ($table): void {
+            $table->uuid('id')->primary();
+            $table->uuid('chapter_id');
+            $table->uuid('so_id');
+            $table->string('verification_state');
+        });
+        Schema::create('official_receipts', function ($table): void {
+            $table->uuid('id')->primary();
+            $table->uuid('chapter_id');
+            $table->uuid('payment_id');
+            $table->decimal('amount', 14, 2);
+        });
+        Schema::create('payment_credit_allocations', function ($table): void {
+            $table->uuid('id')->primary();
+            $table->uuid('chapter_id');
+            $table->uuid('payment_id');
+            $table->uuid('so_line_id');
+            $table->decimal('amount_php', 14, 2);
+            $table->decimal('consumed_release_coverage_php', 14, 2);
+        });
+
+        $order = $this->seedApprovedOrder('5');
+        $line = $order->lines->firstOrFail();
+        $chapter = ['chapter_id' => $this->chapterId];
+        $payment = (string) Str::uuid();
+        $receipt = (string) Str::uuid();
+        DB::table('payments')->insert($chapter + ['id' => $payment, 'so_id' => $order->id, 'verification_state' => 'verified']);
+        DB::table('official_receipts')->insert($chapter + ['id' => $receipt, 'payment_id' => $payment, 'amount' => '200.00']);
+        DB::table('payment_credit_allocations')->insert($chapter + [
+            'id' => (string) Str::uuid(), 'payment_id' => $payment, 'so_line_id' => $line->id,
+            'amount_php' => '140.00', 'consumed_release_coverage_php' => '40.00',
+        ]);
+        $obligations = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$order->id}/cancel", [
+                'expected_version' => 1, 'expected_material_version' => 1,
+                'reason' => 'Buyer canceled after verification.', 'cancel_line_ids' => null,
+            ])
+            ->assertOk()->assertJsonPath('data.blocks_so_closure', true)
+            ->assertJsonCount(2, 'data.financial_resolution_obligations')
+            ->json('data.financial_resolution_obligations');
+
+        $this->assertSame('100.00', collect($obligations)->firstWhere('so_line_id', $line->id)['amount_php']);
+        $this->assertSame('60.00', collect($obligations)->firstWhere('so_line_id', null)['amount_php']);
+        foreach ($obligations as $obligation) {
+            $this->assertSame([$receipt], $obligation['or_ids']);
+            $this->assertTrue($obligation['read_only_in_stage3']);
+            $this->assertTrue($obligation['blocks_so_closure']);
+        }
+    }
+
+    public function test_review_picker_filters_duties_and_independence_before_pagination(): void
+    {
+        config(['app.key' => 'base64:'.base64_encode(random_bytes(32))]);
+        $first = $this->seedApprovedOrder('1');
+        $other = $this->seedApprovedOrder('1');
+        $self = $this->seedApprovedOrder('1');
+        $approved = $this->seedApprovedOrder('1');
+        foreach ([$first, $other, $self, $approved] as $order) {
+            $order->update(['notes' => 'Parish preorder']);
+        }
+        $first->update(['status' => 'pending_review', 'created_at' => now()->subDay()]);
+        $other->update(['status' => 'pending_review']);
+        $self->update(['status' => 'pending_review', 'prepared_by' => $this->salesReviewerId]);
+        $url = "/api/v1/chapters/{$this->chapterId}/sales-orders?eligible_for=review&limit=1";
+        $this->asBrowserOfficer($this->salesOfficerId)->get($url)->assertOk()->assertJsonCount(0, 'data');
+        $pageUrl = $url.'&q=PARISH';
+        $page = $this->asBrowserOfficer($this->salesReviewerId)->get($pageUrl)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $other->id);
+        $next = $pageUrl.'&cursor='.rawurlencode($page->json('page.next_cursor'));
+        $this->asBrowserOfficer($this->salesReviewerId)->get($next)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $first->id)
+            ->assertJsonPath('page.next_cursor', null);
+        DutyGrant::where('user_id', $this->salesReviewerId)->where('duty_code', 'SALES_REVIEWER')
+            ->firstOrFail()->replicate()->fill(['duty_code' => 'SALES_OFFICER'])->save();
+        DutyGrant::where('user_id', $this->salesReviewerId)->where('duty_code', 'SALES_REVIEWER')
+            ->update(['status' => 'revoked']);
+        $this->asBrowserOfficer($this->salesReviewerId)->get($next)->assertConflict()->assertJsonPath('error.code', 'snapshot_stale');
+        $this->asBrowserOfficer($this->salesReviewerId)->get($pageUrl)->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_acceptance_rejects_excess_and_releases_only_declined_intervals(): void
+    {
+        $this->postLot('LOT-ACCEPTANCE', 6);
+        $so = $this->seedApprovedOrder('4');
+        $first = $so->lines->firstOrFail();
+        $second = $first->replicate()->fill(['line_number' => 2]);
+        $second->save();
+        $url = "/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}";
+        $post = fn (string $suffix, array $body) => $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+            ->postJson($url.$suffix, $body);
+        $post('/reservations', [
+            'expected_version' => 1, 'expected_material_version' => 1, 'mode' => 'targeted',
+            'targets' => [['so_line_id' => $first->id, 'preferred_lot_ids' => [(string) Str::uuid()], '~/' => true]],
+        ])->assertUnprocessable()->assertJsonPath('error.code', 'invalid_input')
+            ->assertJsonPath('error.fields.0.code', 'unexpected_field')
+            ->assertJsonPath('error.fields.0.pointer', '/targets/0/~0~1');
+        $split = $post('/reservations', [
+            'expected_version' => 1, 'expected_material_version' => 1, 'mode' => 'deterministic', 'targets' => [],
+        ])->assertOk()->json('data');
+        $body = [
+            'expected_version' => $split['version'], 'expected_material_version' => $split['material_version'],
+            'accepted_at' => '2026-11-26T09:00:00.000000Z', 'channel' => 'phone', 'notes' => null,
+            'evidence_id' => null, 'evidence_version_id' => null, 'evidence_sha256' => null,
+        ];
+        $line = [
+            'so_line_id' => $first->id, 'accepted_available_quantity' => '2',
+            'accepted_backorder_quantity' => '0', 'declined_quantity' => '2',
+        ];
+        foreach ([
+            ['full', $line],
+            ['decline', $line],
+            ['partial', array_replace($line, ['accepted_available_quantity' => '2.0'])],
+            ['backorder', array_replace($line, ['accepted_backorder_quantity' => '2', 'declined_quantity' => '0'])],
+        ] as [$decision, $lineDecision]) {
+            $post('/acceptance', $body + ['decision' => $decision, 'line_decisions' => [$lineDecision]])
+                ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        }
+        $post('/acceptance', $body + ['decision' => 'partial', 'line_decisions' => [$line + ['a/~b' => true]]])
+            ->assertUnprocessable()->assertJsonPath('error.code', 'invalid_input')
+            ->assertJsonPath('error.fields.0.code', 'unexpected_field')
+            ->assertJsonPath('error.fields.0.pointer', '/line_decisions/0/a~1~0b');
+        $post('/acceptance', $body + ['decision' => 'partial', 'line_decisions' => [$line]])
+            ->assertOk()->assertJsonPath('data.lines.0.reserved_quantity', '2')
+            ->assertJsonPath('data.lines.0.canceled_quantity', '2')
+            ->assertJsonPath('data.lines.0.rsv_01_expires_at', $split['lines'][0]['rsv_01_expires_at'])
+            ->assertJsonPath('data.lines.1.reserved_quantity', '2');
+        $so->refresh();
+        $post('/acceptance', array_replace($body, [
+            'expected_version' => $so->version, 'expected_material_version' => $so->material_version,
+        ]) + ['decision' => 'decline', 'line_decisions' => [array_replace($line, [
+            'so_line_id' => $second->id, 'accepted_available_quantity' => '0', 'declined_quantity' => '4',
+        ])]])->assertOk()->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.lines.0.reserved_quantity', '2')->assertJsonPath('data.lines.1.demand_state', 'canceled');
     }
 
     public function test_transition_guards_object_as_list_validation_and_partially_fulfilled_decline(): void

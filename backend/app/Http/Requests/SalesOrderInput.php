@@ -194,10 +194,24 @@ final class SalesOrderInput
                 }
             }
 
-            $payload = json_decode(json_encode($raw, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
-            foreach (array_diff(array_keys($payload), array_keys($rules)) as $extra) {
-                $errors[] = RepfInput::field('/'.str_replace(['~', '/'], ['~0', '~1'], $extra), 'This field is not accepted.', 'unexpected_field');
+            foreach (['lines', 'targets', 'line_decisions'] as $list) {
+                $itemRule = $rules["$list.*"][1] ?? null;
+                if ($itemRule === null || ! is_array($raw->$list ?? null)) {
+                    continue;
+                }
+                $allowed = explode(',', substr($itemRule, strlen('array:')));
+                $rules["$list.*"][1] = 'array';
+                foreach (array_slice($raw->$list, 0, 100) as $index => $item) {
+                    if ($item instanceof stdClass) {
+                        self::rejectUnknownFields((array) $item, $allowed, "/$list/$index", $errors);
+                    } elseif ($list === 'targets' && ($raw->mode ?? null) !== 'targeted') {
+                        $errors[] = RepfInput::field("/$list/$index", 'Target entry must be an object.', 'invalid_type');
+                    }
+                }
             }
+
+            $payload = json_decode(json_encode($raw, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+            self::rejectUnknownFields($payload, array_keys($rules), '', $errors);
 
             $validator = Validator::make($payload, $rules);
             foreach ($validator->errors()->messages() as $field => $messages) {
@@ -213,6 +227,14 @@ final class SalesOrderInput
 
             return $payload;
         });
+    }
+
+    private static function rejectUnknownFields(array $object, array $allowed, string $prefix, array &$errors): void
+    {
+        foreach (array_diff(array_keys($object), $allowed) as $extra) {
+            $key = str_replace(['~', '/'], ['~0', '~1'], (string) $extra);
+            $errors[] = RepfInput::field("$prefix/$key", 'This field is not accepted.', 'unexpected_field');
+        }
     }
 
     /** @param list<string> $fields */

@@ -13,6 +13,7 @@ use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
@@ -421,6 +422,33 @@ class Stage3ASalesOrderLifecycleTest extends TestCase
             ])
             ->assertOk()
             ->json('data');
+
+        $submitUrl = "/api/v1/chapters/{$this->chapterId}/sales-orders/{$soId}/submit";
+        $submitInput = ['expected_version' => $v3['version'], 'expected_material_version' => $v3['material_version'], 'notes' => null];
+        $snapshots = [];
+        foreach (['action_receipts', 'sales_order_history', 'domain_notification_outbox', 'reference_sequences'] as $table) {
+            $snapshots[$table] = DB::table($table)->count();
+        }
+        $salesGrant = DutyGrant::where('user_id', $this->salesOfficerId)->where('duty_code', 'SALES_OFFICER')->firstOrFail();
+        foreach ([
+            [$buyer, ['status' => 'archived'], ['status' => 'active'], 409, 'invalid_transition'],
+            [$buyer, ['material_version' => 2], ['material_version' => 1], 409, 'material_version_conflict'],
+            [CatalogueVariant::findOrFail($this->variantId), ['state' => 'retired'], ['state' => 'active'], 422, 'invalid_input'],
+            [CatalogueUnit::findOrFail($this->unitId), ['state' => 'retired'], ['state' => 'active'], 422, 'invalid_input'],
+            [$salesGrant, ['status' => 'revoked'], ['status' => 'active'], 403, 'duty_denied'],
+        ] as [$record, $changed, $restored, $status, $error]) {
+            $record->update($changed);
+            $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+                ->postJson($submitUrl, $submitInput)->assertStatus($status)->assertJsonPath('error.code', $error);
+            $record->update($restored);
+            $unchanged = SalesOrder::findOrFail($soId);
+            $this->assertSame('draft', $unchanged->status);
+            $this->assertSame($v3['version'], $unchanged->version);
+            $this->assertNull($unchanged->so_reference);
+            foreach ($snapshots as $table => $count) {
+                $this->assertDatabaseCount($table, $count);
+            }
+        }
 
         $submitted = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soId}/submit", [
