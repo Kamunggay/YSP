@@ -1348,6 +1348,13 @@ final class PaymentWorkflow
                             $alreadyProtected,
                         ));
 
+                        $expiredHoldWithOpenDemand = $fromDemandState === 'payment_hold_reservation_expired'
+                            || ($fromDemandState === 'reserved_paid_protected' && $line->expiry_alert_active
+                                && BcMath::comp((string) $line->ordered_quantity, BcMath::add(
+                                    (string) $line->reserved_quantity,
+                                    BcMath::add((string) $line->fulfilled_quantity, (string) $line->canceled_quantity),
+                                )) > 0);
+
                         if ($fromDemandState === 'reserved_unpaid') {
                             $lineActiveUnpaid = $lineReservations->where('status', 'reserved_unpaid')
                                 ->reduce(fn (string $total, SoStockReservation $reservation): string => BcMath::add($total, (string) $reservation->quantity_active), '0');
@@ -1370,7 +1377,7 @@ final class PaymentWorkflow
                                 'from_demand_state' => $fromDemandState,
                                 'to_demand_state' => (string) ($line->demand_state ?? $fromDemandState),
                             ];
-                        } elseif ($fromDemandState === 'payment_hold_reservation_expired' && BcMath::isPositive($additionalPaidQuantity)) {
+                        } elseif ($expiredHoldWithOpenDemand && BcMath::isPositive($additionalPaidQuantity)) {
                             $availableCredit = (string) BigDecimal::of($unconsumedOnLine)->minus(BigDecimal::of($alreadyProtected)->multipliedBy($unitPrice));
                             $this->deadlines->routeLateVerifiedPayment($so, $line, $payment, $amt, $now, $actor, $availableCredit);
                             $soMutated = true;

@@ -93,6 +93,7 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
         $stage4Obligation = null;
 
         if (BcMath::isPositive($qtyToReserve)) {
+            $priorDemandState = $line->demand_state;
             $priorShortage = $line->shortage_quantity;
             $priorBackordered = $line->backordered_quantity;
             $resResult = $this->reserveParticipant->reserveSoStock([
@@ -130,7 +131,7 @@ final class ProcessDueSoDeadlinesService implements ProcessDueSoDeadlinesPartici
                 $routeTaken = 'routed_to_backorder_acceptance';
             } elseif (is_array($lineResult)) {
                 $line->refresh()->update([
-                    'demand_state' => 'payment_hold_reservation_expired',
+                    'demand_state' => $priorDemandState,
                     'shortage_quantity' => $priorShortage,
                     'backordered_quantity' => $priorBackordered,
                 ]);
