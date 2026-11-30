@@ -463,6 +463,64 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
         $this->assertTrue(app(NotificationSubjectRead::class)->allows(User::findOrFail($this->dispatchId), $event));
     }
 
+    public function test_verification_rejects_amount_mismatch_without_finance_writes(): void
+    {
+        $base = "{$this->origin}/api/v1/chapters/{$this->chapterId}";
+        ['so' => $so] = $this->seedApprovedSo($this->chapterId, 'CEBSO-2026-000010');
+
+        $directCash = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/payments", [
+                'so_id' => $so->id,
+                'payment_account_id' => $this->cashAccountId,
+                'channel' => 'cash',
+                'amount_php' => '150.00',
+                'channel_transaction_reference' => null,
+                'buyer_paid_at' => '2026-11-29T04:27:00.000000Z',
+                'direct_finance_cash_collection' => true,
+                'evidence_id' => null,
+                'evidence_version_id' => null,
+                'evidence_sha256' => null,
+                'notes' => 'Cash received at counter',
+            ])->assertCreated()->json('data');
+
+        $verification = [
+            'expected_version' => 1,
+            'expected_material_version' => 1,
+            'payment_account_id' => $this->cashAccountId,
+            'channel' => 'cash',
+            'verified_amount_php' => '150.00',
+            'channel_transaction_reference' => null,
+            'actual_received_at' => '2026-11-29T04:27:30.000000Z',
+            'direct_finance_cash_self_verification' => true,
+            'evidence_id' => null,
+            'evidence_version_id' => null,
+            'evidence_sha256' => null,
+            'verification_notes' => 'Direct cash verified with GOV-07 flag',
+        ];
+
+        $beforeMismatch = [];
+        foreach (['payment_histories', 'payment_credit_allocations', 'verified_payment_references', 'reference_sequences', 'domain_notification_outbox'] as $table) {
+            $beforeMismatch[$table] = DB::table($table)->count();
+        }
+        $url = "{$base}/payments/{$directCash['id']}/verify";
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson($url, array_replace($verification, ['verified_amount_php' => '149.99']))
+            ->assertUnprocessable();
+        $this->assertDatabaseHas('payments', [
+            'id' => $directCash['id'], 'status' => 'pending_verification', 'version' => 1,
+            'amount_php' => '150.00', 'or_reference' => null,
+        ]);
+        foreach ($beforeMismatch as $table => $count) {
+            $this->assertDatabaseCount($table, $count);
+        }
+
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson($url, $verification)
+            ->assertOk()
+            ->assertJsonPath('data.status', 'verified')
+            ->assertJsonPath('data.amount_php', '150.00');
+    }
+
     public function test_payment_lifecycle_pay07_reupload_gov07_cross_chapter_dup_allocation_summary_and_report(): void
     {
         ['so' => $so, 'line' => $soLine] = $this->seedApprovedSo($this->chapterId, 'CEBSO-2026-000011');
@@ -623,32 +681,6 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
 
         // 5) Verify GCash submission $payId & allocate to procurement_funding
         $verPaper = $this->uploadEvidence($this->chapterId, $this->financeId, 'payment_verification_proof', $payId, 'Bank match');
-        $beforeMismatch = [];
-        foreach (['payment_histories', 'payment_credit_allocations', 'verified_payment_references', 'reference_sequences', 'domain_notification_outbox'] as $table) {
-            $beforeMismatch[$table] = DB::table($table)->count();
-        }
-        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
-            ->postJson("{$base}/payments/{$payId}/verify", [
-                'expected_version' => 1,
-                'expected_material_version' => 1,
-                'payment_account_id' => $this->gcashAccountId,
-                'channel' => 'gcash',
-                'verified_amount_php' => '399.99',
-                'channel_transaction_reference' => 'GCASH-SHARED-REF-001',
-                'actual_received_at' => '2026-11-29T04:25:00.000000Z',
-                'direct_finance_cash_self_verification' => false,
-                'evidence_id' => $verPaper['evidence_id'],
-                'evidence_version_id' => $verPaper['version_id'],
-                'evidence_sha256' => $verPaper['sha256'],
-                'verification_notes' => 'GCash matched and OR issued.',
-            ])
-            ->assertUnprocessable();
-        $this->assertDatabaseHas('payments', ['id' => $payId, 'status' => 'pending_verification', 'amount_php' => '400.00', 'or_reference' => null]);
-
-        foreach ($beforeMismatch as $table => $count) {
-            $this->assertDatabaseCount($table, $count);
-        }
-
         $verified = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/payments/{$payId}/verify", [
                 'expected_version' => 1,

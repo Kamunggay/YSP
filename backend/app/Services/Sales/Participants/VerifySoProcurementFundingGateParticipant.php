@@ -50,6 +50,7 @@ final class VerifySoProcurementFundingGateParticipant implements VerifySoProcure
             'chapter_id' => $chapterId,
             'target_so_ids' => $soIds,
             'trigger_mode' => 'inline_commit_time_lock',
+            'evaluated_at' => $input['evaluated_at'],
             'public_http_bypass_used' => false,
             'candidate_commitments' => [],
         ]);

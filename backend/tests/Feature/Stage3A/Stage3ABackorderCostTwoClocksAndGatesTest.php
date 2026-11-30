@@ -282,6 +282,21 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
             CarbonImmutable::parse($so1->acceptance_summary['accepted_at'])->addHours(48),
         ));
 
+        [$expired, $expiredLine] = $this->seedOrderLine('backorder_pending_cost', '3', '3', '250.00', 'CEBSO-2026-000053');
+        $expired->update(['acceptance_summary' => ['accepted_at' => now('UTC')->subHours(48)->toISOString()]]);
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/sales-orders/{$expired->id}/backorder-cost-approvals", [
+                'expected_version' => 5,
+                'expected_material_version' => 5,
+                'so_line_id' => $expiredLine->id,
+                'estimated_procurement_cost_php' => '450.00',
+                'cost_basis_notes' => 'Approval arrived at the funding deadline.',
+                'supplier_quote_reference' => null,
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'invalid_transition');
+        $this->assertNull($expiredLine->fresh()->rsv_04_funding_expires_at);
+
         // 2) Cost exceedance (900.00 > 750.00) -> backorder_cost_review_required (RSV-06)
         [$so2, $line2] = $this->seedOrderLine('backorder_pending_cost', '3', '3', '250.00', 'CEBSO-2026-000052');
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
@@ -656,13 +671,12 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
         $this->assertSame('reserved_paid_protected', $lineA->fresh()->demand_state);
         $this->assertSame($unpaid->rsv_01_expires_at->toISOString(), $late['expired_at']);
 
-        // Run durable Artisan CLI catch-up seam with --evaluated-at and --json
         $cliTester = new CommandTester(Artisan::all()['sales-orders:process-due-deadlines']);
-        $exit = $cliTester->execute([
-            '--chapter' => $this->chapterId,
-            '--evaluated-at' => $now->format('Y-m-d\TH:i:s.u\Z'),
-            '--json' => true,
-        ]);
+        $options = ['--chapter' => $this->chapterId, '--json' => true];
+        if ($scale === 0) {
+            $options['--evaluated-at'] = $now->format('Y-m-d\TH:i:s.u\Z');
+        }
+        $exit = $cliTester->execute($options);
         $this->assertSame(0, $exit);
 
         $out = json_decode(trim($cliTester->getDisplay(true)), true, flags: JSON_THROW_ON_ERROR);
@@ -677,6 +691,12 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
         $this->assertSame('lapsed_with_partial_deposit_obligation', $out['rsv_04_outcomes'][0]['action']);
         $this->assertSame('backorder_unfunded_lapsed', $out['rsv_04_outcomes'][0]['to_demand_state']);
         $this->assertSame('backorder_unfunded_lapsed', $lineB->fresh()->demand_state);
+        $gate = app(VerifySoProcurementFundingGateParticipantInterface::class);
+        $this->assertSame('funding_clock_expired', $gate->verifySoProcurementFundingGate([
+            'chapter_id' => $this->chapterId, 'actor_id' => $this->financeId,
+            'repf_id' => (string) Str::uuid(), 'evaluated_at' => $now->toISOString(),
+            'lines' => [['so_id' => $soB->id, 'so_line_id' => $lineB->id, 'required_quantity' => '3', 'funding_designation_ids' => []]],
+        ])['rejection_code']);
         $this->assertTrue($out['rsv_04_outcomes'][0]['automatic_si_adjustment_posted']);
         $this->assertSame('-750.00', $out['rsv_04_outcomes'][0]['si_adjustment_amount_php']);
         $this->assertSame('partial_deposit_unfunded_lapse', $out['rsv_04_outcomes'][0]['stage4_obligation']['kind']);

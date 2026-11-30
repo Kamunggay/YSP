@@ -32,6 +32,7 @@ use App\Services\Shared\BcMath;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use App\Services\Shared\SnapshotPage;
+use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -1334,29 +1335,23 @@ final class PaymentWorkflow
                             'to_demand_state' => (string) $updatedLine->demand_state,
                         ];
                     } else {
-                        // release_coverage
+                        $lineReservations = $reservationsByLine->get($line->id, collect());
+                        $unconsumedOnLine = $allVerifiedSoAllocs->get($line->id, collect())
+                            ->where('purpose', 'release_coverage')
+                            ->reduce(fn (string $total, PaymentCreditAllocation $allocation): string => BcMath::add($total, (string) $allocation->unconsumed_release_coverage_php), $amt);
+                        $unitPrice = BcMath::format((string) ($line->effective_unit_price_php ?? '0.00'), 2);
+                        $scale = (int) $line->quantity_scale;
+                        $alreadyProtected = $lineReservations->where('status', 'reserved_paid_protected')
+                            ->reduce(fn (string $total, SoStockReservation $reservation): string => BcMath::add($total, (string) $reservation->quantity_active), '0');
+                        $additionalPaidQuantity = BcMath::max('0', BcMath::sub(
+                            Stage3FinanceInput::floorQuantityForCredit($unconsumedOnLine, $unitPrice, $scale),
+                            $alreadyProtected,
+                        ));
+
                         if ($fromDemandState === 'reserved_unpaid') {
-                            $unconsumedOnLine = $amt;
-                            foreach ($allVerifiedSoAllocs->get($line->id, collect()) as $ea) {
-                                if ($ea->purpose === 'release_coverage') {
-                                    $unconsumedOnLine = BcMath::add($unconsumedOnLine, (string) $ea->unconsumed_release_coverage_php);
-                                }
-                            }
-                            $unitPrice = BcMath::format((string) ($line->effective_unit_price_php ?? '0.00'), 2);
-                            $scale = (int) $line->quantity_scale;
-                            $lineActiveUnpaid = '0';
-                            foreach ($reservationsByLine->get($line->id, collect()) as $res) {
-                                if ($res->status === 'reserved_unpaid') {
-                                    $lineActiveUnpaid = BcMath::add($lineActiveUnpaid, (string) $res->quantity_active);
-                                }
-                            }
-                            $alreadyProtected = $reservationsByLine->get($line->id, collect())
-                                ->where('status', 'reserved_paid_protected')
+                            $lineActiveUnpaid = $lineReservations->where('status', 'reserved_unpaid')
                                 ->reduce(fn (string $total, SoStockReservation $reservation): string => BcMath::add($total, (string) $reservation->quantity_active), '0');
-                            $protectedQty = BcMath::min($lineActiveUnpaid, BcMath::max('0', BcMath::sub(
-                                Stage3FinanceInput::floorQuantityForCredit($unconsumedOnLine, $unitPrice, $scale),
-                                $alreadyProtected,
-                            )));
+                            $protectedQty = BcMath::min($lineActiveUnpaid, $additionalPaidQuantity);
                             if (BcMath::isPositive($protectedQty)) {
                                 $this->transitions->promotePaidProtectedReservations(
                                     $chapterId,
@@ -1375,8 +1370,9 @@ final class PaymentWorkflow
                                 'from_demand_state' => $fromDemandState,
                                 'to_demand_state' => (string) ($line->demand_state ?? $fromDemandState),
                             ];
-                        } elseif ($fromDemandState === 'payment_hold_reservation_expired') {
-                            $this->deadlines->routeLateVerifiedPayment($so, $line, $payment, $amt, $now, $actor);
+                        } elseif ($fromDemandState === 'payment_hold_reservation_expired' && BcMath::isPositive($additionalPaidQuantity)) {
+                            $availableCredit = (string) BigDecimal::of($unconsumedOnLine)->minus(BigDecimal::of($alreadyProtected)->multipliedBy($unitPrice));
+                            $this->deadlines->routeLateVerifiedPayment($so, $line, $payment, $amt, $now, $actor, $availableCredit);
                             $soMutated = true;
                             $line->refresh();
                             $effects[] = [
@@ -1498,6 +1494,7 @@ final class PaymentWorkflow
         $result = $this->deadlineParticipant->processDueSoDeadlines([
             'chapter_id' => $chapterId,
             'trigger_mode' => 'inline_commit_time_lock',
+            'evaluated_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
             'target_so_ids' => [$soId],
             'public_http_bypass_used' => false,
             'candidate_commitments' => [],

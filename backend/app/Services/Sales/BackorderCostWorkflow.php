@@ -140,6 +140,14 @@ final class BackorderCostWorkflow
                 $toDemandState = $exceeds ? 'backorder_cost_review_required' : 'backorder_awaiting_deposit';
                 $rsv04ExpiresAt = $exceeds ? null : CarbonImmutable::parse($acceptedAt)->utc()->addHours(48);
 
+                if ($rsv04ExpiresAt !== null && $now->gte($rsv04ExpiresAt)) {
+                    throw SalesFinancePolicyResolver::conflict(
+                        'invalid_transition',
+                        'The recorded buyer acceptance is past its backorder funding deadline.',
+                        $currentDecision,
+                    );
+                }
+
                 $line->update([
                     'demand_state' => $toDemandState,
                     'approved_procurement_cost_php' => BcMath::format($estimatedCost->__toString(), 2),
@@ -602,6 +610,7 @@ final class BackorderCostWorkflow
         $result = $this->deadlines->processDueSoDeadlines([
             'chapter_id' => $chapterId,
             'trigger_mode' => 'inline_commit_time_lock',
+            'evaluated_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
             'target_so_ids' => [$soId],
             'public_http_bypass_used' => false,
             'candidate_commitments' => [],

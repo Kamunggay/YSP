@@ -22,6 +22,10 @@ final class CheckAndConsumeReleaseCoverageParticipant implements CheckAndConsume
             return $run();
         }
 
+        if ($consume) {
+            throw new \LogicException('Release coverage must be consumed inside the posting transaction.');
+        }
+
         return DB::transaction($run);
     }
 
