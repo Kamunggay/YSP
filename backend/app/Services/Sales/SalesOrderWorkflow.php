@@ -1165,7 +1165,8 @@ final class SalesOrderWorkflow
                 $rsv01Exp = null;
                 $rsv04Exp = null;
             } elseif (BcMath::isPositive($accBackorder)) {
-                $sellingAmount = BigDecimal::of($accBackorder)->multipliedBy((string) ($line->effective_unit_price_php ?? '0.00'));
+                $sellingAmount = BigDecimal::of($accBackorder)
+                    ->multipliedBy((string) ($line->effective_unit_price_php ?? '0.00'))->toScale(2, RoundingMode::HalfUp);
                 if ($line->approved_procurement_cost_php === null || $sellingAmount->isLessThan($line->approved_procurement_cost_php)) {
                     $nextDemandState = 'backorder_pending_cost';
                     $rsv04Exp = null;
