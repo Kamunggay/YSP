@@ -26,6 +26,7 @@ use App\Http\Controllers\ReceivingReportController;
 use App\Http\Controllers\RepfController;
 use App\Http\Controllers\RepfMutationController;
 use App\Http\Controllers\ReservationAndHoldController;
+use App\Http\Controllers\SalesInvoiceController;
 use App\Http\Controllers\SalesOrderAcceptanceController;
 use App\Http\Controllers\SalesOrderController;
 use App\Http\Controllers\Stage2InventoryQueryController;
@@ -67,6 +68,11 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/candidates/evidence', [CandidateListController::class, 'evidence'])->middleware('stage-one.action:evidence.read');
     Route::get('/candidates/events', [CandidateListController::class, 'events'])->middleware('stage-one.action:candidates.read');
     Route::get('/candidates/payment-accounts', [PaymentAccountCandidateController::class, 'index'])->middleware('stage-one.action:payment_accounts.read');
+    Route::get('/sales-invoices', [SalesInvoiceController::class, 'index'])->middleware('stage-one.action:sales_invoices.read');
+    Route::get('/sales-invoices/{si_id}', [SalesInvoiceController::class, 'show'])->middleware('stage-one.action:sales_invoices.read');
+    Route::get('/sales-invoices/{si_id}/history', [SalesInvoiceController::class, 'history'])->middleware('stage-one.action:sales_invoices.read');
+    Route::get('/sales-invoices/{si_id}/related', [SalesInvoiceController::class, 'related'])->middleware('stage-one.action:sales_invoices.read');
+    Route::get('/sales-invoices/{si_id}/print', [SalesInvoiceController::class, 'print'])->middleware('stage-one.action:sales_invoices.read');
     Route::get('/replenishment/needs', [Stage2InventoryQueryController::class, 'listReplenishmentNeeds'])->middleware('stage-one.action:replenishment.read');
 });
 
@@ -105,6 +111,8 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
 });
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
+    Route::post('/sales-orders/{so_id}/sales-invoices', [SalesInvoiceController::class, 'store'])->middleware('stage-one.action:sales_invoices.manage');
+    Route::post('/sales-invoices/{si_id}/adjustments', [SalesInvoiceController::class, 'adjust'])->middleware('stage-one.action:sales_invoices.adjust');
     Route::post('/internal-rfs/{rf_id}/cancel', [InternalRfController::class, 'cancelInternalRf'])->middleware('stage-one.action:rf.draft', 'idempotent');
     foreach ([
         'createRepf' => ['POST', '/repfs'],
