@@ -6,6 +6,7 @@ use App\Http\Controllers\BuyerController;
 use App\Http\Controllers\CandidateListController;
 use App\Http\Controllers\CatalogueController;
 use App\Http\Controllers\ChapterAccessController;
+use App\Http\Controllers\CustomerReleaseController;
 use App\Http\Controllers\DonationController;
 use App\Http\Controllers\DonationMutationController;
 use App\Http\Controllers\DonationOperationController;
@@ -73,6 +74,8 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/sales-invoices/{si_id}/history', [SalesInvoiceController::class, 'history'])->middleware('stage-one.action:sales_invoices.read');
     Route::get('/sales-invoices/{si_id}/related', [SalesInvoiceController::class, 'related'])->middleware('stage-one.action:sales_invoices.read');
     Route::get('/sales-invoices/{si_id}/print', [SalesInvoiceController::class, 'print'])->middleware('stage-one.action:sales_invoices.read');
+    Route::get('/sales-orders/{so_id}/customer-releases', [CustomerReleaseController::class, 'index'])->middleware('stage-one.action:customer_releases.read');
+    Route::get('/customer-releases/{release_id}', [CustomerReleaseController::class, 'show'])->middleware('stage-one.action:customer_releases.read');
     Route::get('/replenishment/needs', [Stage2InventoryQueryController::class, 'listReplenishmentNeeds'])->middleware('stage-one.action:replenishment.read');
 });
 
