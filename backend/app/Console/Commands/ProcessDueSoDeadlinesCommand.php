@@ -39,9 +39,11 @@ final class ProcessDueSoDeadlinesCommand extends Command
 
         $input = [
             'chapter_id' => is_string($chapterId) && $chapterId !== '' ? $chapterId : null,
-            'evaluated_at' => $evaluatedAt->format('Y-m-d\TH:i:s.u\Z'),
-            'execution_mode' => 'durable_cli_scheduled_catch_up',
-            'so_ids' => $soIds !== [] ? $soIds : null,
+            'evaluated_at' => is_string($evaluatedAtRaw) && $evaluatedAtRaw !== ''
+                ? $evaluatedAt->format('Y-m-d\TH:i:s.u\Z')
+                : null,
+            'trigger_mode' => is_string($evaluatedAtRaw) && $evaluatedAtRaw !== '' ? 'cli_verification_seam' : 'scheduled_catch_up',
+            'target_so_ids' => $soIds !== [] ? $soIds : null,
             'public_http_bypass_used' => false,
             'candidate_commitments' => [],
         ];

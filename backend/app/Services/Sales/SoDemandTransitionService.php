@@ -13,6 +13,7 @@ use App\Services\Shared\BcMath;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use LogicException;
 
 /**
  * Synchronous, transaction-local SO reservation & demand/clock transition helper seam
@@ -39,8 +40,9 @@ final class SoDemandTransitionService
         array $protectedQuantitiesByLineId,
         string $paymentId,
         CarbonImmutable $at,
+        ?string $reservationId = null,
     ): array {
-        $run = function () use ($chapterId, $soId, $protectedQuantitiesByLineId, $paymentId, $at): array {
+        $run = function () use ($chapterId, $soId, $protectedQuantitiesByLineId, $paymentId, $at, $reservationId): array {
             $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($soId)->lockForUpdate()->firstOrFail();
             $lineIds = array_keys($protectedQuantitiesByLineId);
             $lines = SalesOrderLine::where('so_id', $so->id)->whereIn('id', $lineIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -49,6 +51,7 @@ final class SoDemandTransitionService
                 ->where('so_id', $so->id)
                 ->whereIn('so_line_id', $lineIds)
                 ->where('status', 'reserved_unpaid')
+                ->when($reservationId !== null, fn ($query) => $query->whereKey($reservationId))
                 ->orderBy('created_at')
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -201,7 +204,8 @@ final class SoDemandTransitionService
                 // Update line demand_state if no unpaid reservations remain on this line.
                 $hasRemainingUnpaid = SoStockReservation::where('so_line_id', $line->id)
                     ->where('status', 'reserved_unpaid')
-                    ->exists();
+                    ->lockForUpdate()
+                    ->first(['id']) !== null;
                 if (! $hasRemainingUnpaid && $line->demand_state === 'reserved_unpaid') {
                     $line->update([
                         'demand_state' => 'reserved_paid_protected',
@@ -227,58 +231,72 @@ final class SoDemandTransitionService
         CarbonImmutable $observedAt,
         string $reason = 'RSV-01 unpaid 48-hour hold window elapsed.',
     ): array {
-        $run = function () use ($chapterId, $reservationId, $observedAt, $reason): array {
-            $res = SoStockReservation::where('chapter_id', $chapterId)
-                ->whereKey($reservationId)
-                ->lockForUpdate()
-                ->firstOrFail();
+        if (DB::transactionLevel() === 0) {
+            throw new LogicException('Sales Order deadline transitions require an active transaction.');
+        }
 
-            if ($res->status !== 'reserved_unpaid') {
-                return ['expired' => false, 'status' => $res->status];
-            }
+        $observedAt = $observedAt->utc();
 
-            $line = SalesOrderLine::whereKey($res->so_line_id)->lockForUpdate()->firstOrFail();
-            $intervals = SoReservationLotInterval::where('so_reservation_id', $res->id)
-                ->where('status', 'active')
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get();
+        $reservation = SoStockReservation::where('chapter_id', $chapterId)->whereKey($reservationId)
+            ->firstOrFail(['so_id', 'so_line_id']);
+        $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($reservation->so_id)->lockForUpdate()->firstOrFail();
+        $line = SalesOrderLine::where('so_id', $so->id)->whereKey($reservation->so_line_id)->lockForUpdate()->firstOrFail();
+        $reservations = SoStockReservation::where('chapter_id', $chapterId)
+            ->where('so_id', $so->id)
+            ->where('so_line_id', $line->id)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+        $res = $reservations->findOrFail($reservationId);
 
-            $releasedQty = BcMath::str((string) $res->quantity_active);
-            foreach ($intervals as $int) {
-                $rem = BcMath::sub(
-                    (string) $int->quantity,
-                    BcMath::add((string) $int->consumed_quantity, (string) $int->released_quantity)
-                );
-                $int->update([
-                    'released_quantity' => BcMath::add((string) $int->released_quantity, $rem),
-                    'status' => 'expired',
-                    'updated_at' => $observedAt,
-                ]);
-            }
+        if ($res->status !== 'reserved_unpaid'
+            || $res->rsv_01_expires_at === null
+            || $observedAt->lt($res->rsv_01_expires_at)
+            || ! BcMath::isPositive($res->quantity_active)) {
+            return ['expired' => false, 'status' => $res->status];
+        }
 
-            $scale = (int) $res->quantity_scale;
-            $res->update([
-                'status' => 'payment_hold_reservation_expired',
-                'quantity_released' => BcMath::add((string) $res->quantity_released, $releasedQty),
-                'quantity_active' => BcMath::format('0', $scale),
-                'expired_at' => $observedAt,
-                'release_reason' => $reason,
-                'version' => (int) $res->version + 1,
+        $intervals = SoReservationLotInterval::where('so_reservation_id', $res->id)
+            ->where('status', 'active')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        $releasedQty = BcMath::str((string) $res->quantity_active);
+        foreach ($intervals as $int) {
+            $rem = BcMath::sub(
+                (string) $int->quantity,
+                BcMath::add((string) $int->consumed_quantity, (string) $int->released_quantity)
+            );
+            $int->update([
+                'released_quantity' => BcMath::add((string) $int->released_quantity, $rem),
+                'status' => 'expired',
                 'updated_at' => $observedAt,
             ]);
+        }
 
-            $newReserved = BcMath::max('0', BcMath::sub((string) $line->reserved_quantity, $releasedQty));
-            $line->update([
-                'reserved_quantity' => $newReserved,
-                'rsv_01_expires_at' => null,
-                'demand_state' => 'payment_hold_reservation_expired',
-            ]);
+        $scale = (int) $res->quantity_scale;
+        $res->update([
+            'status' => 'payment_hold_reservation_expired',
+            'quantity_released' => BcMath::add((string) $res->quantity_released, $releasedQty),
+            'quantity_active' => BcMath::format('0', $scale),
+            'expired_at' => $observedAt,
+            'release_reason' => $reason,
+            'version' => (int) $res->version + 1,
+            'updated_at' => $observedAt,
+        ]);
 
-            return ['expired' => true, 'released_quantity' => BcMath::format($releasedQty, $scale), 'demand_state' => $line->demand_state];
-        };
+        $newReserved = BcMath::max('0', BcMath::sub((string) $line->reserved_quantity, $releasedQty));
+        $nextExpiry = $reservations->where('status', 'reserved_unpaid')->min('rsv_01_expires_at');
+        $line->update([
+            'reserved_quantity' => $newReserved,
+            'rsv_01_expires_at' => $nextExpiry,
+            'demand_state' => $nextExpiry === null && $line->demand_state === 'reserved_unpaid'
+                ? 'payment_hold_reservation_expired'
+                : $line->demand_state,
+        ]);
 
-        return DB::transactionLevel() > 0 ? $run() : DB::transaction($run);
+        return ['expired' => true, 'released_quantity' => BcMath::format($releasedQty, $scale), 'demand_state' => $line->demand_state];
     }
 
     /**
@@ -336,42 +354,55 @@ final class SoDemandTransitionService
         string $reason = 'RSV-04 48-hour backorder funding window elapsed without full procurement deposit.',
         ?string $actorId = null,
     ): SalesOrderLine {
-        $run = function () use ($chapterId, $soLineId, $observedAt, $orIds, $reason, $actorId): SalesOrderLine {
-            $line = SalesOrderLine::whereKey($soLineId)
-                ->whereHas('salesOrder', fn ($q) => $q->where('chapter_id', $chapterId))
-                ->lockForUpdate()
-                ->firstOrFail();
-            $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($line->so_id)->lockForUpdate()->firstOrFail();
+        if (DB::transactionLevel() === 0) {
+            throw new LogicException('Sales Order deadline transitions require an active transaction.');
+        }
 
-            $paidAmount = (string) $line->verified_designated_funding_php;
-            if (BcMath::isPositive($paidAmount)) {
-                $this->recordFinancialResolutionObligation(
-                    $chapterId,
-                    $so->id,
-                    $line->id,
-                    'partial_deposit_unfunded_lapse',
-                    $paidAmount,
-                    $orIds,
-                    null,
-                    null,
-                    false,
-                    $reason,
-                    $observedAt,
-                    $actorId
-                );
-            }
+        $observedAt = $observedAt->utc();
 
-            $line->update([
-                'accepted_backorder_quantity' => BcMath::format('0', (int) $line->quantity_scale),
-                'rsv_04_funding_expires_at' => null,
-                'demand_state' => 'backorder_unfunded_lapsed',
-                'updated_at' => $observedAt,
-            ]);
+        $soId = SalesOrderLine::whereKey($soLineId)->firstOrFail(['so_id'])->so_id;
+        $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($soId)->lockForUpdate()->firstOrFail();
+        $line = SalesOrderLine::where('so_id', $so->id)->whereKey($soLineId)->lockForUpdate()->firstOrFail();
+        SoStockReservation::where('chapter_id', $chapterId)
+            ->where('so_id', $so->id)
+            ->where('so_line_id', $line->id)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get(['id']);
 
-            return $line->fresh();
-        };
+        if ($line->demand_state !== 'backorder_awaiting_deposit'
+            || $line->rsv_04_funding_expires_at === null
+            || $observedAt->lt($line->rsv_04_funding_expires_at)
+            || ! BcMath::isPositive($line->accepted_backorder_quantity)) {
+            return $line;
+        }
 
-        return DB::transactionLevel() > 0 ? $run() : DB::transaction($run);
+        $paidAmount = (string) $line->verified_designated_funding_php;
+        if (BcMath::isPositive($paidAmount)) {
+            $this->recordFinancialResolutionObligation(
+                $chapterId,
+                $so->id,
+                $line->id,
+                'partial_deposit_unfunded_lapse',
+                $paidAmount,
+                $orIds,
+                null,
+                null,
+                false,
+                $reason,
+                $observedAt,
+                $actorId
+            );
+        }
+
+        $line->update([
+            'accepted_backorder_quantity' => BcMath::format('0', (int) $line->quantity_scale),
+            'rsv_04_funding_expires_at' => null,
+            'demand_state' => 'backorder_unfunded_lapsed',
+            'updated_at' => $observedAt,
+        ]);
+
+        return $line->fresh();
     }
 
     /**

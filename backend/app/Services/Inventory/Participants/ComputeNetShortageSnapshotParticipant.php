@@ -127,7 +127,8 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
 
         $fundedSoLinesByVariant = Schema::hasTable('sales_order_lines') && Schema::hasColumn('sales_order_lines', 'demand_state')
             ? SalesOrderLine::whereIn('variant_id', $variantIds)
-                ->where('demand_state', 'backorder_funded')
+                ->whereIn('demand_state', ['backorder_funded', 'backorder_replenished_protected'])
+                ->where('accepted_backorder_quantity', '>', 0)
                 ->whereHas('salesOrder', fn ($q) => $q->where('chapter_id', $chapterId)->whereIn('status', ['approved', 'partially_fulfilled']))
                 ->with('salesOrder')
                 ->get()

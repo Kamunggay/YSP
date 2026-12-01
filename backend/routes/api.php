@@ -430,7 +430,10 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
 
     Route::get('/finance-operations/by-key', [FinanceOperationController::class, 'byKey'])->middleware('stage-one.action:finance_operations.read');
     Route::get('/finance-operations/{operation_id}', [FinanceOperationController::class, 'show'])->middleware('stage-one.action:finance_operations.read');
+});
 
+// The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,repeatable_read', 'stage-one.chapter')->group(function () {
     Route::get('/reports/finance', [FinanceReportController::class, 'show'])->middleware('stage-one.action:reports.finance.read');
     Route::get('/reports/finance/print', [FinanceReportController::class, 'print'])->middleware('stage-one.action:reports.finance.read');
 });

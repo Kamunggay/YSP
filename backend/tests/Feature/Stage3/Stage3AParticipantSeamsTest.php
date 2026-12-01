@@ -12,7 +12,6 @@ use App\Models\CatalogueVariant;
 use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DutyGrant;
-use App\Models\FinancialResolutionObligation;
 use App\Models\InventoryLot;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
@@ -28,6 +27,7 @@ use App\Services\Sales\Participants\ReserveSoStockParticipantInterface;
 use App\Services\Sales\SoDemandTransitionService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -145,9 +145,10 @@ class Stage3AParticipantSeamsTest extends TestCase
     {
         $lot = $this->seedLot(10, 'LOT-REPLEN');
         [$so, $line] = $this->seedOrderWithLine('4', 'backorder_funded');
+        $line->update(['accepted_backorder_quantity' => '4', 'shortage_quantity' => '4']);
         $participant = app(ReserveSoStockParticipantInterface::class);
 
-        $res = $participant->reserveSoStock([
+        $input = [
             'chapter_id' => $this->chapterId,
             'actor_id' => $this->userId,
             'so_id' => $so->id,
@@ -157,13 +158,25 @@ class Stage3AParticipantSeamsTest extends TestCase
                 'variant_id' => $this->variantId,
                 'unit_id' => $this->unitId,
                 'quantity_scale' => 0,
-                'requested_quantity' => '4',
+                'requested_quantity' => '2',
                 'protection_mode' => 'replenished_backorder_protected',
                 'preferred_lot_ids' => [$lot->id],
             ]],
             'candidate_lots' => [],
-        ]);
+        ];
 
+        $partial = $participant->reserveSoStock($input);
+        $this->assertSame('ready', $partial['outcome']);
+        $this->assertSame('2', $partial['line_outcomes'][0]['unmet_shortage_quantity']);
+        $this->assertSame('backorder_replenished_protected', $line->refresh()->demand_state);
+        $this->assertSame(2.0, (float) $line->accepted_backorder_quantity);
+
+        $input['lines'][0]['requested_quantity'] = '0.1';
+        $this->assertSame('invalid_so_state', $participant->reserveSoStock($input)['rejection_code']);
+        $this->assertSame(2.0, (float) $line->refresh()->accepted_backorder_quantity);
+
+        $input['lines'][0]['requested_quantity'] = '8';
+        $res = $participant->reserveSoStock($input);
         $this->assertSame('ready', $res['outcome']);
         $this->assertSame('backorder_replenished_protected', $res['reservations'][0]['status']);
 
@@ -193,10 +206,44 @@ class Stage3AParticipantSeamsTest extends TestCase
         $this->assertSame('lot_ineligible_for_sale', $badUnit['rejection_code']);
     }
 
+    public function test_rejected_second_reservation_line_leaves_the_batch_unwritten(): void
+    {
+        $lot = $this->seedLot(4);
+        [$so, $first] = $this->seedOrderWithLine('4');
+        $second = $first->replicate()->fill([
+            'line_number' => 2, 'demand_state' => 'backorder_funded', 'accepted_backorder_quantity' => '1',
+        ]);
+        $second->save();
+
+        $request = [
+            'variant_id' => $this->variantId, 'unit_id' => $this->unitId, 'quantity_scale' => 0,
+            'preferred_lot_ids' => [$lot->id],
+        ];
+        $result = DB::transaction(fn () => app(ReserveSoStockParticipantInterface::class)->reserveSoStock([
+            'chapter_id' => $this->chapterId,
+            'actor_id' => $this->userId,
+            'so_id' => $so->id,
+            'committed_at' => '2026-11-26T10:00:00Z',
+            'lines' => [
+                $request + ['so_line_id' => $first->id, 'requested_quantity' => '4', 'protection_mode' => 'unpaid_rsv01'],
+                $request + ['so_line_id' => $second->id, 'requested_quantity' => '1', 'protection_mode' => 'replenished_backorder_protected'],
+            ],
+        ]));
+
+        $this->assertSame('lot_interval_conflict', $result['rejection_code']);
+        $this->assertDatabaseCount('so_stock_reservations', 0);
+        $this->assertDatabaseCount('so_reservation_lot_intervals', 0);
+        $this->assertSame('unsplit', $first->refresh()->demand_state);
+        $this->assertSame(0.0, (float) $first->reserved_quantity);
+        $this->assertSame(0.0, (float) $first->fulfilled_quantity);
+    }
+
     public function test_consume_participant_validates_protection_holds_partial_intervals_and_does_not_deduct_physical_lot(): void
     {
+        CatalogueVariant::whereKey($this->variantId)->update(['quantity_scale' => 2]);
         $lot = $this->seedLot(5, 'LOT-CONSUME');
         [$so, $line] = $this->seedOrderWithLine('5');
+        $line->update(['quantity_scale' => 2]);
         $reserve = app(ReserveSoStockParticipantInterface::class);
         $consume = app(ConsumeSoReservationParticipantInterface::class);
         $transitions = app(SoDemandTransitionService::class);
@@ -211,7 +258,7 @@ class Stage3AParticipantSeamsTest extends TestCase
                 'so_line_id' => $line->id,
                 'variant_id' => $this->variantId,
                 'unit_id' => $this->unitId,
-                'quantity_scale' => 0,
+                'quantity_scale' => 2,
                 'requested_quantity' => '5',
                 'protection_mode' => 'unpaid_rsv01',
                 'preferred_lot_ids' => [],
@@ -275,24 +322,35 @@ class Stage3AParticipantSeamsTest extends TestCase
         $holdRange->delete();
         $hold->delete();
 
-        // 4. Consume front [0, 2) -> active interval must advance to offset 2, remaining 3
-        $front = $consume->consumeSoReservation([
+        $firstItem = [
+            'reservation_id' => $resId,
+            'so_line_id' => $line->id,
+            'consume_quantity' => '0.50',
+            'intervals' => [[
+                'lot_id' => $lot->id,
+                'basis_segment_id' => $lot->basis_segment_id,
+                'offset_quantity' => '0',
+                'quantity' => '0.50',
+            ]],
+        ];
+        $batch = [
             'chapter_id' => $this->chapterId,
             'so_id' => $so->id,
             'committed_at' => $now->format('Y-m-d\TH:i:s.u\Z'),
-            'items' => [[
-                'reservation_id' => $resId,
-                'so_line_id' => $line->id,
-                'consume_quantity' => '2',
-                'intervals' => [[
-                    'lot_id' => $lot->id,
-                    'basis_segment_id' => $lot->basis_segment_id,
-                    'offset_quantity' => '0',
-                    'quantity' => '2',
-                ]],
-            ]],
-        ]);
+            'items' => [$firstItem, $firstItem],
+        ];
+        $duplicate = DB::transaction(fn () => $consume->consumeSoReservation($batch));
+        $this->assertSame('interval_quantity_exceeded', $duplicate['rejection_code']);
+        $this->assertSame(0.0, (float) $line->refresh()->fulfilled_quantity);
+        $this->assertSame(0.0, (float) SoReservationLotInterval::where('so_reservation_id', $resId)->sole()->consumed_quantity);
+
+        // An interior slice followed by the front slice must persist only the final remainder.
+        $batch['items'][0]['consume_quantity'] = '1.50';
+        $batch['items'][0]['intervals'][0]['quantity'] = '1.50';
+        $batch['items'][0]['intervals'][0]['offset_quantity'] = '0.50';
+        $front = $consume->consumeSoReservation($batch);
         $this->assertSame('ready', $front['outcome']);
+        $this->assertSame(['3.50', '3.00'], array_column($front['consumed_items'], 'remaining_reserved_quantity'));
         $interval = SoReservationLotInterval::where('so_reservation_id', $resId)->sole();
         $this->assertSame(2.0, (float) $interval->offset_quantity);
         $this->assertSame(2.0, (float) $interval->consumed_quantity);
@@ -361,7 +419,7 @@ class Stage3AParticipantSeamsTest extends TestCase
         $this->assertSame(5.0, (float) $lot->fresh()->quantity_on_hand);
     }
 
-    public function test_demand_transition_partial_floor_split_unpaid_expiry_and_backorder_lapse_obligation(): void
+    public function test_rsv01_expires_only_the_unpaid_interval_at_the_deadline(): void
     {
         $lot = $this->seedLot(5, 'LOT-SPLIT');
         [$so, $line] = $this->seedOrderWithLine('5');
@@ -385,7 +443,7 @@ class Stage3AParticipantSeamsTest extends TestCase
             ]],
             'candidate_lots' => [],
         ]);
-        $origResId = $reserved['reservations'][0]['reservation_id'];
+        $this->assertCount(1, $reserved['reservations']);
 
         // Floor payment covers 2 of 5 -> splits into 2 reserved_paid_protected + 3 reserved_unpaid
         $transitions->promotePaidProtectedReservations($this->chapterId, $so->id, [$line->id => '2'], (string) Str::uuid(), $now);
@@ -396,7 +454,12 @@ class Stage3AParticipantSeamsTest extends TestCase
         $this->assertSame(3.0, (float) $remainingUnpaid->quantity_active);
 
         // Expiring unpaid reservation releases ONLY the 3 unpaid units and preserves the 2 protected units
-        $expired = $transitions->expireUnpaidReservation($this->chapterId, $remainingUnpaid->id, $now->addHours(49));
+        $deadline = $now->addHours(48);
+        $early = $transitions->expireUnpaidReservation($this->chapterId, $remainingUnpaid->id, $deadline->subMicrosecond());
+        $this->assertFalse($early['expired']);
+        $this->assertSame(3.0, (float) $remainingUnpaid->fresh()->quantity_active);
+
+        $expired = $transitions->expireUnpaidReservation($this->chapterId, $remainingUnpaid->id, $deadline->setTimezone('Asia/Manila'));
         $this->assertTrue($expired['expired']);
         $this->assertSame('3', $expired['released_quantity']);
         $this->assertSame('payment_hold_reservation_expired', $expired['demand_state']);
@@ -408,19 +471,5 @@ class Stage3AParticipantSeamsTest extends TestCase
         // Protected reservation ignores expiry call
         $noop = $transitions->expireUnpaidReservation($this->chapterId, $protected->id, $now->addHours(49));
         $this->assertFalse($noop['expired']);
-
-        // Separate line: partial backorder deposit followed by funding window lapse creates Stage 4 FinancialResolutionObligation
-        [$so2, $line2] = $this->seedOrderWithLine('4', 'backorder_awaiting_deposit');
-        $line2->update(['approved_procurement_cost_php' => '500.00', 'accepted_backorder_quantity' => '4', 'shortage_quantity' => '4']);
-        $orId = (string) Str::uuid();
-        $partialLine = $transitions->recordBackorderFundingProgress($this->chapterId, $line2->id, '200.00', [$orId], $now);
-        $this->assertSame('backorder_awaiting_deposit', $partialLine->demand_state);
-
-        $lapsed = $transitions->expireBackorderFundingWindow($this->chapterId, $line2->id, $now->addHours(49), [$orId]);
-        $this->assertSame('backorder_unfunded_lapsed', $lapsed->demand_state);
-        $obl = FinancialResolutionObligation::where('so_id', $so2->id)->where('so_line_id', $line2->id)->sole();
-        $this->assertSame('partial_deposit_unfunded_lapse', $obl->kind);
-        $this->assertSame('200.00', (string) $obl->amount_php);
-        $this->assertTrue((bool) $so2->fresh()->blocks_so_closure);
     }
 }

@@ -62,7 +62,7 @@ class Stage3AMysqlConcurrencyTest extends TestCase
         parent::tearDown();
     }
 
-    private function runOverlappingWorkers(string $lockSql, array $lockParams, array $jobs): array
+    private function runOverlappingWorkers(string $lockSql, array $lockParams, array $jobs, bool $waitForFirstWorker = false): array
     {
         $cfg = config('database.connections.mysql');
         $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4', $cfg['host'], $cfg['port'], $cfg['database']);
@@ -78,6 +78,15 @@ class Stage3AMysqlConcurrencyTest extends TestCase
         $stmt->execute($lockParams);
         $this->assertNotFalse($stmt->fetch());
 
+        $lockWaiters = static function () use ($observer, $rootPass): int {
+            $trxWaiters = (int) $observer->query("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'")->fetchColumn();
+            $psWaiters = ($rootPass !== false && $rootPass !== '')
+                ? (int) $observer->query('SELECT COUNT(DISTINCT REQUESTING_ENGINE_TRANSACTION_ID) FROM performance_schema.data_lock_waits')->fetchColumn()
+                : 0;
+
+            return max($trxWaiters, $psWaiters);
+        };
+
         $workerScript = base_path('tests/Fixtures/opening-post-worker.php');
         $procs = [];
         $pipesList = [];
@@ -92,17 +101,19 @@ class Stage3AMysqlConcurrencyTest extends TestCase
             fclose($pipes[0]);
             $procs[$i] = $proc;
             $pipesList[$i] = $pipes;
+            if ($waitForFirstWorker && $i === 0) {
+                $queuedBy = microtime(true) + 15.0;
+                while ($lockWaiters() === 0 && microtime(true) < $queuedBy && proc_get_status($proc)['running']) {
+                    usleep(50_000);
+                }
+            }
         }
 
         $targetCount = count($jobs);
         $observedWaiters = 0;
         $deadline = microtime(true) + 15.0;
         while (microtime(true) < $deadline) {
-            $trxWaiters = (int) $observer->query("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'")->fetchColumn();
-            $psWaiters = ($rootPass !== false && $rootPass !== '')
-                ? (int) $observer->query('SELECT COUNT(DISTINCT REQUESTING_ENGINE_TRANSACTION_ID) FROM performance_schema.data_lock_waits')->fetchColumn()
-                : 0;
-            $observedWaiters = max($observedWaiters, $trxWaiters, $psWaiters);
+            $observedWaiters = max($observedWaiters, $lockWaiters());
             if ($observedWaiters >= $targetCount) {
                 break;
             }
@@ -316,10 +327,128 @@ class Stage3AMysqlConcurrencyTest extends TestCase
         $resOut = $deadlines->processDueSoDeadlines([
             'chapter_id' => $c1['chapter']->id,
             'evaluated_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
-            'so_ids' => [$c1['so']->id],
+            'target_so_ids' => [$c1['so']->id],
             'candidate_commitments' => [],
         ]);
         $this->assertCount(1, $resOut['rsv_01_outcomes']);
         $this->assertSame('expired_full_unpaid', $resOut['rsv_01_outcomes'][0]['action']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('deadlineRaces')]
+    public function test_payment_and_deadline_contend_for_the_same_sales_order(bool $funding, bool $atExpiry): void
+    {
+        $cashAccountId = (string) Str::uuid();
+        $c = $this->seedFinanceChapter('CEB-RACE', 'CEBR', $cashAccountId, (string) Str::uuid());
+        $chapter = $c['chapter']->id;
+        $so = $c['so'];
+        $line = $c['soLine'];
+        $deadline = now('UTC')->addMinute()->startOfSecond();
+        $instant = ($atExpiry ? $deadline : $deadline->copy()->subSecond())->toISOString();
+        $reservation = null;
+
+        if ($funding) {
+            $line->update([
+                'demand_state' => 'backorder_awaiting_deposit',
+                'reserved_quantity' => '0',
+                'shortage_quantity' => '2',
+                'accepted_backorder_quantity' => '2',
+                'approved_procurement_cost_php' => '500.00',
+                'rsv_04_funding_expires_at' => $deadline,
+            ]);
+        } else {
+            $line->update(['reserved_quantity' => '2', 'rsv_01_expires_at' => $deadline]);
+            $reservation = SoStockReservation::create([
+                'chapter_id' => $chapter, 'so_id' => $so->id, 'so_line_id' => $line->id,
+                'variant_id' => $line->variant_id, 'unit_id' => $line->unit_id, 'quantity_scale' => 0,
+                'status' => 'reserved_unpaid', 'quantity_reserved' => '2', 'quantity_active' => '2',
+                'quantity_consumed' => '0', 'quantity_released' => '0', 'rsv_01_expires_at' => $deadline,
+                'version' => 1,
+            ]);
+        }
+
+        $payment = Payment::create([
+            'chapter_id' => $chapter, 'so_id' => $so->id, 'so_reference' => $so->so_reference,
+            'buyer_snapshot' => $so->buyer_snapshot, 'status' => $atExpiry ? 'pending_verification' : 'verified', 'version' => $atExpiry ? 1 : 2,
+            'material_version' => $atExpiry ? 1 : 2, 'currency' => 'PHP', 'channel' => 'cash', 'payment_account_id' => $cashAccountId,
+            'payment_account_snapshot' => ['account_code' => 'CASH'], 'amount_php' => '500.00',
+            'buyer_paid_at' => now('UTC'), 'actual_received_at' => $atExpiry ? null : now('UTC'), 'or_reference' => $atExpiry ? null : 'CEBROR-2026-000001',
+            'allocated_total_php' => '0.00', 'unallocated_credit_php' => '500.00',
+            'submitted_by' => $c['sales']->id, 'submitted_by_json' => ['user_id' => $c['sales']->id, 'display_name' => 'Sales'],
+            'submitted_at' => now('UTC'), 'verified_by' => $atExpiry ? null : $c['fin1']->id,
+            'verified_by_json' => $atExpiry ? null : ['user_id' => $c['fin1']->id, 'display_name' => 'Finance'], 'verified_at' => $atExpiry ? null : now('UTC'),
+        ]);
+        $session = $this->browserSessionFor($c['fin1']->id);
+
+        $allocation = [
+            'expected_version' => 2, 'expected_material_version' => 2, 'so_id' => $so->id,
+            'allocations' => [[
+                'so_line_id' => $line->id, 'amount_php' => '500.00', 'notes' => null,
+                'purpose' => $funding ? 'procurement_funding' : 'release_coverage',
+            ]],
+        ];
+        $base = "/api/v1/chapters/{$chapter}/payments/{$payment->id}";
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM sales_orders WHERE id = ? FOR UPDATE',
+            [$so->id],
+            [
+                [
+                    'origin' => $this->origin, 'now' => $instant,
+                    'path' => $base.($atExpiry ? '/verify' : '/allocations'),
+                    'token' => $session['token'], 'csrf' => $session['csrf'], 'action_key' => (string) Str::uuid(),
+                    'body' => $atExpiry ? [
+                        'expected_version' => 1, 'expected_material_version' => 1, 'payment_account_id' => $cashAccountId,
+                        'channel' => 'cash', 'verified_amount_php' => '500.00', 'channel_transaction_reference' => null,
+                        'actual_received_at' => $instant, 'direct_finance_cash_self_verification' => false,
+                        'evidence_id' => null, 'evidence_version_id' => null, 'evidence_sha256' => null, 'verification_notes' => 'Verify at expiry.',
+                    ] : $allocation,
+                ],
+                [
+                    'origin' => $this->origin,
+                    'deadline_options' => ['--chapter' => $chapter, '--so' => [$so->id], '--evaluated-at' => $deadline->toISOString(), '--json' => true],
+                ],
+            ],
+            waitForFirstWorker: ! $atExpiry,
+        );
+
+        $this->assertSame(2, $waiters);
+        $this->assertSame(200, $results[0]['status'], json_encode($results[0]));
+        if ($atExpiry) {
+            $this->assertSame('verified', $payment->fresh()->status);
+            $this->assertNotNull($payment->fresh()->or_reference);
+            $this->assertSame($instant, $payment->fresh()->verified_at->toISOString());
+            $this->travelTo(\Carbon\CarbonImmutable::parse($instant));
+            $this->asBrowserOfficer($c['fin1']->id, (string) Str::uuid())
+                ->postJson($base.'/allocations', $allocation)
+                ->assertStatus($funding ? 409 : 200);
+        }
+        $this->assertSame('500.00', (string) $payment->fresh()->amount_php);
+        $this->assertSame($funding && $atExpiry ? '500.00' : '0.00', (string) $payment->fresh()->unallocated_credit_php);
+        if ($funding) {
+            $this->assertSame($atExpiry ? 'backorder_unfunded_lapsed' : 'backorder_funded', $line->fresh()->demand_state);
+        } else {
+            $this->assertSame($atExpiry ? 'payment_hold_reservation_expired' : 'reserved_paid_protected', $reservation->fresh()->status);
+            $this->assertSame($atExpiry ? 2 : 0, (int) $reservation->fresh()->quantity_released);
+            $this->assertDatabaseHas('payment_credit_allocations', [
+                'payment_id' => $payment->id, 'unconsumed_release_coverage_php' => '500.00',
+            ]);
+            if ($atExpiry) {
+                $this->assertDatabaseHas('financial_resolution_obligations', [
+                    'so_id' => $so->id, 'kind' => 'late_payment_no_stock', 'amount_php' => '500.00',
+                ]);
+            }
+        }
+        foreach ([...$results[1]['rsv_01_outcomes'], ...$results[1]['rsv_04_outcomes']] as $outcome) {
+            $this->assertSame('0.00', $outcome['credit_forfeited_php']);
+        }
+    }
+
+    public static function deadlineRaces(): array
+    {
+        return [
+            'RSV-01 timely allocation' => [false, false],
+            'RSV-01 verification at equality' => [false, true],
+            'RSV-04 timely allocation' => [true, false],
+            'RSV-04 verification at equality' => [true, true],
+        ];
     }
 }

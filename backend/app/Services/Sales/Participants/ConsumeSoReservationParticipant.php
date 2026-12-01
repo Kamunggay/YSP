@@ -88,6 +88,19 @@ final class ConsumeSoReservationParticipant implements ConsumeSoReservationParti
                 ->groupBy('lot_id');
 
         // Validate every item before applying any mutation.
+        $intervalSlices = [];
+        $remainingByReservation = [];
+        $consumedByInterval = [];
+        foreach ($intervalsByRes->flatten() as $cand) {
+            $rem = BcMath::sub(
+                (string) $cand->quantity,
+                BcMath::add((string) $cand->consumed_quantity, (string) $cand->released_quantity)
+            );
+            $intervalSlices[$cand->id] = BcMath::isPositive($rem)
+                ? [['offset' => BcMath::str((string) $cand->offset_quantity), 'rem' => $rem]]
+                : [];
+        }
+
         $plans = [];
         foreach ($items as $item) {
             $resId = (string) $item['reservation_id'];
@@ -106,29 +119,21 @@ final class ConsumeSoReservationParticipant implements ConsumeSoReservationParti
             if (! in_array($reservation->status, self::PROTECTED_STATUSES, true)) {
                 return $this->rejected('reservation_expired_or_released');
             }
-            if (! BcMath::isPositive($consumeQty) || BcMath::comp($consumeQty, (string) $reservation->quantity_active) > 0) {
+            $scale = (int) $reservation->quantity_scale;
+            $remaining = $remainingByReservation[$resId] ?? (string) $reservation->quantity_active;
+            if (! BcMath::isPositive($consumeQty) || BcMath::comp($consumeQty, $remaining) > 0
+                || BcMath::comp($consumeQty, BcMath::str($consumeQty, $scale)) !== 0) {
                 return $this->rejected('interval_quantity_exceeded');
             }
 
             $resIntervals = $intervalsByRes->get($resId, collect());
-            $intervalSlices = [];
-            foreach ($resIntervals as $cand) {
-                $rem = BcMath::sub(
-                    (string) $cand->quantity,
-                    BcMath::add((string) $cand->consumed_quantity, (string) $cand->released_quantity)
-                );
-                $intervalSlices[$cand->id] = BcMath::isPositive($rem)
-                    ? [['offset' => BcMath::str((string) $cand->offset_quantity), 'rem' => $rem]]
-                    : [];
-            }
-
             $intervalSum = BcMath::str('0');
-            $consumedByInterval = [];
 
             foreach ($requestedIntervals as $reqInt) {
                 $reqQty = BcMath::str((string) $reqInt['quantity']);
                 $reqOffset = BcMath::str((string) $reqInt['offset_quantity']);
-                if (! BcMath::isPositive($reqQty)) {
+                if (! BcMath::isPositive($reqQty) || BcMath::comp($reqQty, BcMath::str($reqQty, $scale)) !== 0
+                    || BcMath::comp($reqOffset, BcMath::str($reqOffset, $scale)) !== 0) {
                     return $this->rejected('interval_quantity_exceeded');
                 }
                 $intervalSum = BcMath::add($intervalSum, $reqQty);
@@ -191,15 +196,58 @@ final class ConsumeSoReservationParticipant implements ConsumeSoReservationParti
                 return $this->rejected('interval_quantity_exceeded');
             }
 
+            $remainingByReservation[$resId] = BcMath::sub($remaining, $consumeQty);
             $plans[] = [
                 'reservation' => $reservation,
                 'line' => $line,
                 'consume_qty' => $consumeQty,
-                'intervals' => array_values($consumedByInterval),
             ];
         }
 
         // Apply mutations inside the locked transaction.
+        foreach ($consumedByInterval as $entry) {
+            /** @var SoReservationLotInterval $dbInt */
+            $dbInt = $entry['model'];
+            $newConsumedInt = BcMath::add((string) $dbInt->consumed_quantity, $entry['qty']);
+            $slices = $entry['slices'];
+
+            if ($slices === []) {
+                $dbInt->update([
+                    'consumed_quantity' => $newConsumedInt,
+                    'status' => 'consumed',
+                    'updated_at' => $committedAt,
+                ]);
+            } else {
+                $first = array_shift($slices);
+                $firstQty = BcMath::add($first['rem'], BcMath::add($newConsumedInt, (string) $dbInt->released_quantity));
+                $dbInt->update([
+                    'offset_quantity' => $first['offset'],
+                    'quantity' => $firstQty,
+                    'consumed_quantity' => $newConsumedInt,
+                    'status' => 'active',
+                    'updated_at' => $committedAt,
+                ]);
+                foreach ($slices as $tail) {
+                    SoReservationLotInterval::create([
+                        'id' => (string) Str::uuid(),
+                        'chapter_id' => $dbInt->chapter_id,
+                        'so_reservation_id' => $dbInt->so_reservation_id,
+                        'so_id' => $dbInt->so_id,
+                        'so_line_id' => $dbInt->so_line_id,
+                        'lot_id' => $dbInt->lot_id,
+                        'basis_segment_id' => $dbInt->basis_segment_id,
+                        'offset_quantity' => $tail['offset'],
+                        'quantity' => $tail['rem'],
+                        'consumed_quantity' => BcMath::str('0'),
+                        'released_quantity' => BcMath::str('0'),
+                        'status' => 'active',
+                        'created_at' => $committedAt,
+                        'updated_at' => $committedAt,
+                    ]);
+                }
+            }
+        }
+
         $consumedItems = [];
         foreach ($plans as $plan) {
             /** @var SoStockReservation $reservation */
@@ -208,49 +256,6 @@ final class ConsumeSoReservationParticipant implements ConsumeSoReservationParti
             $line = $plan['line'];
             $qty = $plan['consume_qty'];
             $scale = (int) $reservation->quantity_scale;
-
-            foreach ($plan['intervals'] as $entry) {
-                /** @var SoReservationLotInterval $dbInt */
-                $dbInt = $entry['model'];
-                $newConsumedInt = BcMath::add((string) $dbInt->consumed_quantity, $entry['qty']);
-                $slices = $entry['slices'];
-
-                if ($slices === []) {
-                    $dbInt->update([
-                        'consumed_quantity' => $newConsumedInt,
-                        'status' => 'consumed',
-                        'updated_at' => $committedAt,
-                    ]);
-                } else {
-                    $first = array_shift($slices);
-                    $firstQty = BcMath::add($first['rem'], BcMath::add($newConsumedInt, (string) $dbInt->released_quantity));
-                    $dbInt->update([
-                        'offset_quantity' => $first['offset'],
-                        'quantity' => $firstQty,
-                        'consumed_quantity' => $newConsumedInt,
-                        'status' => 'active',
-                        'updated_at' => $committedAt,
-                    ]);
-                    foreach ($slices as $tail) {
-                        SoReservationLotInterval::create([
-                            'id' => (string) Str::uuid(),
-                            'chapter_id' => $dbInt->chapter_id,
-                            'so_reservation_id' => $dbInt->so_reservation_id,
-                            'so_id' => $dbInt->so_id,
-                            'so_line_id' => $dbInt->so_line_id,
-                            'lot_id' => $dbInt->lot_id,
-                            'basis_segment_id' => $dbInt->basis_segment_id,
-                            'offset_quantity' => $tail['offset'],
-                            'quantity' => $tail['rem'],
-                            'consumed_quantity' => BcMath::str('0'),
-                            'released_quantity' => BcMath::str('0'),
-                            'status' => 'active',
-                            'created_at' => $committedAt,
-                            'updated_at' => $committedAt,
-                        ]);
-                    }
-                }
-            }
 
             $newConsumed = BcMath::add((string) $reservation->quantity_consumed, $qty);
             $newActive = BcMath::max('0', BcMath::sub((string) $reservation->quantity_active, $qty));

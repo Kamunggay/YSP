@@ -72,8 +72,7 @@ final class BackorderCostWorkflow
                     return $this->replay($existing, $fingerprint);
                 }
 
-                $now = CarbonImmutable::instance(now('UTC'))->utc();
-
+                $now = $this->evaluateDeadlines($chapterId, $soUuid);
                 $so = SalesOrder::where('chapter_id', $chapterId)
                     ->whereKey($soUuid)
                     ->with(['lines'])
@@ -121,7 +120,16 @@ final class BackorderCostWorkflow
                     );
                 }
 
-                $backorderQty = BcMath::format((string) $line->shortage_quantity, (int) $line->quantity_scale);
+                $acceptedAt = $so->acceptance_summary['accepted_at'] ?? null;
+                if ($acceptedAt === null || ! BcMath::isPositive((string) $line->accepted_backorder_quantity)) {
+                    throw SalesFinancePolicyResolver::conflict(
+                        'invalid_transition',
+                        'Backorder cost approval requires recorded buyer acceptance.',
+                        $currentDecision,
+                    );
+                }
+
+                $backorderQty = BcMath::format((string) $line->accepted_backorder_quantity, (int) $line->quantity_scale);
                 $effectiveUnitPrice = BcMath::format((string) ($line->effective_unit_price_php ?? '0.00'), 2);
                 $agreedSellingAmount = BigDecimal::of($backorderQty)
                     ->multipliedBy(BigDecimal::of($effectiveUnitPrice))
@@ -130,7 +138,15 @@ final class BackorderCostWorkflow
 
                 $exceeds = $estimatedCost->compareTo($agreedSellingAmount) > 0;
                 $toDemandState = $exceeds ? 'backorder_cost_review_required' : 'backorder_awaiting_deposit';
-                $rsv04ExpiresAt = $exceeds ? null : $now->addHours(48);
+                $rsv04ExpiresAt = $exceeds ? null : CarbonImmutable::parse($acceptedAt)->utc()->addHours(48);
+
+                if ($rsv04ExpiresAt !== null && $now->gte($rsv04ExpiresAt)) {
+                    throw SalesFinancePolicyResolver::conflict(
+                        'invalid_transition',
+                        'The recorded buyer acceptance is past its backorder funding deadline.',
+                        $currentDecision,
+                    );
+                }
 
                 $line->update([
                     'demand_state' => $toDemandState,
@@ -268,15 +284,7 @@ final class BackorderCostWorkflow
                     return $this->replay($existing, $fingerprint);
                 }
 
-                $now = CarbonImmutable::instance(now('UTC'))->utc();
-
-                $this->deadlines->processDueSoDeadlines([
-                    'chapter_id' => $chapterId,
-                    'evaluated_at' => $now->format('Y-m-d\TH:i:s.u\Z'),
-                    'so_ids' => [$soUuid],
-                    'candidate_commitments' => [],
-                ]);
-
+                $now = $this->evaluateDeadlines($chapterId, $soUuid);
                 $so = SalesOrder::where('chapter_id', $chapterId)
                     ->whereKey($soUuid)
                     ->with(['lines'])
@@ -595,5 +603,19 @@ final class BackorderCostWorkflow
         return response()
             ->json(['data' => $existing->result['data']['result']], $existing->status, ['X-Action-Replayed' => 'true'])
             ->header('Cache-Control', 'no-store');
+    }
+
+    private function evaluateDeadlines(string $chapterId, string $soId): CarbonImmutable
+    {
+        $result = $this->deadlines->processDueSoDeadlines([
+            'chapter_id' => $chapterId,
+            'trigger_mode' => 'inline_commit_time_lock',
+            'evaluated_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
+            'target_so_ids' => [$soId],
+            'public_http_bypass_used' => false,
+            'candidate_commitments' => [],
+        ]);
+
+        return CarbonImmutable::parse($result['evaluated_at'])->utc();
     }
 }

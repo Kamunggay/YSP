@@ -105,6 +105,10 @@ class PaperEvidenceController extends Controller
                 throw new ContractException(409, 'version_conflict', 'The current evidence version has changed.');
             }
 
+            if ($previous && $record->purpose === 'payment_submission_proof') {
+                PaymentWorkflow::onSubmissionEvidenceReplaced($record, $blobs, $request->user(), (string) $upload->reason, $outbox);
+            }
+
             foreach ($blobs as $index => $blob) {
                 $blob->payload_path = $store->store($actor, $blob->id, $upload->files[$index]['bytes'], $blob->sha256_hash);
             }
@@ -115,9 +119,6 @@ class PaperEvidenceController extends Controller
                 $record->save();
             }
             $record->blobs()->saveMany($blobs);
-            if ($previous && $record->purpose === 'payment_submission_proof') {
-                PaymentWorkflow::onSubmissionEvidenceReplaced($record, $blobs, $request->user(), (string) $upload->reason, $outbox);
-            }
             AuditLog::create([
                 'chapter_id' => $chapter_id,
                 'user_id' => $actor,

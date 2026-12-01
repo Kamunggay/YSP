@@ -132,9 +132,16 @@ final class ChapterAuthority
         'payment_accounts.read' => ['payment_accounts' => ['FINANCE', 'PaymentAccountsPolicyValue']],
     ];
 
+    // SO pickers check these duties before the downstream actions are exposed in /access.
+    private const SALES_PICKER_ACTION_DUTIES = [
+        'sales_invoices.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
+        'customer_releases.prepare' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
+    ];
+
     public static function dutiesForAction(string $action): array
     {
-        return self::ACTION_DUTIES[$action] ?? [];
+        return self::ACTION_DUTIES[$action] ?? self::SALES_PICKER_ACTION_DUTIES[$action] ?? [];
     }
 
     public const DUTIES = [

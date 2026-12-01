@@ -18,6 +18,18 @@ require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $kernel = $app->make(Kernel::class);
 
+if (isset($job['now'])) {
+    $kernel->bootstrap();
+    \Illuminate\Support\Carbon::setTestNow($job['now']);
+}
+
+if (isset($job['deadline_options'])) {
+    $kernel->bootstrap();
+    $exit = \Illuminate\Support\Facades\Artisan::call('sales-orders:process-due-deadlines', $job['deadline_options']);
+    echo \Illuminate\Support\Facades\Artisan::output();
+    exit($exit);
+}
+
 $request = Request::create(
     $origin.$job['path'],
     'POST',

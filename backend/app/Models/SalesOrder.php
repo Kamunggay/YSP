@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -16,9 +18,34 @@ class SalesOrder extends Model
 
     protected $table = 'sales_orders';
 
-    protected $dateFormat = 'Y-m-d H:i:s.u';
-
     protected $guarded = [];
+
+    protected static function booted(): void
+    {
+        static::creating(function (SalesOrder $order): void {
+            if ($order->so_number === null || $order->so_number === '') {
+                $order->so_number = 'STAGE3-'.($order->id ?: (string) Str::uuid());
+            }
+            $order->order_date ??= now('UTC')->toDateString();
+            $order->target_delivery_date ??= $order->pickup_deadline_at
+                ? CarbonImmutable::parse($order->pickup_deadline_at)->utc()->toDateString()
+                : $order->order_date;
+            $order->created_by ??= $order->prepared_by ?? 'system';
+        });
+    }
+
+    public function setAttribute($key, $value): mixed
+    {
+        if (in_array($key, ['pickup_deadline_at', 'reviewed_at', 'canceled_at'], true) && $value !== null) {
+            $this->attributes[$key] = $value instanceof DateTimeInterface
+                ? CarbonImmutable::instance($value)->utc()->format('Y-m-d H:i:s.u')
+                : CarbonImmutable::parse((string) $value)->utc()->format('Y-m-d H:i:s.u');
+
+            return $this;
+        }
+
+        return parent::setAttribute($key, $value);
+    }
 
     public function newUniqueId(): string
     {
@@ -106,11 +133,6 @@ class SalesOrder extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class, 'so_id')->orderBy('submitted_at')->orderBy('id');
-    }
-
-    public function backorderCostApprovals(): HasMany
-    {
-        return $this->hasMany(BackorderCostApproval::class, 'so_id')->orderBy('created_at')->orderBy('id');
     }
 
     public function revisions(): HasMany

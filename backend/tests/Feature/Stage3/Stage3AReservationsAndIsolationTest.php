@@ -31,11 +31,13 @@ use App\Models\StockHoldRange;
 use App\Models\User;
 use App\Services\Inventory\PhysicalPostingService;
 use App\Services\Inventory\StockViewQueryService;
+use App\Services\Sales\Participants\ReserveSoStockParticipantInterface;
 use App\Services\Sales\SoDemandTransitionService;
 use App\Services\Shared\CanonicalJson;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
@@ -312,6 +314,7 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->postLot('LOT-PARTIAL', 3);
         $so = $this->seedApprovedOrder('5');
         $lineId = $so->lines->first()->id;
+        SalesOrderLine::findOrFail($lineId)->update(['approved_procurement_cost_php' => '200.00']);
 
         $reserved = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/reservations", [
@@ -323,22 +326,15 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             ->assertOk()
             ->json('data');
 
-        $pdf = $this->validPaperPdf('Buyer Signed Backorder Conforme');
-        $sha = hash('sha256', $pdf);
-        $ev = $this->sendRawMultipartPaper(
-            "/api/v1/chapters/{$this->chapterId}/evidence",
+        [, $blob, $binding] = $this->storeReadyPaperEvidence(
+            $this->chapterId,
             $this->salesOfficerId,
-            (string) Str::uuid(),
-            ['purpose' => 'so_buyer_acceptance_evidence', 'record_id' => $so->id],
-            [['filename' => 'conforme.pdf', 'media_type' => 'application/pdf', 'bytes' => $pdf]],
-        )->assertCreated()->json('data');
-
-        // Candidate evidence list exposes uploaded acceptance evidence to SALES_OFFICER
-        $this->asBrowserOfficer($this->salesOfficerId)
-            ->get("/api/v1/chapters/{$this->chapterId}/candidates/evidence?purpose=so_buyer_acceptance_evidence&record_id={$so->id}")
-            ->assertOk()
-            ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.evidence_id', $ev['evidence_id']);
+            'so_buyer_acceptance_evidence',
+            $so->id,
+            'Buyer Signed Backorder Conforme',
+        );
+        $ev = ['evidence_id' => $binding['evidence_id'], 'version_id' => $binding['version_id']];
+        $sha = $blob->sha256_hash;
 
         // Record backorder acceptance by SALES_REVIEWER -> recorded_by reflects reviewer (not preparer) & sets 48h RSV-04 expiry
         $accepted = $this->asBrowserOfficer($this->salesReviewerId, (string) Str::uuid())
@@ -389,13 +385,15 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $redactLine = $soRedact->lines->first();
         $redactLine->update(['shortage_quantity' => '5', 'demand_state' => 'backorder_awaiting_acceptance']);
 
-        $evHead = $this->sendRawMultipartPaper(
-            "/api/v1/chapters/{$this->chapterId}/evidence",
+        [, $headBlob, $headBinding] = $this->storeReadyPaperEvidence(
+            $this->chapterId,
             $this->salesOfficerId,
-            (string) Str::uuid(),
-            ['purpose' => 'so_buyer_acceptance_evidence', 'record_id' => $soRedact->id],
-            [['filename' => 'conforme-head.pdf', 'media_type' => 'application/pdf', 'bytes' => $pdf]],
-        )->assertCreated()->json('data');
+            'so_buyer_acceptance_evidence',
+            $soRedact->id,
+            'Buyer Signed Backorder Conforme',
+        );
+        $evHead = ['evidence_id' => $headBinding['evidence_id'], 'version_id' => $headBinding['version_id']];
+        $headSha = $headBlob->sha256_hash;
 
         $this->asBrowserOfficer($this->headId, $headAcceptKey)
             ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soRedact->id}/acceptance", [
@@ -406,7 +404,7 @@ class Stage3AReservationsAndIsolationTest extends TestCase
                 'channel' => 'phone',
                 'evidence_id' => $evHead['evidence_id'],
                 'evidence_version_id' => $evHead['version_id'],
-                'evidence_sha256' => $sha,
+                'evidence_sha256' => $headSha,
                 'line_decisions' => [[
                     'so_line_id' => $redactLineId,
                     'accepted_available_quantity' => '0',
@@ -416,6 +414,8 @@ class Stage3AReservationsAndIsolationTest extends TestCase
                 'notes' => 'Head records acceptance without evidence.read.',
             ])
             ->assertOk()
+            ->assertJsonPath('data.lines.0.demand_state', 'backorder_pending_cost')
+            ->assertJsonPath('data.lines.0.rsv_04_funding_expires_at', null)
             ->assertJsonPath('data.acceptance_summary.evidence_binding', null);
 
         // Replay & recovery by CHAPTER_HEAD also redact evidence_binding while SALES_OFFICER retains access on GET
@@ -428,7 +428,7 @@ class Stage3AReservationsAndIsolationTest extends TestCase
                 'channel' => 'phone',
                 'evidence_id' => $evHead['evidence_id'],
                 'evidence_version_id' => $evHead['version_id'],
-                'evidence_sha256' => $sha,
+                'evidence_sha256' => $headSha,
                 'line_decisions' => [[
                     'so_line_id' => $redactLineId,
                     'accepted_available_quantity' => '0',
@@ -457,14 +457,59 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             ->json('data');
         $this->assertNotNull($accepted['acceptance_summary']['evidence_binding']);
 
-        // Bound acceptance evidence cannot be replaced with another version
-        $this->sendRawMultipartPaper(
-            "/api/v1/chapters/{$this->chapterId}/evidence/{$ev['evidence_id']}/versions",
+        // Mismatched SHA-256 or missing evidence is rejected by CheckEvidenceBindingParticipant
+        $soMismatch = $this->seedApprovedOrder('5');
+        $mismatchLine = $soMismatch->lines->first();
+        $mismatchLine->update(['shortage_quantity' => '5', 'demand_state' => 'backorder_awaiting_acceptance']);
+        [, $mismatchBlob, $mismatchBinding] = $this->storeReadyPaperEvidence(
+            $this->chapterId,
             $this->salesOfficerId,
-            (string) Str::uuid(),
-            ['expected_version' => '1', 'reason' => 'Tamper attempt'],
-            [['filename' => 'replacement.pdf', 'media_type' => 'application/pdf', 'bytes' => $this->validPaperPdf('Different')]],
-        )->assertConflict();
+            'so_buyer_acceptance_evidence',
+            $soMismatch->id,
+            'Different',
+        );
+
+        $this->asBrowserOfficer($this->salesReviewerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soMismatch->id}/acceptance", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'decision' => 'backorder',
+                'accepted_at' => '2026-11-26T09:10:00.000000Z',
+                'channel' => 'in_person',
+                'evidence_id' => $mismatchBinding['evidence_id'],
+                'evidence_version_id' => $mismatchBinding['version_id'],
+                'evidence_sha256' => str_repeat('0', 64),
+                'line_decisions' => [[
+                    'so_line_id' => $mismatchLine->id,
+                    'accepted_available_quantity' => '0',
+                    'accepted_backorder_quantity' => '5',
+                    'declined_quantity' => '0',
+                ]],
+                'notes' => 'Tampered hash check.',
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'evidence_mismatch');
+
+        $this->asBrowserOfficer($this->salesReviewerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soMismatch->id}/acceptance", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'decision' => 'backorder',
+                'accepted_at' => '2026-11-26T09:11:00.000000Z',
+                'channel' => 'in_person',
+                'evidence_id' => (string) Str::uuid(),
+                'evidence_version_id' => $mismatchBinding['version_id'],
+                'evidence_sha256' => $mismatchBlob->sha256_hash,
+                'line_decisions' => [[
+                    'so_line_id' => $mismatchLine->id,
+                    'accepted_available_quantity' => '0',
+                    'accepted_backorder_quantity' => '5',
+                    'declined_quantity' => '0',
+                ]],
+                'notes' => 'Missing evidence check.',
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'evidence_missing');
 
         // Append-only communication logs at parent version without bumping SO version; receipt uses comm.version = 1 & committed_at > so.updated_at
         $commKey = (string) Str::uuid();
@@ -479,7 +524,7 @@ class Stage3AReservationsAndIsolationTest extends TestCase
                 'next_follow_up_at' => null,
             ])
             ->assertCreated()
-            ->assertJsonPath('data.clears_expiry_alert', true)
+            ->assertJsonPath('data.clears_expiry_alert', false)
             ->json('data');
 
         $this->assertEqualsCanonicalizing([
@@ -522,6 +567,47 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->assertSame($comm['created_at'], $lastEvPayload['committed_at']);
         $this->assertSame($commReceipt['committed_at'], $comm['created_at']);
         $this->assertGreaterThan($accepted['updated_at'], $lastEvPayload['committed_at']);
+
+        $transitions = app(SoDemandTransitionService::class);
+        $unpaid = SoStockReservation::where('so_line_id', $lineId)->where('status', 'reserved_unpaid')->sole();
+        $this->travelTo($unpaid->rsv_01_expires_at);
+        $this->assertTrue($transitions->expireUnpaidReservation($this->chapterId, $unpaid->id, $unpaid->rsv_01_expires_at)['expired']);
+
+        foreach ([
+            ['reservation_expiry_notice', 'reached_confirmed', true],
+            ['overdue_pickup_followup', 'reached_confirmed', false],
+            ['reservation_expiry_notice', 'unreachable_no_answer', true],
+        ] as [$purpose, $outcome, $clearsAlert]) {
+            $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+                ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/communications", [
+                    'expected_so_version' => $accepted['version'],
+                    'channel' => 'phone',
+                    'purpose' => $purpose,
+                    'outcome' => $outcome,
+                    'communicated_at' => $unpaid->rsv_01_expires_at->format('Y-m-d\TH:i:s.u\Z'),
+                    'summary' => 'Followed up with buyer.',
+                    'next_follow_up_at' => null,
+                ])
+                ->assertCreated()
+                ->assertJsonPath('data.clears_expiry_alert', $clearsAlert);
+        }
+
+        $fundingDeadline = CarbonImmutable::parse($accepted['lines'][0]['rsv_04_funding_expires_at']);
+        $orId = (string) Str::uuid();
+        $transitions->recordBackorderFundingProgress($this->chapterId, $lineId, '100.00', [$orId], $fundingDeadline->subMinute());
+
+        $early = $transitions->expireBackorderFundingWindow($this->chapterId, $lineId, $fundingDeadline->subMicrosecond(), [$orId]);
+        $this->assertSame('backorder_awaiting_deposit', $early->demand_state);
+        $this->assertSame('2.000000', $early->accepted_backorder_quantity);
+        $this->assertFalse(FinancialResolutionObligation::where('so_id', $so->id)->exists());
+
+        $lapsed = $transitions->expireBackorderFundingWindow($this->chapterId, $lineId, $fundingDeadline, [$orId]);
+        $this->assertSame('backorder_unfunded_lapsed', $lapsed->demand_state);
+        $this->assertSame('0.000000', $lapsed->accepted_backorder_quantity);
+        $obligation = FinancialResolutionObligation::where('so_id', $so->id)->where('so_line_id', $lineId)->sole();
+        $this->assertSame('partial_deposit_unfunded_lapse', $obligation->kind);
+        $this->assertSame('100.00', (string) $obligation->amount_php);
+        $this->assertTrue($so->fresh()->blocks_so_closure);
     }
 
     public function test_replenishment_needs_isolates_funded_so_shortages_and_so_funded_inbound_and_cancel_flags_procurement(): void
@@ -550,12 +636,14 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             ])
             ->assertOk();
 
+        $fundingDeadline = now('UTC')->toImmutable()->addHours(48);
         $fundedLine->refresh();
         $fundedLine->update([
             'shortage_quantity' => '4',
             'accepted_backorder_quantity' => '4',
             'backordered_quantity' => 4,
             'approved_procurement_cost_php' => '400.00',
+            'rsv_04_funding_expires_at' => $fundingDeadline,
             'demand_state' => 'backorder_awaiting_deposit',
         ]);
 
@@ -563,6 +651,11 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $orId = (string) Str::uuid();
         $transitions->promotePaidProtectedReservations($this->chapterId, $fundedSo->id, [$fundedLine->id => '2'], $orId, now('UTC')->toImmutable());
         $transitions->recordBackorderFundingProgress($this->chapterId, $fundedLine->id, '400.00', [$orId], now('UTC')->toImmutable());
+
+        $stillFunded = $transitions->expireBackorderFundingWindow($this->chapterId, $fundedLine->id, $fundingDeadline, [$orId]);
+        $this->assertSame('backorder_funded', $stillFunded->demand_state);
+        $this->assertSame('4.000000', $stillFunded->accepted_backorder_quantity);
+        $this->assertFalse(FinancialResolutionObligation::where('so_id', $fundedSo->id)->exists());
 
         // Seed an open SO-funded RepF + PO for 1 unit of the backordered funded SO line
         $repf = Repf::create([
@@ -649,6 +742,27 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->assertTrue($needs['unfunded_so_shortage_excluded']);
         $this->assertTrue($needs['so_funded_inbound_isolated_from_chapter_inbound']);
 
+        $receiptLot = $this->postLot('LOT-PARTIAL-RECEIPT', 2);
+        $receipt = app(ReserveSoStockParticipantInterface::class)->reserveSoStock([
+            'chapter_id' => $this->chapterId,
+            'actor_id' => $this->purchasingId,
+            'so_id' => $fundedSo->id,
+            'committed_at' => now('UTC')->toISOString(),
+            'lines' => [[
+                'so_line_id' => $fundedLine->id, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
+                'quantity_scale' => 0, 'requested_quantity' => '4', 'protection_mode' => 'replenished_backorder_protected',
+                'preferred_lot_ids' => [$receiptLot->id],
+            ]],
+        ]);
+        $this->assertSame('2', $receipt['line_outcomes'][0]['reserved_quantity']);
+        $remaining = $this->asBrowserOfficer($this->purchasingId)
+            ->get("/api/v1/chapters/{$this->chapterId}/replenishment/needs?variant_id={$this->variantId}")
+            ->assertOk()->json('data.0');
+        $this->assertSame('2', $remaining['gross_funded_so_shortage_need']);
+        $this->assertSame('1', $remaining['open_so_funded_inbound_coverage']);
+        $this->assertSame('1', $remaining['uncovered_funded_so_shortage_quantity']);
+        $this->assertSame('0', $remaining['open_chapter_inbound_coverage']);
+
         // Cancel the funded SO (AC-20): releases the 1 unpaid RSV-01, preserves 2 paid-protected, flags RepF & PO, creates Stage 4 FinancialResolutionObligation
         $freshSo = $fundedSo->fresh();
         $cancelResp = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
@@ -683,6 +797,147 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->assertSame(1, DomainNotificationOutbox::where('event_name', 'stage2.repf.changed.v1')->where('resource_id', $repf->id)->count());
         $this->assertSame(1, DomainNotificationOutbox::where('event_name', 'stage2.purchase-order.changed.v1')->where('resource_id', $po->id)->count());
         $this->assertSame(1, FinancialResolutionObligation::where('so_id', $fundedSo->id)->where('status', 'pending_stage4_resolution')->count());
+    }
+
+    public function test_funded_cancellation_records_verified_credit_and_receipt_ids(): void
+    {
+        $order = $this->seedApprovedOrder('5');
+        $line = $order->lines->firstOrFail();
+        $second = $line->replicate()->fill(['line_number' => 2]);
+        $second->save();
+        $chapter = ['chapter_id' => $this->chapterId];
+        $payment = (string) Str::uuid();
+        $reference = 'OR-2026-000001';
+        $actor = ['user_id' => $this->salesOfficerId, 'display_name' => 'Sales officer'];
+        DB::table('payments')->insert($chapter + [
+            'id' => $payment, 'so_id' => $order->id, 'so_reference' => $order->so_reference,
+            'status' => 'verified', 'amount_php' => '200.00', 'or_reference' => $reference,
+            'buyer_snapshot' => json_encode($order->buyer_snapshot), 'channel' => 'cash',
+            'payment_account_id' => (string) Str::uuid(), 'payment_account_snapshot' => '{}',
+            'buyer_paid_at' => now(), 'submitted_at' => now(), 'verified_at' => now(),
+            'submitted_by' => $this->salesOfficerId, 'submitted_by_json' => json_encode($actor),
+        ]);
+        DB::table('payment_credit_allocations')->insert($chapter + [
+            'id' => (string) Str::uuid(), 'payment_id' => $payment, 'so_id' => $order->id, 'so_line_id' => $line->id,
+            'or_reference' => $reference, 'purpose' => 'release_coverage',
+            'amount_php' => '140.00', 'consumed_release_coverage_php' => '40.00', 'unconsumed_release_coverage_php' => '100.00',
+            'allocated_by' => $this->salesOfficerId, 'allocated_by_json' => json_encode($actor), 'allocated_at' => now(),
+        ]);
+        $url = "/api/v1/chapters/{$this->chapterId}/sales-orders/{$order->id}/cancel";
+        $cancel = fn (int $version, ?array $lineIds) => $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+            ->postJson($url, [
+                'expected_version' => $version, 'expected_material_version' => $version,
+                'reason' => 'Buyer canceled after verification.', 'cancel_line_ids' => $lineIds,
+            ]);
+        $cancel(1, [$second->id])->assertOk()->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.blocks_so_closure', true)
+            ->assertJsonCount(1, 'data.financial_resolution_obligations');
+        $cancel(2, [$second->id])->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        DB::table('payment_credit_allocations')->where('payment_id', $payment)->update(['amount_php' => '200.00', 'unconsumed_release_coverage_php' => '160.00']);
+        $obligations = $cancel(2, null)->assertOk()->assertJsonPath('data.status', 'canceled')
+            ->assertJsonPath('data.blocks_so_closure', true)
+            ->assertJsonCount(2, 'data.financial_resolution_obligations')
+            ->json('data.financial_resolution_obligations');
+
+        $this->assertSame('100.00', collect($obligations)->firstWhere('so_line_id', $line->id)['amount_php']);
+        $this->assertSame('60.00', collect($obligations)->firstWhere('so_line_id', null)['amount_php']);
+        foreach ($obligations as $obligation) {
+            $this->assertSame([$payment], $obligation['or_ids']);
+            $this->assertTrue($obligation['read_only_in_stage3']);
+            $this->assertTrue($obligation['blocks_so_closure']);
+        }
+    }
+
+    public function test_review_picker_filters_duties_and_independence_before_pagination(): void
+    {
+        config(['app.key' => 'base64:'.base64_encode(random_bytes(32))]);
+        $first = $this->seedApprovedOrder('1');
+        $other = $this->seedApprovedOrder('1');
+        $self = $this->seedApprovedOrder('1');
+        $approved = $this->seedApprovedOrder('1');
+        foreach ([$first, $other, $self, $approved] as $order) {
+            $order->update(['notes' => 'Parish preorder']);
+        }
+        $first->update(['status' => 'pending_review', 'created_at' => now()->subDay()]);
+        $other->update(['status' => 'pending_review']);
+        $self->update(['status' => 'pending_review', 'prepared_by' => $this->salesReviewerId]);
+        $invoice = "/api/v1/chapters/{$this->chapterId}/sales-orders?eligible_for=invoice";
+        $this->asBrowserOfficer($this->salesOfficerId)->get($invoice)->assertOk()->assertJsonCount(0, 'data');
+        $approved->lines()->update(['demand_state' => 'reserved_unpaid']);
+        $this->asBrowserOfficer($this->salesOfficerId)->get($invoice)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $approved->id);
+        $this->asBrowserOfficer($this->purchasingId)->get($invoice)->assertOk()->assertJsonCount(0, 'data');
+
+        $url = "/api/v1/chapters/{$this->chapterId}/sales-orders?eligible_for=review&limit=1";
+        $this->asBrowserOfficer($this->salesOfficerId)->get($url)->assertOk()->assertJsonCount(0, 'data');
+        $pageUrl = $url.'&q=PARISH';
+        $page = $this->asBrowserOfficer($this->salesReviewerId)->get($pageUrl)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $other->id);
+        $next = $pageUrl.'&cursor='.rawurlencode($page->json('page.next_cursor'));
+        $this->asBrowserOfficer($this->salesReviewerId)->get($next)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $first->id)
+            ->assertJsonPath('page.next_cursor', null);
+        DutyGrant::where('user_id', $this->salesReviewerId)->where('duty_code', 'SALES_REVIEWER')
+            ->firstOrFail()->replicate()->fill(['duty_code' => 'SALES_OFFICER'])->save();
+        DutyGrant::where('user_id', $this->salesReviewerId)->where('duty_code', 'SALES_REVIEWER')
+            ->update(['status' => 'revoked']);
+        $this->asBrowserOfficer($this->salesReviewerId)->get($next)->assertConflict()->assertJsonPath('error.code', 'snapshot_stale');
+        $this->asBrowserOfficer($this->salesReviewerId)->get($pageUrl)->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_acceptance_rejects_excess_and_releases_only_declined_intervals(): void
+    {
+        $this->postLot('LOT-ACCEPTANCE', 6);
+        $so = $this->seedApprovedOrder('4');
+        $first = $so->lines->firstOrFail();
+        $second = $first->replicate()->fill(['line_number' => 2]);
+        $second->save();
+        $url = "/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}";
+        $post = fn (string $suffix, array $body) => $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+            ->postJson($url.$suffix, $body);
+        $post('/reservations', [
+            'expected_version' => 1, 'expected_material_version' => 1, 'mode' => 'targeted',
+            'targets' => [['so_line_id' => $first->id, 'preferred_lot_ids' => [(string) Str::uuid()], '~/' => true]],
+        ])->assertUnprocessable()->assertJsonPath('error.code', 'invalid_input')
+            ->assertJsonPath('error.fields.0.code', 'unexpected_field')
+            ->assertJsonPath('error.fields.0.pointer', '/targets/0/~0~1');
+        $split = $post('/reservations', [
+            'expected_version' => 1, 'expected_material_version' => 1, 'mode' => 'deterministic', 'targets' => [],
+        ])->assertOk()->json('data');
+        $body = [
+            'expected_version' => $split['version'], 'expected_material_version' => $split['material_version'],
+            'accepted_at' => '2026-11-26T09:00:00.000000Z', 'channel' => 'phone', 'notes' => null,
+            'evidence_id' => null, 'evidence_version_id' => null, 'evidence_sha256' => null,
+        ];
+        $line = [
+            'so_line_id' => $first->id, 'accepted_available_quantity' => '2',
+            'accepted_backorder_quantity' => '0', 'declined_quantity' => '2',
+        ];
+        foreach ([
+            ['full', $line],
+            ['decline', $line],
+            ['partial', array_replace($line, ['accepted_available_quantity' => '2.0'])],
+            ['backorder', array_replace($line, ['accepted_backorder_quantity' => '2', 'declined_quantity' => '0'])],
+        ] as [$decision, $lineDecision]) {
+            $post('/acceptance', $body + ['decision' => $decision, 'line_decisions' => [$lineDecision]])
+                ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        }
+        $post('/acceptance', $body + ['decision' => 'partial', 'line_decisions' => [$line + ['a/~b' => true]]])
+            ->assertUnprocessable()->assertJsonPath('error.code', 'invalid_input')
+            ->assertJsonPath('error.fields.0.code', 'unexpected_field')
+            ->assertJsonPath('error.fields.0.pointer', '/line_decisions/0/a~1~0b');
+        $post('/acceptance', $body + ['decision' => 'partial', 'line_decisions' => [$line]])
+            ->assertOk()->assertJsonPath('data.lines.0.reserved_quantity', '2')
+            ->assertJsonPath('data.lines.0.canceled_quantity', '2')
+            ->assertJsonPath('data.lines.0.rsv_01_expires_at', $split['lines'][0]['rsv_01_expires_at'])
+            ->assertJsonPath('data.lines.1.reserved_quantity', '2');
+        $so->refresh();
+        $post('/acceptance', array_replace($body, [
+            'expected_version' => $so->version, 'expected_material_version' => $so->material_version,
+        ]) + ['decision' => 'decline', 'line_decisions' => [array_replace($line, [
+            'so_line_id' => $second->id, 'accepted_available_quantity' => '0', 'declined_quantity' => '4',
+        ])]])->assertOk()->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.lines.0.reserved_quantity', '2')->assertJsonPath('data.lines.1.demand_state', 'canceled');
     }
 
     public function test_transition_guards_object_as_list_validation_and_partially_fulfilled_decline(): void

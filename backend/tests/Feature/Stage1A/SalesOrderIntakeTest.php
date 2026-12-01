@@ -156,7 +156,6 @@ class SalesOrderIntakeTest extends TestCase
                 'document_kind' => 'SO', 'prefix' => 'CEBSO', 'sequence_width' => 6, 'year_basis' => 'Asia/Manila',
             ], $this->headId],
             ['so_sales_policy', 'FINANCE', 'SoSalesPolicyValue', null, [
-                'currency' => 'PHP',
                 'max_preparer_discount_percent' => '10.00',
                 'max_reviewer_discount_percent' => '25.00',
                 'require_reason_above_discount_percent' => '5.00',
@@ -165,9 +164,9 @@ class SalesOrderIntakeTest extends TestCase
                 'default_pickup_window_days' => 3,
                 'allow_custom_pickup_deadline' => false,
             ], $this->financeId],
-            ['quantity_scale', 'CHAPTER_HEAD', 'CatalogueQuantityPolicyValue', $this->shirtVariantId, ['scale' => 0], $this->headId],
+            ['quantity_scale', 'CHAPTER_HEAD', 'CatalogueQuantityPolicyValue', $this->shirtVariantId, ['unit_id' => $this->unitId, 'quantity_kind' => 'piece', 'quantity_scale' => 0], $this->headId],
             ['price', 'FINANCE', 'CataloguePricePolicyValue', $this->shirtVariantId, ['currency' => 'PHP', 'amount' => '250.00'], $this->financeId],
-            ['quantity_scale', 'CHAPTER_HEAD', 'CatalogueQuantityPolicyValue', $this->capVariantId, ['scale' => 0], $this->headId],
+            ['quantity_scale', 'CHAPTER_HEAD', 'CatalogueQuantityPolicyValue', $this->capVariantId, ['unit_id' => $this->unitId, 'quantity_kind' => 'piece', 'quantity_scale' => 0], $this->headId],
             ['price', 'FINANCE', 'CataloguePricePolicyValue', $this->capVariantId, ['currency' => 'PHP', 'amount' => '120.00'], $this->financeId],
         ];
 

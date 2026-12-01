@@ -36,9 +36,6 @@ final class VerifySoProcurementFundingGateParticipant implements VerifySoProcure
     private function evaluate(array $input): array
     {
         $chapterId = (string) $input['chapter_id'];
-        $evaluatedAt = isset($input['evaluated_at']) && is_string($input['evaluated_at']) && $input['evaluated_at'] !== ''
-            ? CarbonImmutable::parse($input['evaluated_at'])->utc()
-            : CarbonImmutable::instance(now('UTC'))->utc();
         $reqLines = $input['lines'] ?? [];
 
         if ($reqLines === []) {
@@ -49,12 +46,16 @@ final class VerifySoProcurementFundingGateParticipant implements VerifySoProcure
         sort($soIds);
 
         // Enforce due RSV-01/RSV-04 deadlines first inside the caller's transaction lock window.
-        $this->deadlines->processDueSoDeadlines([
+        $deadlineResult = $this->deadlines->processDueSoDeadlines([
             'chapter_id' => $chapterId,
-            'evaluated_at' => $evaluatedAt->format('Y-m-d\TH:i:s.u\Z'),
-            'so_ids' => $soIds,
+            'target_so_ids' => $soIds,
+            'trigger_mode' => 'inline_commit_time_lock',
+            'evaluated_at' => $input['evaluated_at'],
+            'public_http_bypass_used' => false,
             'candidate_commitments' => [],
         ]);
+
+        $evaluatedAt = CarbonImmutable::parse($deadlineResult['evaluated_at'])->utc();
 
         // Canonical Lock 1 -> 2 -> 4 -> 5
         $orders = SalesOrder::where('chapter_id', $chapterId)
@@ -116,6 +117,10 @@ final class VerifySoProcurementFundingGateParticipant implements VerifySoProcure
                 return $this->rejected('backorder_cost_review_required');
             }
 
+            if (in_array($demandState, ['backorder_unfunded_lapsed', 'backorder_funding_expired'], true)) {
+                return $this->rejected('funding_clock_expired');
+            }
+
             if ($demandState === 'backorder_awaiting_acceptance' || ! BcMath::isPositive((string) ($line->accepted_backorder_quantity ?? '0'))) {
                 return $this->rejected('buyer_acceptance_missing');
             }
@@ -124,10 +129,9 @@ final class VerifySoProcurementFundingGateParticipant implements VerifySoProcure
                 return $this->rejected('backorder_cost_unapproved');
             }
 
-            if ($demandState === 'backorder_funding_expired'
-                || ($line->rsv_04_funding_expires_at !== null
-                    && $demandState !== 'backorder_funded'
-                    && $evaluatedAt->gte(CarbonImmutable::instance($line->rsv_04_funding_expires_at)->utc()))) {
+            if ($line->rsv_04_funding_expires_at !== null
+                && $demandState !== 'backorder_funded'
+                && $evaluatedAt->gte(CarbonImmutable::instance($line->rsv_04_funding_expires_at)->utc())) {
                 return $this->rejected('funding_clock_expired');
             }
 

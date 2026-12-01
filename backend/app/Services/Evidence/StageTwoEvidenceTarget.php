@@ -31,9 +31,6 @@ final class StageTwoEvidenceTarget
         'missing_source_hold' => [
             'receiving_holds' => ['receiving.read', 'receiving.hold_manage', ['held']],
         ],
-        'so_buyer_acceptance_evidence' => [
-            'sales_orders' => ['sales_orders.read', 'sales_orders.manage', ['approved', 'partially_fulfilled']],
-        ],
         'payment_submission_proof' => [
             'payments' => ['payments.read', 'payments.submit', ['pending_verification']],
             'sales_orders' => ['payments.read', 'payments.submit', ['approved', 'partially_fulfilled', 'fulfilled']],
@@ -88,7 +85,6 @@ final class StageTwoEvidenceTarget
                         : data_get(json_decode($target->acknowledgment ?? 'null', true), 'evidence_binding.evidence_id') !== $evidence->id,
                     'donor_restriction_resolution' => ! DB::table('donation_restriction_resolutions')->where('chapter_id', $chapter)
                         ->where('da_id', $id)->where('binding->evidence_id', $evidence->id)->sharedLock()->first(['id']),
-                    'so_buyer_acceptance_evidence' => data_get(json_decode($target->acceptance_summary ?? 'null', true), 'evidence_binding.bytes.evidence_id') !== $evidence->id,
                     'payment_submission_proof' => $table === 'payments'
                         ? $target->status === 'pending_verification'
                         : ! DB::table('payments')

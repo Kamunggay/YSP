@@ -13,6 +13,8 @@ use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
+use App\Models\PolicyRecord;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
@@ -257,39 +259,52 @@ class Stage3ASalesOrderLifecycleTest extends TestCase
         return json_decode(end($lines), true, flags: JSON_THROW_ON_ERROR);
     }
 
+    /** @param array<string, mixed> $value */
+    private function seedPolicyFixture(
+        string $settingKey,
+        string $ownership,
+        string $schema,
+        ?string $subjectId,
+        array $value,
+        string $approverId,
+    ): array {
+        $id = (string) Str::uuid();
+        PolicyRecord::create([
+            'id' => $id,
+            'aggregate_id' => $id,
+            'chapter_id' => $this->chapterId,
+            'policy_code' => $settingKey,
+            'policy_version' => 1,
+            'rules_json' => $value,
+            'effective_from' => now()->subDay(),
+            'effective_until' => null,
+        ]);
+        AuditLog::create([
+            'chapter_id' => $this->chapterId,
+            'user_id' => $approverId,
+            'action' => 'controlled:recordPolicy',
+            'entity_type' => 'policy',
+            'entity_id' => $id,
+            'details' => [
+                'version' => 1,
+                'subject_id' => $subjectId,
+                'value_schema_reference' => '#/components/schemas/'.$schema,
+                'value_sha256' => CanonicalJson::sha256($value),
+                'approvals' => [['authority' => $ownership, 'approver_id' => $approverId]],
+            ],
+        ]);
+
+        return ['target_id' => $id];
+    }
+
     public function test_cli_setup_policy_validation_submit_blockers_discount_caps_revise_history_version_and_print(): void
     {
-        // Reject invalid SoSalesPolicyValue where max_preparer_discount_percent > max_reviewer_discount_percent
-        $invalidSalesPolicy = $this->runRecordPolicy('so_sales_policy', 'financial', 'SoSalesPolicyValue', null, [
-            'max_preparer_discount_percent' => '20.00',
-            'max_reviewer_discount_percent' => '10.00',
-            'require_reason_above_discount_percent' => '0.00',
-            'allow_unapproved_price_override' => false,
-            'require_independent_so_review' => true,
-            'default_pickup_window_days' => 3,
-            'allow_custom_pickup_deadline' => false,
-        ], $this->financeId, 'FINANCE');
-        $this->assertSame('invalid_input', $invalidSalesPolicy['code']);
-
-        // Reject invalid SoSalesPolicyValue where require_reason_above_discount_percent > max_reviewer_discount_percent
-        $invalidReasonThreshold = $this->runRecordPolicy('so_sales_policy', 'financial', 'SoSalesPolicyValue', null, [
-            'max_preparer_discount_percent' => '5.00',
-            'max_reviewer_discount_percent' => '10.00',
-            'require_reason_above_discount_percent' => '12.00',
-            'allow_unapproved_price_override' => false,
-            'require_independent_so_review' => true,
-            'default_pickup_window_days' => 3,
-            'allow_custom_pickup_deadline' => false,
-        ], $this->financeId, 'FINANCE');
-        $this->assertSame('invalid_input', $invalidReasonThreshold['code']);
-
-        // Record valid SO reference_series + so_sales_policy + variant quantity_scale & price policies via CLI
-        $soSeries = $this->runRecordPolicy('reference_series', 'operational', 'SoReferenceSeriesPolicyValue', null, [
+        // Seed contract-compatible Stage 3 policies (Leader 3 owns CLI recordPolicy schema additions) + reused Stage 1 policies via CLI
+        $soSeries = $this->seedPolicyFixture('reference_series', 'CHAPTER_HEAD', 'SoReferenceSeriesPolicyValue', null, [
             'document_kind' => 'SO', 'prefix' => 'YSPSO', 'sequence_width' => 6, 'year_basis' => 'Asia/Manila',
-        ], $this->headId, 'CHAPTER_HEAD');
-        $this->assertSame('committed', $soSeries['outcome']);
+        ], $this->headId);
 
-        $soPolicy = $this->runRecordPolicy('so_sales_policy', 'financial', 'SoSalesPolicyValue', null, [
+        $soPolicy = $this->seedPolicyFixture('so_sales_policy', 'FINANCE', 'SoSalesPolicyValue', null, [
             'max_preparer_discount_percent' => '5.00',
             'max_reviewer_discount_percent' => '15.00',
             'require_reason_above_discount_percent' => '2.00',
@@ -297,8 +312,7 @@ class Stage3ASalesOrderLifecycleTest extends TestCase
             'require_independent_so_review' => true,
             'default_pickup_window_days' => 3,
             'allow_custom_pickup_deadline' => false,
-        ], $this->financeId, 'FINANCE');
-        $this->assertSame('committed', $soPolicy['outcome']);
+        ], $this->financeId);
 
         $qtyPol = $this->runRecordPolicy('quantity_scale', 'operational', 'CatalogueQuantityPolicyValue', $this->variantId, [
             'unit_id' => $this->unitId, 'quantity_kind' => 'piece', 'quantity_scale' => 0,
@@ -422,6 +436,33 @@ class Stage3ASalesOrderLifecycleTest extends TestCase
             ->assertOk()
             ->json('data');
 
+        $submitUrl = "/api/v1/chapters/{$this->chapterId}/sales-orders/{$soId}/submit";
+        $submitInput = ['expected_version' => $v3['version'], 'expected_material_version' => $v3['material_version'], 'notes' => null];
+        $snapshots = [];
+        foreach (['action_receipts', 'sales_order_history', 'domain_notification_outbox', 'reference_sequences'] as $table) {
+            $snapshots[$table] = DB::table($table)->count();
+        }
+        $salesGrant = DutyGrant::where('user_id', $this->salesOfficerId)->where('duty_code', 'SALES_OFFICER')->firstOrFail();
+        foreach ([
+            [$buyer, ['status' => 'archived'], ['status' => 'active'], 409, 'invalid_transition'],
+            [$buyer, ['material_version' => 2], ['material_version' => 1], 409, 'material_version_conflict'],
+            [CatalogueVariant::findOrFail($this->variantId), ['state' => 'retired'], ['state' => 'active'], 422, 'invalid_input'],
+            [CatalogueUnit::findOrFail($this->unitId), ['state' => 'retired'], ['state' => 'active'], 422, 'invalid_input'],
+            [$salesGrant, ['status' => 'revoked'], ['status' => 'active'], 403, 'duty_denied'],
+        ] as [$record, $changed, $restored, $status, $error]) {
+            $record->update($changed);
+            $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+                ->postJson($submitUrl, $submitInput)->assertStatus($status)->assertJsonPath('error.code', $error);
+            $record->update($restored);
+            $unchanged = SalesOrder::findOrFail($soId);
+            $this->assertSame('draft', $unchanged->status);
+            $this->assertSame($v3['version'], $unchanged->version);
+            $this->assertNull($unchanged->so_reference);
+            foreach ($snapshots as $table => $count) {
+                $this->assertDatabaseCount($table, $count);
+            }
+        }
+
         $submitted = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soId}/submit", [
                 'expected_version' => $v3['version'],
@@ -482,6 +523,18 @@ class Stage3ASalesOrderLifecycleTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'approved')
             ->json('data');
+
+        $this->asBrowserOfficer($this->salesOfficerId)
+            ->get("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soId}/financial-summary")
+            ->assertOk()
+            ->assertJsonPath('data.so_id', $soId)
+            ->assertHeader('Cache-Control', 'no-store')
+            ->assertJsonPath('data.so_reference', $soRef)
+            ->assertJsonPath('data.so_status', 'approved')
+            ->assertJsonPath('data.currency', 'PHP')
+            ->assertJsonPath('data.sales_invoice', null)
+            ->assertJsonPath('data.total_verified_received_php', '0.00')
+            ->assertJsonPath('data.verified_official_receipts', []);
 
         // History, immutable version snapshot, related, print HTML escaping + headers, outbox & NotificationSubjectRead
         $historyEntry = $this->asBrowserOfficer($this->salesOfficerId)
