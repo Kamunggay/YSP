@@ -20,3 +20,5 @@ Schedule::call(function (): void {
     UserMfaCredential::where('is_confirmed', false)->where('pending_expires_at', '<=', now())
         ->update(UserMfaCredential::PENDING_FIELDS + ['encrypted_seed' => null]);
 })->name('auth:erase-expired-mfa-secrets')->everyMinute();
+
+Schedule::command('sales-orders:process-due-deadlines')->name('sales-orders:process-due-deadlines')->everyMinute();

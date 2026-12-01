@@ -40,8 +40,9 @@ final class SoDemandTransitionService
         array $protectedQuantitiesByLineId,
         string $paymentId,
         CarbonImmutable $at,
+        ?string $reservationId = null,
     ): array {
-        $run = function () use ($chapterId, $soId, $protectedQuantitiesByLineId, $paymentId, $at): array {
+        $run = function () use ($chapterId, $soId, $protectedQuantitiesByLineId, $paymentId, $at, $reservationId): array {
             $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($soId)->lockForUpdate()->firstOrFail();
             $lineIds = array_keys($protectedQuantitiesByLineId);
             $lines = SalesOrderLine::where('so_id', $so->id)->whereIn('id', $lineIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -50,6 +51,7 @@ final class SoDemandTransitionService
                 ->where('so_id', $so->id)
                 ->whereIn('so_line_id', $lineIds)
                 ->where('status', 'reserved_unpaid')
+                ->when($reservationId !== null, fn ($query) => $query->whereKey($reservationId))
                 ->orderBy('created_at')
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -202,7 +204,8 @@ final class SoDemandTransitionService
                 // Update line demand_state if no unpaid reservations remain on this line.
                 $hasRemainingUnpaid = SoStockReservation::where('so_line_id', $line->id)
                     ->where('status', 'reserved_unpaid')
-                    ->exists();
+                    ->lockForUpdate()
+                    ->first(['id']) !== null;
                 if (! $hasRemainingUnpaid && $line->demand_state === 'reserved_unpaid') {
                     $line->update([
                         'demand_state' => 'reserved_paid_protected',

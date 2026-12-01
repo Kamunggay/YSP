@@ -7,6 +7,8 @@
 
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
 
 $job = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
 $origin = $job['origin'];
@@ -17,6 +19,18 @@ $_SERVER['APP_URL'] = $origin;
 require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $kernel = $app->make(Kernel::class);
+
+if (isset($job['now'])) {
+    $kernel->bootstrap();
+    Carbon::setTestNow($job['now']);
+}
+
+if (isset($job['deadline_options'])) {
+    $kernel->bootstrap();
+    $exit = Artisan::call('sales-orders:process-due-deadlines', $job['deadline_options']);
+    echo Artisan::output();
+    exit($exit);
+}
 
 $request = Request::create(
     $origin.$job['path'],

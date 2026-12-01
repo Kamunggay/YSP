@@ -36,10 +36,8 @@ use App\Services\Sales\SoDemandTransitionService;
 use App\Services\Shared\CanonicalJson;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Schema\Builder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
@@ -48,9 +46,7 @@ use Tests\TestCase;
 class Stage3AReservationsAndIsolationTest extends TestCase
 {
     use AuthenticatesBrowserOfficer;
-    use RefreshDatabase {
-        beginDatabaseTransaction as private beginTestTransaction;
-    }
+    use RefreshDatabase;
 
     private string $chapterId;
 
@@ -803,72 +799,29 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->assertSame(1, FinancialResolutionObligation::where('so_id', $fundedSo->id)->where('status', 'pending_stage4_resolution')->count());
     }
 
-    public function beginDatabaseTransaction(): void
-    {
-        $needsFinanceFixture = DB::getDriverName() === 'mysql'
-            && $this->name() === 'test_funded_cancellation_records_verified_credit_and_receipt_ids';
-        if ($needsFinanceFixture) {
-            // Install before the repeatable-read test transaction takes its schema snapshot.
-            $this->createFinanceFixture(Schema::getFacadeRoot());
-        }
-
-        $this->beginTestTransaction();
-
-        if ($needsFinanceFixture) {
-            $this->beforeApplicationDestroyed(function (): void {
-                foreach (['payment_credit_allocations', 'official_receipts', 'payments'] as $table) {
-                    Schema::drop($table);
-                }
-            });
-        }
-    }
-
-    private function createFinanceFixture(Builder $schema): void
-    {
-        foreach (['payment_credit_allocations', 'official_receipts', 'payments'] as $table) {
-            $this->assertFalse($schema->hasTable($table));
-        }
-
-        $schema->create('payments', function ($table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('chapter_id');
-            $table->uuid('so_id');
-            $table->string('verification_state');
-        });
-        $schema->create('official_receipts', function ($table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('chapter_id');
-            $table->uuid('payment_id');
-            $table->decimal('amount', 14, 2);
-        });
-        $schema->create('payment_credit_allocations', function ($table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('chapter_id');
-            $table->uuid('payment_id');
-            $table->uuid('so_line_id');
-            $table->decimal('amount_php', 14, 2);
-            $table->decimal('consumed_release_coverage_php', 14, 2);
-        });
-    }
-
     public function test_funded_cancellation_records_verified_credit_and_receipt_ids(): void
     {
-        if (DB::getDriverName() === 'sqlite') {
-            $this->createFinanceFixture(Schema::getFacadeRoot());
-        }
-
         $order = $this->seedApprovedOrder('5');
         $line = $order->lines->firstOrFail();
         $second = $line->replicate()->fill(['line_number' => 2]);
         $second->save();
         $chapter = ['chapter_id' => $this->chapterId];
         $payment = (string) Str::uuid();
-        $receipt = (string) Str::uuid();
-        DB::table('payments')->insert($chapter + ['id' => $payment, 'so_id' => $order->id, 'verification_state' => 'verified']);
-        DB::table('official_receipts')->insert($chapter + ['id' => $receipt, 'payment_id' => $payment, 'amount' => '200.00']);
+        $reference = 'OR-2026-000001';
+        $actor = ['user_id' => $this->salesOfficerId, 'display_name' => 'Sales officer'];
+        DB::table('payments')->insert($chapter + [
+            'id' => $payment, 'so_id' => $order->id, 'so_reference' => $order->so_reference,
+            'status' => 'verified', 'amount_php' => '200.00', 'or_reference' => $reference,
+            'buyer_snapshot' => json_encode($order->buyer_snapshot), 'channel' => 'cash',
+            'payment_account_id' => (string) Str::uuid(), 'payment_account_snapshot' => '{}',
+            'buyer_paid_at' => now(), 'submitted_at' => now(), 'verified_at' => now(),
+            'submitted_by' => $this->salesOfficerId, 'submitted_by_json' => json_encode($actor),
+        ]);
         DB::table('payment_credit_allocations')->insert($chapter + [
-            'id' => (string) Str::uuid(), 'payment_id' => $payment, 'so_line_id' => $line->id,
-            'amount_php' => '140.00', 'consumed_release_coverage_php' => '40.00',
+            'id' => (string) Str::uuid(), 'payment_id' => $payment, 'so_id' => $order->id, 'so_line_id' => $line->id,
+            'or_reference' => $reference, 'purpose' => 'release_coverage',
+            'amount_php' => '140.00', 'consumed_release_coverage_php' => '40.00', 'unconsumed_release_coverage_php' => '100.00',
+            'allocated_by' => $this->salesOfficerId, 'allocated_by_json' => json_encode($actor), 'allocated_at' => now(),
         ]);
         $url = "/api/v1/chapters/{$this->chapterId}/sales-orders/{$order->id}/cancel";
         $cancel = fn (int $version, ?array $lineIds) => $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
@@ -880,7 +833,7 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             ->assertJsonPath('data.blocks_so_closure', true)
             ->assertJsonCount(1, 'data.financial_resolution_obligations');
         $cancel(2, [$second->id])->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
-        DB::table('payment_credit_allocations')->where('payment_id', $payment)->update(['amount_php' => '200.00']);
+        DB::table('payment_credit_allocations')->where('payment_id', $payment)->update(['amount_php' => '200.00', 'unconsumed_release_coverage_php' => '160.00']);
         $obligations = $cancel(2, null)->assertOk()->assertJsonPath('data.status', 'canceled')
             ->assertJsonPath('data.blocks_so_closure', true)
             ->assertJsonCount(2, 'data.financial_resolution_obligations')
@@ -889,7 +842,7 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->assertSame('100.00', collect($obligations)->firstWhere('so_line_id', $line->id)['amount_php']);
         $this->assertSame('60.00', collect($obligations)->firstWhere('so_line_id', null)['amount_php']);
         foreach ($obligations as $obligation) {
-            $this->assertSame([$receipt], $obligation['or_ids']);
+            $this->assertSame([$payment], $obligation['or_ids']);
             $this->assertTrue($obligation['read_only_in_stage3']);
             $this->assertTrue($obligation['blocks_so_closure']);
         }

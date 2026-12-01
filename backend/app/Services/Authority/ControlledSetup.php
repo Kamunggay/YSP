@@ -248,9 +248,16 @@ final class ControlledSetup
         $authority = match (true) {
             $payload['procedure_id'] === 'resetMfa' => 'PROVIDER_RECOVERY',
             $bootstrap, $chapter === null => 'PROVIDER_PROVISIONING',
-            $payload['procedure_id'] === 'recordPolicy' && $payload['input']['ownership'] === 'financial' => 'FINANCE',
+            $payload['procedure_id'] === 'recordPolicy' => SetupPolicy::isFinancial(
+                $payload['input']['setting_key'],
+                $payload['input']['value_schema_reference']
+            ) ? 'FINANCE' : 'CHAPTER_HEAD',
             default => 'CHAPTER_HEAD',
         };
+        if ($payload['procedure_id'] === 'recordPolicy'
+            && $payload['input']['ownership'] !== ($authority === 'FINANCE' ? 'financial' : 'operational')) {
+            throw new DomainException('approval_required');
+        }
 
         $digest = CanonicalJson::sha256(array_diff_key($payload, ['action_key' => true, 'approvals' => true]));
         foreach ($payload['approvals'] as $approval) {

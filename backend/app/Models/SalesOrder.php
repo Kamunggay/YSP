@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
 
 class SalesOrder extends Model
@@ -122,6 +123,16 @@ class SalesOrder extends Model
     public function financialResolutionObligations(): HasMany
     {
         return $this->hasMany(FinancialResolutionObligation::class, 'so_id')->orderBy('created_at')->orderBy('id');
+    }
+
+    public function salesInvoice(): HasOne
+    {
+        return $this->hasOne(SalesInvoice::class, 'so_id');
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class, 'so_id')->orderBy('submitted_at')->orderBy('id');
     }
 
     public function revisions(): HasMany

@@ -42,9 +42,12 @@ class EnforceBrowserAuthority
 
                 return $admission->getStatusCode() === 204 ? BrowserSessionHttp::noStore($next($request)) : $admission;
             }
-            if ($isolation === 'read_committed' && DB::getDriverName() === 'mysql' && DB::transactionLevel() === 0) {
-                // A procurement write must see supply committed while it waited on the variant guard.
-                DB::statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            if ($isolation !== null && DB::getDriverName() === 'mysql' && DB::transactionLevel() === 0) {
+                match ($isolation) {
+                    // Procurement writes must see supply committed while waiting on the variant guard.
+                    'read_committed' => DB::statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED'),
+                    'repeatable_read' => DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'),
+                };
             }
             if ($budget !== 'evidence' || $request->route()?->getActionMethod() !== 'retrieveAttachment') {
                 return $this->authorize($request, $next, $budget, $ipDelay, $namespace);

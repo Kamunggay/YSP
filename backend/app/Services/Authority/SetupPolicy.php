@@ -31,10 +31,21 @@ final class SetupPolicy
         'allocation_priority' => ['AllocationPriorityPolicyValue'],
         'purchasing_quotation_policy' => ['PurchasingQuotationPolicyValue'],
         'da_authorization' => ['DaAuthorizationPolicyValue'],
+        'so_sales_policy' => ['SoSalesPolicyValue'],
+        'payment_accounts' => ['PaymentAccountsPolicyValue'],
         'reference_series' => ['OpeningReferencePolicyValue', ...ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS],
     ];
 
     private const DA_DUTIES = ['CHAPTER_HEAD', 'FINANCE', 'INVENTORY', 'RECEIVING'];
+
+    public static function isFinancial(string $key, string $schema): bool
+    {
+        return in_array($key, ['price', 'valuation_rounding', 'so_sales_policy', 'payment_accounts'], true)
+            || ($key === 'reference_series' && in_array($schema, [
+                '#/components/schemas/SiReferenceSeriesPolicyValue',
+                '#/components/schemas/OrReferenceSeriesPolicyValue',
+            ], true));
+    }
 
     public static function record(array $payload, Collection $users): array
     {
@@ -45,7 +56,7 @@ final class SetupPolicy
         $schema = $input['value_schema_reference'];
         $subject = $input['subject_id'];
         $expected = $payload['expected_version'];
-        $financial = in_array($key, ['price', 'valuation_rounding'], true);
+        $financial = self::isFinancial($key, $schema);
 
         if ($input['ownership'] !== ($financial ? 'financial' : 'operational')
             || ! in_array($schema, array_map(fn ($name) => '#/components/schemas/'.$name, self::SCHEMAS[$key]), true)) {
@@ -158,11 +169,32 @@ final class SetupPolicy
                 'minimum_digits' => 'required|integer:strict|between:1,12',
             ],
             'RfReferenceSeriesPolicyValue', 'IssueReferenceSeriesPolicyValue',
-            'RepfReferenceSeriesPolicyValue', 'PoReferenceSeriesPolicyValue', 'DaReferenceSeriesPolicyValue' => [
+            'RepfReferenceSeriesPolicyValue', 'PoReferenceSeriesPolicyValue', 'DaReferenceSeriesPolicyValue',
+            'SiReferenceSeriesPolicyValue', 'OrReferenceSeriesPolicyValue' => [
                 'document_kind' => 'required|in:'.array_search($schema, ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS, true),
                 'prefix' => 'required|string|regex:/\A[A-Z0-9]{1,12}\z/',
                 'year_basis' => 'required|in:Asia/Manila',
                 'sequence_width' => 'required|integer:strict|between:6,12',
+            ],
+            'PaymentAccountsPolicyValue' => [
+                'accounts' => 'required|array|list|between:1,50',
+                'accounts.*' => 'required|array:payment_account_id,channel,account_code,label,treasury_or_account_holder,masked_account_number,active',
+                'accounts.*.payment_account_id' => $id,
+                'accounts.*.channel' => 'required|in:cash,gcash',
+                'accounts.*.account_code' => 'required|string|regex:/\A[A-Z0-9_-]{2,40}\z/',
+                'accounts.*.label' => 'required|string|min:1|max:120|regex:/\S/',
+                'accounts.*.treasury_or_account_holder' => 'required|string|min:1|max:120|regex:/\S/',
+                'accounts.*.masked_account_number' => 'present|nullable|string|min:4|max:40|regex:/\S/',
+                'accounts.*.active' => 'required|boolean:strict',
+            ],
+            'SoSalesPolicyValue' => [
+                'max_preparer_discount_percent' => ['required', 'string', 'regex:/\A(100\.00|(0|[1-9][0-9]?)\.[0-9]{2})\z/'],
+                'max_reviewer_discount_percent' => ['required', 'string', 'regex:/\A(100\.00|(0|[1-9][0-9]?)\.[0-9]{2})\z/'],
+                'require_reason_above_discount_percent' => ['required', 'string', 'regex:/\A(100\.00|(0|[1-9][0-9]?)\.[0-9]{2})\z/'],
+                'default_pickup_window_days' => 'required|integer:strict|between:1,90',
+                'allow_custom_pickup_deadline' => 'required|boolean:strict',
+                'require_independent_so_review' => 'required|boolean:strict|accepted',
+                'allow_unapproved_price_override' => 'required|boolean:strict',
             ],
             'PurchasingQuotationPolicyValue' => [
                 'currency' => 'required|in:PHP',
@@ -223,6 +255,16 @@ final class SetupPolicy
         if ($schema === 'PurchasingQuotationPolicyValue') {
             self::verifyQuotationTiers($value);
         }
+        if ($schema === 'PaymentAccountsPolicyValue') {
+            self::verifyPaymentAccounts($value);
+        }
+        if ($schema === 'SoSalesPolicyValue' && (
+            BigDecimal::of($value['max_preparer_discount_percent'])->compareTo($value['max_reviewer_discount_percent']) > 0
+            || BigDecimal::of($value['require_reason_above_discount_percent'])->compareTo($value['max_reviewer_discount_percent']) > 0
+            || $value['allow_unapproved_price_override'] !== false
+        )) {
+            throw new DomainException('invalid_input');
+        }
 
         return $value;
     }
@@ -245,6 +287,29 @@ final class SetupPolicy
             : ! $waiver['require_reason'] && $waiver['minimum_quotes_when_waived'] === null && $waiver['approving_duties'] === [];
         if (! $valid) {
             throw new DomainException('invalid_input');
+        }
+    }
+
+    private static function verifyPaymentAccounts(array $value): void
+    {
+        $ids = [];
+        $codes = [];
+        foreach ($value['accounts'] as $entry) {
+            $id = $entry['payment_account_id'];
+            $code = $entry['account_code'];
+            if (isset($ids[$id]) || isset($codes[$code])) {
+                throw new DomainException('invalid_input');
+            }
+            $ids[$id] = true;
+            $codes[$code] = true;
+
+            $masked = $entry['masked_account_number'];
+            if ($entry['channel'] === 'cash' && $masked !== null) {
+                throw new DomainException('invalid_input');
+            }
+            if ($entry['channel'] === 'gcash' && (! is_string($masked) || trim($masked) === '')) {
+                throw new DomainException('invalid_input');
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ActualIssueController;
+use App\Http\Controllers\BackorderCostController;
 use App\Http\Controllers\BrowserSessionController;
 use App\Http\Controllers\BuyerController;
 use App\Http\Controllers\CandidateListController;
@@ -9,6 +10,8 @@ use App\Http\Controllers\ChapterAccessController;
 use App\Http\Controllers\DonationController;
 use App\Http\Controllers\DonationMutationController;
 use App\Http\Controllers\DonationOperationController;
+use App\Http\Controllers\FinanceOperationController;
+use App\Http\Controllers\FinanceReportController;
 use App\Http\Controllers\HandoverController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\InternalRfController;
@@ -16,6 +19,8 @@ use App\Http\Controllers\NotificationSubscriptionController;
 use App\Http\Controllers\OfficerAlertController;
 use App\Http\Controllers\OpeningInventoryController;
 use App\Http\Controllers\PaperEvidenceController;
+use App\Http\Controllers\PaymentAccountCandidateController;
+use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProcurementOperationController;
 use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\QuotationController;
@@ -25,6 +30,7 @@ use App\Http\Controllers\ReceivingReportController;
 use App\Http\Controllers\RepfController;
 use App\Http\Controllers\RepfMutationController;
 use App\Http\Controllers\ReservationAndHoldController;
+use App\Http\Controllers\SalesInvoiceController;
 use App\Http\Controllers\SalesOperationController;
 use App\Http\Controllers\SalesOrderController;
 use App\Http\Controllers\Stage2InventoryQueryController;
@@ -403,6 +409,46 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/sales-orders/{so_id}/acceptance', [SalesOrderController::class, 'acceptance'])->name('recordSalesOrderAcceptance')->middleware('stage-one.action:sales_orders.manage');
     Route::post('/sales-orders/{so_id}/communications', [SalesOrderController::class, 'storeCommunication'])->name('recordSalesOrderCommunication')->middleware('stage-one.action:sales_orders.manage');
     Route::post('/sales-orders/{so_id}/cancel', [SalesOrderController::class, 'cancel'])->name('cancelSalesOrder')->middleware('stage-one.action:sales_orders.cancel');
+});
+
+// ================= STAGE 3A EFREN SI, VERIFIED PAYMENT/OR & BACKORDER COST GATE =================
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter')->group(function () {
+    Route::get('/candidates/payment-accounts', [PaymentAccountCandidateController::class, 'index'])->middleware('stage-one.action:payment_accounts.read');
+
+    Route::get('/sales-invoices', [SalesInvoiceController::class, 'index'])->middleware('stage-one.action:sales_invoices.read');
+    Route::get('/sales-invoices/{si_id}', [SalesInvoiceController::class, 'show'])->middleware('stage-one.action:sales_invoices.read');
+    Route::get('/sales-invoices/{si_id}/history', [SalesInvoiceController::class, 'history'])->middleware('stage-one.action:sales_invoices.read');
+    Route::get('/sales-invoices/{si_id}/related', [SalesInvoiceController::class, 'related'])->middleware('stage-one.action:sales_invoices.read');
+    Route::get('/sales-invoices/{si_id}/print', [SalesInvoiceController::class, 'print'])->middleware('stage-one.action:sales_invoices.read');
+
+    Route::get('/payments', [PaymentController::class, 'index'])->middleware('stage-one.action:payments.read');
+    Route::get('/payments/{payment_id}', [PaymentController::class, 'show'])->middleware('stage-one.action:payments.read');
+    Route::get('/payments/{payment_id}/history', [PaymentController::class, 'history'])->middleware('stage-one.action:payments.read');
+    Route::get('/payments/{payment_id}/related', [PaymentController::class, 'related'])->middleware('stage-one.action:payments.read');
+    Route::get('/payments/{payment_id}/print', [PaymentController::class, 'print'])->middleware('stage-one.action:payments.read');
+    Route::get('/sales-orders/{so_id}/financial-summary', [PaymentController::class, 'financialSummary'])->middleware('stage-one.action:payments.read');
+
+    Route::get('/finance-operations/by-key', [FinanceOperationController::class, 'byKey'])->middleware('stage-one.action:finance_operations.read');
+    Route::get('/finance-operations/{operation_id}', [FinanceOperationController::class, 'show'])->middleware('stage-one.action:finance_operations.read');
+});
+
+// The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,repeatable_read', 'stage-one.chapter')->group(function () {
+    Route::get('/reports/finance', [FinanceReportController::class, 'show'])->middleware('stage-one.action:reports.finance.read');
+    Route::get('/reports/finance/print', [FinanceReportController::class, 'print'])->middleware('stage-one.action:reports.finance.read');
+});
+
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
+    Route::post('/sales-orders/{so_id}/sales-invoices', [SalesInvoiceController::class, 'store'])->name('issueSalesInvoice')->middleware('stage-one.action:sales_invoices.manage');
+    Route::post('/sales-invoices/{si_id}/adjustments', [SalesInvoiceController::class, 'adjust'])->name('recordSalesInvoiceAdjustment')->middleware('stage-one.action:sales_invoices.adjust');
+
+    Route::post('/payments', [PaymentController::class, 'store'])->name('recordPaymentSubmission')->middleware('stage-one.action:payments.submit');
+    Route::post('/payments/{payment_id}/verify', [PaymentController::class, 'verify'])->name('verifyPaymentAndIssueOr')->middleware('stage-one.action:payments.verify');
+    Route::post('/payments/{payment_id}/reject', [PaymentController::class, 'reject'])->name('rejectPaymentSubmission')->middleware('stage-one.action:payments.verify');
+    Route::post('/payments/{payment_id}/allocations', [PaymentController::class, 'allocate'])->name('allocatePaymentCredit')->middleware('stage-one.action:payments.allocate');
+
+    Route::post('/sales-orders/{so_id}/backorder-cost-approvals', [BackorderCostController::class, 'approve'])->name('approveBackorderProcurementCost')->middleware('stage-one.action:sales_orders.approve_backorder_cost');
+    Route::post('/sales-orders/{so_id}/backorder-cost-reviews', [BackorderCostController::class, 'resolve'])->name('resolveBackorderCostExceedance')->middleware('stage-one.action:sales_orders.resolve_backorder_cost');
 });
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('chapter.context')->group(function () {

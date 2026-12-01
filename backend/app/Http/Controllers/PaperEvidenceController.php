@@ -15,6 +15,7 @@ use App\Services\Evidence\PaperEvidenceContent;
 use App\Services\Evidence\PaperEvidenceStore;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Notifications\DomainNotificationOutboxService;
+use App\Services\Sales\PaymentWorkflow;
 use App\Services\Shared\CanonicalJson;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Collection;
@@ -102,6 +103,10 @@ class PaperEvidenceController extends Controller
 
             if ($previous && (int) $previous->version !== $upload->expectedVersion) {
                 throw new ContractException(409, 'version_conflict', 'The current evidence version has changed.');
+            }
+
+            if ($previous && $record->purpose === 'payment_submission_proof') {
+                PaymentWorkflow::onSubmissionEvidenceReplaced($record, $blobs, $request->user(), (string) $upload->reason, $outbox);
             }
 
             foreach ($blobs as $index => $blob) {

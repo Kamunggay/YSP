@@ -10,10 +10,16 @@ use App\Services\Inventory\Participants\NetShortageSnapshotParticipant;
 use App\Services\Inventory\Participants\OpenProcurementSupplyProvider;
 use App\Services\Inventory\Participants\PrepareReceivingInventoryParticipant;
 use App\Services\Inventory\Participants\ReceivingInventoryParticipant;
+use App\Services\Sales\Participants\CheckAndConsumeReleaseCoverageParticipant;
+use App\Services\Sales\Participants\CheckAndConsumeReleaseCoverageParticipantInterface;
 use App\Services\Sales\Participants\ConsumeSoReservationParticipant;
 use App\Services\Sales\Participants\ConsumeSoReservationParticipantInterface;
+use App\Services\Sales\Participants\ProcessDueSoDeadlinesParticipantInterface;
 use App\Services\Sales\Participants\ReserveSoStockParticipant;
 use App\Services\Sales\Participants\ReserveSoStockParticipantInterface;
+use App\Services\Sales\Participants\VerifySoProcurementFundingGateParticipant;
+use App\Services\Sales\Participants\VerifySoProcurementFundingGateParticipantInterface;
+use App\Services\Sales\ProcessDueSoDeadlinesService;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -29,6 +35,9 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(LotRestrictionResolutionParticipant::class, ApplyLotRestrictionResolutionParticipant::class);
         $this->app->bind(ReserveSoStockParticipantInterface::class, ReserveSoStockParticipant::class);
         $this->app->bind(ConsumeSoReservationParticipantInterface::class, ConsumeSoReservationParticipant::class);
+        $this->app->bind(ProcessDueSoDeadlinesParticipantInterface::class, ProcessDueSoDeadlinesService::class);
+        $this->app->bind(VerifySoProcurementFundingGateParticipantInterface::class, VerifySoProcurementFundingGateParticipant::class);
+        $this->app->bind(CheckAndConsumeReleaseCoverageParticipantInterface::class, CheckAndConsumeReleaseCoverageParticipant::class);
     }
 
     /**
