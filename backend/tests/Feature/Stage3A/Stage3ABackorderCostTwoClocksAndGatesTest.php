@@ -26,8 +26,12 @@ use App\Models\SoReservationLotInterval;
 use App\Models\SoStockReservation;
 use App\Models\StockReservation;
 use App\Models\User;
+use App\Services\Authority\ControlledSetup;
 use App\Services\Sales\Participants\CheckAndConsumeReleaseCoverageParticipantInterface;
+use App\Services\Sales\Participants\ProcessDueSoDeadlinesParticipantInterface;
+use App\Services\Sales\Participants\ReserveSoStockParticipantInterface;
 use App\Services\Sales\Participants\VerifySoProcurementFundingGateParticipantInterface;
+use App\Services\Sales\ProcessDueSoDeadlinesService;
 use App\Services\Shared\CanonicalJson;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -36,6 +40,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use OTPHP\TOTP;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Console\Tester\CommandTester;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
@@ -183,7 +188,7 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
         ]);
         $intent['approvals'] = [$approval];
 
-        $result = app(\App\Services\Authority\ControlledSetup::class)->execute(
+        $result = app(ControlledSetup::class)->execute(
             'recordPolicy', json_decode(json_encode($intent, JSON_THROW_ON_ERROR), flags: JSON_THROW_ON_ERROR), $this->operatorToken,
         );
         $this->assertSame('committed', $result['outcome'], json_encode($result));
@@ -480,12 +485,11 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
         $this->assertSame('0.00', (string) $allocRelease->fresh()->unconsumed_release_coverage_php);
     }
 
-    #[\PHPUnit\Framework\Attributes\TestWith([0, '250.00', '2', '3', '100.00'])]
-    #[\PHPUnit\Framework\Attributes\TestWith([3, '250.01', '2.399', '2.601', '0.23'])]
+    #[TestWith([0, '250.00', '2', '3', '100.00'])]
+    #[TestWith([3, '250.01', '2.399', '2.601', '0.23'])]
     public function test_two_clocks_cli_partial_floor_protection_rsv04_lapse_si_adj_and_untouched_commitments(
         int $scale, string $price, string $protected, string $released, string $retained,
-    ): void
-    {
+    ): void {
         $now = CarbonImmutable::parse('2026-12-01T04:15:00.000000Z');
 
         $lotA = InventoryLot::create([
@@ -619,7 +623,7 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
         ]);
 
         $this->travelTo($now);
-        $deadlines = app(\App\Services\Sales\Participants\ProcessDueSoDeadlinesParticipantInterface::class);
+        $deadlines = app(ProcessDueSoDeadlinesParticipantInterface::class);
         $inline = $deadlines->processDueSoDeadlines([
             'chapter_id' => $this->chapterId, 'trigger_mode' => 'inline_commit_time_lock',
             'target_so_ids' => [$soA->id], 'candidate_commitments' => [], 'public_http_bypass_used' => false,
@@ -640,7 +644,7 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
 
         [$reuseSo, $reuseLine] = $this->seedOrderLine('unsplit', $released, '0', $price, 'CEBSO-2026-000063');
         $reuseLine->update(['quantity_scale' => $scale]);
-        $stock = app(\App\Services\Sales\Participants\ReserveSoStockParticipantInterface::class);
+        $stock = app(ReserveSoStockParticipantInterface::class);
         $reuse = $stock->reserveSoStock([
             'chapter_id' => $this->chapterId, 'so_id' => $reuseSo->id, 'actor_id' => $this->salesOfficerId,
             'committed_at' => $now->toISOString(), 'candidate_lots' => [],
@@ -653,7 +657,7 @@ class Stage3ABackorderCostTwoClocksAndGatesTest extends TestCase
         $this->assertSame('ready', $reuse['outcome'], json_encode($reuse));
         $this->assertSame($released, $reuse['line_outcomes'][0]['reserved_quantity']);
 
-        $latePayments = app(\App\Services\Sales\ProcessDueSoDeadlinesService::class);
+        $latePayments = app(ProcessDueSoDeadlinesService::class);
         $soA->update(['order_kind' => 'preorder']);
         $late = $latePayments->routeLateVerifiedPayment($soA, $lineA->fresh(), $payA, '300.00', $now, User::findOrFail($this->financeId));
         $this->assertSame('routed_to_backorder_acceptance', $late['route_taken']);

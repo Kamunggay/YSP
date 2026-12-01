@@ -24,6 +24,7 @@ use App\Models\User;
 use App\Models\VerifiedPaymentReference;
 use App\Services\Sales\Participants\ProcessDueSoDeadlinesParticipantInterface;
 use App\Services\Shared\CanonicalJson;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use OTPHP\TOTP;
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Console\Tester\CommandTester;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
@@ -334,7 +336,7 @@ class Stage3AMysqlConcurrencyTest extends TestCase
         $this->assertSame('expired_full_unpaid', $resOut['rsv_01_outcomes'][0]['action']);
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('deadlineRaces')]
+    #[DataProvider('deadlineRaces')]
     public function test_payment_and_deadline_contend_for_the_same_sales_order(bool $funding, bool $atExpiry): void
     {
         $cashAccountId = (string) Str::uuid();
@@ -416,7 +418,7 @@ class Stage3AMysqlConcurrencyTest extends TestCase
             $this->assertSame('verified', $payment->fresh()->status);
             $this->assertNotNull($payment->fresh()->or_reference);
             $this->assertSame($instant, $payment->fresh()->verified_at->toISOString());
-            $this->travelTo(\Carbon\CarbonImmutable::parse($instant));
+            $this->travelTo(CarbonImmutable::parse($instant));
             $this->asBrowserOfficer($c['fin1']->id, (string) Str::uuid())
                 ->postJson($base.'/allocations', $allocation)
                 ->assertStatus($funding ? 409 : 200);

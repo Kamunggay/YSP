@@ -20,6 +20,7 @@ use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\SoStockReservation;
 use App\Models\User;
+use App\Services\Authority\ControlledSetup;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -263,7 +264,7 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
         ]);
         $intent['approvals'] = [$approval];
 
-        $result = app(\App\Services\Authority\ControlledSetup::class)->execute(
+        $result = app(ControlledSetup::class)->execute(
             'recordPolicy', json_decode(json_encode($intent, JSON_THROW_ON_ERROR), flags: JSON_THROW_ON_ERROR), $this->operatorToken,
         );
         $this->assertSame('committed', $result['outcome'], json_encode($result));
