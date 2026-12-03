@@ -131,14 +131,16 @@ final class PurchaseOrderWorkflow
                 $historyReason = null;
                 $historyAmendmentId = null;
 
-                $stale = false;
+                $stale = null;
                 if ($po !== null) {
                     $before = PurchaseOrderResource::format($po->load(self::RELATIONS), $authority);
-                    $stale = $po->version !== $input['expected_version'];
-                    // A canceled demand takes precedence over its non-material version bump.
-                    if ($po->material_version !== $input['expected_material_version']
-                        || ($stale && ! ($committing && $po->linked_demand_canceled && $lockedSoIds !== []))) {
-                        throw QuotationPolicy::conflict('version_conflict', 'Read the current Purchase Order before trying again.', $before);
+                    if ($po->version !== $input['expected_version'] || $po->material_version !== $input['expected_material_version']) {
+                        $stale = QuotationPolicy::conflict('version_conflict', 'Read the current Purchase Order before trying again.', $before);
+                        // A canceled demand takes precedence over its non-material version bump.
+                        if (! $committing || ! $po->linked_demand_canceled || $lockedSoIds === []
+                            || $po->material_version !== $input['expected_material_version']) {
+                            throw $stale;
+                        }
                     }
                 }
 
@@ -161,7 +163,7 @@ final class PurchaseOrderWorkflow
                         break;
 
                     case 'approvePurchaseOrder':
-                        $this->approveAndIssue($po, $repf, $selection, $authority, $actor, $now, $lockedSoIds);
+                        $this->approveAndIssue($po, $repf, $selection, $authority, $actor, $now, $lockedSoIds, $stale);
                         $historyReason = $input['approval_notes'];
                         $repfChanged = true;
                         break;
@@ -185,7 +187,7 @@ final class PurchaseOrderWorkflow
 
                     case 'approvePurchaseOrderAmendment':
                         [$amendmentModel, $repfChanged] = $this->approveAmendment(
-                            $po, $repf, $selection, $amendmentId, $authority, $scope['user_id'], $now, $lockedSoIds
+                            $po, $repf, $selection, $amendmentId, $authority, $scope['user_id'], $now, $lockedSoIds, $stale
                         );
                         $resourceKind = 'purchase_order_amendment';
                         $historyReason = $input['approval_notes'] ?? $amendmentModel->reason;
@@ -201,10 +203,6 @@ final class PurchaseOrderWorkflow
                         $repfChanged = $this->cancelPo($po, $repf, $input['reason'], $authority, $actor, $now);
                         $historyReason = $input['reason'];
                         break;
-                }
-
-                if ($stale) {
-                    throw QuotationPolicy::conflict('version_conflict', 'Read the current Purchase Order before trying again.', $before);
                 }
 
                 $po->load(self::RELATIONS);
@@ -429,6 +427,7 @@ final class PurchaseOrderWorkflow
         array $actor,
         CarbonInterface $now,
         array $lockedSoIds,
+        ?ContractException $stale,
     ): void {
         $this->requireIndependence($authority, [$po->prepared_by, $repf->prepared_by], 'PO approval requires an officer independent of both the PO preparer and the originating RepF preparer.');
         if ($po->status !== 'pending_approval') {
@@ -453,9 +452,10 @@ final class PurchaseOrderWorkflow
         $this->checkBudgetCeiling($repf, $po->id, (string) $po->total_amount_php);
 
         $sources = $repf->lines()->get()->keyBy('id');
-        $this->verifyCommitmentFunding($repf, $authority->membership->user_id, $now, $lockedSoIds, $poLines->map(
-            fn (PurchaseOrderLine $line) => $sources->get($line->repf_line_id),
-        ));
+        $this->verifyCommitmentFunding($repf, $authority->membership->user_id, $now, $lockedSoIds, $sources, collect($poLines->toArray()));
+        if ($stale !== null) {
+            throw $stale;
+        }
         foreach ($poLines as $line) {
             $source = $sources->get($line->repf_line_id);
             $line->fill(['so_id' => $source->so_id, 'so_line_id' => $source->so_line_id]);
@@ -600,6 +600,7 @@ final class PurchaseOrderWorkflow
         string $userId,
         CarbonInterface $now,
         array $lockedSoIds,
+        ?ContractException $stale,
     ): array {
         $amendment = PurchaseOrderAmendment::where('chapter_id', $po->chapter_id)->where('po_id', $po->id)
             ->whereKey($amendmentId)->lockForUpdate()->first() ?? throw RepfWorkflow::notFound();
@@ -640,9 +641,16 @@ final class PurchaseOrderWorkflow
                 || BigDecimal::of($line['ordered_quantity'])->isGreaterThan($existing->ordered_quantity)
                 || BigDecimal::of($line['line_total_php'])->isGreaterThan($existing->line_total_php);
         });
-        $this->verifyCommitmentFunding($repf, $userId, $now, $lockedSoIds, $increasedOrRedirected->map(
-            fn (array $line) => $sources->get($line['repf_line_id']),
-        ));
+        $previousSources = $increasedOrRedirected->map(function (array $line) use ($existingById): ?array {
+            $existing = $existingById->get($line['po_line_id']);
+
+            return $existing !== null && $existing->repf_line_id !== $line['repf_line_id'] ? $existing->toArray() : null;
+        })->filter();
+        $increasedOrRedirected = $increasedOrRedirected->concat($previousSources);
+        $this->verifyCommitmentFunding($repf, $userId, $now, $lockedSoIds, $sources, $increasedOrRedirected);
+        if ($stale !== null) {
+            throw $stale;
+        }
 
         $keptIds = [];
         $allOutstandingZero = true;
@@ -739,17 +747,32 @@ final class PurchaseOrderWorkflow
         return [$amendment, $repfChanged];
     }
 
-    private function verifyCommitmentFunding(Repf $repf, string $actorId, CarbonInterface $now, array $lockedSoIds, Collection $sources): void
-    {
-        $funded = $sources->filter(fn (RepfLine $line) => $line->trigger_kind === 'so_shortage')->unique('id')->values();
-        if ($funded->isEmpty()) {
-            return;
+    private function verifyCommitmentFunding(
+        Repf $repf,
+        string $actorId,
+        CarbonInterface $now,
+        array $lockedSoIds,
+        Collection $sources,
+        Collection $lines,
+    ): void {
+        $required = [];
+        foreach ($lines->groupBy('repf_line_id') as $sourceId => $group) {
+            $source = $sources->get($sourceId);
+            if ($source->trigger_kind !== 'so_shortage') {
+                continue;
+            }
+            if ($source->linked_demand_canceled || ! in_array($source->so_id, $lockedSoIds, true)) {
+                throw self::fundingIneligible();
+            }
+            $required[] = [
+                'so_id' => $source->so_id,
+                'so_line_id' => $source->so_line_id,
+                'funding_designation_ids' => $source->so_funding_attribution['funding_designation_ids'] ?? $source->funding_designation_ids ?? [],
+                'required_quantity' => (string) BigDecimal::sum(...$group->pluck('ordered_quantity')->all())->toScale($source->quantity_scale),
+            ];
         }
-
-        $ineligible = QuotationPolicy::conflict('source_not_eligible', 'The linked SO demand is no longer eligible for a supplier commitment.');
-        if ($funded->contains(fn (RepfLine $line) => $line->linked_demand_canceled
-            || ! in_array($line->so_id, $lockedSoIds, true))) {
-            throw $ineligible;
+        if ($required === []) {
+            return;
         }
 
         $gate = $this->fundingGate->verifySoProcurementFundingGate([
@@ -757,15 +780,22 @@ final class PurchaseOrderWorkflow
             'actor_id' => $actorId,
             'repf_id' => $repf->id,
             'evaluated_at' => RepfResource::instant($now),
-            'lines' => $funded->map(fn (RepfLine $line) => [
-                'so_id' => $line->so_id,
-                'so_line_id' => $line->so_line_id,
-                'funding_designation_ids' => $line->so_funding_attribution['funding_designation_ids'] ?? $line->funding_designation_ids ?? [],
-            ])->all(),
+            'lines' => $required,
         ]);
         if ($gate['outcome'] !== 'ready') {
-            throw $ineligible;
+            throw self::fundingIneligible();
         }
+        $verified = array_column($gate['verified_lines'], 'verified_designations', 'so_line_id');
+        foreach ($required as $line) {
+            if (array_diff($line['funding_designation_ids'], array_column($verified[$line['so_line_id']] ?? [], 'allocation_id')) !== []) {
+                throw self::fundingIneligible();
+            }
+        }
+    }
+
+    private static function fundingIneligible(): ContractException
+    {
+        return QuotationPolicy::conflict('source_not_eligible', 'The linked SO demand is no longer eligible for a supplier commitment.');
     }
 
     private function closeShort(
