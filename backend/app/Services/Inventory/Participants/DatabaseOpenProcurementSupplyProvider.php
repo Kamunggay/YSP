@@ -88,7 +88,7 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                     $reason = $bucket === 'so_funded'
                         ? 'Linked funded Sales Order demand was canceled.'
                         : 'Linked internal RF demand was canceled.';
-                } elseif ($bucket === 'so_funded' && $soLineId === null) {
+                } elseif ($bucket === 'so_funded' && ($row->trigger_kind !== 'so_shortage' || $soLineId === null)) {
                     $coverageState = 'ineligible';
                     $reason = 'Funded supply has no consistent Sales Order line attribution.';
                 } elseif ($row->status === 'held') {
@@ -142,6 +142,7 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                     'purchase_order_lines.id as po_line_id',
                     ...($hasPoSoCol ? ['purchase_order_lines.so_line_id as po_so_line_id'] : []),
                     'repf_lines.trigger_kind as repf_trigger_kind',
+                    'repf_lines.linked_demand_canceled as repf_line_demand_canceled',
                     ...($hasSoCol ? ['repf_lines.so_line_id as so_line_id'] : []),
                     'purchase_order_lines.variant_id as variant_id',
                     'purchase_order_lines.unit_id as unit_id',
@@ -169,8 +170,9 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                     continue;
                 }
 
-                $soLineId = $row->so_line_id ?? $row->po_so_line_id ?? null;
-                $bucket = $row->repf_trigger_kind === 'so_shortage' || $soLineId !== null
+                $soLineId = $row->so_line_id ?? null;
+                $poSoLineId = $row->po_so_line_id ?? null;
+                $bucket = $row->repf_trigger_kind === 'so_shortage' || $soLineId !== null || $poSoLineId !== null
                     ? 'so_funded'
                     : 'chapter_funded';
 
@@ -178,12 +180,13 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                 $coverageState = 'counted';
                 $reason = null;
 
-                if ($row->line_demand_canceled) {
+                if ($row->line_demand_canceled || $row->repf_line_demand_canceled) {
                     $coverageState = 'ineligible';
                     $reason = $bucket === 'so_funded'
                         ? 'Linked funded Sales Order demand was canceled.'
                         : 'Linked internal RF demand was canceled.';
-                } elseif ($bucket === 'so_funded' && ($soLineId === null || ($row->po_so_line_id ?? $soLineId) !== $soLineId)) {
+                } elseif ($bucket === 'so_funded' && ($row->repf_trigger_kind !== 'so_shortage'
+                    || $soLineId === null || ($poSoLineId ?? $soLineId) !== $soLineId)) {
                     $coverageState = 'ineligible';
                     $reason = 'Funded supply has no consistent Sales Order line attribution.';
                 } elseif (isset($disputedPoLineIds[(string) $row->po_line_id])) {

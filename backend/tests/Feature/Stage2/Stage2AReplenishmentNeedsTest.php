@@ -473,7 +473,16 @@ class Stage2AReplenishmentNeedsTest extends TestCase
             ->assertJsonPath('data.1.proposed_uncovered_quantity', '5')
             ->assertJsonPath('data.1.excluded_inbound_quantity', '6')
             ->assertJsonCount(2, 'data.1.inbound_sources')
-            ->assertJsonMissingPath('data.1.inbound_sources.0.so_quantities_by_line');
+            ->assertJsonMissingPath('data.1.inbound_sources.0.so_quantities_by_line')
+            ->assertJsonMissingPath('data.1.chapter_inbound_coverage_states');
+        $this->assertSame(
+            [$repfId => ['ineligible' => true]],
+            $this->snapshot($variantId)['chapter_inbound_coverage_states'][$variantId],
+        );
+        $this->assertSame(
+            [$repfId => ['counted' => true]],
+            $this->snapshot($sibling->id)['chapter_inbound_coverage_states'][$sibling->id],
+        );
 
         $poId = (string) Str::uuid();
         DB::transaction(function () use ($poId, $repfId, $repfLineIds, $variantId, $orderLines): void {
@@ -509,6 +518,15 @@ class Stage2AReplenishmentNeedsTest extends TestCase
             ->assertJsonPath('data.0.open_so_funded_inbound_coverage', '4')
             ->assertJsonPath('data.0.uncovered_funded_so_shortage_quantity', '7')
             ->assertJsonPath('data.0.excluded_inbound_quantity', '12');
+
+        DB::table('purchase_orders')->where('id', $poId)->update(['expected_delivery_date' => now()->addDay()->toDateString()]);
+        DB::table('purchase_order_lines')->where('po_id', $poId)->update([
+            'so_id' => $orderLines[1]->so_id, 'so_line_id' => $orderLines[1]->id,
+        ]);
+        $this->get($this->needsUrl()."?variant_id={$variantId}")
+            ->assertOk()
+            ->assertJsonPath('data.0.open_po_inbound_quantity', '0')
+            ->assertJsonPath('data.0.uncovered_funded_so_shortage_quantity', '7');
     }
 
     public function test_replenishment_query_errors_and_snapshot_pagination(): void

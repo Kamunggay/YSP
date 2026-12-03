@@ -27,7 +27,7 @@ final class RepfNetNeed
         ), 'variant_id'))) : [];
         $observedAt = now('UTC')->format('Y-m-d\\TH:i:s.u\\Z');
         $includeRfLines = in_array('rf_shortage', array_column($lines, 'trigger_kind'), true);
-        $items = [];
+        $items = $chapterCoverage = [];
         foreach ([
             [array_values(array_diff($variants, $ropVariants)), false],
             [$ropVariants, true],
@@ -44,6 +44,7 @@ final class RepfNetNeed
                 'require_rop_and_target_policies' => $requireRop,
                 'exclude_repf_id' => $repfId,
             ]);
+            $chapterCoverage += $result['chapter_inbound_coverage_states'];
             foreach ($result['items'] as $item) {
                 $items[$item['variant_id']] = $item + ['snapshot_version' => $result['snapshot_version']];
             }
@@ -88,11 +89,10 @@ final class RepfNetNeed
                 || $byVariant[$variant]->isGreaterThan($proposed)
             );
             if ($reason !== null) {
-                $inbound = array_column($item['inbound_sources'], null, 'source_id');
                 $coverageState = explode('_', $reason['category'])[0];
                 foreach ($reason['referenced_source_ids'] as $id) {
-                    $source = $inbound[$id] ?? throw RepfWorkflow::notFound();
-                    if ($source['coverage_state'] !== $coverageState) {
+                    $states = $chapterCoverage[$variant][$id] ?? throw RepfWorkflow::notFound();
+                    if (! isset($states[$coverageState])) {
                         throw RepfWorkflow::conflict('source_not_eligible', 'The identified supply source does not qualify for the additional purchase reason.');
                     }
                 }

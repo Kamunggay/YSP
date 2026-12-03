@@ -175,9 +175,14 @@ class RepfWorkflowTest extends TestCase
         $this->assertDatabaseMissing('domain_notification_outbox', ['chapter_id' => $chapter->id]);
         $shortage->failure = null;
 
+        $sourceId = (string) Str::uuid();
         $body['lines'][0]['additional_purchase_reason'] = [
-            'category' => 'late_supply', 'referenced_source_ids' => [], 'explanation' => 'Supply arrives after the event.',
+            'category' => 'late_supply', 'referenced_source_ids' => [$sourceId], 'explanation' => 'Supply arrives after the event.',
         ];
+        $this->write($actor, $url, $body)->assertNotFound();
+        $shortage->chapterCoverage = [$sourceId => ['counted' => true]];
+        $this->write($actor, $url, $body)->assertConflict()->assertJsonPath('error.code', 'source_not_eligible');
+        $shortage->chapterCoverage[$sourceId]['late'] = true;
         $this->write($actor, $url, $body)->assertCreated()
             ->assertJsonPath('data.result.has_additional_purchase_override', true)
             ->assertJsonPath('data.result.lines.0.net_need_breakdown.exceeds_uncovered_need', true);

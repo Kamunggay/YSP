@@ -211,6 +211,7 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
                 'contributing_rf_lines' => true,
                 'contributing_funded_so_lines' => true,
                 'inbound_sources' => true,
+                'chapter_inbound_coverage_states' => true,
             ]));
         }
 
@@ -225,6 +226,8 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
                 + $soVersionBump)),
             'observed_at' => $observedAt,
             'items' => $items,
+            'chapter_inbound_coverage_states' => $summaries->only($requestedIds)
+                ->map(fn (array $summary) => $summary['chapter_inbound_coverage_states'])->all(),
         ];
     }
 
@@ -402,12 +405,15 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
     private function summarizeInbound(Collection $sources, CatalogueVariant $variant, int $scale): array
     {
         $repf = $po = $excluded = $chapterInbound = $soFundedInbound = '0';
-        $details = $soInboundByLine = [];
+        $details = $soInboundByLine = $chapterCoverageStates = [];
         foreach ($sources->where('unit_id', $variant->unit_id)->sortBy([
             ['source_kind', 'asc'], ['source_reference', 'asc'], ['source_id', 'asc'], ['coverage_state', 'asc'], ['exclusion_reason', 'asc'],
         ]) as $source) {
             $quantity = $source['open_quantity'];
             $bucket = $source['funding_bucket'] ?? 'chapter_funded';
+            if ($bucket === 'chapter_funded' && $source['source_reference'] !== null) {
+                $chapterCoverageStates[$source['source_id']][$source['coverage_state']] = true;
+            }
             if ($source['coverage_state'] !== 'counted') {
                 $excluded = BcMath::add($excluded, $quantity);
             } else {
@@ -443,6 +449,7 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
             'excluded_inbound_quantity' => $excluded,
             'inbound_sources' => $details,
             'so_inbound_by_line' => $soInboundByLine,
+            'chapter_inbound_coverage_states' => $chapterCoverageStates,
         ];
     }
 
