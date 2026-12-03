@@ -13,6 +13,8 @@ use App\Models\Chapter;
 use App\Models\Donation;
 use App\Models\InventoryLot;
 use App\Models\OpeningRm;
+use App\Models\Payment;
+use App\Models\PaymentCreditAllocation;
 use App\Models\PolicyRecord;
 use App\Models\PurchaseOrderLine;
 use App\Models\ReferenceSequence;
@@ -33,6 +35,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use LogicException;
 use PDO;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
 
@@ -153,23 +156,26 @@ class Stage2MysqlConcurrencyTest extends TestCase
         $this->assertSame(4.0, $metrics['available_to_allocate']);
     }
 
-    public function test_concurrent_repf_submissions_serialize_on_variant_guard_with_duplicate_supply_coverage(): void
+    #[TestWith([false], 'chapter RF')]
+    #[TestWith([true], 'funded SO')]
+    public function test_concurrent_repf_submissions_serialize_without_duplicate_supply_coverage(bool $funded): void
     {
         $ctx = $this->seedChapterContext();
         $base = "/api/v1/chapters/{$ctx['chapter']->id}";
-        $rf = $this->createAndApproveRf($ctx, '10');
-        $rfLineId = $rf['lines'][0]['id'];
+        $rf = $funded ? null : $this->createAndApproveRf($ctx, '10');
+        $funding = $funded ? $this->fundedRepfSource($ctx) : [];
 
         $repfBody = [
-            'funding_source' => 'chapter_funds',
+            'funding_source' => $funded ? 'buyer_or_deposit' : 'chapter_funds',
             'urgency' => 'normal',
             'justification' => 'Concurrent RepF race',
             'lines' => [[
-                'trigger_kind' => 'rf_shortage',
+                ...$funding,
+                'trigger_kind' => $funded ? 'so_shortage' : 'rf_shortage',
                 'variant_id' => $ctx['variant']->id,
                 'unit_id' => $ctx['unit']->id,
-                'rf_id' => $rf['id'],
-                'rf_line_id' => $rfLineId,
+                'rf_id' => $rf['id'] ?? null,
+                'rf_line_id' => $rf['lines'][0]['id'] ?? null,
                 'requested_quantity' => '10',
                 'estimated_unit_cost_php' => '10.00',
                 'needed_by' => null,
@@ -178,6 +184,13 @@ class Stage2MysqlConcurrencyTest extends TestCase
             ]],
         ];
 
+        if ($funded) {
+            $bad = $repfBody;
+            $bad['lines'][0]['funding_designation_ids'] = [(string) Str::uuid()];
+            $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())
+                ->postJson("{$base}/repfs", $bad)->assertConflict()->assertJsonPath('error.code', 'so_funding_gate_unmet');
+        }
+
         $repf1 = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/repfs", $repfBody)->assertCreated()->json('data.result.id');
         $repf2 = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/repfs", $repfBody)->assertCreated()->json('data.result.id');
 
@@ -185,8 +198,9 @@ class Stage2MysqlConcurrencyTest extends TestCase
         $s2 = $this->browserSessionFor($ctx['inventory']->id);
 
         [$results, $waiters] = $this->runOverlappingWorkers(
-            'SELECT chapter_id FROM chapter_variant_procurement_guards WHERE chapter_id = ? AND variant_id = ? FOR UPDATE',
-            [$ctx['chapter']->id, $ctx['variant']->id],
+            $funded ? 'SELECT id FROM sales_orders WHERE id = ? FOR UPDATE'
+                : 'SELECT chapter_id FROM chapter_variant_procurement_guards WHERE chapter_id = ? AND variant_id = ? FOR UPDATE',
+            $funded ? [$funding['so_id']] : [$ctx['chapter']->id, $ctx['variant']->id],
             [
                 [
                     'origin' => $this->origin,
@@ -207,13 +221,69 @@ class Stage2MysqlConcurrencyTest extends TestCase
             ]
         );
 
-        $this->assertGreaterThanOrEqual(2, $waiters, 'Both submitRepf workers must overlap on chapter_variant_procurement_guards.');
+        $this->assertGreaterThanOrEqual(2, $waiters, 'Both submitRepf workers must overlap on the shared demand or variant lock.');
         $statuses = [$results[0]['status'], $results[1]['status']];
         sort($statuses);
         $this->assertSame([200, 409], $statuses, json_encode($results));
         $loser = $results[0]['status'] === 409 ? $results[0] : $results[1];
         $this->assertSame('duplicate_supply_coverage', $loser['body']['error']['code'] ?? null);
         $this->assertSame(1, (int) ReferenceSequence::where('chapter_id', $ctx['chapter']->id)->where('document_kind', 'REPF')->value('last_sequence'));
+
+        if ($funded) {
+            $id = $results[0]['status'] === 200 ? $repf1 : $repf2;
+            $approve = ['expected_version' => 2, 'expected_material_version' => 1, 'decision' => 'approve', 'reason' => null];
+            $this->asBrowserOfficer($ctx['budget_approver']->id, (string) Str::uuid())
+                ->postJson("{$base}/repfs/{$id}/budget-review", $approve)->assertOk()
+                ->assertJsonPath('data.result.so_funding_gate_verified', true)
+                ->assertJsonPath('data.result.lines.0.so_funding_attribution.verified_or_references', ['OR-REPF']);
+            $this->asBrowserOfficer($ctx['inventory']->id)
+                ->getJson("{$base}/repfs/{$id}/versions/3")->assertOk()
+                ->assertJsonPath('data.lines.0.so_funding_attribution.funding_designation_ids', $funding['funding_designation_ids']);
+            $this->assertDatabaseCount('payments', 1);
+            $this->assertDatabaseHas('payment_credit_allocations', [
+                'id' => $funding['funding_designation_ids'][0], 'consumed_release_coverage_php' => '0.00',
+            ]);
+        }
+    }
+
+    private function fundedRepfSource(array $ctx): array
+    {
+        $chapter = $ctx['chapter']->id;
+        $finance = $ctx['finance']->id;
+        $buyer = Buyer::create([
+            'chapter_id' => $chapter, 'buyer_type' => 'external', 'status' => 'active',
+            'display_name' => 'Buyer', 'name' => 'Buyer', 'created_by' => $finance,
+        ]);
+        $so = SalesOrder::create([
+            'chapter_id' => $chapter, 'so_number' => 'SO-REPF', 'so_reference' => 'SO-REPF',
+            'buyer_id' => $buyer->id, 'order_kind' => 'standard', 'status' => 'approved',
+            'prepared_by' => $finance, 'created_by' => $finance,
+        ]);
+        $line = SalesOrderLine::create([
+            'so_id' => $so->id, 'line_number' => 1, 'variant_id' => $ctx['variant']->id, 'unit_id' => $ctx['unit']->id,
+            'quantity_scale' => 0, 'ordered_quantity' => 12, 'unit_price' => 10, 'line_total' => 120,
+            'demand_state' => 'backorder_replenished_protected', 'accepted_backorder_quantity' => 10,
+            'approved_procurement_cost_php' => '100.00', 'verified_designated_funding_php' => '100.00',
+            'rsv_04_funding_expires_at' => now('UTC')->subHour(),
+        ]);
+        $payment = Payment::create([
+            'chapter_id' => $chapter, 'so_id' => $so->id, 'so_reference' => $so->so_reference,
+            'buyer_snapshot' => ['display_name' => 'Buyer'], 'status' => 'verified', 'version' => 2, 'material_version' => 2,
+            'channel' => 'cash', 'currency' => 'PHP', 'amount_php' => '100.00',
+            'or_reference' => 'OR-REPF', 'grants_funding_authority' => true,
+            'buyer_paid_at' => now('UTC')->subHours(2), 'actual_received_at' => now('UTC')->subHours(2),
+            'submitted_by' => $finance, 'submitted_by_json' => ['user_id' => $finance], 'submitted_at' => now('UTC')->subHours(2),
+            'verified_by' => $finance, 'verified_by_json' => ['user_id' => $finance], 'verified_at' => now('UTC')->subHours(2),
+        ]);
+        $designation = PaymentCreditAllocation::create([
+            'chapter_id' => $chapter, 'payment_id' => $payment->id, 'or_reference' => 'OR-REPF',
+            'so_id' => $so->id, 'so_line_id' => $line->id, 'purpose' => 'procurement_funding', 'amount_php' => '100.00',
+            'consumed_release_coverage_php' => '0.00', 'unconsumed_release_coverage_php' => '100.00',
+            'allocated_by' => $finance, 'allocated_by_json' => ['user_id' => $finance], 'allocated_at' => now('UTC')->subHours(2),
+        ]);
+        $line->update(['funding_designation_ids' => [$designation->id]]);
+
+        return ['so_id' => $so->id, 'so_line_id' => $line->id, 'funding_designation_ids' => [$designation->id]];
     }
 
     public function test_concurrent_cancel_internal_rf_and_repf_submit_or_review_have_zero_deadlocks(): void

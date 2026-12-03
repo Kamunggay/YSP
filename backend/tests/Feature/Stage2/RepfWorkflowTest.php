@@ -27,7 +27,7 @@ class RepfWorkflowTest extends TestCase
 {
     use AuthenticatesBrowserOfficer, RefreshDatabase;
 
-    public function test_repf_rejects_stage_three_trigger_in_body_and_selectors(): void
+    public function test_repf_requires_so_links_and_designations_for_so_trigger(): void
     {
         $chapter = Chapter::create(['id' => (string) Str::uuid(), 'code' => 'SYN-REPF', 'name' => 'Replenishment chapter']);
         $actor = $this->officer($chapter, ['INVENTORY']);
@@ -47,11 +47,11 @@ class RepfWorkflowTest extends TestCase
                 'needed_by' => null, 'additional_purchase_reason' => null, 'notes' => null,
             ]],
         ])->assertUnprocessable()->assertJsonPath('error.code', 'invalid_input')
-            ->assertJsonPath('error.fields.0.pointer', '/lines/0/trigger_kind')
+            ->assertJsonPath('error.fields.0.pointer', '/lines/0/so_id')
             ->assertJsonPath('error.fields.0.code', 'invalid_format');
 
         $this->asBrowserOfficer($actor->id)->get($url.'?trigger_kind=so_shortage')
-            ->assertBadRequest()->assertJsonPath('error.code', 'invalid_selector')->assertHeader('Cache-Control', 'no-store');
+            ->assertOk()->assertJsonCount(0, 'data')->assertHeader('Cache-Control', 'no-store');
         $this->asBrowserOfficer($actor->id)->get($url.'?q=%ZZ')->assertBadRequest()->assertJsonPath('error.code', 'invalid_selector');
     }
 

@@ -23,6 +23,7 @@ class RepfLine extends Model
             'linked_demand_canceled' => 'boolean', 'linked_demand_canceled_at' => 'immutable_datetime',
             'needed_by' => 'immutable_datetime',
             'net_need_breakdown' => 'array', 'additional_purchase_reason' => 'array', 'funding_designation_ids' => 'array',
+            'so_funding_attribution' => 'array',
             'estimated_unit_cost_php' => 'decimal:2', 'estimated_line_total_php' => 'decimal:2',
         ];
     }

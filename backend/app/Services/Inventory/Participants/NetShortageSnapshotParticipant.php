@@ -82,7 +82,7 @@ namespace App\Services\Inventory\Participants;
  *     require_rop_and_target_policies: bool,
  *     exclude_repf_id: string|null,
  * }
- * @phpstan-type ReadyResult array{outcome: 'ready', snapshot_version: positive-int, observed_at: string, items: list<ReplenishmentNeedItem>, chapter_inbound_coverage_states: array<string, array<string, array<string, true>>>}
+ * @phpstan-type ReadyResult array{outcome: 'ready', snapshot_version: positive-int, observed_at: string, items: list<ReplenishmentNeedItem>, chapter_inbound_coverage_states: array<string, array<string, array<string, true>>>, uncovered_so_by_line?: array<string, string>}
  * @phpstan-type SetupBlockedResult array{outcome: 'setup_blocked', blockers: non-empty-list<SetupBlocker>}
  * @phpstan-type RejectedResult array{outcome: 'rejected', code: 'chapter_not_found'|'resource_not_found'|'unit_mismatch'|'unavailable', message: string}
  */

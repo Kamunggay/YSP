@@ -14,9 +14,12 @@ use App\Models\InternalRf;
 use App\Models\InternalRfLine;
 use App\Models\Repf;
 use App\Models\RepfLine;
+use App\Models\SalesOrder;
+use App\Models\SalesOrderLine;
 use App\Models\Stage2RecordHistory;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Notifications\DomainNotificationOutboxService;
+use App\Services\Sales\Participants\VerifySoProcurementFundingGateParticipantInterface;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use Brick\Math\BigDecimal;
@@ -48,6 +51,7 @@ final class RepfWorkflow
 
     public function __construct(
         private readonly RepfNetNeed $netNeed,
+        private readonly VerifySoProcurementFundingGateParticipantInterface $fundingGate,
         private readonly ReferenceSequenceService $sequences,
         private readonly DomainNotificationOutboxService $outbox,
     ) {}
@@ -71,8 +75,27 @@ final class RepfWorkflow
         try {
             return DB::transaction(function () use ($request, $id, $operation, $input, $scope, $fingerprint, $authority, $receipts, &$before) {
                 $chapter = $authority->chapter->id;
-                $query = Repf::where('chapter_id', $chapter)->whereKey($id);
-                $preview = $id === null ? collect() : RepfLine::whereIn('repf_id', (clone $query)->select('id'))->get(['rf_id']);
+                $repfId = $id ?? (string) Str::uuid();
+                $query = Repf::where('chapter_id', $chapter)->whereKey($repfId);
+                $preview = $id === null ? collect() : RepfLine::whereIn('repf_id', (clone $query)->select('id'))->get();
+                $decision = $input['decision'] ?? null;
+                $newMaterial = isset($input['lines']);
+                $enforceNeed = $newMaterial || $operation === 'submitRepf' || $decision === 'approve';
+                $soIds = array_values(array_unique(array_filter([
+                    ...$preview->pluck('so_id')->all(), ...array_column($input['lines'] ?? [], 'so_id'),
+                ])));
+                $orders = SalesOrder::where('chapter_id', $chapter)->whereIn('id', $soIds)
+                    ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+                $fundedLines = array_filter($input['lines'] ?? $preview->toArray(), fn ($line) => $line['trigger_kind'] === 'so_shortage');
+                $gate = $enforceNeed && $fundedLines !== [] ? $this->fundingGate->verifySoProcurementFundingGate([
+                    'chapter_id' => $chapter,
+                    'actor_id' => $scope['user_id'],
+                    'repf_id' => $repfId,
+                    'evaluated_at' => RepfResource::instant(now('UTC')),
+                    'lines' => array_values(array_map(fn (array $line) => Arr::only(
+                        $line, ['so_id', 'so_line_id', 'funding_designation_ids'],
+                    ) + ['required_quantity' => $line['requested_quantity']], $fundedLines)),
+                ]) : null;
                 $rfIds = array_values(array_unique(array_filter([
                     ...$preview->pluck('rf_id')->all(), ...array_column($input['lines'] ?? [], 'rf_id'),
                 ])));
@@ -81,13 +104,14 @@ final class RepfWorkflow
 
                 $repf = $id === null
                     ? new Repf([
-                        'id' => (string) Str::uuid(), 'chapter_id' => $chapter,
+                        'id' => $repfId, 'chapter_id' => $chapter,
                         'status' => 'draft', 'version' => 1, 'material_version' => 1,
                     ])
                     : ((clone $query)->lockForUpdate()->first() ?? throw self::notFound());
                 $storedLines = $id === null ? collect() : $repf->lines()->get();
                 $lines = $input['lines'] ?? $storedLines->map(fn (RepfLine $line) => [
-                    ...Arr::only($line->getAttributes(), ['trigger_kind', 'variant_id', 'unit_id', 'rf_id', 'rf_line_id']),
+                    ...Arr::only($line->getAttributes(), ['trigger_kind', 'variant_id', 'unit_id', 'rf_id', 'rf_line_id', 'so_id', 'so_line_id']),
+                    'funding_designation_ids' => $line->funding_designation_ids ?? [],
                     'requested_quantity' => RepfResource::quantity($line, 'requested_quantity'),
                     'additional_purchase_reason' => $line->additional_purchase_reason,
                 ])->all();
@@ -101,19 +125,26 @@ final class RepfWorkflow
                 if ($id !== null) {
                     $before = (new RepfResource($repf->load(self::RELATIONS)))->resolve($request);
                     if ($repf->version !== $input['expected_version'] || $repf->material_version !== $input['expected_material_version']
-                        || $storedLines->pluck('rf_id')->filter()->diff($rfIds)->isNotEmpty()) {
+                        || $storedLines->pluck('rf_id')->filter()->diff($rfIds)->isNotEmpty()
+                        || $storedLines->pluck('so_id')->filter()->diff($soIds)->isNotEmpty()
+                        || (! $newMaterial && $storedLines->pluck('id')->diff($preview->pluck('id'))->isNotEmpty())) {
                         throw self::conflict('version_conflict', 'Read the current RepF before trying again.');
                     }
                 }
 
-                $decision = $input['decision'] ?? null;
                 $action = $this->transition($repf, $operation, $decision, $authority);
-                $newMaterial = isset($input['lines']);
-                $enforceNeed = $newMaterial || $operation === 'submitRepf' || $decision === 'approve';
-                if ($enforceNeed && ($input['funding_source'] ?? $repf->funding_source) !== 'chapter_funds') {
-                    throw OpeningDraftInput::invalidInput([RepfInput::field('', 'The RepF must use chapter funds.')]);
+                $funding = match (count($fundedLines)) {
+                    0 => 'chapter_funds',
+                    count($lines) => 'buyer_or_deposit',
+                    default => 'mixed',
+                };
+                if ($newMaterial && $input['funding_source'] !== $funding) {
+                    throw OpeningDraftInput::invalidInput([RepfInput::field('/funding_source', 'Funding source must match the lines.')]);
                 }
-                $identities = $enforceNeed ? $this->validateSources($chapter, $lines, $rfs) : [];
+                if ($gate !== null && $gate['outcome'] !== 'ready') {
+                    throw self::fundingUnmet();
+                }
+                $identities = $enforceNeed ? $this->validateSources($chapter, $lines, $rfs, $orders, $gate['verified_lines'] ?? []) : [];
                 $breakdowns = $this->netNeed->snapshot($chapter, $scope['user_id'], $id, $lines, $enforceNeed);
                 $now = now('UTC');
                 if ($operation === 'submitRepf' && $repf->repf_reference === null) {
@@ -132,7 +163,8 @@ final class RepfWorkflow
                     $lines = $this->newLines($lines, $identities, $breakdowns);
                     $total = BigDecimal::sum(...array_column($lines, 'estimated_line_total_php'));
                     $this->checkAmount($total, '/lines');
-                    $repf->fill(Arr::only($input, ['funding_source', 'urgency', 'justification']) + [
+                    $repf->fill(Arr::only($input, ['urgency', 'justification']) + [
+                        'funding_source' => $funding,
                         'prepared_by' => $repf->prepared_by ?? $scope['user_id'],
                         'estimated_total_php' => (string) $total,
                         'linked_demand_canceled' => false,
@@ -216,7 +248,10 @@ final class RepfWorkflow
 
     private function lockVariantGuards(string $chapter, array $ids): void
     {
-        $ids = array_values(array_unique($ids));
+        $items = CatalogueVariant::where('chapter_id', $chapter)->whereIn('id', $ids)->select('item_id');
+        $siblings = CatalogueVariant::where('chapter_id', $chapter)->whereIn('item_id', $items)
+            ->where('is_active', true)->pluck('id')->all();
+        $ids = array_values(array_unique([...$ids, ...$siblings]));
         sort($ids, SORT_STRING);
         $guards = DB::table('chapter_variant_procurement_guards');
         $guards->upsert(array_map(fn (string $id) => ['chapter_id' => $chapter, 'variant_id' => $id], $ids),
@@ -224,7 +259,7 @@ final class RepfWorkflow
         $guards->where('chapter_id', $chapter)->whereIn('variant_id', $ids)->orderBy('variant_id')->lockForUpdate()->get();
     }
 
-    private function validateSources(string $chapter, array $lines, Collection $rfs): array
+    private function validateSources(string $chapter, array $lines, Collection $rfs, Collection $orders, array $verifiedLines): array
     {
         $seen = [];
         foreach ($lines as $index => $line) {
@@ -232,7 +267,11 @@ final class RepfWorkflow
             if (! in_array($trigger, RepfInput::TRIGGERS, true)) {
                 throw OpeningDraftInput::invalidInput([RepfInput::field('', 'RepF lines must use an approved Stage 2 trigger.')]);
             }
-            $key = $trigger === 'rf_shortage' ? 'rf_line_id' : 'variant_id';
+            $key = match ($trigger) {
+                'rf_shortage' => 'rf_line_id',
+                'so_shortage' => 'so_line_id',
+                default => 'variant_id',
+            };
             if (isset($seen[$trigger][$line[$key]])) {
                 throw OpeningDraftInput::invalidInput([RepfInput::field("/lines/$index/$key", 'This source is already included.')]);
             }
@@ -248,6 +287,8 @@ final class RepfWorkflow
         $sources = InternalRfLine::whereIn('rf_id', $rfs->keys())->whereIn('id', array_filter(array_column($lines, 'rf_line_id')))
             ->orderBy('id')->sharedLock()->get()->keyBy('id');
 
+        $verified = array_column($verifiedLines, null, 'so_line_id');
+        $soLines = SalesOrderLine::whereIn('id', array_keys($verified))->get()->keyBy('id');
         $identities = [];
         foreach ($lines as $index => $line) {
             $variant = $variants->get($line['variant_id']) ?? throw self::notFound();
@@ -272,7 +313,34 @@ final class RepfWorkflow
                 }
             }
 
-            $identities[] = [
+            $attribution = [];
+            if ($line['trigger_kind'] === 'so_shortage') {
+                $source = $soLines->get($line['so_line_id']);
+                $order = $orders->get($line['so_id']);
+                $funding = $verified[$line['so_line_id']] ?? null;
+                if (! $source || ! $order?->so_reference || ! $funding || $source->so_id !== $order->id
+                    || $source->variant_id !== $variant->id || $source->unit_id !== $unit->id) {
+                    throw self::fundingUnmet();
+                }
+                $designations = $funding['verified_designations'];
+                $ids = array_column($designations, 'allocation_id');
+                $orReferences = array_values(array_unique(array_column($designations, 'or_reference')));
+                if (array_diff($line['funding_designation_ids'], $ids) !== []) {
+                    throw self::fundingUnmet();
+                }
+                $attribution['so_funding_attribution'] = [
+                    'funding_source' => 'buyer_or_deposit',
+                    'so_id' => $order->id,
+                    'so_reference' => $order->so_reference,
+                    'so_line_id' => $source->id,
+                    'approved_procurement_cost_php' => $funding['approved_procurement_cost_php'],
+                    'verified_designated_funding_php' => $funding['verified_designated_funding_php'],
+                    'funding_designation_ids' => $ids,
+                    'verified_or_references' => $orReferences,
+                ];
+            }
+
+            $identities[] = $attribution + [
                 'item_id' => $item->id,
                 'quantity_scale' => $variant->quantity_scale,
                 'rf_reference' => $rf?->rf_number,
@@ -288,6 +356,7 @@ final class RepfWorkflow
         foreach ($lines as $index => &$line) {
             $total = BigDecimal::of($line['requested_quantity'])->multipliedBy($line['estimated_unit_cost_php'])->toScale(2, RoundingMode::HalfUp);
             $this->checkAmount($total, "/lines/$index/estimated_unit_cost_php");
+            unset($line['funding_source']);
             $line += $identities[$index] + [
                 'line_number' => $index + 1,
                 'remaining_to_order_quantity' => $line['requested_quantity'],
@@ -391,6 +460,11 @@ final class RepfWorkflow
         return new ContractException(409, $code, $message, [
             'failed_intent_committed' => false, 'current' => null, 'setup_blockers' => $blockers, 'coverage_conflicts' => $coverage,
         ]);
+    }
+
+    private static function fundingUnmet(): ContractException
+    {
+        return self::conflict('so_funding_gate_unmet', 'The linked SO line requires current buyer acceptance and verified OR funding for its approved procurement cost.');
     }
 
     public static function notFound(): ContractException

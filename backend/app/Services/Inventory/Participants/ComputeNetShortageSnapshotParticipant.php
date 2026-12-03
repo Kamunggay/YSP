@@ -212,6 +212,7 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
                 'contributing_funded_so_lines' => true,
                 'inbound_sources' => true,
                 'chapter_inbound_coverage_states' => true,
+                'uncovered_so_by_line' => true,
             ]));
         }
 
@@ -226,6 +227,7 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
                 + $soVersionBump)),
             'observed_at' => $observedAt,
             'items' => $items,
+            'uncovered_so_by_line' => $summaries->only($requestedIds)->pluck('uncovered_so_by_line')->collapse()->all(),
             'chapter_inbound_coverage_states' => $summaries->only($requestedIds)
                 ->map(fn (array $summary) => $summary['chapter_inbound_coverage_states'])->all(),
         ];
@@ -361,7 +363,7 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
         }
 
         $grossFundedNeed = $uncoveredFundedNeed = '0';
-        $contributing = [];
+        $contributing = $uncoveredByLine = [];
         foreach ($fundedLines->where('unit_id', $variant->unit_id)->sortBy([
             [fn (SalesOrderLine $l) => $l->salesOrder?->so_reference ?? '', 'asc'],
             ['id', 'asc'],
@@ -376,9 +378,10 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
                 continue;
             }
             $grossFundedNeed = BcMath::add($grossFundedNeed, $qty);
-            $uncoveredFundedNeed = BcMath::add(
-                $uncoveredFundedNeed, BcMath::max('0', BcMath::sub($qty, $inboundByLine[$line->id] ?? '0')),
+            $uncoveredByLine[$line->id] = BcMath::format(
+                BcMath::max('0', BcMath::sub($qty, $inboundByLine[$line->id] ?? '0')), $scale,
             );
+            $uncoveredFundedNeed = BcMath::add($uncoveredFundedNeed, $uncoveredByLine[$line->id]);
             if (count($contributing) < 200) {
                 $contributing[] = [
                     'so_id' => $line->salesOrder->id,
@@ -399,6 +402,7 @@ final class ComputeNetShortageSnapshotParticipant implements NetShortageSnapshot
             'gross_funded_so_shortage_need' => $grossFundedNeed,
             'uncovered_funded_so_shortage_quantity' => $uncoveredFundedNeed,
             'contributing_funded_so_lines' => $contributing,
+            'uncovered_so_by_line' => $uncoveredByLine,
         ];
     }
 

@@ -17,7 +17,31 @@ class RepfResource extends JsonResource
         $review = $this->review_json ?? [];
         $lines = $this->lines->map(self::line(...))->all();
 
-        return [
+        $funding = [];
+        if ($this->funding_source !== 'chapter_funds') {
+            $buyerTotal = BigDecimal::zero();
+            foreach ($lines as &$line) {
+                $isSo = $line['trigger_kind'] === 'so_shortage';
+                $line += [
+                    'funding_source' => $isSo ? 'buyer_or_deposit' : 'chapter_funds',
+                    'so_id' => null,
+                    'so_line_id' => null,
+                    'funding_designation_ids' => [],
+                    'so_funding_attribution' => null,
+                ];
+                if ($isSo) {
+                    $buyerTotal = $buyerTotal->plus($line['estimated_line_total_php']);
+                }
+            }
+            unset($line);
+            $funding = [
+                'chapter_funds_total_php' => (string) BigDecimal::of($this->estimated_total_php)->minus($buyerTotal),
+                'buyer_or_deposit_total_php' => (string) $buyerTotal,
+                'so_funding_gate_verified' => true,
+            ];
+        }
+
+        return $funding + [
             'id' => $this->id,
             'chapter_id' => $this->chapter_id,
             'repf_reference' => $this->repf_reference,
@@ -52,7 +76,15 @@ class RepfResource extends JsonResource
     {
         $variant = $line->variant;
 
-        return [
+        $attribution = $line->so_funding_attribution;
+        $funding = $attribution === null ? [] : [
+            'so_id' => $line->so_id,
+            'so_line_id' => $line->so_line_id,
+            'funding_designation_ids' => $line->funding_designation_ids,
+            'so_funding_attribution' => $attribution,
+        ];
+
+        return $funding + [
             'id' => $line->id,
             'line_number' => $line->line_number,
             'trigger_kind' => $line->trigger_kind,
