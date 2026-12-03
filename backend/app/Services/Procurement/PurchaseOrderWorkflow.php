@@ -1033,6 +1033,7 @@ final class PurchaseOrderWorkflow
                 throw OpeningDraftInput::invalidInput([RepfInput::field("/lines/$i/unit_price_php", 'The line total exceeds the supported maximum.')]);
             }
 
+            $retainedCancellation = $existing?->repf_line_id === $repfLine->id && $existing->linked_demand_canceled;
             $proposedByRepfLine[$repfLine->id] = ($proposedByRepfLine[$repfLine->id] ?? BigDecimal::zero())->plus($line['ordered_quantity']);
             $resolved[] = [
                 'po_line_id' => $poLineId,
@@ -1047,8 +1048,8 @@ final class PurchaseOrderWorkflow
                 'line_total_php' => (string) $lineTotal,
                 'specifications' => $line['specifications'],
                 'notes' => $line['notes'],
-                'linked_demand_canceled' => (bool) $repfLine->linked_demand_canceled,
-                'linked_demand_canceled_at' => $repfLine->linked_demand_canceled_at,
+                'linked_demand_canceled' => $retainedCancellation || $repfLine->linked_demand_canceled,
+                'linked_demand_canceled_at' => $retainedCancellation ? $existing->linked_demand_canceled_at : $repfLine->linked_demand_canceled_at,
             ];
         }
 

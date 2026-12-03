@@ -785,7 +785,8 @@ class Stage2MysqlConcurrencyTest extends TestCase
         $chapter = $ctx['chapter']->id;
         $base = "/api/v1/chapters/{$chapter}";
         $funding = $this->fundedRepfSource($ctx);
-        [$po, $poLine] = $this->issuePoViaHttp($ctx, '7', '10.00', $funding);
+        $ordered = $cancelFirst ? 8 : 7;
+        [$po, $poLine] = $this->issuePoViaHttp($ctx, (string) $ordered, '10.00', $funding);
         $chapterLine = collect($po['lines'])->first(fn (array $line) => $line['id'] !== $poLine['id']);
         if ($received === 7) {
             [$chapterRm, $chapterAck] = $this->prepareMatchedPoRm($ctx, $po, $chapterLine, '7', 'DR-CHAPTER');
@@ -849,16 +850,16 @@ class Stage2MysqlConcurrencyTest extends TestCase
         $this->assertSame($cancelFirst ? 0 : $received, (int) $reservations->sum('quantity_active'));
 
         $line = PurchaseOrderLine::findOrFail($poLine['id']);
-        $this->assertSame($received < 7, $line->linked_demand_canceled);
-        $this->assertSame($received < 7, $line->purchaseOrder->linked_demand_canceled);
+        $this->assertSame($received < $ordered, $line->linked_demand_canceled);
+        $this->assertSame($received < $ordered, $line->purchaseOrder->linked_demand_canceled);
         $this->assertFalse(PurchaseOrderLine::findOrFail($chapterLine['id'])->linked_demand_canceled);
         $this->assertSame($received, (int) $line->accepted_quantity);
-        $this->assertSame(7 - $received, (int) $line->outstanding_quantity);
-        $this->assertSame($poBefore->version + ($received < 7 ? 2 : 1), $line->purchaseOrder->version);
+        $this->assertSame($ordered - $received, (int) $line->outstanding_quantity);
+        $this->assertSame($poBefore->version + ($received < $ordered ? 2 : 1), $line->purchaseOrder->version);
         $this->assertSame($poBefore->material_version, $line->purchaseOrder->material_version);
-        $this->assertSame($received < 7 ? 'partially_received' : 'receiving_complete', $line->purchaseOrder->status);
+        $this->assertSame($received < $ordered ? 'partially_received' : 'receiving_complete', $line->purchaseOrder->status);
         $this->assertSame($repfBefore->material_version, $repfBefore->fresh()->material_version);
-        $this->assertTrue($repfBefore->fresh()->linked_demand_canceled);
+        $this->assertSame(! $cancelFirst, $repfBefore->fresh()->linked_demand_canceled);
         $this->assertSame($payment->amount_php, $payment->fresh()->amount_php);
         $obligation = $so->financialResolutionObligations()->sole();
         $this->assertSame($line->po_id, $obligation->po_id);
@@ -877,6 +878,39 @@ class Stage2MysqlConcurrencyTest extends TestCase
             ->postJson($post['path'], $post['body'])->assertOk()->assertHeader('X-Action-Replayed', 'true');
         $this->assertSame($noticeCount, $outbox->count());
         $this->assertSame(1, $so->financialResolutionObligations()->count());
+
+        if ($cancelFirst) {
+            $purchaseOrder = $line->purchaseOrder;
+            $poPath = "{$base}/purchase-orders/{$po['id']}";
+            $proposal = $this->asBrowserOfficer($ctx['purchasing']->id, (string) Str::uuid())
+                ->postJson("$poPath/amendments", [
+                    'expected_version' => $purchaseOrder->version,
+                    'expected_material_version' => 1,
+                    'reason' => 'Supplier accepted a reduced commitment.',
+                    'delivery_location' => $po['delivery_location'],
+                    'expected_delivery_date' => $po['expected_delivery_date'],
+                    'payment_and_delivery_terms' => $po['payment_and_delivery_terms'],
+                    'lines' => collect($po['lines'])->map(fn (array $poItem) => [
+                        ...array_intersect_key($poItem, array_flip(['repf_line_id', 'variant_id', 'unit_id', 'unit_price_php', 'specifications', 'notes'])),
+                        'po_line_id' => $poItem['id'],
+                        'ordered_quantity' => $poItem['id'] === $poLine['id'] ? '6' : $poItem['ordered_quantity'],
+                    ])->all(),
+                ])->assertCreated()->json('data.result');
+            $amended = $this->asBrowserOfficer($ctx['budget_approver']->id, (string) Str::uuid())
+                ->postJson("$poPath/amendments/{$proposal['amendment']['id']}/approve", [
+                    'expected_version' => $purchaseOrder->version + 1,
+                    'expected_material_version' => 1, 'approval_notes' => null,
+                ])->assertOk()->json('data.result.purchase_order');
+            $retained = collect($amended['lines'])->firstWhere('id', $line->id);
+            $this->assertTrue($retained['linked_demand_canceled']);
+            [$lastRm, $lastAck] = $this->prepareMatchedPoRm($ctx, $amended, $retained, '1', 'DR-AMENDED');
+            $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())
+                ->postJson("{$base}/receiving-reports/{$lastRm}/post", [
+                    'expected_version' => 3, 'expected_material_version' => 1,
+                    'source_material_version' => 2, 'acknowledgment_id' => $lastAck,
+                ])->assertOk();
+            $this->assertFalse(InventoryLot::where('source_id', $lastRm)->sole()->immediately_allocatable);
+        }
     }
 
     public function test_concurrent_da_rm_post_vs_resolve_donation_restriction_serialize_on_da_row(): void

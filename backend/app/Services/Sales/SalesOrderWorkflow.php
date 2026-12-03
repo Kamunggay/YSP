@@ -1345,20 +1345,17 @@ final class SalesOrderWorkflow
         $repfIdsBySoLine = [];
         $poIdsBySoLine = [];
         if (Schema::hasTable('repf_lines') && Schema::hasColumn('repf_lines', 'so_id')) {
-            $openRepfLines = RepfLine::where('so_id', $so->id)
-                ->whereIn('so_line_id', $targetLineIds)
-                ->where('linked_demand_canceled', false)
-                ->whereHas('repf', fn ($q) => $q->where('chapter_id', $chapter)->whereIn('status', self::OPEN_REPF_STATUSES))
+            $repfLines = RepfLine::where('so_id', $so->id)
+                ->whereIn('so_line_id', $targetLineIds)->where('linked_demand_canceled', false);
+            $repfs = Repf::where('chapter_id', $chapter)
+                ->whereIn('id', (clone $repfLines)->distinct()->pluck('repf_id'))
+                ->whereIn('status', self::OPEN_REPF_STATUSES)
                 ->orderBy('id')
                 ->lockForUpdate()
-                ->get();
+                ->get()
+                ->keyBy('id');
+            $openRepfLines = $repfLines->whereIn('repf_id', $repfs->keys())->orderBy('id')->lockForUpdate()->get();
             if ($openRepfLines->isNotEmpty()) {
-                $repfs = Repf::where('chapter_id', $chapter)
-                    ->whereIn('id', $openRepfLines->pluck('repf_id')->unique()->all())
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get()
-                    ->keyBy('id');
                 $actor = User::find($actorId);
                 $actorSummary = BuyerResource::actor($actor, $actorId);
                 foreach ($openRepfLines as $rl) {
@@ -1382,7 +1379,7 @@ final class SalesOrderWorkflow
                         'sequence_no' => $seq,
                         'version' => (int) $repf->version,
                         'material_version' => (int) $repf->material_version,
-                        'is_version_snapshot' => false,
+                        'is_version_snapshot' => true,
                         'event_type' => 'linked_demand_canceled',
                         'actor_user_id' => $actorId,
                         'reason' => $input['reason'],
@@ -1390,24 +1387,20 @@ final class SalesOrderWorkflow
                         'operation_json' => ['actor' => $actorSummary, 'linked_so_id' => $so->id],
                         'recorded_at' => $now,
                     ]);
-                    $this->outbox->recordIntent('stage2.repf.changed.v1', $chapter, $repf->id, (int) $repf->version, (int) $repf->material_version);
+                    $this->outbox->recordIntent('stage2.repf.changed.v1', $chapter, $repf->id, (int) $repf->version, (int) $repf->material_version, committedAt: $now);
                 }
             }
         }
 
         if (Schema::hasTable('purchase_order_lines') && Schema::hasColumn('purchase_order_lines', 'so_id')) {
-            $linkedPoLines = PurchaseOrderLine::where('so_id', $so->id)
-                ->whereIn('so_line_id', $targetLineIds)
-                ->whereHas('purchaseOrder', fn ($q) => $q->where('chapter_id', $chapter))
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get();
+            $poLines = PurchaseOrderLine::where('so_id', $so->id)->whereIn('so_line_id', $targetLineIds);
             $pos = PurchaseOrder::where('chapter_id', $chapter)
-                ->whereIn('id', $linkedPoLines->pluck('po_id')->unique())
+                ->whereIn('id', (clone $poLines)->distinct()->pluck('po_id'))
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
+            $linkedPoLines = $poLines->whereIn('po_id', $pos->keys())->orderBy('id')->lockForUpdate()->get();
             $openPoLines = $linkedPoLines->filter(fn (PurchaseOrderLine $line) => in_array($pos[$line->po_id]->status, self::OPEN_PO_STATUSES, true)
                 && ! $line->linked_demand_canceled
                 && (! $pos[$line->po_id]->po_reference || BcMath::isPositive((string) $line->outstanding_quantity)));
@@ -1444,7 +1437,7 @@ final class SalesOrderWorkflow
                         'sequence_no' => $seq,
                         'version' => (int) $po->version,
                         'material_version' => (int) $po->material_version,
-                        'is_version_snapshot' => false,
+                        'is_version_snapshot' => true,
                         'event_type' => 'linked_demand_canceled',
                         'actor_user_id' => $actorId,
                         'reason' => $input['reason'],
@@ -1452,7 +1445,7 @@ final class SalesOrderWorkflow
                         'operation_json' => ['actor' => $actorSummary, 'linked_so_id' => $so->id],
                         'recorded_at' => $now,
                     ]);
-                    $this->outbox->recordIntent('stage2.purchase-order.changed.v1', $chapter, $po->id, (int) $po->version, (int) $po->material_version);
+                    $this->outbox->recordIntent('stage2.purchase-order.changed.v1', $chapter, $po->id, (int) $po->version, (int) $po->material_version, committedAt: $now);
                 }
             }
         }
