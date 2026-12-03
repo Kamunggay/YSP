@@ -651,6 +651,12 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
 
         $payId = $submitted['id'];
         $this->assertNotNull($submitted['submission_evidence_binding']);
+        $this->asBrowserOfficer($this->salesOfficerId)
+            ->get($submissionCandidates)
+            ->assertOk()->assertJsonCount(0, 'data');
+        $this->asBrowserOfficer($this->salesOfficerId)
+            ->get("{$base}/candidates/evidence?purpose=payment_submission_proof&record_id={$payId}")
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
 
         // CHAPTER_HEAD lacks evidence.read -> redacted to null on read AND finance-operations
         $this->asBrowserOfficer($this->headId)

@@ -3,6 +3,7 @@
 namespace App\Services\Evidence;
 
 use App\Models\EvidenceRecord;
+use App\Models\SalesOrderLine;
 use App\Services\Authority\ChapterAuthority;
 use Illuminate\Support\Facades\DB;
 
@@ -81,10 +82,19 @@ final class StageTwoEvidenceTarget
                 continue;
             }
             $editable = in_array($target->status, $states, true);
-            if ($selecting && ! $editable && in_array($purpose, [
-                'so_buyer_acceptance_evidence', 'payment_submission_proof', 'payment_verification_proof',
-            ], true)) {
-                return null;
+            if ($selecting) {
+                $selectable = match ($purpose) {
+                    'so_buyer_acceptance_evidence' => $editable && SalesOrderLine::where('so_id', $id)
+                        ->whereIn('demand_state', SalesOrderLine::ACCEPTANCE_STATES)
+                        ->sharedLock()->get(['demand_state', 'ordered_quantity', 'canonical_ordered_quantity', 'fulfilled_quantity', 'canceled_quantity'])
+                        ->contains(fn (SalesOrderLine $line) => $line->canRecordBuyerAcceptance()),
+                    'payment_submission_proof' => $editable && $table === 'sales_orders',
+                    'payment_verification_proof' => $editable,
+                    default => true,
+                };
+                if (! $selectable) {
+                    return null;
+                }
             }
 
             if ($editable && $editing && $evidence !== null) {

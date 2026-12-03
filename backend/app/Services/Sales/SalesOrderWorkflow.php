@@ -79,10 +79,6 @@ final class SalesOrderWorkflow
         private readonly DomainNotificationOutboxService $outbox,
     ) {}
 
-    private const ACCEPTANCE_STATES = [
-        'reserved_unpaid', 'backorder_awaiting_acceptance', 'backorder_pending_cost', 'payment_hold_reservation_expired',
-    ];
-
     private const PICKER_ACTIONS = [
         'review' => 'sales_orders.review',
         'reserve' => 'sales_orders.reserve',
@@ -1061,7 +1057,7 @@ final class SalesOrderWorkflow
                 throw $this->conflict('invalid_transition', 'Invalid or duplicate so_line_id in acceptance decisions.', $before);
             }
             $lineState = (string) ($linesById->get($lid)->demand_state ?? 'unsplit');
-            if (! in_array($lineState, self::ACCEPTANCE_STATES, true)) {
+            if (! in_array($lineState, SalesOrderLine::ACCEPTANCE_STATES, true)) {
                 throw $this->conflict('invalid_transition', 'Line must undergo stock split before recording buyer acceptance.', $before);
             }
             $seenLines[$lid] = $ld;
@@ -1895,8 +1891,7 @@ final class SalesOrderWorkflow
                     };
                 }),
             'acceptance' => in_array($so->status, ['approved', 'partially_fulfilled'], true)
-                && $so->lines->contains(fn (SalesOrderLine $l) => in_array($l->demand_state, self::ACCEPTANCE_STATES, true)
-                    && BcMath::comp((string) $l->ordered_quantity, BcMath::add((string) $l->fulfilled_quantity, (string) $l->canceled_quantity)) > 0),
+                && $so->lines->contains(fn (SalesOrderLine $line) => $line->canRecordBuyerAcceptance()),
             'invoice' => in_array($so->status, ['approved', 'partially_fulfilled', 'fulfilled'], true)
                 && $so->lines->isNotEmpty()
                 && $so->lines->every(fn (SalesOrderLine $line) => ! in_array($line->demand_state, [null, 'unsplit'], true)),

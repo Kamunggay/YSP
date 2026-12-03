@@ -316,6 +316,16 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $lineId = $so->lines->first()->id;
         SalesOrderLine::findOrFail($lineId)->update(['approved_procurement_cost_php' => '200.00']);
 
+        $candidates = "/api/v1/chapters/{$this->chapterId}/candidates/evidence?purpose=so_buyer_acceptance_evidence&record_id={$so->id}";
+        $this->asBrowserOfficer($this->salesReviewerId)->get($candidates)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+
+        $line = $so->lines->first();
+        $line->update(['demand_state' => 'backorder_pending_cost', 'canceled_quantity' => '5']);
+        $this->asBrowserOfficer($this->salesReviewerId)->get($candidates)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        $line->update(['demand_state' => 'unsplit', 'canceled_quantity' => '0']);
+
         $reserved = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/reservations", [
                 'expected_version' => 1,
@@ -336,7 +346,6 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $ev = ['evidence_id' => $binding['evidence_id'], 'version_id' => $binding['version_id']];
         $sha = $blob->sha256_hash;
 
-        $candidates = "/api/v1/chapters/{$this->chapterId}/candidates/evidence?purpose=so_buyer_acceptance_evidence&record_id={$so->id}";
         $this->asBrowserOfficer($this->salesReviewerId)
             ->get($candidates.'&limit=1&q='.$ev['version_id'])
             ->assertOk()
@@ -384,6 +393,14 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             ->assertJsonPath('data.lines.0.rsv_04_funding_expires_at', '2026-11-28T09:00:00.000000Z')
             ->assertJsonPath('data.acceptance_summary.evidence_binding.bytes.evidence_id', $ev['evidence_id'])
             ->json('data');
+
+        $this->sendRawMultipartPaper(
+            "/api/v1/chapters/{$this->chapterId}/evidence/{$ev['evidence_id']}/versions",
+            $this->salesOfficerId,
+            (string) Str::uuid(),
+            ['expected_version' => '1', 'reason' => 'Replacement for bound evidence'],
+            [['filename' => 'replacement.pdf', 'media_type' => 'application/pdf', 'bytes' => $this->validPaperPdf('Replacement')]],
+        )->assertConflict()->assertJsonPath('error.code', 'target_locked');
 
         // CHAPTER_HEAD lacks evidence.read -> evidence_binding is redacted on GET, replay, operation recovery, and 409 conflict current
         $this->asBrowserOfficer($this->headId)

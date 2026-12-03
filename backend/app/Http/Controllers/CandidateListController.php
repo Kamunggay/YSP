@@ -170,6 +170,12 @@ class CandidateListController extends Controller
             ->where('purpose', $purpose)
             ->where('record_id', $recordId)
             ->where('technical_state', 'ready')
+            ->when($purpose === 'payment_submission_proof', fn ($query) => $query->whereNotExists(
+                fn ($payments) => $payments->from('payments')
+                    ->where('chapter_id', $authority->chapter->id)
+                    ->where('so_id', $recordId)
+                    ->whereColumn('submission_evidence_binding->bytes->evidence_id', 'evidence_records.id'),
+            ))
             ->orderByDesc('created_at')
             ->orderBy('id')
             ->sharedLock()

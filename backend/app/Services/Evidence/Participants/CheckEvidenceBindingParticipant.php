@@ -44,7 +44,7 @@ class CheckEvidenceBindingParticipant
         $blobs = $record->exactVersion($versionId);
 
         if ($record->technical_state !== 'ready') {
-            return ['outcome' => 'invalid', 'reason' => $record->invalid_reason ?? 'evidence_not_ready'];
+            return ['outcome' => 'invalid', 'reason' => 'integrity_failed'];
         }
 
         [, $reason] = $this->store->checkVersion($blobs);
