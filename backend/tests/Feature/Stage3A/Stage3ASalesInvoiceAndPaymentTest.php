@@ -617,6 +617,16 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
 
         // 1) Sales Officer uploads payment_submission_proof and records pending GCash submission
         $subPaper = $this->uploadEvidence($this->chapterId, $this->salesOfficerId, 'payment_submission_proof', $so->id, 'GCash slip v1');
+        $submissionCandidates = "{$base}/candidates/evidence?purpose=payment_submission_proof&record_id={$so->id}";
+        $this->asBrowserOfficer($this->salesOfficerId)
+            ->get($submissionCandidates.'&q='.$subPaper['version_id'])
+            ->assertOk()
+            ->assertJsonPath('data.0.version_id', $subPaper['version_id']);
+        $this->asBrowserOfficer($this->salesOfficerId)
+            ->get("{$base}/candidates/evidence?purpose=payment_submission_proof&record_id={$soOther->id}")
+            ->assertNotFound()
+            ->assertJsonPath('error.code', 'resource_not_found');
+
         $submitKey = (string) Str::uuid();
         $submitted = $this->asBrowserOfficer($this->salesOfficerId, $submitKey)
             ->postJson("{$base}/payments", [
@@ -814,6 +824,11 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
 
         // 5) Verify GCash submission $payId & allocate to procurement_funding
         $verPaper = $this->uploadEvidence($this->chapterId, $this->financeId, 'payment_verification_proof', $payId, 'Bank match');
+        $verificationCandidates = "{$base}/candidates/evidence?purpose=payment_verification_proof&record_id={$payId}";
+        $this->asBrowserOfficer($this->financeId)
+            ->get($verificationCandidates)
+            ->assertOk()
+            ->assertJsonPath('data.0.version_id', $verPaper['version_id']);
         $verified = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/payments/{$payId}/verify", [
                 'expected_version' => 1,
@@ -852,6 +867,11 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
                 'evidence_sha256' => null,
                 'notes' => null,
             ])->assertCreated()->json('data');
+        $this->asBrowserOfficer($this->financeId)
+            ->get($verificationCandidates)
+            ->assertNotFound()
+            ->assertJsonPath('error.code', 'resource_not_found');
+
         $otherVerPaper = $this->uploadEvidence($this->secondChapterId, $this->financeSecondId, 'payment_verification_proof', $otherSub['id'], 'Dup attempt');
         $this->asBrowserOfficer($this->financeSecondId, (string) Str::uuid())
             ->postJson("{$base2}/payments/{$otherSub['id']}/verify", [

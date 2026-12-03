@@ -31,6 +31,9 @@ final class StageTwoEvidenceTarget
         'missing_source_hold' => [
             'receiving_holds' => ['receiving.read', 'receiving.hold_manage', ['held']],
         ],
+        'so_buyer_acceptance_evidence' => [
+            'sales_orders' => ['sales_orders.read', 'sales_orders.manage', ['approved', 'partially_fulfilled']],
+        ],
         'payment_submission_proof' => [
             'payments' => ['payments.read', 'payments.submit', ['pending_verification']],
             'sales_orders' => ['payments.read', 'payments.submit', ['approved', 'partially_fulfilled', 'fulfilled']],
@@ -51,6 +54,7 @@ final class StageTwoEvidenceTarget
         string $id,
         bool $editing,
         ?EvidenceRecord $evidence,
+        bool $selecting = false,
     ): ?bool {
         $chapter = $authority->chapter->id;
         $rules = self::RULES[$purpose];
@@ -77,6 +81,12 @@ final class StageTwoEvidenceTarget
                 continue;
             }
             $editable = in_array($target->status, $states, true);
+            if ($selecting && ! $editable && in_array($purpose, [
+                'so_buyer_acceptance_evidence', 'payment_submission_proof', 'payment_verification_proof',
+            ], true)) {
+                return null;
+            }
+
             if ($editable && $editing && $evidence !== null) {
                 $editable = match ($purpose) {
                     'quotation_attachment' => $table === 'repfs'
@@ -85,6 +95,10 @@ final class StageTwoEvidenceTarget
                         : data_get(json_decode($target->acknowledgment ?? 'null', true), 'evidence_binding.evidence_id') !== $evidence->id,
                     'donor_restriction_resolution' => ! DB::table('donation_restriction_resolutions')->where('chapter_id', $chapter)
                         ->where('da_id', $id)->where('binding->evidence_id', $evidence->id)->sharedLock()->first(['id']),
+                    'so_buyer_acceptance_evidence' => data_get(
+                        json_decode($target->acceptance_summary ?? 'null', true),
+                        'evidence_binding.bytes.evidence_id',
+                    ) !== $evidence->id,
                     'payment_submission_proof' => $table === 'payments'
                         ? $target->status === 'pending_verification'
                         : ! DB::table('payments')

@@ -347,7 +347,7 @@ class CandidateListController extends Controller
     {
         if (StageTwoEvidenceTarget::supports($purpose)) {
             return $authority->allows('evidence.read')
-                && StageTwoEvidenceTarget::authorize($authority, $purpose, $recordId, false, null) !== null;
+                && StageTwoEvidenceTarget::authorize($authority, $purpose, $recordId, false, null, selecting: true) !== null;
         }
 
         $chapterId = $authority->chapter->id;
