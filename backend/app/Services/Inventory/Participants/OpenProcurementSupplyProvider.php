@@ -25,7 +25,9 @@ interface OpenProcurementSupplyProvider
      *   status: string,
      *   open_quantity: string,
      *   coverage_state: 'counted'|'late'|'disputed'|'ineligible',
-     *   exclusion_reason: string|null
+     *   exclusion_reason: string|null,
+     *   funding_bucket?: 'chapter_funded'|'so_funded',
+     *   so_quantities_by_line?: array<string, string>
      * }>
      */
     public function getInboundSourcesForVariants(

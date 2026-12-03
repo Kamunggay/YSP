@@ -45,8 +45,8 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
 
         $sources = [];
 
+        $hasSoCol = Schema::hasColumn('repf_lines', 'so_line_id');
         if (Schema::hasTable('repfs') && Schema::hasTable('repf_lines')) {
-            $hasSoCol = Schema::hasColumn('repf_lines', 'so_id');
             $repfRows = DB::table('repf_lines')
                 ->join('repfs', 'repfs.id', '=', 'repf_lines.repf_id')
                 ->where('repfs.chapter_id', $chapterId)
@@ -58,7 +58,6 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                     'repfs.id as source_id',
                     'repfs.repf_reference as source_reference',
                     'repfs.status as status',
-                    'repfs.linked_demand_canceled as header_demand_canceled',
                     'repf_lines.trigger_kind as trigger_kind',
                     ...($hasSoCol ? ['repf_lines.so_line_id as so_line_id'] : []),
                     'repf_lines.variant_id as variant_id',
@@ -76,18 +75,22 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                     continue;
                 }
 
-                $bucket = ($row->trigger_kind ?? '') === 'so_shortage' || ($row->so_line_id ?? null) !== null
+                $soLineId = $row->so_line_id ?? null;
+                $bucket = $row->trigger_kind === 'so_shortage' || $soLineId !== null
                     ? 'so_funded'
                     : 'chapter_funded';
 
                 $coverageState = 'counted';
                 $reason = null;
 
-                if ($row->header_demand_canceled || $row->line_demand_canceled) {
+                if ($row->line_demand_canceled) {
                     $coverageState = 'ineligible';
                     $reason = $bucket === 'so_funded'
                         ? 'Linked funded Sales Order demand was canceled.'
                         : 'Linked internal RF demand was canceled.';
+                } elseif ($bucket === 'so_funded' && $soLineId === null) {
+                    $coverageState = 'ineligible';
+                    $reason = 'Funded supply has no consistent Sales Order line attribution.';
                 } elseif ($row->status === 'held') {
                     $coverageState = 'disputed';
                     $reason = 'Requisition is held pending budget review clarification.';
@@ -113,11 +116,16 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                 } else {
                     $sources[$key]['open_quantity'] = BcMath::add($sources[$key]['open_quantity'], $qty);
                 }
+                if ($coverageState === 'counted' && $soLineId !== null) {
+                    $sources[$key]['so_quantities_by_line'][$soLineId] = BcMath::add(
+                        $sources[$key]['so_quantities_by_line'][$soLineId] ?? '0', $qty,
+                    );
+                }
             }
         }
 
         if (Schema::hasTable('purchase_orders') && Schema::hasTable('purchase_order_lines')) {
-            $hasPoSoCol = Schema::hasColumn('purchase_order_lines', 'so_id');
+            $hasPoSoCol = Schema::hasColumn('purchase_order_lines', 'so_line_id');
             $poRows = DB::table('purchase_order_lines')
                 ->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.po_id')
                 ->leftJoin('repf_lines', 'repf_lines.id', '=', 'purchase_order_lines.repf_line_id')
@@ -131,10 +139,10 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                     'purchase_orders.status as status',
                     'purchase_orders.expected_delivery_date as expected_delivery_date',
                     'purchase_orders.revised_expected_delivery_date as revised_expected_delivery_date',
-                    'purchase_orders.linked_demand_canceled as header_demand_canceled',
                     'purchase_order_lines.id as po_line_id',
                     ...($hasPoSoCol ? ['purchase_order_lines.so_line_id as po_so_line_id'] : []),
                     'repf_lines.trigger_kind as repf_trigger_kind',
+                    ...($hasSoCol ? ['repf_lines.so_line_id as so_line_id'] : []),
                     'purchase_order_lines.variant_id as variant_id',
                     'purchase_order_lines.unit_id as unit_id',
                     'purchase_order_lines.outstanding_quantity as open_quantity',
@@ -161,7 +169,8 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                     continue;
                 }
 
-                $bucket = ($row->repf_trigger_kind ?? '') === 'so_shortage' || ($row->po_so_line_id ?? null) !== null
+                $soLineId = $row->so_line_id ?? $row->po_so_line_id ?? null;
+                $bucket = $row->repf_trigger_kind === 'so_shortage' || $soLineId !== null
                     ? 'so_funded'
                     : 'chapter_funded';
 
@@ -169,11 +178,14 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                 $coverageState = 'counted';
                 $reason = null;
 
-                if ($row->header_demand_canceled || $row->line_demand_canceled) {
+                if ($row->line_demand_canceled) {
                     $coverageState = 'ineligible';
                     $reason = $bucket === 'so_funded'
                         ? 'Linked funded Sales Order demand was canceled.'
                         : 'Linked internal RF demand was canceled.';
+                } elseif ($bucket === 'so_funded' && ($soLineId === null || ($row->po_so_line_id ?? $soLineId) !== $soLineId)) {
+                    $coverageState = 'ineligible';
+                    $reason = 'Funded supply has no consistent Sales Order line attribution.';
                 } elseif (isset($disputedPoLineIds[(string) $row->po_line_id])) {
                     $coverageState = 'disputed';
                     $reason = 'Open receiving discrepancy on this purchase order line.';
@@ -198,6 +210,11 @@ final class DatabaseOpenProcurementSupplyProvider implements OpenProcurementSupp
                     ];
                 } else {
                     $sources[$key]['open_quantity'] = BcMath::add($sources[$key]['open_quantity'], $qty);
+                }
+                if ($coverageState === 'counted' && $soLineId !== null) {
+                    $sources[$key]['so_quantities_by_line'][$soLineId] = BcMath::add(
+                        $sources[$key]['so_quantities_by_line'][$soLineId] ?? '0', $qty,
+                    );
                 }
             }
         }
