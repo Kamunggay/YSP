@@ -776,6 +776,109 @@ class Stage2MysqlConcurrencyTest extends TestCase
         }
     }
 
+    #[TestWith([true, 5], 'cancellation commits before partial receiving')]
+    #[TestWith([false, 5], 'partial receiving commits before cancellation')]
+    #[TestWith([false, 7], 'receiving completes before cancellation')]
+    public function test_funded_cancellation_and_receiving_serialize(bool $cancelFirst, int $received): void
+    {
+        $ctx = $this->seedChapterContext();
+        $chapter = $ctx['chapter']->id;
+        $base = "/api/v1/chapters/{$chapter}";
+        $funding = $this->fundedRepfSource($ctx);
+        [$po, $poLine] = $this->issuePoViaHttp($ctx, '7', '10.00', $funding);
+        $chapterLine = collect($po['lines'])->first(fn (array $line) => $line['id'] !== $poLine['id']);
+        if ($received === 7) {
+            [$chapterRm, $chapterAck] = $this->prepareMatchedPoRm($ctx, $po, $chapterLine, '7', 'DR-CHAPTER');
+            $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())
+                ->postJson("{$base}/receiving-reports/{$chapterRm}/post", [
+                    'expected_version' => 3, 'expected_material_version' => 1,
+                    'source_material_version' => 1, 'acknowledgment_id' => $chapterAck,
+                ])->assertOk();
+        }
+        [$rmId, $ackId] = $this->prepareMatchedPoRm($ctx, $po, $poLine, (string) $received, 'DR-CANCEL');
+        $so = SalesOrder::findOrFail($funding['so_id']);
+        $poBefore = PurchaseOrderLine::findOrFail($poLine['id'])->purchaseOrder;
+        $repfBefore = $poBefore->repf;
+        $payment = Payment::where('so_id', $so->id)->sole();
+        $sales = $this->officer($ctx['chapter'], ['SALES_OFFICER']);
+        $salesSession = $this->browserSessionFor($sales->id);
+        $receivingSession = $this->browserSessionFor($ctx['receiving']->id);
+        $cancel = [
+            'origin' => $this->origin,
+            'path' => "{$base}/sales-orders/{$so->id}/cancel",
+            'token' => $salesSession['token'],
+            'csrf' => $salesSession['csrf'],
+            'action_key' => (string) Str::uuid(),
+            'body' => [
+                'expected_version' => $so->version,
+                'expected_material_version' => $so->material_version,
+                'reason' => 'Buyer canceled the funded remainder.',
+                'cancel_line_ids' => [$funding['so_line_id']],
+            ],
+        ];
+        $post = [
+            'origin' => $this->origin,
+            'path' => "{$base}/receiving-reports/{$rmId}/post",
+            'token' => $receivingSession['token'],
+            'csrf' => $receivingSession['csrf'],
+            'action_key' => (string) Str::uuid(),
+            'body' => [
+                'expected_version' => 3, 'expected_material_version' => 1,
+                'source_material_version' => 1, 'acknowledgment_id' => $ackId,
+            ],
+        ];
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM sales_orders WHERE id = ? FOR UPDATE',
+            [$so->id], $cancelFirst ? [$cancel, $post] : [$post, $cancel], queueInOrder: true,
+        );
+        $this->assertSame(2, $waiters, json_encode($results));
+        $this->assertSame(200, $results[(int) $cancelFirst]['status'], json_encode($results));
+        if ($cancelFirst) {
+            $this->assertSame(200, $results[0]['status'], json_encode($results));
+        } else {
+            $this->assertSame(409, $results[1]['status'], json_encode($results));
+            $cancel['body']['expected_version'] = $so->fresh()->version;
+            $this->asBrowserOfficer($sales->id, $cancel['action_key'])
+                ->postJson($cancel['path'], $cancel['body'])->assertOk();
+        }
+
+        $lot = InventoryLot::where('origin_source_line_id', $poLine['id'])->sole();
+        $this->assertSame($rmId, $lot->source_id);
+        $this->assertSame(! $cancelFirst, $lot->immediately_allocatable);
+        $reservations = SoStockReservation::where('so_line_id', $funding['so_line_id']);
+        $this->assertSame($cancelFirst ? 0 : $received, (int) $reservations->sum('quantity_active'));
+
+        $line = PurchaseOrderLine::findOrFail($poLine['id']);
+        $this->assertSame($received < 7, $line->linked_demand_canceled);
+        $this->assertSame($received < 7, $line->purchaseOrder->linked_demand_canceled);
+        $this->assertFalse(PurchaseOrderLine::findOrFail($chapterLine['id'])->linked_demand_canceled);
+        $this->assertSame($received, (int) $line->accepted_quantity);
+        $this->assertSame(7 - $received, (int) $line->outstanding_quantity);
+        $this->assertSame($poBefore->version + ($received < 7 ? 2 : 1), $line->purchaseOrder->version);
+        $this->assertSame($poBefore->material_version, $line->purchaseOrder->material_version);
+        $this->assertSame($received < 7 ? 'partially_received' : 'receiving_complete', $line->purchaseOrder->status);
+        $this->assertSame($repfBefore->material_version, $repfBefore->fresh()->material_version);
+        $this->assertTrue($repfBefore->fresh()->linked_demand_canceled);
+        $this->assertSame($payment->amount_php, $payment->fresh()->amount_php);
+        $obligation = $so->financialResolutionObligations()->sole();
+        $this->assertSame($line->po_id, $obligation->po_id);
+        $this->assertSame($line->purchaseOrder->repf_id, $obligation->repf_id);
+        $this->assertSame('100.00', $obligation->amount_php);
+        $this->assertSame([$payment->id], $obligation->or_ids);
+        $this->assertTrue($so->fresh()->blocks_so_closure);
+
+        $outbox = DomainNotificationOutbox::where('chapter_id', $chapter);
+        $this->assertSame($cancelFirst ? 1 : 2, (clone $outbox)->where('resource_id', $so->id)
+            ->where('event_name', 'stage3.sales-order.changed.v1')->count());
+        $noticeCount = $outbox->count();
+        $this->asBrowserOfficer($sales->id, $cancel['action_key'])
+            ->postJson($cancel['path'], $cancel['body'])->assertOk()->assertHeader('X-Action-Replayed', 'true');
+        $this->asBrowserOfficer($ctx['receiving']->id, $post['action_key'])
+            ->postJson($post['path'], $post['body'])->assertOk()->assertHeader('X-Action-Replayed', 'true');
+        $this->assertSame($noticeCount, $outbox->count());
+        $this->assertSame(1, $so->financialResolutionObligations()->count());
+    }
+
     public function test_concurrent_da_rm_post_vs_resolve_donation_restriction_serialize_on_da_row(): void
     {
         $ctx = $this->seedChapterContext();

@@ -67,9 +67,9 @@ final class SalesOrderWorkflow
         'cancelSalesOrder' => 'sales_orders.cancel',
     ];
 
-    private const OPEN_REPF_STATUSES = ['draft', 'pending_budget_review', 'held', 'approved', 'partially_ordered'];
+    private const OPEN_REPF_STATUSES = ['draft', 'pending_budget_review', 'held', 'returned_for_revision', 'approved', 'partially_ordered'];
 
-    private const OPEN_PO_STATUSES = ['draft', 'pending_approval', 'issued', 'partially_received'];
+    private const OPEN_PO_STATUSES = ['draft', 'pending_approval', 'returned_for_revision', 'issued', 'partially_received'];
 
     public function __construct(
         private readonly ReferenceSequenceService $sequences,
@@ -1347,6 +1347,7 @@ final class SalesOrderWorkflow
         if (Schema::hasTable('repf_lines') && Schema::hasColumn('repf_lines', 'so_id')) {
             $openRepfLines = RepfLine::where('so_id', $so->id)
                 ->whereIn('so_line_id', $targetLineIds)
+                ->where('linked_demand_canceled', false)
                 ->whereHas('repf', fn ($q) => $q->where('chapter_id', $chapter)->whereIn('status', self::OPEN_REPF_STATUSES))
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -1367,7 +1368,7 @@ final class SalesOrderWorkflow
                 foreach ($repfs as $repf) {
                     $repf->update([
                         'linked_demand_canceled' => true,
-                        'linked_demand_canceled_at' => $now,
+                        'linked_demand_canceled_at' => $repf->linked_demand_canceled_at ?? $now,
                         'version' => (int) $repf->version + 1,
                     ]);
                     $histQuery = Stage2RecordHistory::where(['chapter_id' => $chapter, 'record_kind' => 'repf', 'record_id' => $repf->id]);
@@ -1395,29 +1396,37 @@ final class SalesOrderWorkflow
         }
 
         if (Schema::hasTable('purchase_order_lines') && Schema::hasColumn('purchase_order_lines', 'so_id')) {
-            $openPoLines = PurchaseOrderLine::where('so_id', $so->id)
+            $linkedPoLines = PurchaseOrderLine::where('so_id', $so->id)
                 ->whereIn('so_line_id', $targetLineIds)
-                ->whereHas('purchaseOrder', fn ($q) => $q->where('chapter_id', $chapter)->whereIn('status', self::OPEN_PO_STATUSES))
+                ->whereHas('purchaseOrder', fn ($q) => $q->where('chapter_id', $chapter))
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
+            $pos = PurchaseOrder::where('chapter_id', $chapter)
+                ->whereIn('id', $linkedPoLines->pluck('po_id')->unique())
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+            $openPoLines = $linkedPoLines->filter(fn (PurchaseOrderLine $line) => in_array($pos[$line->po_id]->status, self::OPEN_PO_STATUSES, true)
+                && ! $line->linked_demand_canceled
+                && (! $pos[$line->po_id]->po_reference || BcMath::isPositive((string) $line->outstanding_quantity)));
+            // A receipt can finish the PO before cancellation while leaving protected stock.
+            foreach ($linkedPoLines as $line) {
+                if ($openPoLines->contains($line) || BcMath::isPositive((string) $line->accepted_quantity)) {
+                    $poIdsBySoLine[$line->so_line_id][$line->po_id] = $pos[$line->po_id]->repf_id;
+                }
+            }
             if ($openPoLines->isNotEmpty()) {
-                $pos = PurchaseOrder::where('chapter_id', $chapter)
-                    ->whereIn('id', $openPoLines->pluck('po_id')->unique()->all())
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get()
-                    ->keyBy('id');
                 $actor = User::find($actorId);
                 $actorSummary = BuyerResource::actor($actor, $actorId);
                 foreach ($openPoLines as $pol) {
                     $pol->update(['linked_demand_canceled' => true, 'linked_demand_canceled_at' => $now]);
-                    $poIdsBySoLine[$pol->so_line_id][] = $pol->po_id;
                 }
-                foreach ($pos as $po) {
+                foreach ($pos->only($openPoLines->pluck('po_id')->all()) as $po) {
                     $po->update([
                         'linked_demand_canceled' => true,
-                        'linked_demand_canceled_at' => $now,
+                        'linked_demand_canceled_at' => $po->linked_demand_canceled_at ?? $now,
                         'version' => (int) $po->version + 1,
                     ]);
                     $histQuery = Stage2RecordHistory::where(['chapter_id' => $chapter, 'record_kind' => 'purchase_order', 'record_id' => $po->id]);
@@ -1513,8 +1522,10 @@ final class SalesOrderWorkflow
 
             $lineAllocations = $allocations->where('so_line_id', $line->id);
             $verifiedFunding = (string) ($line->verified_designated_funding_php ?? '0.00');
-            $repfId = $repfIdsBySoLine[$line->id][0] ?? null;
-            $poId = $poIdsBySoLine[$line->id][0] ?? null;
+            $poLinks = $poIdsBySoLine[$line->id] ?? [];
+            $repfLinks = array_diff(array_unique($repfIdsBySoLine[$line->id] ?? []), $poLinks);
+            $poId = array_key_first($poLinks);
+            $repfId = $poId !== null ? $poLinks[$poId] : (array_values($repfLinks)[0] ?? null);
             $linkedProcurement = $repfId !== null || $poId !== null;
 
             $lineCredits = [];
@@ -1546,6 +1557,25 @@ final class SalesOrderWorkflow
                     $repfId, $poId, $linkedProcurement,
                     'Funded SO canceled with verified deposit or protected stock/procurement; requires Stage 4 Finance resolution (PAY-12, AC-20).',
                     $now, $actorId
+                );
+            }
+
+            // The obligation can link one PO and one RepF. Keep each additional link without duplicating credit.
+            $additionalLinks = [];
+            foreach ($poLinks as $linkedPoId => $linkedRepfId) {
+                if ($linkedPoId !== $poId) {
+                    $additionalLinks[] = [$linkedRepfId, $linkedPoId];
+                }
+            }
+            foreach ($repfLinks as $linkedRepfId) {
+                if ($linkedRepfId !== $repfId) {
+                    $additionalLinks[] = [$linkedRepfId, null];
+                }
+            }
+            foreach ($additionalLinks as [$linkedRepfId, $linkedPoId]) {
+                $this->transitions->recordFinancialResolutionObligation(
+                    $chapter, $so->id, $line->id, 'funded_so_cancellation', '0.00', [],
+                    $linkedRepfId, $linkedPoId, true, $input['reason'], $now, $actorId
                 );
             }
 

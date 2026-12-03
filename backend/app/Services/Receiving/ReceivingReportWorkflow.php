@@ -741,6 +741,8 @@ final class ReceivingReportWorkflow
                 'accepted_quantity' => $line instanceof PurchaseOrderLine ? $line->accepted_quantity : $line->received_quantity,
                 'outstanding_quantity' => $line->outstanding_quantity,
                 'restrictions' => $line instanceof DonationLine ? $line->restrictions : null,
+                'funded_demand_canceled' => $line instanceof PurchaseOrderLine
+                    && $line->so_line_id !== null && $line->linked_demand_canceled,
             ])->all(),
         ];
         $fundedVariants = $source instanceof PurchaseOrder
@@ -849,6 +851,10 @@ final class ReceivingReportWorkflow
             $order = $orders->get($poLine->so_id);
             $line = $order === null ? null : SalesOrderLine::where('so_id', $order->id)
                 ->whereKey($poLine->so_line_id)->lockForUpdate()->first();
+            if ($line?->demand_state === 'canceled' && $poLine->linked_demand_canceled
+                && ! $lot['immediately_allocatable']) {
+                continue;
+            }
             if ($line === null || $poLine->linked_demand_canceled || $order->status === 'canceled') {
                 throw self::conflict('source_not_eligible', 'The linked funded demand is no longer eligible for receiving protection.', $before);
             }

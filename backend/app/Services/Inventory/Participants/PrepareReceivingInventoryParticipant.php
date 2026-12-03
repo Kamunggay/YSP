@@ -207,7 +207,8 @@ class PrepareReceivingInventoryParticipant implements ReceivingInventoryParticip
                     $spec,
                     $roundingMode,
                     $commitTime,
-                    $commitTimeStr
+                    $commitTimeStr,
+                    ! ($sourceContext['lines'][$srcLineId]['funded_demand_canceled'] ?? false),
                 );
 
                 $movements[] = $posted['movement'];
@@ -650,14 +651,16 @@ class PrepareReceivingInventoryParticipant implements ReceivingInventoryParticip
         array $spec,
         RoundingMode $roundingMode,
         CarbonImmutable $commitTime,
-        string $commitTimeStr
+        string $commitTimeStr,
+        bool $allocationAllowed,
     ): array {
         $lotId = (string) Str::uuid();
         $segmentId = (string) Str::uuid();
         $movementId = (string) Str::uuid();
         $qtyFormatted = BcMath::format($spec['raw'], $scale);
         $qtyStored = BcMath::str($qtyFormatted);
-        $immediatelyAllocatable = $spec['api_cond'] === 'usable' && ($ln['restrictions']['state'] ?? null) !== 'uninterpreted';
+        $immediatelyAllocatable = $allocationAllowed && $spec['api_cond'] === 'usable'
+            && ($ln['restrictions']['state'] ?? null) !== 'uninterpreted';
 
         $unitValuation = BigDecimal::of($ln['unit_valuation_php']);
         $totalValuePhp = (string) $spec['qty']->multipliedBy($unitValuation)->toScale(2, $roundingMode);
