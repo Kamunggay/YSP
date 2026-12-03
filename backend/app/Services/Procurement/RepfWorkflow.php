@@ -121,7 +121,7 @@ final class RepfWorkflow
                     'additional_purchase_reason' => $line->additional_purchase_reason,
                 ])->all();
 
-                $this->lockVariantGuards($chapter, [...$storedLines->pluck('variant_id')->all(), ...array_column($lines, 'variant_id')]);
+                self::lockVariantGuards($chapter, [...$storedLines->pluck('variant_id')->all(), ...array_column($lines, 'variant_id')]);
                 if ($existing = (clone $receipts)->sharedLock()->first()) {
                     return $this->replay($existing, $fingerprint, $authority);
                 }
@@ -251,7 +251,7 @@ final class RepfWorkflow
         }
     }
 
-    private function lockVariantGuards(string $chapter, array $ids): void
+    public static function lockVariantGuards(string $chapter, array $ids): void
     {
         $items = CatalogueVariant::where('chapter_id', $chapter)->whereIn('id', $ids)->select('item_id');
         $siblings = CatalogueVariant::where('chapter_id', $chapter)->whereIn('item_id', $items)

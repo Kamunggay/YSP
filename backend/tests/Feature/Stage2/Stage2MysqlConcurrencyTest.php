@@ -19,6 +19,7 @@ use App\Models\PolicyRecord;
 use App\Models\PurchaseOrderLine;
 use App\Models\ReferenceSequence;
 use App\Models\Repf;
+use App\Models\RepfLine;
 use App\Models\RfReservationAllocation;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
@@ -274,6 +275,109 @@ class Stage2MysqlConcurrencyTest extends TestCase
             $this->assertDatabaseHas('payment_credit_allocations', [
                 'id' => $funding['funding_designation_ids'][0], 'consumed_release_coverage_php' => '0.00',
             ]);
+        }
+    }
+
+    #[TestWith(['deadline', true, true], 'timely funding survives an earlier deadline run')]
+    #[TestWith(['deadline', false, false], 'issuance at the exact deadline rejects insufficient funding')]
+    #[TestWith(['deadline', false, true], 'deadline wins before issuance')]
+    #[TestWith(['cancel', true, false], 'commitment wins before cancellation')]
+    #[TestWith(['cancel', true, true], 'cancellation wins before commitment')]
+    public function test_funded_purchase_order_races(string $competitor, bool $funded, bool $competitorFirst): void
+    {
+        $ctx = $this->seedChapterContext();
+        $source = $this->fundedRepfSource($ctx);
+        [$po, $poLine] = $this->createPendingApprovalPo($ctx, '4', '10.00', $source);
+        $chapter = $ctx['chapter']->id;
+        $base = "/api/v1/chapters/{$chapter}";
+        $poPath = "{$base}/purchase-orders/{$po['id']}";
+        $so = SalesOrder::findOrFail($source['so_id']);
+        $line = SalesOrderLine::findOrFail($source['so_line_id']);
+        $deadline = now('UTC')->addMinute()->toImmutable();
+        $line->update(['rsv_04_funding_expires_at' => $deadline]);
+        if (! $funded) {
+            $line->update(['demand_state' => 'backorder_awaiting_deposit', 'verified_designated_funding_php' => '0.00']);
+            PaymentCreditAllocation::whereKey($source['funding_designation_ids'][0])->update(['amount_php' => '40.00']);
+        }
+
+        $approver = $ctx['budget_approver'];
+        $session = $this->browserSessionFor($approver->id);
+        $approval = [
+            'origin' => $this->origin, 'now' => $deadline->toISOString(),
+            'path' => "$poPath/approve", 'token' => $session['token'], 'csrf' => $session['csrf'],
+            'action_key' => (string) Str::uuid(),
+            'body' => ['expected_version' => 2, 'expected_material_version' => 1, 'approval_notes' => null],
+        ];
+        $other = ['origin' => $this->origin];
+        if ($competitor === 'deadline') {
+            $other['deadline_options'] = [
+                '--chapter' => $chapter, '--so' => [$so->id], '--evaluated-at' => $deadline->toISOString(), '--json' => true,
+            ];
+        } else {
+            $sales = $this->officer($ctx['chapter'], ['SALES_OFFICER']);
+            $session = $this->browserSessionFor($sales->id);
+            $other += [
+                'path' => "{$base}/sales-orders/{$so->id}/cancel", 'token' => $session['token'], 'csrf' => $session['csrf'],
+                'action_key' => (string) Str::uuid(),
+                'body' => [
+                    'expected_version' => $so->version, 'expected_material_version' => $so->material_version,
+                    'reason' => 'Buyer canceled the accepted demand.', 'cancel_line_ids' => null,
+                ],
+            ];
+        }
+
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM sales_orders WHERE id = ? FOR UPDATE',
+            [$so->id], $competitorFirst ? [$other, $approval] : [$approval, $other], queueInOrder: true,
+        );
+        $this->assertSame(2, $waiters, json_encode($results));
+        $issue = $results[(int) $competitorFirst];
+        if ($competitor === 'cancel') {
+            $this->assertSame(200, $results[(int) ! $competitorFirst]['status'], json_encode($results));
+        }
+        $repfLine = RepfLine::findOrFail($poLine['repf_line_id']);
+        $storedLine = PurchaseOrderLine::findOrFail($poLine['id']);
+        $this->assertSame($source['so_id'], $storedLine->so_id);
+        $this->assertSame($source['so_line_id'], $storedLine->so_line_id);
+        $this->assertSame([], InventoryLot::where('chapter_id', $chapter)->pluck('id')->all());
+        if (! $funded || ($competitor === 'cancel' && $competitorFirst)) {
+            $this->assertSame(409, $issue['status'], json_encode($results));
+            $this->assertSame('source_not_eligible', $issue['body']['error']['code']);
+            $this->assertSame('pending_approval', $storedLine->purchaseOrder->status);
+            $this->assertSame(0, (int) $repfLine->ordered_quantity);
+
+            return;
+        }
+
+        $this->assertSame(200, $issue['status'], json_encode($results));
+        $this->assertSame(4, (int) $repfLine->ordered_quantity);
+        $this->assertSame(4, (int) $repfLine->remaining_to_order_quantity);
+        $this->assertSame(4, (int) $storedLine->outstanding_quantity);
+        $this->asBrowserOfficer($approver->id, $approval['action_key'])
+            ->postJson($approval['path'], $approval['body'])->assertOk()
+            ->assertHeader('X-Action-Replayed', 'true')->assertExactJson($issue['body']);
+
+        if ($competitor === 'deadline') {
+            $proposal = $this->asBrowserOfficer($ctx['purchasing']->id, (string) Str::uuid())
+                ->postJson("$poPath/amendments", [
+                    'expected_version' => 3, 'expected_material_version' => 1,
+                    'reason' => 'Order another accepted unit.',
+                    'delivery_location' => $po['delivery_location'], 'expected_delivery_date' => $po['expected_delivery_date'],
+                    'payment_and_delivery_terms' => $po['payment_and_delivery_terms'],
+                    'lines' => [[
+                        ...array_intersect_key($poLine, array_flip(['repf_line_id', 'variant_id', 'unit_id', 'unit_price_php', 'specifications', 'notes'])),
+                        'po_line_id' => $poLine['id'], 'ordered_quantity' => '5',
+                    ]],
+                ])->assertCreated()->json('data.result');
+            $path = "$poPath/amendments/{$proposal['amendment']['id']}/approve";
+            $body = ['expected_version' => 4, 'expected_material_version' => 1, 'approval_notes' => null];
+            $key = (string) Str::uuid();
+            $response = $this->asBrowserOfficer($approver->id, $key)->postJson($path, $body)->assertOk();
+            $this->asBrowserOfficer($approver->id, $key)->postJson($path, $body)
+                ->assertOk()->assertHeader('X-Action-Replayed', 'true')->assertExactJson($response->json());
+            $this->assertSame(5, (int) $repfLine->fresh()->ordered_quantity);
+            $this->assertSame(5, (int) $storedLine->fresh()->outstanding_quantity);
+            $this->assertSame($source['so_line_id'], $storedLine->fresh()->so_line_id);
         }
     }
 
@@ -954,20 +1058,21 @@ class Stage2MysqlConcurrencyTest extends TestCase
     }
 
     /** @return array{0: array<string, mixed>, 1: array<string, mixed>} */
-    private function createPendingApprovalPo(array $ctx, string $qty, string $price): array
+    private function createPendingApprovalPo(array $ctx, string $qty, string $price, array $funding = []): array
     {
         $base = "/api/v1/chapters/{$ctx['chapter']->id}";
         $repf = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/repfs", [
-            'funding_source' => 'chapter_funds',
+            'funding_source' => $funding === [] ? 'chapter_funds' : 'buyer_or_deposit',
             'urgency' => 'normal',
             'justification' => 'ROP stock',
             'lines' => [[
-                'trigger_kind' => 'rop_replenishment',
+                ...$funding,
+                'trigger_kind' => $funding === [] ? 'rop_replenishment' : 'so_shortage',
                 'variant_id' => $ctx['variant']->id,
                 'unit_id' => $ctx['unit']->id,
                 'rf_id' => null,
                 'rf_line_id' => null,
-                'requested_quantity' => $qty,
+                'requested_quantity' => $funding === [] ? $qty : '8',
                 'estimated_unit_cost_php' => $price,
                 'needed_by' => null,
                 'additional_purchase_reason' => null,
