@@ -717,21 +717,26 @@ class Stage2MysqlConcurrencyTest extends TestCase
         $this->assertSame(1, (int) ReferenceSequence::where('chapter_id', $chapterId)->where('document_kind', 'DA')->value('last_sequence'));
     }
 
-    public function test_concurrent_partial_po_rm_posts_never_over_receive_past_outstanding_quantity(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_concurrent_partial_po_rm_posts_never_over_receive_past_outstanding_quantity(bool $funded): void
     {
         $ctx = $this->seedChapterContext();
         $base = "/api/v1/chapters/{$ctx['chapter']->id}";
-        [$po, $poLine] = $this->issuePoViaHttp($ctx, '50', '10.00');
+        $funding = $funded ? $this->fundedRepfSource($ctx) : [];
+        $ordered = $funded ? '8' : '50';
+        $delivered = $funded ? '5' : '30';
+        [$po, $poLine] = $this->issuePoViaHttp($ctx, $ordered, '10.00', $funding);
 
-        [$rm1Id, $ack1Id] = $this->prepareMatchedPoRm($ctx, $po, $poLine, '30', 'DR-PART-1');
-        [$rm2Id, $ack2Id] = $this->prepareMatchedPoRm($ctx, $po, $poLine, '30', 'DR-PART-2');
+        [$rm1Id, $ack1Id] = $this->prepareMatchedPoRm($ctx, $po, $poLine, $delivered, 'DR-PART-1');
+        [$rm2Id, $ack2Id] = $this->prepareMatchedPoRm($ctx, $po, $poLine, $delivered, 'DR-PART-2');
 
         $s1 = $this->browserSessionFor($ctx['receiving']->id);
         $s2 = $this->browserSessionFor($ctx['receiving']->id);
 
         [$results, $waiters] = $this->runOverlappingWorkers(
-            'SELECT id FROM purchase_orders WHERE id = ? FOR UPDATE',
-            [$po['id']],
+            $funded ? 'SELECT id FROM sales_orders WHERE id = ? FOR UPDATE' : 'SELECT id FROM purchase_orders WHERE id = ? FOR UPDATE',
+            [$funding['so_id'] ?? $po['id']],
             [
                 [
                     'origin' => $this->origin,
@@ -757,10 +762,18 @@ class Stage2MysqlConcurrencyTest extends TestCase
         sort($statuses);
         $this->assertSame([200, 409], $statuses, json_encode($results));
 
-        $line = PurchaseOrderLine::where('po_id', $po['id'])->firstOrFail();
-        $this->assertSame('30.000000', (string) $line->accepted_quantity);
-        $this->assertSame('20.000000', (string) $line->outstanding_quantity);
+        $line = PurchaseOrderLine::findOrFail($poLine['id']);
+        $this->assertSame((int) $delivered, (int) $line->accepted_quantity);
+        $this->assertSame((int) $ordered - (int) $delivered, (int) $line->outstanding_quantity);
         $this->assertSame(1, (int) ReferenceSequence::where('chapter_id', $ctx['chapter']->id)->where('document_kind', 'RM')->value('last_sequence'));
+
+        if ($funded) {
+            $reservation = SoStockReservation::where('so_line_id', $funding['so_line_id'])->sole();
+            $this->assertSame(5, (int) $reservation->quantity_active);
+            $this->assertSame(5, (int) SalesOrderLine::findOrFail($funding['so_line_id'])->accepted_backorder_quantity);
+            $this->assertSame(1, DomainNotificationOutbox::where('event_name', 'stage3.sales-order.changed.v1')
+                ->where('resource_id', $funding['so_id'])->count());
+        }
     }
 
     public function test_concurrent_da_rm_post_vs_resolve_donation_restriction_serialize_on_da_row(): void
@@ -1168,15 +1181,15 @@ class Stage2MysqlConcurrencyTest extends TestCase
     }
 
     /** @return array{0: array<string, mixed>, 1: array<string, mixed>} */
-    private function issuePoViaHttp(array $ctx, string $qty, string $price): array
+    private function issuePoViaHttp(array $ctx, string $qty, string $price, array $funding = []): array
     {
-        [$pending] = $this->createPendingApprovalPo($ctx, $qty, $price);
+        [$pending, $pendingLine] = $this->createPendingApprovalPo($ctx, $qty, $price, $funding);
         $issued = $this->asBrowserOfficer($ctx['budget_approver']->id, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$ctx['chapter']->id}/purchase-orders/{$pending['id']}/approve", [
                 'expected_version' => 2, 'expected_material_version' => 1, 'approval_notes' => 'Approved',
             ])->assertOk()->json('data.result');
 
-        return [$issued, $issued['lines'][0]];
+        return [$issued, collect($issued['lines'])->firstWhere('id', $pendingLine['id'])];
     }
 
     /** @return array{0: string, 1: string} */
