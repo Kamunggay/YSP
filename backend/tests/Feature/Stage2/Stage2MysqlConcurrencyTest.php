@@ -185,10 +185,31 @@ class Stage2MysqlConcurrencyTest extends TestCase
         ];
 
         if ($funded) {
+            $repfBody['funding_source'] = 'mixed';
+            $repfBody['lines'][] = array_replace($repfBody['lines'][0], [
+                'trigger_kind' => 'rop_replenishment',
+                'so_id' => null, 'so_line_id' => null, 'funding_designation_ids' => [],
+                'requested_quantity' => '2',
+            ]);
             $bad = $repfBody;
             $bad['lines'][0]['funding_designation_ids'] = [(string) Str::uuid()];
             $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())
                 ->postJson("{$base}/repfs", $bad)->assertConflict()->assertJsonPath('error.code', 'so_funding_gate_unmet');
+
+            $line = SalesOrderLine::findOrFail($funding['so_line_id']);
+            foreach ([
+                ['accepted_backorder_quantity' => 0, 'demand_state' => 'backorder_awaiting_acceptance'],
+                ['approved_procurement_cost_php' => null],
+                ['approved_procurement_cost_php' => '110.00'],
+                ['demand_state' => 'backorder_cost_review_required'],
+                ['demand_state' => 'backorder_unfunded_lapsed'],
+            ] as $changes) {
+                $original = array_intersect_key($line->getAttributes(), $changes);
+                $line->update($changes);
+                $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())
+                    ->postJson("{$base}/repfs", $repfBody)->assertConflict()->assertJsonPath('error.code', 'so_funding_gate_unmet');
+                $line->update($original);
+            }
         }
 
         $repf1 = $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/repfs", $repfBody)->assertCreated()->json('data.result.id');
@@ -221,7 +242,7 @@ class Stage2MysqlConcurrencyTest extends TestCase
             ]
         );
 
-        $this->assertGreaterThanOrEqual(2, $waiters, 'Both submitRepf workers must overlap on the shared demand or variant lock.');
+        $this->assertGreaterThanOrEqual(2, $waiters, 'Both submitRepf workers must overlap on the shared demand or variant lock. '.json_encode($results));
         $statuses = [$results[0]['status'], $results[1]['status']];
         sort($statuses);
         $this->assertSame([200, 409], $statuses, json_encode($results));
@@ -232,8 +253,18 @@ class Stage2MysqlConcurrencyTest extends TestCase
         if ($funded) {
             $id = $results[0]['status'] === 200 ? $repf1 : $repf2;
             $approve = ['expected_version' => 2, 'expected_material_version' => 1, 'decision' => 'approve', 'reason' => null];
+            $payment = Payment::where('so_id', $funding['so_id'])->sole();
+            $payment->update(['grants_funding_authority' => false]);
+            $this->asBrowserOfficer($ctx['budget_approver']->id, (string) Str::uuid())
+                ->postJson("{$base}/repfs/{$id}/budget-review", $approve)
+                ->assertConflict()->assertJsonPath('error.code', 'so_funding_gate_unmet');
+            $payment->update(['grants_funding_authority' => true]);
             $this->asBrowserOfficer($ctx['budget_approver']->id, (string) Str::uuid())
                 ->postJson("{$base}/repfs/{$id}/budget-review", $approve)->assertOk()
+                ->assertJsonPath('data.result.funding_source', 'mixed')
+                ->assertJsonPath('data.result.chapter_funds_total_php', '20.00')
+                ->assertJsonPath('data.result.buyer_or_deposit_total_php', '100.00')
+                ->assertJsonPath('data.result.lines.1.so_funding_attribution', null)
                 ->assertJsonPath('data.result.so_funding_gate_verified', true)
                 ->assertJsonPath('data.result.lines.0.so_funding_attribution.verified_or_references', ['OR-REPF']);
             $this->asBrowserOfficer($ctx['inventory']->id)

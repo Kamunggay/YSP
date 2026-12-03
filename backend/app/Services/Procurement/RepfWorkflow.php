@@ -77,7 +77,9 @@ final class RepfWorkflow
                 $chapter = $authority->chapter->id;
                 $repfId = $id ?? (string) Str::uuid();
                 $query = Repf::where('chapter_id', $chapter)->whereKey($repfId);
-                $preview = $id === null ? collect() : RepfLine::whereIn('repf_id', (clone $query)->select('id'))->get();
+                $preview = $id === null ? collect() : RepfLine::whereIn('repf_id', (clone $query)->select('id'))->get([
+                    'id', 'trigger_kind', 'rf_id', 'so_id', 'so_line_id', 'requested_quantity', 'funding_designation_ids',
+                ]);
                 $decision = $input['decision'] ?? null;
                 $newMaterial = isset($input['lines']);
                 $enforceNeed = $newMaterial || $operation === 'submitRepf' || $decision === 'approve';
@@ -86,6 +88,9 @@ final class RepfWorkflow
                 ])));
                 $orders = SalesOrder::where('chapter_id', $chapter)->whereIn('id', $soIds)
                     ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+                if ($soIds !== [] && ($existing = (clone $receipts)->sharedLock()->first())) {
+                    return $this->replay($existing, $fingerprint, $authority);
+                }
                 $fundedLines = array_filter($input['lines'] ?? $preview->toArray(), fn ($line) => $line['trigger_kind'] === 'so_shortage');
                 $gate = $enforceNeed && $fundedLines !== [] ? $this->fundingGate->verifySoProcurementFundingGate([
                     'chapter_id' => $chapter,
@@ -265,7 +270,7 @@ final class RepfWorkflow
         foreach ($lines as $index => $line) {
             $trigger = $line['trigger_kind'];
             if (! in_array($trigger, RepfInput::TRIGGERS, true)) {
-                throw OpeningDraftInput::invalidInput([RepfInput::field('', 'RepF lines must use an approved Stage 2 trigger.')]);
+                throw OpeningDraftInput::invalidInput([RepfInput::field('', 'RepF lines must use an approved replenishment trigger.')]);
             }
             $key = match ($trigger) {
                 'rf_shortage' => 'rf_line_id',

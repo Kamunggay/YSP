@@ -737,7 +737,7 @@ paths:
         required on every call. Safe GET accepts no request body and no X-Action-Key.
         Deterministic ordering: updated_at descending, then id descending. Uses 5-minute
         snapshot-bound cursor pagination; stale or mutated snapshots return 409
-        snapshot_stale; unknown, repeated, or malformed selectors (including so_shortage)
+        snapshot_stale; unknown, repeated, or malformed selectors
         return 400 invalid_selector. All responses send Cache-Control: no-store.
       security:
         - browserSession: []
@@ -785,17 +785,16 @@ paths:
         - Glenn
       x-existence: new
       x-required-action: repf.draft
-      summary: Create a chapter-funded Replenishment Form (RepF) draft
+      summary: Create a Replenishment Form (RepF) draft
       description: >-
-        Creates a new chapter-funded RepF in draft status (repf_reference remains null
-        until submitRepf). Supports single-trigger and multi-trigger lines combining
-        approved same-chapter rf_shortage lines and rop_replenishment lines (so_shortage
-        is rejected with 422 invalid_input per PRC-01). Synchronously invokes Glenn's
+        Creates a RepF in draft status (repf_reference remains null until submitRepf).
+        Supports chapter-funded RF and ROP lines and accepted SO shortages with verified
+        OR funding. Mixed funding is derived from the validated lines. Synchronously invokes Glenn's
         internal computeNetShortageSnapshot under Leader's MySQL transaction to record
         each line's non-overlapping net-need breakdown (PRC-02, PRC-03, INV-11) and
         enforces the INV-12 duplicate-supply-coverage guard (409 duplicate_supply_coverage
         when requested quantity exceeds live uncovered need without an explicit
-        additional_purchase_reason). Requires exact Origin, X-XSRF-TOKEN, and X-Action-Key.
+        chapter-funded additional_purchase_reason). Requires exact Origin, X-XSRF-TOKEN, and X-Action-Key.
       security:
         - browserSession: []
           csrfProof: []
@@ -8244,6 +8243,33 @@ components:
         - if:
             properties:
               trigger_kind:
+                const: so_shortage
+          then:
+            required: [so_id, so_line_id, funding_designation_ids]
+            properties:
+              funding_source:
+                const: buyer_or_deposit
+              so_id:
+                $ref: '#/components/schemas/Uuid'
+              so_line_id:
+                $ref: '#/components/schemas/Uuid'
+              funding_designation_ids:
+                minItems: 1
+              additional_purchase_reason:
+                type: 'null'
+          else:
+            properties:
+              funding_source:
+                const: chapter_funds
+              so_id:
+                type: 'null'
+              so_line_id:
+                type: 'null'
+              funding_designation_ids:
+                maxItems: 0
+        - if:
+            properties:
+              trigger_kind:
                 const: rf_shortage
           then:
             properties:
@@ -8521,6 +8547,37 @@ components:
               pattern: '\S'
             - type: 'null'
       allOf:
+        - if:
+            properties:
+              trigger_kind:
+                const: so_shortage
+          then:
+            required: [so_id, so_line_id, funding_designation_ids, funding_source, so_funding_attribution]
+            properties:
+              funding_source:
+                const: buyer_or_deposit
+              so_id:
+                $ref: '#/components/schemas/Uuid'
+              so_line_id:
+                $ref: '#/components/schemas/Uuid'
+              funding_designation_ids:
+                minItems: 1
+              additional_purchase_reason:
+                type: 'null'
+              so_funding_attribution:
+                $ref: '#/components/schemas/RepfLineFundingAttribution'
+          else:
+            properties:
+              funding_source:
+                const: chapter_funds
+              so_id:
+                type: 'null'
+              so_line_id:
+                type: 'null'
+              funding_designation_ids:
+                maxItems: 0
+              so_funding_attribution:
+                type: 'null'
         - if:
             properties:
               trigger_kind:
