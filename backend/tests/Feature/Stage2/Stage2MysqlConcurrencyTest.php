@@ -345,6 +345,8 @@ class Stage2MysqlConcurrencyTest extends TestCase
         $chapterLine = $storedLine->purchaseOrder->lines()->where('id', '!=', $storedLine->id)->sole();
         $this->assertNull($chapterLine->so_id);
         $this->assertNull($chapterLine->so_line_id);
+        $this->assertFalse($chapterLine->linked_demand_canceled);
+        $this->assertSame($competitor === 'cancel', $storedLine->linked_demand_canceled);
         $this->assertSame([], InventoryLot::where('chapter_id', $chapter)->pluck('id')->all());
         if (! $funded || ($competitor === 'cancel' && $competitorFirst)) {
             $this->assertSame(409, $issue['status'], json_encode($results));
@@ -425,6 +427,7 @@ class Stage2MysqlConcurrencyTest extends TestCase
         $line = SalesOrderLine::create([
             'so_id' => $so->id, 'line_number' => 1, 'variant_id' => $ctx['variant']->id, 'unit_id' => $ctx['unit']->id,
             'quantity_scale' => 0, 'ordered_quantity' => 12, 'unit_price' => 10, 'line_total' => 120,
+            'effective_unit_price_php' => '10.00', 'line_net_php' => '120.00',
             'demand_state' => 'backorder_replenished_protected', 'accepted_backorder_quantity' => 10,
             'approved_procurement_cost_php' => '100.00', 'verified_designated_funding_php' => '100.00',
             'rsv_04_funding_expires_at' => now('UTC')->subHour(),
