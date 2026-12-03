@@ -936,6 +936,14 @@ class ReceivingWorkflowTest extends TestCase
         $this->assertSame(10, (int) $soLine->reserved_quantity);
         $this->assertSame(8, (int) $poLine->refresh()->outstanding_quantity);
 
+        $so->refresh()->update(['status' => 'fulfilled']);
+        $soLine->update(['demand_state' => 'fulfilled']);
+        $last = $this->postSimpleRm($chapter, $receiver, $po, $poLine, $location->id, 'po', '3', '3', '0', '0', '12.50', null);
+        $this->assertSame(5, (int) $poLine->refresh()->outstanding_quantity);
+        $lot = InventoryLot::where('source_id', $last)->sole();
+        $availability = app(StockViewQueryService::class)->getLotAvailability($lot, now('UTC'), 'sale');
+        $this->assertSame(3, (int) $availability['eligible_free_quantity']);
+
         $reservations = SoStockReservation::where('so_line_id', $soLine->id)->with('intervals')->get()->keyBy('source_receiving_report_id');
         $this->assertCount(2, $reservations);
         foreach ([$first => 4, $second => 6] as $rmId => $quantity) {
@@ -953,6 +961,8 @@ class ReceivingWorkflowTest extends TestCase
         }
 
         $this->assertSame(3, (int) $so->refresh()->version);
+        $this->assertDatabaseHas('sales_order_versions', ['so_id' => $so->id, 'version' => 3, 'action' => 'stock_reserved']);
+        $this->assertDatabaseHas('sales_order_history', ['so_id' => $so->id, 'version' => 3, 'action' => 'stock_reserved']);
         $this->assertSame(2, DomainNotificationOutbox::where('event_name', 'stage3.sales-order.changed.v1')
             ->where('resource_id', $so->id)->count());
     }

@@ -35,7 +35,9 @@ use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Inventory\Participants\ReceivingInventoryParticipant;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Procurement\PurchaseOrderWorkflow;
+use App\Services\Procurement\RepfWorkflow;
 use App\Services\Sales\Participants\ReserveSoStockParticipantInterface;
+use App\Services\Sales\SalesFinancePolicyResolver;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use Brick\Math\BigDecimal;
@@ -182,6 +184,11 @@ final class ReceivingReportWorkflow
                         ->sharedLock()
                         ->get()
                         ->keyBy('id');
+
+                if ($lockSourceExclusive && $source instanceof PurchaseOrder
+                    && $source->lines->contains(fn (PurchaseOrderLine $line) => $line->so_id !== null)) {
+                    RepfWorkflow::lockVariantGuards($chapterId, $rm->lines->pluck('variant_id')->all());
+                }
 
                 // Take the stock guard before receipt gap locks and catalogue locks.
                 $stockGuard = $lockSourceExclusive
@@ -842,13 +849,18 @@ final class ReceivingReportWorkflow
             $order = $orders->get($poLine->so_id);
             $line = $order === null ? null : SalesOrderLine::where('so_id', $order->id)
                 ->whereKey($poLine->so_line_id)->lockForUpdate()->first();
-            if ($line === null || $poLine->linked_demand_canceled
-                || ! in_array($order->status, ['approved', 'partially_fulfilled'], true)
-                || ! in_array($line->demand_state, ['backorder_funded', 'backorder_replenished_protected'], true)) {
+            if ($line === null || $poLine->linked_demand_canceled || $order->status === 'canceled') {
                 throw self::conflict('source_not_eligible', 'The linked funded demand is no longer eligible for receiving protection.', $before);
             }
 
             $quantity = BigDecimal::min($lot['quantity'], $line->accepted_backorder_quantity);
+            if ($quantity->isZero() && $line->demand_state === 'fulfilled') {
+                continue;
+            }
+            if (! in_array($order->status, ['approved', 'partially_fulfilled'], true)
+                || ! in_array($line->demand_state, ['backorder_funded', 'backorder_replenished_protected'], true)) {
+                throw self::conflict('source_not_eligible', 'The linked funded demand is no longer eligible for receiving protection.', $before);
+            }
             if (! $quantity->isPositive()) {
                 continue;
             }
@@ -879,6 +891,16 @@ final class ReceivingReportWorkflow
 
         foreach ($changedOrders as $order) {
             $order->increment('version', 1, ['updated_at' => $now]);
+            SalesFinancePolicyResolver::recordSoVersionAndHistory(
+                $order,
+                'stock_reserved',
+                'stock_reserved',
+                $order->status,
+                $order->status,
+                $actorId,
+                null,
+                $now,
+            );
             $this->outbox->recordIntent(
                 'stage3.sales-order.changed.v1',
                 $order->chapter_id,
