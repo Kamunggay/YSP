@@ -43,6 +43,10 @@ class CheckEvidenceBindingParticipant
         }
         $blobs = $record->exactVersion($versionId);
 
+        if ($record->technical_state !== 'ready') {
+            return ['outcome' => 'invalid', 'reason' => 'integrity_failed'];
+        }
+
         [, $reason] = $this->store->checkVersion($blobs);
         if ($reason !== null) {
             return ['outcome' => 'invalid', 'reason' => $reason];
@@ -54,7 +58,7 @@ class CheckEvidenceBindingParticipant
         }
 
         $current = $record->currentVersionBlob();
-        if ($blobs->isNotEmpty() && $current && $record->versionId($current) !== $versionId) {
+        if ($blobs->isNotEmpty() && (! $current || $record->versionId($current) !== $versionId)) {
             return ['outcome' => 'mismatched', 'reason' => 'superseded_version'];
         }
 

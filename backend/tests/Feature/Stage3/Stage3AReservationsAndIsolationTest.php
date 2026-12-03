@@ -316,6 +316,16 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $lineId = $so->lines->first()->id;
         SalesOrderLine::findOrFail($lineId)->update(['approved_procurement_cost_php' => '200.00']);
 
+        $candidates = "/api/v1/chapters/{$this->chapterId}/candidates/evidence?purpose=so_buyer_acceptance_evidence&record_id={$so->id}";
+        $this->asBrowserOfficer($this->salesReviewerId)->get($candidates)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+
+        $line = $so->lines->first();
+        $line->update(['demand_state' => 'backorder_pending_cost', 'canceled_quantity' => '5']);
+        $this->asBrowserOfficer($this->salesReviewerId)->get($candidates)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        $line->update(['demand_state' => 'unsplit', 'canceled_quantity' => '0']);
+
         $reserved = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/reservations", [
                 'expected_version' => 1,
@@ -335,6 +345,29 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         );
         $ev = ['evidence_id' => $binding['evidence_id'], 'version_id' => $binding['version_id']];
         $sha = $blob->sha256_hash;
+
+        $this->asBrowserOfficer($this->salesReviewerId)
+            ->get($candidates.'&limit=1&q='.$ev['version_id'])
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.evidence_id', $ev['evidence_id'])
+            ->assertJsonPath('data.0.version_id', $ev['version_id']);
+
+        $this->storeReadyPaperEvidence($this->chapterId, $this->salesOfficerId, 'so_buyer_acceptance_evidence', $so->id, 'Second signed copy');
+        [$unready] = $this->storeReadyPaperEvidence($this->chapterId, $this->salesOfficerId, 'so_buyer_acceptance_evidence', $so->id, 'Unready copy');
+        $unready->update(['technical_state' => 'invalid']);
+        $cursor = $this->asBrowserOfficer($this->salesReviewerId)->get($candidates.'&limit=1')
+            ->assertOk()->json('page.next_cursor');
+        $this->assertNotNull($cursor);
+        $next = $candidates.'&limit=1&cursor='.urlencode($cursor);
+        $this->asBrowserOfficer($this->salesReviewerId)->get($next)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('page.next_cursor', null);
+
+        $grant = DutyGrant::where('user_id', $this->salesReviewerId)->where('duty_code', 'SALES_REVIEWER')->firstOrFail();
+        $grant->update(['status' => 'revoked']);
+        $this->asBrowserOfficer($this->salesReviewerId)->get($next)
+            ->assertForbidden()->assertJsonPath('error.code', 'duty_denied');
+        $grant->update(['status' => 'active']);
 
         // Record backorder acceptance by SALES_REVIEWER -> recorded_by reflects reviewer (not preparer) & sets 48h RSV-04 expiry
         $accepted = $this->asBrowserOfficer($this->salesReviewerId, (string) Str::uuid())
@@ -360,6 +393,14 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             ->assertJsonPath('data.lines.0.rsv_04_funding_expires_at', '2026-11-28T09:00:00.000000Z')
             ->assertJsonPath('data.acceptance_summary.evidence_binding.bytes.evidence_id', $ev['evidence_id'])
             ->json('data');
+
+        $this->sendRawMultipartPaper(
+            "/api/v1/chapters/{$this->chapterId}/evidence/{$ev['evidence_id']}/versions",
+            $this->salesOfficerId,
+            (string) Str::uuid(),
+            ['expected_version' => '1', 'reason' => 'Replacement for bound evidence'],
+            [['filename' => 'replacement.pdf', 'media_type' => 'application/pdf', 'bytes' => $this->validPaperPdf('Replacement')]],
+        )->assertConflict()->assertJsonPath('error.code', 'target_locked');
 
         // CHAPTER_HEAD lacks evidence.read -> evidence_binding is redacted on GET, replay, operation recovery, and 409 conflict current
         $this->asBrowserOfficer($this->headId)
@@ -461,7 +502,7 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $soMismatch = $this->seedApprovedOrder('5');
         $mismatchLine = $soMismatch->lines->first();
         $mismatchLine->update(['shortage_quantity' => '5', 'demand_state' => 'backorder_awaiting_acceptance']);
-        [, $mismatchBlob, $mismatchBinding] = $this->storeReadyPaperEvidence(
+        [$mismatchRecord, $mismatchBlob, $mismatchBinding] = $this->storeReadyPaperEvidence(
             $this->chapterId,
             $this->salesOfficerId,
             'so_buyer_acceptance_evidence',
@@ -469,47 +510,51 @@ class Stage3AReservationsAndIsolationTest extends TestCase
             'Different',
         );
 
+        $candidateInput = [
+            'expected_version' => 1,
+            'expected_material_version' => 1,
+            'decision' => 'backorder',
+            'accepted_at' => '2026-11-26T09:10:00.000000Z',
+            'channel' => 'in_person',
+            'evidence_id' => $mismatchBinding['evidence_id'],
+            'evidence_version_id' => $mismatchBinding['version_id'],
+            'evidence_sha256' => $mismatchBlob->sha256_hash,
+            'line_decisions' => [[
+                'so_line_id' => $mismatchLine->id,
+                'accepted_available_quantity' => '0',
+                'accepted_backorder_quantity' => '5',
+                'declined_quantity' => '0',
+            ]],
+            'notes' => 'Candidate became unusable.',
+        ];
+        $acceptanceUrl = "/api/v1/chapters/{$this->chapterId}/sales-orders/{$soMismatch->id}/acceptance";
         $this->asBrowserOfficer($this->salesReviewerId, (string) Str::uuid())
-            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soMismatch->id}/acceptance", [
-                'expected_version' => 1,
-                'expected_material_version' => 1,
-                'decision' => 'backorder',
-                'accepted_at' => '2026-11-26T09:10:00.000000Z',
-                'channel' => 'in_person',
-                'evidence_id' => $mismatchBinding['evidence_id'],
-                'evidence_version_id' => $mismatchBinding['version_id'],
-                'evidence_sha256' => str_repeat('0', 64),
-                'line_decisions' => [[
-                    'so_line_id' => $mismatchLine->id,
-                    'accepted_available_quantity' => '0',
-                    'accepted_backorder_quantity' => '5',
-                    'declined_quantity' => '0',
-                ]],
-                'notes' => 'Tampered hash check.',
-            ])
-            ->assertConflict()
-            ->assertJsonPath('error.code', 'evidence_mismatch');
+            ->postJson($acceptanceUrl, array_replace($candidateInput, ['evidence_sha256' => str_repeat('0', 64)]))
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $grant->update(['status' => 'revoked']);
+        $this->asBrowserOfficer($this->salesReviewerId, (string) Str::uuid())->postJson($acceptanceUrl, $candidateInput)
+            ->assertForbidden()->assertJsonPath('error.code', 'duty_denied');
+        $grant->update(['status' => 'active']);
+
+        $mismatchRecord->update(['technical_state' => 'invalid']);
+        $this->asBrowserOfficer($this->salesReviewerId, (string) Str::uuid())->postJson($acceptanceUrl, $candidateInput)
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_invalid')
+            ->assertJsonPath('failed_intent_committed', false);
+        $mismatchRecord->update(['technical_state' => 'ready']);
+
+        $this->sendRawMultipartPaper(
+            "/api/v1/chapters/{$this->chapterId}/evidence/{$mismatchRecord->id}/versions",
+            $this->salesOfficerId,
+            (string) Str::uuid(),
+            ['expected_version' => '1', 'reason' => 'Clearer copy'],
+            [['filename' => 'clearer.pdf', 'media_type' => 'application/pdf', 'bytes' => $this->validPaperPdf('Clearer copy')]],
+        )->assertCreated();
+        $this->asBrowserOfficer($this->salesReviewerId, (string) Str::uuid())->postJson($acceptanceUrl, $candidateInput)
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
 
         $this->asBrowserOfficer($this->salesReviewerId, (string) Str::uuid())
-            ->postJson("/api/v1/chapters/{$this->chapterId}/sales-orders/{$soMismatch->id}/acceptance", [
-                'expected_version' => 1,
-                'expected_material_version' => 1,
-                'decision' => 'backorder',
-                'accepted_at' => '2026-11-26T09:11:00.000000Z',
-                'channel' => 'in_person',
-                'evidence_id' => (string) Str::uuid(),
-                'evidence_version_id' => $mismatchBinding['version_id'],
-                'evidence_sha256' => $mismatchBlob->sha256_hash,
-                'line_decisions' => [[
-                    'so_line_id' => $mismatchLine->id,
-                    'accepted_available_quantity' => '0',
-                    'accepted_backorder_quantity' => '5',
-                    'declined_quantity' => '0',
-                ]],
-                'notes' => 'Missing evidence check.',
-            ])
-            ->assertConflict()
-            ->assertJsonPath('error.code', 'evidence_missing');
+            ->postJson($acceptanceUrl, array_replace($candidateInput, ['evidence_id' => (string) Str::uuid()]))
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_missing');
 
         // Append-only communication logs at parent version without bumping SO version; receipt uses comm.version = 1 & committed_at > so.updated_at
         $commKey = (string) Str::uuid();
