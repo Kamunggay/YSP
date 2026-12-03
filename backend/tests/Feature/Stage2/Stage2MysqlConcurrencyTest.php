@@ -268,7 +268,7 @@ class Stage2MysqlConcurrencyTest extends TestCase
                 ->assertJsonPath('data.result.so_funding_gate_verified', true)
                 ->assertJsonPath('data.result.lines.0.so_funding_attribution.verified_or_references', ['OR-REPF']);
             $this->asBrowserOfficer($ctx['inventory']->id)
-                ->getJson("{$base}/repfs/{$id}/versions/3")->assertOk()
+                ->get("{$base}/repfs/{$id}/versions/3")->assertOk()
                 ->assertJsonPath('data.lines.0.so_funding_attribution.funding_designation_ids', $funding['funding_designation_ids']);
             $this->assertDatabaseCount('payments', 1);
             $this->assertDatabaseHas('payment_credit_allocations', [
@@ -301,6 +301,7 @@ class Stage2MysqlConcurrencyTest extends TestCase
             'chapter_id' => $chapter, 'so_id' => $so->id, 'so_reference' => $so->so_reference,
             'buyer_snapshot' => ['display_name' => 'Buyer'], 'status' => 'verified', 'version' => 2, 'material_version' => 2,
             'channel' => 'cash', 'currency' => 'PHP', 'amount_php' => '100.00',
+            'payment_account_id' => (string) Str::uuid(), 'payment_account_snapshot' => ['account_code' => 'CASH'],
             'or_reference' => 'OR-REPF', 'grants_funding_authority' => true,
             'buyer_paid_at' => now('UTC')->subHours(2), 'actual_received_at' => now('UTC')->subHours(2),
             'submitted_by' => $finance, 'submitted_by_json' => ['user_id' => $finance], 'submitted_at' => now('UTC')->subHours(2),
