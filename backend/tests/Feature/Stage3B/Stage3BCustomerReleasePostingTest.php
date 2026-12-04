@@ -553,6 +553,33 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $otherLine->fill(['line_number' => 2, 'demand_state' => 'reserved_unpaid'])->save();
         $otherCredit = $this->seedVerifiedAllocation($so->id, $otherLine->id, '200.00');
         $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
+
+        $sales = $this->createOfficer('screenshot-only@ysp.invalid', ['SALES_OFFICER']);
+        $account = (string) Str::uuid();
+        $this->seedApprovedPolicy('payment_accounts', 'PaymentAccountsPolicyValue', [
+            'accounts' => [[
+                'payment_account_id' => $account, 'channel' => 'gcash', 'account_code' => 'GCASH',
+                'label' => 'GCash', 'treasury_or_account_holder' => 'Treasury',
+                'masked_account_number' => '****-1234', 'active' => true,
+            ]],
+        ], finance: true);
+        $screenshot = $this->validPngBytes();
+        $proof = $this->sendRawMultipartPaper(
+            "{$base}/evidence",
+            $sales,
+            (string) Str::uuid(),
+            ['purpose' => 'payment_submission_proof', 'record_id' => $so->id],
+            [['filename' => 'payment.png', 'media_type' => 'image/png', 'bytes' => $screenshot]],
+        )->assertCreated()->json('data');
+        $this->asBrowserOfficer($sales, (string) Str::uuid())->postJson("{$base}/payments", [
+            'so_id' => $so->id, 'payment_account_id' => $account, 'channel' => 'gcash',
+            'amount_php' => '200.00', 'channel_transaction_reference' => 'GCASH-PENDING',
+            'buyer_paid_at' => now('UTC')->subMinute()->toISOString(),
+            'direct_finance_cash_collection' => false,
+            'evidence_id' => $proof['evidence_id'], 'evidence_version_id' => $proof['version_id'],
+            'evidence_sha256' => hash('sha256', $screenshot), 'notes' => null,
+        ])->assertCreated()->assertJsonPath('data.status', 'pending_verification');
+
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $reservation->id, '0', '2'))
             ->assertConflict()->assertJsonPath('error.code', 'insufficient_release_coverage');
