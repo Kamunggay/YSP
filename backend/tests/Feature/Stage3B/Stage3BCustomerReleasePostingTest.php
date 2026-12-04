@@ -120,6 +120,55 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ->assertCreated();
         $wrong = $this->uploadEvidence($differentParent->json('data.id'), 'wrong.png', 'image/png', $pngBytes);
         $ink = $this->uploadEvidence($rel1Id, 'ink.png', 'image/png', $pngBytes);
+        $candidateUrl = "{$base}/candidates/evidence?purpose=customer_dr_acknowledgment&record_id={$rel1Id}";
+        $missing = $this->uploadEvidence($rel1Id, 'missing.png', 'image/png', $pngBytes);
+        Storage::disk('evidence')->delete(EvidenceBlob::findOrFail($missing['attachments'][0]['attachment_id'])->payload_path);
+        $paper = ['filename' => 'paper.jpg', 'media_type' => 'image/jpeg', 'bytes' => $this->validJpegBytes()];
+        foreach ([
+            [$paper, ['filename' => 'signature.png', 'media_type' => 'image/png', 'bytes' => $pngBytes]],
+            array_fill(0, 21, $paper),
+        ] as $attachments) {
+            $this->sendRawMultipartPaper(
+                "/api/v1/chapters/{$this->chapterId}/evidence",
+                $this->dispatchId,
+                (string) Str::uuid(),
+                ['purpose' => 'customer_dr_acknowledgment', 'record_id' => $rel1Id],
+                $attachments,
+            )->assertCreated();
+        }
+        $candidates = $this->asBrowserOfficer($this->dispatchId)->get($candidateUrl)
+            ->assertOk()->assertHeader('Cache-Control', 'no-store')->assertJsonCount(3, 'data')->json('data');
+        $this->assertEqualsCanonicalizing(
+            [$pngUpload['evidence_id'], $blank['evidence_id'], $ink['evidence_id']],
+            array_column($candidates, 'evidence_id'),
+        );
+        $replaced = collect($candidates)->firstWhere('evidence_id', $pngUpload['evidence_id']);
+        $this->assertSame(2, $replaced['version']);
+        $this->assertNotSame($pngUpload['version_id'], $replaced['version_id']);
+
+        $reader = $this->createOfficer('evidence-reader@ysp.invalid', ['INVENTORY', 'RECEIVING']);
+        $firstPage = $this->asBrowserOfficer($reader)->get($candidateUrl.'&limit=1')
+            ->assertOk()->assertJsonCount(1, 'data');
+        $cursor = $firstPage->json('page.next_cursor');
+        $this->assertIsString($cursor);
+        $nextPage = $candidateUrl.'&limit=1&cursor='.urlencode($cursor);
+        $this->asBrowserOfficer($reader)->get($nextPage)->assertOk()->assertJsonCount(1, 'data');
+        DutyGrant::where('chapter_id', $this->chapterId)->where('user_id', $reader)
+            ->where('duty_code', 'INVENTORY')->update(['status' => 'revoked']);
+        $this->asBrowserOfficer($reader)->get($nextPage)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+
+        $selection = $this->asBrowserOfficer($this->dispatchId)
+            ->get($candidateUrl.'&q='.$ink['evidence_id'])->assertOk()->assertJsonCount(1, 'data')->json('data.0');
+        $this->assertSame(['purpose' => 'customer_dr_acknowledgment', 'record_id' => $rel1Id], $selection['target']);
+        $ink = [
+            'evidence_id' => $selection['evidence_id'],
+            'version_id' => $selection['version_id'],
+            'attachments' => array_map(fn (array $attachment) => array_intersect_key(
+                $attachment,
+                ['attachment_id' => true, 'sha256' => true],
+            ), $selection['attachments']),
+        ];
         $changedBytes = $ink;
         $changedBytes['attachments'][0]['sha256'] = str_repeat('0', 64);
         foreach ([
@@ -219,6 +268,16 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ->assertJsonPath('data.posting.so_status_after', 'partially_fulfilled')
             ->assertJsonPath('data.posting.so_version_after', 2)
             ->assertJsonPath('data.posting.rop_visibility_refreshed', true);
+
+        $this->asBrowserOfficer($this->dispatchId)->get($candidateUrl)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+
+        $receipt = $this->asBrowserOfficer($this->dispatchId)
+            ->get("{$base}/customer-release-operations/by-key?operation_name=postCustomerRelease&action_key={$key}")
+            ->assertOk()->assertHeader('Cache-Control', 'no-store')
+            ->assertJsonPath('data.operation_name', 'postCustomerRelease');
+        $this->assertSame(CanonicalJson::encode($posted1->json('data')), CanonicalJson::encode($receipt->json('data.result')));
+        $this->assertSame(1, CustomerReleaseMovement::count());
 
         $replayed = $this->asBrowserOfficer($this->dispatchId, $key)->postJson($uri1, $postPayload)
             ->assertOk()->assertHeader('X-Action-Replayed', 'true');
@@ -494,6 +553,33 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $otherLine->fill(['line_number' => 2, 'demand_state' => 'reserved_unpaid'])->save();
         $otherCredit = $this->seedVerifiedAllocation($so->id, $otherLine->id, '200.00');
         $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
+
+        $sales = $this->createOfficer('screenshot-only@ysp.invalid', ['SALES_OFFICER']);
+        $account = (string) Str::uuid();
+        $this->seedApprovedPolicy('payment_accounts', 'PaymentAccountsPolicyValue', [
+            'accounts' => [[
+                'payment_account_id' => $account, 'channel' => 'gcash', 'account_code' => 'GCASH',
+                'label' => 'GCash', 'treasury_or_account_holder' => 'Treasury',
+                'masked_account_number' => '****-1234', 'active' => true,
+            ]],
+        ], finance: true);
+        $screenshot = $this->validPngBytes();
+        $proof = $this->sendRawMultipartPaper(
+            "{$base}/evidence",
+            $sales,
+            (string) Str::uuid(),
+            ['purpose' => 'payment_submission_proof', 'record_id' => $so->id],
+            [['filename' => 'payment.png', 'media_type' => 'image/png', 'bytes' => $screenshot]],
+        )->assertCreated()->json('data');
+        $this->asBrowserOfficer($sales, (string) Str::uuid())->postJson("{$base}/payments", [
+            'so_id' => $so->id, 'payment_account_id' => $account, 'channel' => 'gcash',
+            'amount_php' => '200.00', 'channel_transaction_reference' => 'GCASH-PENDING',
+            'buyer_paid_at' => now('UTC')->subMinute()->toISOString(),
+            'direct_finance_cash_collection' => false,
+            'evidence_id' => $proof['evidence_id'], 'evidence_version_id' => $proof['version_id'],
+            'evidence_sha256' => hash('sha256', $screenshot), 'notes' => null,
+        ])->assertCreated()->assertJsonPath('data.status', 'pending_verification');
+
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $reservation->id, '0', '2'))
             ->assertConflict()->assertJsonPath('error.code', 'insufficient_release_coverage');
@@ -505,6 +591,9 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $payment = $credit->payment;
         $orReference = $payment->or_reference;
         $payment->update(['or_reference' => null]);
+        $this->asBrowserOfficer($this->dispatchId)
+            ->get("{$base}/candidates/evidence?purpose=customer_dr_acknowledgment&record_id={$release}")
+            ->assertOk()->assertJsonCount(1, 'data');
         $receipts = ActionReceipt::count();
         $notices = DomainNotificationOutbox::count();
         $post = fn () => $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())

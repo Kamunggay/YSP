@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Shared\BcMath;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
@@ -17,6 +18,10 @@ use Illuminate\Support\Str;
 class SalesOrderLine extends Model
 {
     use HasFactory, HasUuids;
+
+    public const ACCEPTANCE_STATES = [
+        'reserved_unpaid', 'backorder_awaiting_acceptance', 'backorder_pending_cost', 'payment_hold_reservation_expired',
+    ];
 
     protected $table = 'sales_order_lines';
 
@@ -91,6 +96,15 @@ class SalesOrderLine extends Model
             'created_at' => 'immutable_datetime',
             'updated_at' => 'immutable_datetime',
         ];
+    }
+
+    public function canRecordBuyerAcceptance(): bool
+    {
+        return in_array($this->demand_state, self::ACCEPTANCE_STATES, true)
+            && BcMath::comp(
+                (string) $this->ordered_quantity,
+                BcMath::add((string) $this->fulfilled_quantity, (string) $this->canceled_quantity),
+            ) > 0;
     }
 
     public function salesOrder(): BelongsTo

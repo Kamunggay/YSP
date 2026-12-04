@@ -17,7 +17,17 @@ class RepfResource extends JsonResource
         $review = $this->review_json ?? [];
         $lines = $this->lines->map(self::line(...))->all();
 
+        $buyerTotal = BigDecimal::of('0.00');
+        foreach ($lines as $line) {
+            if ($line['trigger_kind'] === 'so_shortage') {
+                $buyerTotal = $buyerTotal->plus($line['estimated_line_total_php']);
+            }
+        }
+
         return [
+            'chapter_funds_total_php' => (string) BigDecimal::of($this->estimated_total_php)->minus($buyerTotal),
+            'buyer_or_deposit_total_php' => (string) $buyerTotal,
+            'so_funding_gate_verified' => $this->funding_source !== 'chapter_funds',
             'id' => $this->id,
             'chapter_id' => $this->chapter_id,
             'repf_reference' => $this->repf_reference,
@@ -53,6 +63,11 @@ class RepfResource extends JsonResource
         $variant = $line->variant;
 
         return [
+            'funding_source' => $line->trigger_kind === 'so_shortage' ? 'buyer_or_deposit' : 'chapter_funds',
+            'so_id' => $line->so_id,
+            'so_line_id' => $line->so_line_id,
+            'funding_designation_ids' => $line->funding_designation_ids ?? [],
+            'so_funding_attribution' => $line->so_funding_attribution,
             'id' => $line->id,
             'line_number' => $line->line_number,
             'trigger_kind' => $line->trigger_kind,

@@ -27,7 +27,7 @@ final class RepfNetNeed
         ), 'variant_id'))) : [];
         $observedAt = now('UTC')->format('Y-m-d\\TH:i:s.u\\Z');
         $includeRfLines = in_array('rf_shortage', array_column($lines, 'trigger_kind'), true);
-        $items = [];
+        $items = $chapterCoverage = $soCoverage = [];
         foreach ([
             [array_values(array_diff($variants, $ropVariants)), false],
             [$ropVariants, true],
@@ -44,6 +44,8 @@ final class RepfNetNeed
                 'require_rop_and_target_policies' => $requireRop,
                 'exclude_repf_id' => $repfId,
             ]);
+            $chapterCoverage += $result['chapter_inbound_coverage_states'];
+            $soCoverage += $result['uncovered_so_by_line'] ?? [];
             foreach ($result['items'] as $item) {
                 $items[$item['variant_id']] = $item + ['snapshot_version' => $result['snapshot_version']];
             }
@@ -57,7 +59,7 @@ final class RepfNetNeed
         $byVariant = [];
         foreach ($lines as $line) {
             // Reserve ordinary coverage for lines without an additional-purchase reason.
-            if ($line['additional_purchase_reason'] !== null) {
+            if ($line['trigger_kind'] === 'so_shortage' || $line['additional_purchase_reason'] !== null) {
                 continue;
             }
             $variant = $line['variant_id'];
@@ -73,26 +75,28 @@ final class RepfNetNeed
             $variant = $line['variant_id'];
             $trigger = $line['trigger_kind'];
             $item = $items[$variant] ?? throw new ContractException(503, 'unavailable', 'The net shortage snapshot is incomplete.');
-            $triggerNeed = $item["uncovered_{$trigger}_quantity"];
+            $so = $trigger === 'so_shortage';
+            $triggerNeed = $so
+                ? ($soCoverage[$line['so_line_id']] ?? '0')
+                : $item["uncovered_{$trigger}_quantity"];
             $lineNeed = BigDecimal::of($triggerNeed);
             if ($trigger === 'rf_shortage') {
                 $rfLines = array_column($item['contributing_rf_lines'], null, 'rf_line_id');
                 $lineNeed = BigDecimal::min($lineNeed, $rfLines[$line['rf_line_id']]['unreserved_outstanding_quantity'] ?? '0')
                     ->toScale($item['quantity_scale']);
             }
-            $proposed = $item['proposed_uncovered_quantity'];
+            $proposed = $so ? $triggerNeed : $item['proposed_uncovered_quantity'];
             $reason = $line['additional_purchase_reason'];
             $exceeds = $reason === null && (
                 $lineNeed->isLessThan($line['requested_quantity'])
-                || $byTrigger[$variant][$trigger]->isGreaterThan($triggerNeed)
-                || $byVariant[$variant]->isGreaterThan($proposed)
+                || (! $so && ($byTrigger[$variant][$trigger]->isGreaterThan($triggerNeed)
+                    || $byVariant[$variant]->isGreaterThan($proposed)))
             );
             if ($reason !== null) {
-                $inbound = array_column($item['inbound_sources'], null, 'source_id');
                 $coverageState = explode('_', $reason['category'])[0];
                 foreach ($reason['referenced_source_ids'] as $id) {
-                    $source = $inbound[$id] ?? throw RepfWorkflow::notFound();
-                    if ($source['coverage_state'] !== $coverageState) {
+                    $states = $chapterCoverage[$variant][$id] ?? throw RepfWorkflow::notFound();
+                    if (! isset($states[$coverageState])) {
                         throw RepfWorkflow::conflict('source_not_eligible', 'The identified supply source does not qualify for the additional purchase reason.');
                     }
                 }
@@ -106,7 +110,7 @@ final class RepfNetNeed
                     'requested_quantity' => $line['requested_quantity'],
                     'live_uncovered_need' => (string) $lineNeed,
                     'variant_proposed_uncovered_quantity' => $proposed,
-                    'blocking_inbound_sources' => array_values(array_slice(array_filter(
+                    'blocking_inbound_sources' => $so ? [] : array_values(array_slice(array_filter(
                         $item['inbound_sources'], fn (array $source) => $source['coverage_state'] === 'counted',
                     ), 0, 50)),
                 ];

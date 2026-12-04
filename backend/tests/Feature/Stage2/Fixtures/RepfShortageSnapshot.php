@@ -11,6 +11,8 @@ final class RepfShortageSnapshot implements NetShortageSnapshotParticipant
 
     public array $rfLines = [];
 
+    public array $chapterCoverage = [];
+
     public ?array $failure = null;
 
     public function computeNetShortageSnapshot(array $input): array
@@ -20,7 +22,7 @@ final class RepfShortageSnapshot implements NetShortageSnapshotParticipant
             return $this->failure;
         }
 
-        $items = [];
+        $items = $chapterCoverage = [];
         foreach ($input['variant_ids'] as $id) {
             $variant = DB::table('catalogue_variants as v')
                 ->join('catalogue_items as i', 'v.item_id', '=', 'i.id')
@@ -30,6 +32,7 @@ final class RepfShortageSnapshot implements NetShortageSnapshotParticipant
             $policy = ['policy_id' => $variant->item_id, 'version' => 1];
             $rf = $this->rfLines === [] ? '0.00' : '3.00';
             $gross = $this->rfLines === [] ? '5.00' : '8.00';
+            $chapterCoverage[$id] = $this->chapterCoverage + [$variant->item_id => ['counted' => true]];
             $items[] = [
                 'chapter_id' => $input['chapter_id'], 'item_id' => $variant->item_id, 'item_code' => $variant->item_code,
                 'variant_id' => $id, 'variant_code' => $variant->code, 'display_name' => $variant->name,
@@ -53,6 +56,6 @@ final class RepfShortageSnapshot implements NetShortageSnapshotParticipant
             ];
         }
 
-        return ['outcome' => 'ready', 'snapshot_version' => 7, 'observed_at' => $input['observed_at'], 'items' => $items];
+        return ['outcome' => 'ready', 'snapshot_version' => 7, 'observed_at' => $input['observed_at'], 'items' => $items, 'chapter_inbound_coverage_states' => $chapterCoverage];
     }
 }

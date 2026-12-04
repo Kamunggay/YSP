@@ -25,6 +25,8 @@ use App\Models\PurchaseOrderLine;
 use App\Models\ReceivingDiscrepancy;
 use App\Models\ReceivingHold;
 use App\Models\ReceivingReport;
+use App\Models\SalesOrder;
+use App\Models\SalesOrderLine;
 use App\Models\Stage2RecordHistory;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
@@ -33,6 +35,9 @@ use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Inventory\Participants\ReceivingInventoryParticipant;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Procurement\PurchaseOrderWorkflow;
+use App\Services\Procurement\RepfWorkflow;
+use App\Services\Sales\Participants\ReserveSoStockParticipantInterface;
+use App\Services\Sales\SalesFinancePolicyResolver;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use Brick\Math\BigDecimal;
@@ -76,6 +81,7 @@ final class ReceivingReportWorkflow
         private readonly ReferenceSequenceService $sequences,
         private readonly ReceivingInventoryParticipant $inventory,
         private readonly DomainNotificationOutboxService $outbox,
+        private readonly ReserveSoStockParticipantInterface $reserveSoStock,
     ) {}
 
     public function mutate(Request $request, string $chapterId, ?string $rmId, string $operation, string $key, array $input): JsonResponse
@@ -122,7 +128,15 @@ final class ReceivingReportWorkflow
                 $sourceId = $rmId === null ? $input['source_id'] : (string) $existingMeta->source_id;
                 $holdId = $rmId === null ? $input['originating_hold_id'] : $existingMeta->originating_hold_id;
 
-                // Acyclic lock order: holds -> source PO/DA -> receiving_reports -> receiving_discrepancies -> ActionReceipt -> evidence -> RM sequence late -> inventory participant.
+                $lockSourceExclusive = $operation === 'postReceivingReport';
+                $orders = collect();
+                if ($lockSourceExclusive && $sourceKind === 'po') {
+                    $soIds = PurchaseOrderLine::where('po_id', $sourceId)->whereNotNull('so_id')->distinct()->pluck('so_id');
+                    $orders = SalesOrder::where('chapter_id', $chapterId)->whereIn('id', $soIds)
+                        ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+                }
+
+                // Lock SO roots before source documents, as in PO amendments and Sales cancellation.
                 $hold = null;
                 if ($holdId !== null) {
                     $hold = ReceivingHold::where('chapter_id', $chapterId)->whereKey($holdId)->sharedLock()->first();
@@ -134,7 +148,6 @@ final class ReceivingReportWorkflow
                     }
                 }
 
-                $lockSourceExclusive = $operation === 'postReceivingReport';
                 $source = $this->lockSource($chapterId, $sourceKind, $sourceId, $lockSourceExclusive);
                 if ($source === null) {
                     if ($existing = (clone $receipts)->sharedLock()->first()) {
@@ -171,6 +184,11 @@ final class ReceivingReportWorkflow
                         ->sharedLock()
                         ->get()
                         ->keyBy('id');
+
+                if ($lockSourceExclusive && $source instanceof PurchaseOrder
+                    && $source->lines->contains(fn (PurchaseOrderLine $line) => $line->so_id !== null)) {
+                    RepfWorkflow::lockVariantGuards($chapterId, $rm->lines->pluck('variant_id')->all());
+                }
 
                 // Take the stock guard before receipt gap locks and catalogue locks.
                 $stockGuard = $lockSourceExclusive
@@ -237,7 +255,7 @@ final class ReceivingReportWorkflow
                             throw self::conflict('invalid_transition', 'Only evidence-matched Receiving Reports can be posted.', $before);
                         }
                         [$postingSummary, $coEmitLotIds, $createdDiscrepancies] = $this->post(
-                            $rm, $source, $chapterId, $actorId, $actor, $operationId, $input, $now, $before, $lockedDiscrepancies, $stockGuard
+                            $rm, $source, $chapterId, $actorId, $actor, $operationId, $input, $now, $before, $lockedDiscrepancies, $stockGuard, $orders
                         );
                         $sourceUpdated = true;
                         break;
@@ -569,6 +587,7 @@ final class ReceivingReportWorkflow
         ?array $before,
         Collection $lockedDiscrepancies,
         ChapterOpeningGuard $guard,
+        Collection $orders,
     ): array {
         if ((int) $rm->source_material_version !== (int) $input['source_material_version']
             || (int) $source->material_version !== (int) $input['source_material_version']) {
@@ -722,8 +741,20 @@ final class ReceivingReportWorkflow
                 'accepted_quantity' => $line instanceof PurchaseOrderLine ? $line->accepted_quantity : $line->received_quantity,
                 'outstanding_quantity' => $line->outstanding_quantity,
                 'restrictions' => $line instanceof DonationLine ? $line->restrictions : null,
+                'funded_demand_canceled' => $line instanceof PurchaseOrderLine
+                    && $line->so_line_id !== null && $line->linked_demand_canceled,
             ])->all(),
         ];
+        $fundedVariants = $source instanceof PurchaseOrder
+            ? $rm->lines->filter(fn ($line) => $sourceLines->get($line->source_line_id)?->so_id !== null)
+                ->pluck('variant_id')->unique()
+            : collect();
+        if ($fundedVariants->isNotEmpty()) {
+            // Take existing lot locks in the reservation participant's order before inserting receipt lots.
+            InventoryLot::where('chapter_id', $chapterId)->whereIn('variant_id', $fundedVariants)
+                ->orderBy('id')->lockForUpdate()->get(['id']);
+        }
+
         $outcome = $this->inventory->prepareReceivingInventory($participantInput, $lockedContext, $now);
         if (($outcome['outcome'] ?? null) === 'rejected') {
             $reason = (string) ($outcome['reason'] ?? 'target_locked');
@@ -735,6 +766,10 @@ final class ReceivingReportWorkflow
         }
         if (($outcome['outcome'] ?? null) !== 'ready' || ! is_int($outcome['stock_version'] ?? null)) {
             throw new ContractException(503, 'unavailable', 'Receiving inventory participant is unavailable.');
+        }
+
+        if ($source instanceof PurchaseOrder) {
+            $this->protectFundedStock($rm, $sourceLines, $orders, $outcome['usable_lots'], $actorId, $now, $before);
         }
 
         $guard->stock_version = (int) $outcome['stock_version'];
@@ -795,6 +830,92 @@ final class ReceivingReportWorkflow
         ];
 
         return [$summary, $coEmitLotIds, $createdDiscrepancies];
+    }
+
+    private function protectFundedStock(
+        ReceivingReport $rm,
+        Collection $sourceLines,
+        Collection $orders,
+        array $usableLots,
+        string $actorId,
+        CarbonImmutable $now,
+        ?array $before,
+    ): void {
+        $changedOrders = [];
+        foreach ($usableLots as $lot) {
+            $poLine = $sourceLines->get($lot['source_line_id']);
+            if ($poLine->so_id === null && $poLine->so_line_id === null) {
+                continue;
+            }
+
+            $order = $orders->get($poLine->so_id);
+            $line = $order === null ? null : SalesOrderLine::where('so_id', $order->id)
+                ->whereKey($poLine->so_line_id)->lockForUpdate()->first();
+            if ($line?->demand_state === 'canceled' && $poLine->linked_demand_canceled
+                && ! $lot['immediately_allocatable']) {
+                continue;
+            }
+            if ($line === null || $poLine->linked_demand_canceled || $order->status === 'canceled') {
+                throw self::conflict('source_not_eligible', 'The linked funded demand is no longer eligible for receiving protection.', $before);
+            }
+
+            $quantity = BigDecimal::min($lot['quantity'], $line->accepted_backorder_quantity);
+            if ($quantity->isZero() && $line->demand_state === 'fulfilled') {
+                continue;
+            }
+            if (! in_array($order->status, ['approved', 'partially_fulfilled'], true)
+                || ! in_array($line->demand_state, ['backorder_funded', 'backorder_replenished_protected'], true)) {
+                throw self::conflict('source_not_eligible', 'The linked funded demand is no longer eligible for receiving protection.', $before);
+            }
+            if (! $quantity->isPositive()) {
+                continue;
+            }
+
+            $result = $this->reserveSoStock->reserveSoStock([
+                'chapter_id' => $rm->chapter_id,
+                'so_id' => $order->id,
+                'actor_id' => $actorId,
+                'committed_at' => $now->format('Y-m-d\TH:i:s.u\Z'),
+                'lines' => [[
+                    'so_line_id' => $line->id,
+                    'variant_id' => $lot['variant_id'],
+                    'unit_id' => $lot['unit_id'],
+                    'quantity_scale' => (int) $poLine->quantity_scale,
+                    'requested_quantity' => (string) $quantity,
+                    'protection_mode' => 'replenished_backorder_protected',
+                    'preferred_lot_ids' => [$lot['lot_id']],
+                    'source_receiving_report_id' => $rm->id,
+                ]],
+            ]);
+            if ($result['outcome'] !== 'ready'
+                || ! $quantity->isEqualTo($result['line_outcomes'][0]['reserved_quantity'] ?? '0')) {
+                throw self::conflict('target_locked', 'The linked receipt stock could not be protected in full.', $before);
+            }
+
+            $changedOrders[$order->id] = $order;
+        }
+
+        foreach ($changedOrders as $order) {
+            $order->increment('version', 1, ['updated_at' => $now]);
+            SalesFinancePolicyResolver::recordSoVersionAndHistory(
+                $order,
+                'stock_reserved',
+                'stock_reserved',
+                $order->status,
+                $order->status,
+                $actorId,
+                null,
+                $now,
+            );
+            $this->outbox->recordIntent(
+                'stage3.sales-order.changed.v1',
+                $order->chapter_id,
+                $order->id,
+                (int) $order->version,
+                (int) $order->material_version,
+                committedAt: $now,
+            );
+        }
     }
 
     private function applySourceProgress(PurchaseOrder|Donation $source, ReceivingReport $rm, CarbonImmutable $now): string

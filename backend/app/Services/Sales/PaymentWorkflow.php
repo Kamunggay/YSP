@@ -1594,7 +1594,6 @@ final class PaymentWorkflow
             'version_id' => $versionId,
             'attachments' => $blobs->map(fn ($b) => ['attachment_id' => $b->id, 'sha256' => $b->sha256_hash])->values()->all(),
         ];
-        $this->evidence->verifyCurrentBytes($chapterId, $bytes, $purpose, $targetMatches);
 
         $snapshot = [
             'target' => ['purpose' => $purpose, 'record_id' => $record->record_id],

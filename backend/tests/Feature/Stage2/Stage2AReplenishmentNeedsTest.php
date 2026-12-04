@@ -6,6 +6,7 @@ namespace Tests\Feature\Stage2;
 
 use App\Models\AuditLog;
 use App\Models\BrowserSession;
+use App\Models\Buyer;
 use App\Models\CatalogueItem;
 use App\Models\CatalogueLocation;
 use App\Models\CatalogueUnit;
@@ -18,10 +19,13 @@ use App\Models\InternalRfLine;
 use App\Models\InventoryLot;
 use App\Models\PolicyRecord;
 use App\Models\RfReservationAllocation;
+use App\Models\SalesOrder;
+use App\Models\SalesOrderLine;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Models\StockReservation;
 use App\Models\User;
+use App\Services\Inventory\Participants\DatabaseOpenProcurementSupplyProvider;
 use App\Services\Inventory\Participants\NetShortageSnapshotParticipant;
 use App\Services\Inventory\Participants\OpenProcurementSupplyProvider;
 use App\Services\Inventory\RfStockMatcher;
@@ -399,6 +403,130 @@ class Stage2AReplenishmentNeedsTest extends TestCase
         $this->assertSame('50', $item['uncovered_rop_replenishment_quantity']);
         $this->assertSame('53', $item['proposed_uncovered_quantity']);
         $this->assertSame([], $item['contributing_rf_lines']);
+    }
+
+    public function test_funded_inbound_covers_only_its_exact_so_line_through_po_issue(): void
+    {
+        $this->app->bind(OpenProcurementSupplyProvider::class, DatabaseOpenProcurementSupplyProvider::class);
+        [$itemId, $variantId] = $this->seedItemAndVariant('SHIRT', 'SHIRT-M', 'Chapter Shirt', 'Medium');
+        $sibling = CatalogueVariant::findOrFail($variantId)->replicate();
+        $sibling->fill(['code' => 'SHIRT-L', 'sku' => 'SHIRT-L'])->save();
+        foreach ([$variantId, $sibling->id] as $id) {
+            $this->seedPolicy('quantity_scale', $id, 'CatalogueQuantityPolicyValue', [
+                'unit_id' => $this->unitEachId, 'quantity_kind' => 'piece', 'quantity_scale' => 0,
+            ]);
+        }
+        foreach (['rop' => '5', 'target_level' => '10'] as $policy => $quantity) {
+            $this->seedPolicy($policy, $itemId, 'CatalogueThresholdPolicyValue', [
+                'unit_id' => $this->unitEachId, 'quantity' => $quantity,
+            ]);
+        }
+        $orderLines = [];
+        foreach ([3, 7] as $need) {
+            $buyer = Buyer::create([
+                'chapter_id' => $this->chapterId, 'buyer_type' => 'external', 'status' => 'active',
+                'display_name' => "Buyer {$need}", 'name' => "Buyer {$need}", 'created_by' => $this->userId,
+            ]);
+            $order = SalesOrder::create([
+                'chapter_id' => $this->chapterId, 'so_number' => "SO-{$need}", 'so_reference' => "SO-{$need}",
+                'buyer_id' => $buyer->id, 'order_kind' => 'standard', 'status' => 'approved',
+                'prepared_by' => $this->userId, 'created_by' => $this->userId,
+            ]);
+            $orderLines[] = SalesOrderLine::create([
+                'so_id' => $order->id, 'line_number' => 1, 'variant_id' => $variantId, 'unit_id' => $this->unitEachId,
+                'quantity_scale' => 0, 'ordered_quantity' => $need, 'unit_price' => 10, 'line_total' => $need * 10,
+                'demand_state' => 'backorder_funded', 'accepted_backorder_quantity' => $need,
+                'approved_procurement_cost_php' => '10.00', 'verified_designated_funding_php' => '10.00',
+                'funding_designation_ids' => [(string) Str::uuid()],
+            ]);
+        }
+        $repfId = (string) Str::uuid();
+        DB::table('repfs')->insert([
+            'id' => $repfId, 'chapter_id' => $this->chapterId, 'repf_reference' => 'REPF-1',
+            'prepared_by' => $this->userId, 'status' => 'approved', 'funding_source' => 'mixed',
+            'linked_demand_canceled' => true,
+        ]);
+        $repfLineIds = [];
+        foreach ([8, 2, 4, 6] as $index => $quantity) {
+            $orderLine = $orderLines[$index] ?? null;
+            $id = $repfLineIds[] = (string) Str::uuid();
+            DB::table('repf_lines')->insert([
+                'id' => $id, 'repf_id' => $repfId, 'line_number' => $index + 1, 'item_id' => $itemId,
+                'variant_id' => $index === 2 ? $sibling->id : $variantId, 'unit_id' => $this->unitEachId,
+                'quantity_scale' => 0, 'trigger_kind' => $orderLine ? 'so_shortage' : 'rop_replenishment',
+                'so_id' => $orderLine?->so_id, 'so_line_id' => $orderLine?->id,
+                'linked_demand_canceled' => $index === 3, 'requested_quantity' => $quantity,
+                'remaining_to_order_quantity' => $quantity, 'estimated_unit_cost_php' => '10.00',
+                'estimated_line_total_php' => $quantity * 10, 'net_need_breakdown' => '{}',
+            ]);
+        }
+        $this->asOfficer($this->userId)->get($this->needsUrl())
+            ->assertOk()->assertHeader('Cache-Control', 'no-store')
+            ->assertJsonPath('data.0.variant_id', $sibling->id)
+            ->assertJsonPath('data.0.gross_rop_replenishment_need', '10')
+            ->assertJsonPath('data.0.uncovered_rop_replenishment_quantity', '6')
+            ->assertJsonPath('data.1.gross_rop_replenishment_need', '0')
+            ->assertJsonPath('data.1.open_chapter_inbound_coverage', '0')
+            ->assertJsonPath('data.1.open_so_funded_inbound_coverage', '10')
+            ->assertJsonPath('data.1.gross_funded_so_shortage_need', '10')
+            ->assertJsonPath('data.1.uncovered_funded_so_shortage_quantity', '5')
+            ->assertJsonPath('data.1.proposed_uncovered_quantity', '5')
+            ->assertJsonPath('data.1.excluded_inbound_quantity', '6')
+            ->assertJsonCount(2, 'data.1.inbound_sources')
+            ->assertJsonMissingPath('data.1.inbound_sources.0.so_quantities_by_line')
+            ->assertJsonMissingPath('data.1.chapter_inbound_coverage_states');
+        $this->assertSame(
+            [$repfId => ['ineligible' => true]],
+            $this->snapshot($variantId)['chapter_inbound_coverage_states'][$variantId],
+        );
+        $this->assertSame(
+            [$repfId => ['counted' => true]],
+            $this->snapshot($sibling->id)['chapter_inbound_coverage_states'][$sibling->id],
+        );
+
+        $poId = (string) Str::uuid();
+        DB::transaction(function () use ($poId, $repfId, $repfLineIds, $variantId, $orderLines): void {
+            DB::table('repf_lines')->where('id', $repfLineIds[0])->update([
+                'ordered_quantity' => 4, 'remaining_to_order_quantity' => 4,
+            ]);
+            DB::table('purchase_orders')->insert([
+                'id' => $poId, 'repf_id' => $repfId, 'chapter_id' => $this->chapterId, 'po_reference' => 'PO-1',
+                'supplier_selection_id' => (string) Str::uuid(), 'prepared_by' => $this->userId,
+                'status' => 'issued', 'supplier' => '{}', 'delivery_location' => 'Warehouse',
+                'expected_delivery_date' => now()->addDays(5)->toDateString(), 'payment_and_delivery_terms' => 'Net 15',
+                'total_amount_php' => '40.00', 'linked_demand_canceled' => true,
+            ]);
+            DB::table('purchase_order_lines')->insert([
+                'id' => (string) Str::uuid(), 'po_id' => $poId, 'repf_id' => $repfId, 'repf_line_id' => $repfLineIds[0],
+                'variant_id' => $variantId, 'unit_id' => $this->unitEachId, 'quantity_scale' => 0,
+                'so_id' => $orderLines[0]->so_id, 'so_line_id' => $orderLines[0]->id,
+                'ordered_quantity' => 4, 'outstanding_quantity' => 4, 'unit_price_php' => '10.00', 'line_total_php' => '40.00',
+            ]);
+        });
+
+        $this->get($this->needsUrl()."?variant_id={$variantId}")
+            ->assertOk()
+            ->assertJsonPath('data.0.open_repf_quantity', '6')
+            ->assertJsonPath('data.0.open_po_inbound_quantity', '4')
+            ->assertJsonPath('data.0.open_so_funded_inbound_coverage', '10')
+            ->assertJsonPath('data.0.uncovered_funded_so_shortage_quantity', '5');
+
+        DB::table('purchase_orders')->where('id', $poId)->update(['expected_delivery_date' => now()->subDay()->toDateString()]);
+        DB::table('repf_lines')->where('id', $repfLineIds[1])->update(['linked_demand_canceled' => true]);
+        $this->get($this->needsUrl()."?variant_id={$variantId}")
+            ->assertOk()
+            ->assertJsonPath('data.0.open_so_funded_inbound_coverage', '4')
+            ->assertJsonPath('data.0.uncovered_funded_so_shortage_quantity', '7')
+            ->assertJsonPath('data.0.excluded_inbound_quantity', '12');
+
+        DB::table('purchase_orders')->where('id', $poId)->update(['expected_delivery_date' => now()->addDay()->toDateString()]);
+        DB::table('purchase_order_lines')->where('po_id', $poId)->update([
+            'so_id' => $orderLines[1]->so_id, 'so_line_id' => $orderLines[1]->id,
+        ]);
+        $this->get($this->needsUrl()."?variant_id={$variantId}")
+            ->assertOk()
+            ->assertJsonPath('data.0.open_po_inbound_quantity', '0')
+            ->assertJsonPath('data.0.uncovered_funded_so_shortage_quantity', '7');
     }
 
     public function test_replenishment_query_errors_and_snapshot_pagination(): void

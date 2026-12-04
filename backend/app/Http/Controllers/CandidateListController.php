@@ -170,6 +170,12 @@ class CandidateListController extends Controller
             ->where('purpose', $purpose)
             ->where('record_id', $recordId)
             ->where('technical_state', 'ready')
+            ->when($purpose === 'payment_submission_proof', fn ($query) => $query->whereNotExists(
+                fn ($payments) => $payments->from('payments')
+                    ->where('chapter_id', $authority->chapter->id)
+                    ->where('so_id', $recordId)
+                    ->whereColumn('submission_evidence_binding->bytes->evidence_id', 'evidence_records.id'),
+            ))
             ->orderByDesc('created_at')
             ->orderBy('id')
             ->sharedLock()
@@ -184,6 +190,10 @@ class CandidateListController extends Controller
             }
             $blobs = $record->exactVersion($record->versionId($first), self::EVIDENCE_COLUMNS);
             if ($blobs->isEmpty() || $store->checkVersion($blobs)[1] !== null) {
+                continue;
+            }
+            if ($purpose === 'customer_dr_acknowledgment'
+                && ($blobs->count() > 20 || $blobs->pluck('mime_type')->unique()->count() !== 1)) {
                 continue;
             }
             $head = $blobs->first();
@@ -347,7 +357,7 @@ class CandidateListController extends Controller
     {
         if (StageTwoEvidenceTarget::supports($purpose)) {
             return $authority->allows('evidence.read')
-                && StageTwoEvidenceTarget::authorize($authority, $purpose, $recordId, false, null) !== null;
+                && StageTwoEvidenceTarget::authorize($authority, $purpose, $recordId, false, null, selecting: true) !== null;
         }
 
         $chapterId = $authority->chapter->id;

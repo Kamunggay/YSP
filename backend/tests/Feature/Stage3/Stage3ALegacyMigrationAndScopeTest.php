@@ -461,7 +461,7 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
         $this->assertSame(['SoSalesPolicyValue'], SetupPolicy::SCHEMAS['so_sales_policy']);
         $this->assertNotContains('SoReferenceSeriesPolicyValue', SetupPolicy::SCHEMAS['reference_series']);
         $this->assertArrayNotHasKey('SO', ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS);
-        $this->assertFalse(StageTwoEvidenceTarget::supports('so_buyer_acceptance_evidence'));
+        $this->assertTrue(StageTwoEvidenceTarget::supports('so_buyer_acceptance_evidence'));
 
         $chapterId = (string) Str::uuid();
         $officerId = (string) Str::uuid();

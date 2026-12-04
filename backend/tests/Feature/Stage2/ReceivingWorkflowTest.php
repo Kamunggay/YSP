@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\Stage2;
 
+use App\Models\ActionReceipt;
 use App\Models\AuditLog;
+use App\Models\Buyer;
 use App\Models\CatalogueItem;
 use App\Models\CatalogueLocation;
 use App\Models\CatalogueUnit;
@@ -12,6 +14,8 @@ use App\Models\ChapterOpeningGuard;
 use App\Models\DomainNotificationOutbox;
 use App\Models\Donation;
 use App\Models\DonationLine;
+use App\Models\InventoryLot;
+use App\Models\InventoryMovement;
 use App\Models\PolicyRecord;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
@@ -19,7 +23,11 @@ use App\Models\ReceivingDiscrepancy;
 use App\Models\ReceivingReport;
 use App\Models\Repf;
 use App\Models\RepfLine;
+use App\Models\SalesOrder;
+use App\Models\SalesOrderLine;
+use App\Models\SoStockReservation;
 use App\Models\User;
+use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -877,6 +885,88 @@ class ReceivingWorkflowTest extends TestCase
         }
     }
 
+    public function test_funded_po_rm_protects_only_linked_receipts_up_to_remaining_demand(): void
+    {
+        [$chapter, $receiver, $purchaser, $head, $location, $variant, $unit, $otherVariant] = $this->scenario();
+        $this->valuationPolicy($chapter, $head, 'half_up');
+        $this->rmSeriesPolicy($chapter, $head);
+        ChapterOpeningGuard::updateOrCreate(['chapter_id' => $chapter->id], ['stock_version' => 1]);
+        [$po, $poLine] = $this->seedIssuedPo($chapter, $purchaser, $variant, $unit, '20', '12.50');
+        [$ordinaryPo, $ordinaryLine] = $this->seedIssuedPo($chapter, $purchaser, $variant, $unit, '20', '12.50');
+        $this->postSimpleRm($chapter, $receiver, $ordinaryPo, $ordinaryLine, $location->id, 'po', '20', '20', '0', '0', '12.50', null);
+
+        $buyer = Buyer::create([
+            'chapter_id' => $chapter->id, 'buyer_type' => 'external', 'status' => 'active',
+            'display_name' => 'Funded Buyer', 'name' => 'Funded Buyer', 'created_by' => $purchaser->id,
+        ]);
+        $so = SalesOrder::create([
+            'chapter_id' => $chapter->id, 'so_number' => 'SO-FUNDED', 'so_reference' => 'SO-FUNDED',
+            'buyer_id' => $buyer->id, 'order_kind' => 'preorder', 'status' => 'approved',
+            'version' => 1, 'material_version' => 1, 'currency' => 'PHP', 'price_policy_status' => 'bound_from_stage1_price',
+            'prepared_by' => $purchaser->id, 'created_by' => $purchaser->id,
+        ]);
+        $soLine = SalesOrderLine::create([
+            'so_id' => $so->id, 'line_number' => 1, 'variant_id' => $variant->id, 'unit_id' => $unit->id,
+            'quantity_scale' => 0, 'ordered_quantity' => '10', 'accepted_backorder_quantity' => '10',
+            'shortage_quantity' => '10', 'backordered_quantity' => '10',
+            'unit_price' => '12.50', 'line_total' => '125.00', 'demand_state' => 'backorder_funded',
+        ]);
+        $link = ['so_id' => $so->id, 'so_line_id' => $soLine->id];
+        $poLine->update($link);
+        $poLine->repfLine()->update($link + ['trigger_kind' => 'so_shortage']);
+
+        $soLine->update(['variant_id' => $otherVariant->id]);
+        $movementCount = InventoryMovement::count();
+        $failed = $this->postSimpleRm($chapter, $receiver, $po, $poLine, $location->id, 'po', '4', '4', '0', '0', '12.50', null, conflictCode: 'target_locked');
+        $this->assertSame('evidence_matched', ReceivingReport::findOrFail($failed)->status);
+        $this->assertFalse(InventoryLot::where('source_id', $failed)->exists());
+        $this->assertSame($movementCount, InventoryMovement::count());
+        $this->assertSame(20, (int) $poLine->refresh()->outstanding_quantity);
+        $this->assertFalse(ActionReceipt::where('operation', 'postReceivingReport')->get()->contains(
+            fn (ActionReceipt $receipt) => $receipt->result['data']['resource_id'] === $failed
+        ));
+        $soLine->update(['variant_id' => $variant->id]);
+
+        $first = $this->postSimpleRm($chapter, $receiver, $po, $poLine, $location->id, 'po', '7', '4', '2', '1', '12.50', 'Damaged or rejected on inspection.', replay: true);
+        $this->assertSame(6, (int) $soLine->refresh()->accepted_backorder_quantity);
+        $this->assertSame(16, (int) $poLine->refresh()->outstanding_quantity);
+
+        $second = $this->postSimpleRm($chapter, $receiver, $po, $poLine, $location->id, 'po', '8', '8', '0', '0', '12.50', null);
+        $this->assertSame(0, (int) $soLine->refresh()->accepted_backorder_quantity);
+        $this->assertSame(10, (int) $soLine->reserved_quantity);
+        $this->assertSame(8, (int) $poLine->refresh()->outstanding_quantity);
+
+        $so->refresh()->update(['status' => 'fulfilled']);
+        $soLine->update(['demand_state' => 'fulfilled']);
+        $last = $this->postSimpleRm($chapter, $receiver, $po, $poLine, $location->id, 'po', '3', '3', '0', '0', '12.50', null);
+        $this->assertSame(5, (int) $poLine->refresh()->outstanding_quantity);
+        $lot = InventoryLot::where('source_id', $last)->sole();
+        $availability = app(StockViewQueryService::class)->getLotAvailability($lot, now('UTC'), 'sale');
+        $this->assertSame(3, (int) $availability['eligible_free_quantity']);
+
+        $reservations = SoStockReservation::where('so_line_id', $soLine->id)->with('intervals')->get()->keyBy('source_receiving_report_id');
+        $this->assertCount(2, $reservations);
+        foreach ([$first => 4, $second => 6] as $rmId => $quantity) {
+            $reservation = $reservations->get($rmId);
+            $this->assertSame('backorder_replenished_protected', $reservation->status);
+            $this->assertNull($reservation->rsv_01_expires_at);
+            $this->assertSame($quantity, (int) $reservation->quantity_active);
+            $interval = $reservation->intervals->sole();
+            $lot = InventoryLot::findOrFail($interval->lot_id);
+            $this->assertSame($rmId, $lot->source_id);
+            $this->assertSame('USABLE', $lot->condition);
+            $this->assertSame(0, (int) $interval->offset_quantity);
+            $availability = app(StockViewQueryService::class)->getLotAvailability($lot, now('UTC'), 'sale');
+            $this->assertSame($rmId === $first ? 0 : 2, (int) $availability['eligible_free_quantity']);
+        }
+
+        $this->assertSame(3, (int) $so->refresh()->version);
+        $this->assertDatabaseHas('sales_order_versions', ['so_id' => $so->id, 'version' => 3, 'action' => 'stock_reserved']);
+        $this->assertDatabaseHas('sales_order_history', ['so_id' => $so->id, 'version' => 3, 'action' => 'stock_reserved']);
+        $this->assertSame(2, DomainNotificationOutbox::where('event_name', 'stage3.sales-order.changed.v1')
+            ->where('resource_id', $so->id)->count());
+    }
+
     private function postSimpleRm(
         Chapter $chapter,
         User $receiver,
@@ -890,6 +980,8 @@ class ReceivingWorkflowTest extends TestCase
         string $rejected,
         string $unitPhp,
         ?string $notes,
+        ?string $conflictCode = null,
+        bool $replay = false,
     ): string {
         $rmUrl = "/api/v1/chapters/{$chapter->id}/receiving-reports";
         $line = [
@@ -934,12 +1026,25 @@ class ReceivingWorkflowTest extends TestCase
             'acknowledged_at' => '2026-11-28T06:05:00.000000Z',
         ])->assertOk()->json('data.result.evidence_acknowledgment.acknowledgment_id');
 
-        $this->write($receiver, "$rmUrl/$rmId/post", [
+        $post = [
             'expected_version' => 3,
             'expected_material_version' => 1,
             'source_material_version' => (int) $source->material_version,
             'acknowledgment_id' => $ack,
-        ])->assertOk();
+        ];
+        $key = (string) Str::uuid();
+        $response = $this->write($receiver, "$rmUrl/$rmId/post", $post, $key);
+        if ($conflictCode !== null) {
+            $response->assertConflict()->assertJsonPath('error.code', $conflictCode)
+                ->assertJsonPath('failed_intent_committed', false);
+        } else {
+            $response->assertOk();
+        }
+
+        if ($replay) {
+            $this->write($receiver, "$rmUrl/$rmId/post", $post, $key)
+                ->assertOk()->assertHeader('X-Action-Replayed', 'true')->assertExactJson($response->json());
+        }
 
         return $rmId;
     }

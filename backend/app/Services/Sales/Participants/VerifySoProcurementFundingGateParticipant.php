@@ -130,12 +130,12 @@ final class VerifySoProcurementFundingGateParticipant implements VerifySoProcure
             }
 
             if ($line->rsv_04_funding_expires_at !== null
-                && $demandState !== 'backorder_funded'
+                && ! in_array($demandState, ['backorder_funded', 'backorder_replenished_protected'], true)
                 && $evaluatedAt->gte(CarbonImmutable::instance($line->rsv_04_funding_expires_at)->utc())) {
                 return $this->rejected('funding_clock_expired');
             }
 
-            if (! in_array($demandState, ['backorder_awaiting_deposit', 'backorder_funded'], true)) {
+            if (! in_array($demandState, ['backorder_awaiting_deposit', 'backorder_funded', 'backorder_replenished_protected'], true)) {
                 return $this->rejected('so_funding_gate_unmet');
             }
 
@@ -161,7 +161,14 @@ final class VerifySoProcurementFundingGateParticipant implements VerifySoProcure
                 $selected = $lineAllocs;
             }
 
-            $verifiedSelected = $selected->filter(fn (PaymentCreditAllocation $a): bool => $a->payment !== null && $a->payment->status === 'verified');
+            $verifiedSelected = $selected->filter(fn (PaymentCreditAllocation $a): bool => $a->payment !== null
+                && $a->so_id === $soId
+                && $a->payment->status === 'verified'
+                && $a->payment->grants_funding_authority
+                && $a->payment->chapter_id === $chapterId
+                && $a->payment->so_id === $soId
+                && filled($a->or_reference)
+                && $a->or_reference === $a->payment->or_reference);
             if ($verifiedSelected->isEmpty()) {
                 $soPayments = $paymentsBySo->get($so->id, collect());
                 $hasPendingOnly = $soPayments->contains('status', 'pending_verification')

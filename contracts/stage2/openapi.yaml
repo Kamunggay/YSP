@@ -737,7 +737,7 @@ paths:
         required on every call. Safe GET accepts no request body and no X-Action-Key.
         Deterministic ordering: updated_at descending, then id descending. Uses 5-minute
         snapshot-bound cursor pagination; stale or mutated snapshots return 409
-        snapshot_stale; unknown, repeated, or malformed selectors (including so_shortage)
+        snapshot_stale; unknown, repeated, or malformed selectors
         return 400 invalid_selector. All responses send Cache-Control: no-store.
       security:
         - browserSession: []
@@ -785,17 +785,16 @@ paths:
         - Glenn
       x-existence: new
       x-required-action: repf.draft
-      summary: Create a chapter-funded Replenishment Form (RepF) draft
+      summary: Create a Replenishment Form (RepF) draft
       description: >-
-        Creates a new chapter-funded RepF in draft status (repf_reference remains null
-        until submitRepf). Supports single-trigger and multi-trigger lines combining
-        approved same-chapter rf_shortage lines and rop_replenishment lines (so_shortage
-        is rejected with 422 invalid_input per PRC-01). Synchronously invokes Glenn's
+        Creates a RepF in draft status (repf_reference remains null until submitRepf).
+        Supports chapter-funded RF and ROP lines and accepted SO shortages with verified
+        OR funding. Mixed funding is derived from the validated lines. Synchronously invokes Glenn's
         internal computeNetShortageSnapshot under Leader's MySQL transaction to record
         each line's non-overlapping net-need breakdown (PRC-02, PRC-03, INV-11) and
         enforces the INV-12 duplicate-supply-coverage guard (409 duplicate_supply_coverage
         when requested quantity exceeds live uncovered need without an explicit
-        additional_purchase_reason). Requires exact Origin, X-XSRF-TOKEN, and X-Action-Key.
+        chapter-funded additional_purchase_reason). Requires exact Origin, X-XSRF-TOKEN, and X-Action-Key.
       security:
         - browserSession: []
           csrfProof: []
@@ -8105,7 +8104,7 @@ components:
       enum:
         - rf_shortage
         - rop_replenishment
-      description: Stage 2 RepF trigger kinds strictly exclude Stage 3 so_shortage (PRC-01).
+        - so_shortage
     RepfUrgency:
       type: string
       enum:
@@ -8197,6 +8196,22 @@ components:
           $ref: '#/components/schemas/Uuid'
         unit_id:
           $ref: '#/components/schemas/Uuid'
+        funding_source:
+          enum: [chapter_funds, buyer_or_deposit]
+        so_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        so_line_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        funding_designation_ids:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
         rf_id:
           oneOf:
             - $ref: '#/components/schemas/Uuid'
@@ -8225,6 +8240,33 @@ components:
               pattern: '\S'
             - type: 'null'
       allOf:
+        - if:
+            properties:
+              trigger_kind:
+                const: so_shortage
+          then:
+            required: [so_id, so_line_id, funding_designation_ids]
+            properties:
+              funding_source:
+                const: buyer_or_deposit
+              so_id:
+                $ref: '#/components/schemas/Uuid'
+              so_line_id:
+                $ref: '#/components/schemas/Uuid'
+              funding_designation_ids:
+                minItems: 1
+              additional_purchase_reason:
+                type: 'null'
+          else:
+            properties:
+              funding_source:
+                const: chapter_funds
+              so_id:
+                type: 'null'
+              so_line_id:
+                type: 'null'
+              funding_designation_ids:
+                maxItems: 0
         - if:
             properties:
               trigger_kind:
@@ -8318,6 +8360,55 @@ components:
           type: boolean
           description: True iff requested_quantity > uncovered_need; requires explicit additional_purchase_reason.
       description: Server-computed net-need breakdown recorded from Glenn's computeNetShortageSnapshot (PRC-02, PRC-03, INV-11).
+    RepfLineFundingAttribution:
+      type: object
+      additionalProperties: false
+      required:
+        - funding_source
+        - so_id
+        - so_reference
+        - so_line_id
+        - approved_procurement_cost_php
+        - verified_designated_funding_php
+        - funding_designation_ids
+        - verified_or_references
+      properties:
+        funding_source:
+          const: buyer_or_deposit
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: \S
+        so_line_id:
+          $ref: '#/components/schemas/Uuid'
+        approved_procurement_cost_php:
+          $ref: '#/components/schemas/PhpAmount'
+          not:
+            const: '0.00'
+        verified_designated_funding_php:
+          $ref: '#/components/schemas/PhpAmount'
+          not:
+            const: '0.00'
+        funding_designation_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+        verified_or_references:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+            pattern: \S
     RepfLine:
       type: object
       additionalProperties: false
@@ -8378,6 +8469,26 @@ components:
           type: integer
           minimum: 0
           maximum: 6
+        funding_source:
+          enum: [chapter_funds, buyer_or_deposit]
+        so_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        so_line_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        funding_designation_ids:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+        so_funding_attribution:
+          anyOf:
+            - $ref: '#/components/schemas/RepfLineFundingAttribution'
+            - type: 'null'
         rf_id:
           oneOf:
             - $ref: '#/components/schemas/Uuid'
@@ -8436,6 +8547,37 @@ components:
               pattern: '\S'
             - type: 'null'
       allOf:
+        - if:
+            properties:
+              trigger_kind:
+                const: so_shortage
+          then:
+            required: [so_id, so_line_id, funding_designation_ids, funding_source, so_funding_attribution]
+            properties:
+              funding_source:
+                const: buyer_or_deposit
+              so_id:
+                $ref: '#/components/schemas/Uuid'
+              so_line_id:
+                $ref: '#/components/schemas/Uuid'
+              funding_designation_ids:
+                minItems: 1
+              additional_purchase_reason:
+                type: 'null'
+              so_funding_attribution:
+                $ref: '#/components/schemas/RepfLineFundingAttribution'
+          else:
+            properties:
+              funding_source:
+                const: chapter_funds
+              so_id:
+                type: 'null'
+              so_line_id:
+                type: 'null'
+              funding_designation_ids:
+                maxItems: 0
+              so_funding_attribution:
+                type: 'null'
         - if:
             properties:
               trigger_kind:
@@ -8541,13 +8683,19 @@ components:
           minimum: 1
           maximum: 2147483647
         funding_source:
-          const: chapter_funds
+          enum: [chapter_funds, buyer_or_deposit, mixed]
+        chapter_funds_total_php:
+          $ref: '#/components/schemas/PhpAmount'
+        buyer_or_deposit_total_php:
+          $ref: '#/components/schemas/PhpAmount'
+        so_funding_gate_verified:
+          type: boolean
         urgency:
           $ref: '#/components/schemas/RepfUrgency'
         trigger_kinds:
           type: array
           minItems: 1
-          maxItems: 2
+          maxItems: 3
           uniqueItems: true
           items:
             $ref: '#/components/schemas/RepfTriggerKind'
@@ -8723,7 +8871,7 @@ components:
         - lines
       properties:
         funding_source:
-          const: chapter_funds
+          enum: [chapter_funds, buyer_or_deposit, mixed]
         urgency:
           $ref: '#/components/schemas/RepfUrgency'
         justification:
@@ -8757,7 +8905,7 @@ components:
           minimum: 1
           maximum: 2147483647
         funding_source:
-          const: chapter_funds
+          enum: [chapter_funds, buyer_or_deposit, mixed]
         urgency:
           $ref: '#/components/schemas/RepfUrgency'
         justification:
@@ -11245,6 +11393,7 @@ components:
                 - action_key_conflict
                 - invalid_transition
                 - duplicate_supply_coverage
+                - so_funding_gate_unmet
                 - source_not_eligible
                 - target_locked
                 - setup_blocked
@@ -16394,7 +16543,7 @@ components:
       description: >-
         Closed Stage 2 RepF mutation conflict (version_conflict, action_key_conflict,
         invalid_transition, duplicate_supply_coverage, source_not_eligible,
-        target_locked, or setup_blocked). Failed intent never commits.
+        target_locked, setup_blocked, or so_funding_gate_unmet). Failed intent never commits.
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'

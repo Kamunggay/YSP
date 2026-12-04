@@ -10,7 +10,7 @@ use stdClass;
 
 final class RepfInput
 {
-    public const TRIGGERS = ['rf_shortage', 'rop_replenishment'];
+    public const TRIGGERS = ['rf_shortage', 'rop_replenishment', 'so_shortage'];
 
     public const STATUSES = [
         'draft', 'pending_budget_review', 'approved', 'held', 'returned_for_revision',
@@ -41,9 +41,10 @@ final class RepfInput
                 $lineKeys = [
                     'trigger_kind', 'variant_id', 'unit_id', 'rf_id', 'rf_line_id', 'requested_quantity',
                     'estimated_unit_cost_php', 'needed_by', 'additional_purchase_reason', 'notes',
+                    'so_id', 'so_line_id', 'funding_designation_ids', 'funding_source',
                 ];
                 $rules += [
-                    'funding_source' => ['required', 'string', Rule::in(['chapter_funds'])],
+                    'funding_source' => ['required', 'string', Rule::in(['chapter_funds', 'buyer_or_deposit', 'mixed'])],
                     'urgency' => ['required', 'string', Rule::in(['normal', 'urgent', 'critical'])],
                     'justification' => ['required', ...$text, 'max:1000'],
                     'lines' => ['required', 'array', 'list', 'min:1', 'max:100'],
@@ -53,6 +54,10 @@ final class RepfInput
                     'lines.*.unit_id' => ['required', ...$uuid],
                     'lines.*.rf_id' => ['present', 'nullable', ...$uuid],
                     'lines.*.rf_line_id' => ['present', 'nullable', ...$uuid],
+                    'lines.*.so_id' => ['nullable', ...$uuid],
+                    'lines.*.so_line_id' => ['nullable', ...$uuid],
+                    'lines.*.funding_source' => ['string', Rule::in(['chapter_funds', 'buyer_or_deposit'])],
+                    'lines.*.funding_designation_ids' => ['array', 'list', 'max:100'],
                     'lines.*.requested_quantity' => ['required', 'string', 'regex:'.OpeningDraftInput::STOCK_QTY, 'not_regex:/\A0(?:\.0+)?\z/'],
                     'lines.*.estimated_unit_cost_php' => ['required', 'string', 'regex:'.OpeningDraftInput::PHP_MONEY],
                     'lines.*.needed_by' => ['present', 'nullable', 'string', 'regex:'.OpeningDraftInput::UTC_INSTANT, 'date_format:Y-m-d\TH:i:s.u\Z'],
@@ -71,9 +76,30 @@ final class RepfInput
                     }
                     $trigger = $line->trigger_kind ?? null;
                     $rf = $trigger === 'rf_shortage';
-                    $rop = $trigger === 'rop_replenishment';
+                    $so = $trigger === 'so_shortage';
+                    $funding = $so ? 'buyer_or_deposit' : 'chapter_funds';
+                    if (in_array($raw->funding_source ?? null, ['buyer_or_deposit', 'mixed'], true)
+                        && ($line->estimated_unit_cost_php ?? null) === '0.00') {
+                        $errors[] = self::field("/lines/$i/estimated_unit_cost_php", 'An estimated cost above zero is required.');
+                    }
+                    if (($line->funding_source ?? $funding) !== $funding) {
+                        $errors[] = self::field("/lines/$i/funding_source", 'Funding source must match the trigger.');
+                    }
+                    foreach (['so_id', 'so_line_id'] as $link) {
+                        if ($so !== (($line->$link ?? null) !== null)) {
+                            $errors[] = self::field("/lines/$i/$link", 'SO linkage must match the trigger.');
+                        }
+                    }
+                    $ids = $line->funding_designation_ids ?? [];
+                    if (! is_array($ids) || ($so ? $ids === [] : $ids !== [])) {
+                        $errors[] = self::field("/lines/$i/funding_designation_ids", 'Funding designations must match the trigger.');
+                    }
+                    $rules["lines.$i.funding_designation_ids.*"] = ['required', ...$uuid, 'distinct:strict'];
+                    if ($so && ($line->additional_purchase_reason ?? null) !== null) {
+                        $errors[] = self::field("/lines/$i/additional_purchase_reason", 'SO-funded need cannot be overridden.');
+                    }
                     foreach (['rf_id', 'rf_line_id'] as $link) {
-                        if (($rf && ($line->$link ?? null) === null) || ($rop && ($line->$link ?? null) !== null)) {
+                        if (($rf && ($line->$link ?? null) === null) || (! $rf && ($line->$link ?? null) !== null)) {
                             $errors[] = self::field("/lines/$i/$link", 'RF linkage must match the trigger.');
                         }
                     }

@@ -24,13 +24,13 @@ class SalesDay1BoundaryTest extends TestCase
         $openapiYaml = str_replace("\r\n", "\n", $openapiYaml);
         $this->assertNotFalse($validatePy);
 
-        // RepF trigger kind strictly allows rf_shortage & rop_replenishment, never so_shortage.
+        // Stage 3 adds SO-funded RepF without removing the original Stage 2 triggers.
         $repfPos = strpos($openapiYaml, "    RepfTriggerKind:\n");
         $this->assertNotFalse($repfPos);
         $repfBlock = substr($openapiYaml, $repfPos, 350);
         $this->assertStringContainsString("- rf_shortage\n", $repfBlock);
         $this->assertStringContainsString("- rop_replenishment\n", $repfBlock);
-        $this->assertStringContainsString('strictly exclude Stage 3 so_shortage', $repfBlock);
+        $this->assertStringContainsString("- so_shortage\n", $repfBlock);
 
         // ADR 0004 BoundedRestriction vocabulary retains internal_use, sale, booth_custody.
         $restrictionPos = strpos($openapiYaml, "    BoundedRestriction:\n");

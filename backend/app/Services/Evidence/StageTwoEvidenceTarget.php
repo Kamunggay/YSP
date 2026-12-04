@@ -3,6 +3,7 @@
 namespace App\Services\Evidence;
 
 use App\Models\EvidenceRecord;
+use App\Models\SalesOrderLine;
 use App\Services\Authority\ChapterAuthority;
 use Illuminate\Support\Facades\DB;
 
@@ -31,6 +32,9 @@ final class StageTwoEvidenceTarget
         'missing_source_hold' => [
             'receiving_holds' => ['receiving.read', 'receiving.hold_manage', ['held']],
         ],
+        'so_buyer_acceptance_evidence' => [
+            'sales_orders' => ['sales_orders.read', 'sales_orders.manage', ['approved', 'partially_fulfilled']],
+        ],
         'payment_submission_proof' => [
             'payments' => ['payments.read', 'payments.submit', ['pending_verification']],
             'sales_orders' => ['payments.read', 'payments.submit', ['approved', 'partially_fulfilled', 'fulfilled']],
@@ -54,6 +58,7 @@ final class StageTwoEvidenceTarget
         string $id,
         bool $editing,
         ?EvidenceRecord $evidence,
+        bool $selecting = false,
     ): ?bool {
         $chapter = $authority->chapter->id;
         $rules = self::RULES[$purpose];
@@ -80,6 +85,22 @@ final class StageTwoEvidenceTarget
                 continue;
             }
             $editable = in_array($target->status, $states, true);
+            if ($selecting) {
+                $selectable = match ($purpose) {
+                    'so_buyer_acceptance_evidence' => $editable && SalesOrderLine::where('so_id', $id)
+                        ->whereIn('demand_state', SalesOrderLine::ACCEPTANCE_STATES)
+                        ->sharedLock()->get(['demand_state', 'ordered_quantity', 'canonical_ordered_quantity', 'fulfilled_quantity', 'canceled_quantity'])
+                        ->contains(fn (SalesOrderLine $line) => $line->canRecordBuyerAcceptance()),
+                    'payment_submission_proof' => $editable && $table === 'sales_orders',
+                    'payment_verification_proof' => $editable,
+                    'customer_dr_acknowledgment' => $editable && $target->handover_fence !== 'committed',
+                    default => true,
+                };
+                if (! $selectable) {
+                    return null;
+                }
+            }
+
             if ($editable && $editing && $evidence !== null) {
                 $editable = match ($purpose) {
                     'quotation_attachment' => $table === 'repfs'
@@ -88,6 +109,10 @@ final class StageTwoEvidenceTarget
                         : data_get(json_decode($target->acknowledgment ?? 'null', true), 'evidence_binding.evidence_id') !== $evidence->id,
                     'donor_restriction_resolution' => ! DB::table('donation_restriction_resolutions')->where('chapter_id', $chapter)
                         ->where('da_id', $id)->where('binding->evidence_id', $evidence->id)->sharedLock()->first(['id']),
+                    'so_buyer_acceptance_evidence' => data_get(
+                        json_decode($target->acceptance_summary ?? 'null', true),
+                        'evidence_binding.bytes.evidence_id',
+                    ) !== $evidence->id,
                     'payment_submission_proof' => $table === 'payments'
                         ? $target->status === 'pending_verification'
                         : ! DB::table('payments')
