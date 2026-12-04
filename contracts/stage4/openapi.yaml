@@ -521,8 +521,8 @@ x-stage4-manual-or-evidence:
     keys over the immutable chapter, booth, book, normalized series prefix and paper number. The authorized
     officer verifies the document number before binding its exact evidence version to this snapshot. Prevent
     reuse of the same bound evidence version for another slip. Invoke checkEvidenceBinding inside the book transaction
-    with acknowledgment null. A ready standard-paper binding returns acknowledgment_id null and exactly the
-    current snapshot and required bytes.
+    with acknowledgment null. A ready binding returns the immutable paper confirmation UUID in acknowledgment_id,
+    the current snapshot and exact required bytes. Paper confirmation needs no handover signature.
 x-stage4-inventory-participants:
   prepareBoothCheckoutInventory:
     owner: Efren
@@ -3735,7 +3735,7 @@ components:
             - $ref: '#/components/schemas/AllocateBoothManualOrBookConflict'
             - $ref: '#/components/schemas/SetupBlocked'
     VoidBoothManualOrReceiptConflict:
-      description: The intent did not commit. Conflicts return current null; setup blockers use SetupBlocked.
+      description: The intent did not commit. Current is null.
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
@@ -3744,7 +3744,7 @@ components:
           schema:
             $ref: '#/components/schemas/VoidBoothManualOrReceiptConflict'
     ReconcileBoothManualOrBookConflict:
-      description: The intent did not commit. Conflicts return current null; setup blockers use SetupBlocked.
+      description: The intent did not commit. Current is null.
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
@@ -5452,22 +5452,7 @@ components:
             snapshot:
               $ref: '#/components/schemas/EvidenceSnapshot'
             acknowledgment_id:
-              anyOf:
-              - $ref: '#/components/schemas/Uuid'
-              - type: 'null'
-          allOf:
-          - if:
-              properties:
-                acknowledgment_id:
-                  type: 'null'
-            then:
-              properties:
-                snapshot:
-                  properties:
-                    target:
-                      properties:
-                        purpose:
-                          const: booth_manual_or
+              $ref: '#/components/schemas/Uuid'
         - type: object
           additionalProperties: false
           required:

@@ -3934,7 +3934,7 @@ participant_cases:
           record_id: 64000000-0000-4000-8000-000000000009
         material_version: 1
         sha256: 224b6f532687225712bcc9df6d0f3bc25fc34f4cef00bbc11cfddc7af1769d99
-      acknowledgment_id: null
+      acknowledgment_id: 64000000-0000-4000-8000-000000000070
   - name: stage4-03-slip-binding-voidBoothManualOrReceipt
     participantId: checkEvidenceBinding
     material:
@@ -3974,7 +3974,7 @@ participant_cases:
           record_id: 64000000-0000-4000-8000-000000000009
         material_version: 1
         sha256: cac0b5a2cb8110aec230452d1945116e04b50395839371299a2db2c8ec056100
-      acknowledgment_id: null
+      acknowledgment_id: 64000000-0000-4000-8000-000000000071
   - name: stage4-03-slip-binding-reconcileBoothManualOrBook
     participantId: checkEvidenceBinding
     material:
@@ -4014,4 +4014,4 @@ participant_cases:
           record_id: 64000000-0000-4000-8000-000000000009
         material_version: 1
         sha256: 1bf0c0ac5093a9f9413672a9dfcc9fa8bfc610a2cd0ce9feec1c0047da916260
-      acknowledgment_id: null
+      acknowledgment_id: 64000000-0000-4000-8000-000000000072

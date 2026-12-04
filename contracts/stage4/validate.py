@@ -878,6 +878,7 @@ def main():
     participant_coverage = set()
     checkout_evidence_bindings = {}
     manual_bound_versions = set()
+    manual_confirmations = set()
     for case in examples.get("participant_cases", []):
         name = case["name"]
         if name in names:
@@ -947,11 +948,15 @@ def main():
                 or supplied["snapshot"] != snapshot
                 or supplied["required_bytes"] != body["evidence"]
                 or supplied["acknowledgment"] is not None
-                or result != {"outcome": "ready", "binding": body["evidence"], "snapshot": snapshot, "acknowledgment_id": None}
+                or result["outcome"] != "ready"
+                or result["binding"] != body["evidence"]
+                or result["snapshot"] != snapshot
+                or result["acknowledgment_id"] in manual_confirmations
                 or evidence_version in manual_bound_versions
             ):
                 raise ValueError(f"{name}: stale, reused or mismatched manual slip binding")
             manual_bound_versions.add(evidence_version)
+            manual_confirmations.add(result["acknowledgment_id"])
         if participant_id == "checkEvidenceBinding" and name.startswith("stage4-02-checkout-binding-"):
             mode = name.removeprefix("stage4-02-checkout-binding-")
             binding_input, binding_output = case["input"], case["output"]
