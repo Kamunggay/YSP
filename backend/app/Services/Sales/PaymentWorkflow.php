@@ -13,6 +13,7 @@ use App\Http\Resources\PaymentResource;
 use App\Http\Resources\SalesInvoiceResource;
 use App\Http\Resources\SalesOrderResource;
 use App\Models\ActionReceipt;
+use App\Models\CustomerRelease;
 use App\Models\EvidenceRecord;
 use App\Models\FinancialResolutionObligation;
 use App\Models\Payment;
@@ -286,6 +287,21 @@ final class PaymentWorkflow
                 'reference' => null,
                 'material_version' => 1,
                 'state' => (string) ($obl->status ?? 'pending_stage4_resolution'),
+            ];
+        }
+        $releases = CustomerRelease::where('chapter_id', $chapterId)
+            ->where('so_id', $payment->so_id)
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->sharedLock()
+            ->get();
+        foreach ($releases as $rel) {
+            $records[] = [
+                'kind' => 'customer_release',
+                'id' => $rel->id,
+                'reference' => $rel->dr_reference,
+                'material_version' => (int) $rel->material_version,
+                'state' => (string) $rel->status,
             ];
         }
 

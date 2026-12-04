@@ -11,6 +11,7 @@ use App\Http\Resources\RepfResource;
 use App\Http\Resources\SalesInvoiceResource;
 use App\Http\Resources\SalesOrderResource;
 use App\Models\Buyer;
+use App\Models\CustomerRelease;
 use App\Models\FinancialResolutionObligation;
 use App\Models\Payment;
 use App\Models\PaymentCreditAllocation;
@@ -168,6 +169,21 @@ final class FinanceReportService
 
             $orderDate = CarbonImmutable::instance($so->created_at)->setTimezone('Asia/Manila')->format('Y-m-d');
 
+            $postedReleases = CustomerRelease::where('chapter_id', $chapterId)
+                ->where('so_id', $so->id)
+                ->where('status', 'posted')
+                ->orderBy('posted_at')
+                ->orderBy('id')
+                ->get()
+                ->map(fn (CustomerRelease $release): array => [
+                    'id' => $release->id,
+                    'dr_reference' => $release->dr_reference,
+                    'posted_at' => RepfResource::instant($release->posted_at),
+                    'status' => 'posted',
+                    'release_coverage_consumed_php' => BcMath::format((string) $release->total_consumed_coverage_php, 2),
+                ])
+                ->all();
+
             $orderRows[] = [
                 'so_id' => $so->id,
                 'buyer_id' => $so->buyer_id,
@@ -178,7 +194,7 @@ final class FinanceReportService
                 'verified_official_receipts' => $verifiedPayments->map(fn (Payment $p) => PaymentResource::financeReportReceipt($p))->all(),
                 'credit_allocations' => $allocations->map(fn (PaymentCreditAllocation $a) => PaymentResource::allocationArray($a))->all(),
                 'lines' => $lineSummaries,
-                'posted_customer_releases' => [],
+                'posted_customer_releases' => $postedReleases,
                 'remaining_balance_due_php' => $remainingDue,
                 'financial_resolution_obligations' => $so->financialResolutionObligations
                     ->sortBy('created_at')
