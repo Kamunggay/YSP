@@ -5484,9 +5484,9 @@ cases:
         chapter_id: 60000000-0000-4000-8000-000000000001
         adj_id: d5000000-0000-4000-8000-000000000022
       body:
-        expected_version: 5
-        handover_id: d5000000-0000-4000-8000-0000000000f1
-        acknowledgment_id: d5000000-0000-4000-8000-0000000000fe
+        expected_version: 8
+        handover_id: d5000000-0000-4000-8000-000000000ad1
+        acknowledgment_id: d5000000-0000-4000-8000-000000000ad2
       headers:
         X-Action-Key: d5000000-0000-4000-8000-0000000003b8
     response:
@@ -5514,7 +5514,7 @@ cases:
         claimed_quantity: '1'
       reference_number: CEBADJ-2026-000034
       status: posted_pending_followup
-      version: 5
+      version: 8
       material_version: 1
       prepared_by:
         user_id: d5000000-0000-4000-8000-000000000001
@@ -5558,10 +5558,11 @@ cases:
         requires_independent_co_approver: false
         blockers: []
         eligible_slots_for_actor: []
-      movement_ids: []
+      movement_ids:
+      - d5000000-0000-4000-8000-000000000ad6
       followups:
         replacement_pending: true
-        quarantine_pending: false
+        quarantine_pending: true
         financial_pending: true
         supplier_pending: false
       posted_at: '2026-12-05T08:00:00.000000Z'
@@ -5600,14 +5601,14 @@ cases:
           sha256: '0000000000000000000000000000000000000000000000000000000000000033'
       buyer_balance_due_php: '10.00'
       refundable_php: '0.00'
-      financial_resolution_id: null
+      financial_resolution_id: d5000000-0000-4000-8000-000000000ad7
       replacement_entitlement:
       - source_line_id: d5000000-0000-4000-8000-000000000036
         variant_id: d5000000-0000-4000-8000-000000000064
         quantity: '1'
         unit_value_php: '50.00'
       replacement_handover:
-        id: d5000000-0000-4000-8000-0000000000f1
+        id: d5000000-0000-4000-8000-000000000ad1
         status: matched
         material:
           adj_id: d5000000-0000-4000-8000-000000000022
@@ -5625,31 +5626,32 @@ cases:
         snapshot:
           target:
             purpose: adj_replacement_acknowledgment
-            record_id: d5000000-0000-4000-8000-0000000000f1
+            record_id: d5000000-0000-4000-8000-000000000ad1
           material_version: 1
           sha256: 183ada3de9cf595c470bde495c02159f8f9ef19d5e5f305d2d9db64bb409c499
         acknowledgment:
           snapshot:
             target:
               purpose: adj_replacement_acknowledgment
-              record_id: d5000000-0000-4000-8000-0000000000f1
+              record_id: d5000000-0000-4000-8000-000000000ad1
             material_version: 1
             sha256: 183ada3de9cf595c470bde495c02159f8f9ef19d5e5f305d2d9db64bb409c499
           bytes:
-            evidence_id: d5000000-0000-4000-8000-0000000000fb
-            version_id: d5000000-0000-4000-8000-0000000000fc
+            evidence_id: d5000000-0000-4000-8000-000000000ad3
+            version_id: d5000000-0000-4000-8000-000000000ad4
             attachments:
-            - attachment_id: d5000000-0000-4000-8000-0000000000fd
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+            - attachment_id: d5000000-0000-4000-8000-000000000ad5
+              sha256: 0000000000000000000000000000000000000000000000000000000000000ad4
           recipient_id: d5000000-0000-4000-8000-00000000000f
           acknowledged_at: '2026-12-05T08:00:00.000000Z'
-          acknowledgment_id: d5000000-0000-4000-8000-0000000000fe
+          acknowledgment_id: d5000000-0000-4000-8000-000000000ad2
           matched_by: d5000000-0000-4000-8000-000000000002
           matched_at: '2026-12-05T08:00:00.000000Z'
         mode: canvas_signature
         posted_at: null
         movement_ids: []
     facts:
+      previously_verified_payment_became_ineligible: true
       additional_payment_verified: false
   - name: stage4-05-receipt-1-findAdjOperationByKey
     operationId: findAdjOperationByKey

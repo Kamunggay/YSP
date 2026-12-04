@@ -714,10 +714,25 @@ def check_adj_case(case, before, rules, policy):
             raise ValueError(f"{name}: independence rejection requires an excluded actor")
         if code == "dual_approval_incomplete" and not before["approval_route"]["remaining_slots"]:
             raise ValueError(f"{name}: incomplete approval example has all slots filled")
-        if code == "additional_payment_unverified" and (
-            Decimal(before["buyer_balance_due_php"]) <= 0 or facts["additional_payment_verified"]
-        ):
-            raise ValueError(f"{name}: payment rejection must have an outstanding unverified balance")
+        if code == "additional_payment_unverified":
+            handover = before["replacement_handover"]
+            material = handover["material"]
+            canonical = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            snapshot = handover["snapshot"]
+            if (
+                Decimal(before["buyer_balance_due_php"]) <= 0 or facts["additional_payment_verified"]
+                or not facts["previously_verified_payment_became_ineligible"]
+                or before["financial_resolution_id"] is None or handover["status"] != "matched"
+                or before["version"] != request["expected_version"] or handover["id"] != request["handover_id"]
+                or handover["acknowledgment"]["acknowledgment_id"] != request["acknowledgment_id"]
+                or handover["acknowledgment"]["snapshot"] != snapshot
+                or material["adj_id"] != before["id"] or material["adj_reference"] != before["reference_number"]
+                or material["adj_material_version"] != before["material_version"]
+                or snapshot["target"]["record_id"] != handover["id"]
+                or snapshot["sha256"] != hashlib.sha256(canonical).hexdigest()
+            ):
+                raise ValueError(f"{name}: payment recheck must reject an otherwise valid matched handover")
+
         return
 
     adj = response["body"]["data"]
@@ -1194,6 +1209,8 @@ def main():
             before = case.get("before")
             if isinstance(before, str):
                 before = http_cases[before]["response"]["body"]["data"]
+            elif before is not None:
+                check_value("#/components/schemas/Adj", before, name + " prior ADJ")
             check_adj_case(case, before, adj_transitions, adj_policy)
             if case["operationId"] == "matchAdjReplacementAcknowledgment" and status == "200":
                 adj_modes.add(request["body"]["mode"])
