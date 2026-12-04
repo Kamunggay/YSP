@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import json
 import re
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from importlib.metadata import version
 from pathlib import Path
 
@@ -238,6 +238,82 @@ def check_booth_transition(case, transitions):
         expected = transitions["checkout"][operation].get(before["checkout_status"])
     if expected != data["status"]:
         raise ValueError(f"{operation}: worked state disagrees with booth transition")
+
+
+BOOTH_SALE_OPERATIONS = {"recordBoothLiveSale", "recordBoothManualSale"}
+
+
+def check_sale_references(case):
+    request = case["request"]["body"]
+    payment = request["payment"]
+    fields = ("payment_account_id", "channel_transaction_reference")
+    if payment["channel"] == "gcash" and any(
+        all(payment[field] == previous[field] for field in fields)
+        for previous in case.get("prior_payment_references", [])
+    ):
+        raise ValueError("duplicate_payment_reference")
+    if [request.get("manual_or_book_id"), request.get("manual_or_number")] in case.get("prior_manual_receipts", []):
+        raise ValueError("duplicate_manual_or_reference")
+
+
+def check_booth_sale(case):
+    request = case["request"]["body"]
+    sale = case["response"]["body"]["data"]
+    line_keys = ("variant_id", "quantity")
+    lines = [{key: line[key] for key in line_keys} for line in sale["lines"]]
+    if lines != request["lines"] or len({line["variant_id"] for line in lines}) != len(lines):
+        raise ValueError("sale lines must match distinct requested variants")
+    for line in sale["lines"]:
+        quantity = Decimal(line["quantity"])
+        price = Decimal(line["unit_price_php"])
+        if (
+            quantity <= 0
+            or -quantity.as_tuple().exponent != line["quantity_scale"]
+            or (quantity * price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) != Decimal(line["line_total_php"])
+        ):
+            raise ValueError("sale line precision, quantity or approved price total diverges")
+    total = sum(Decimal(line["line_total_php"]) for line in sale["lines"])
+    if total != Decimal(sale["total_php"]) or total != Decimal(request["payment"]["amount_php"]):
+        raise ValueError("verified payment must equal the sale total")
+    if any(sale["payment"][key] != value for key, value in request["payment"].items()):
+        raise ValueError("verified payment must retain the submitted payment facts")
+    check_sale_references(case)
+    before, after = case["before"], case["after"]
+    if before["stockroom_usable"] != after["stockroom_usable"]:
+        raise ValueError("Track 2 sale debited stockroom a second time")
+    if Decimal(before["booth_usable"]) - Decimal(after["booth_usable"]) != sum(
+        Decimal(line["quantity"]) for line in lines
+    ) or Decimal(after["booth_usable"]) < 0:
+        raise ValueError("Track 2 sale must debit booth custody exactly once")
+    if case["operationId"] == "recordBoothManualSale":
+        if (
+            sale["entry_mode"] != "manual_outage"
+            or any(sale[key] != request[key] for key in ("manual_or_book_id", "manual_or_number", "original_sold_at", "evidence"))
+            or sale["original_sold_at"] > sale["entered_at"]
+        ):
+            raise ValueError("manual sale must retain its paper receipt, evidence and both clocks")
+    elif sale["entry_mode"] != "live" or sale["entered_at"] != sale["original_sold_at"]:
+        raise ValueError("live sale must use the commit time as sale time")
+
+
+def check_manual_or_reconciliation(book):
+    reconciliation = book["reconciliation"]
+    if reconciliation is None:
+        return
+    tail = reconciliation["tail"]
+    first_unused = book["end_number"] + 1 if tail["all_used"] else tail["first_unused_number"]
+    voids = book["voided_receipts"]
+    used = book["used_numbers"] + [slip["manual_or_number"] for slip in voids + book["resolved_exceptions"]]
+    if (
+        not book["start_number"] <= first_unused <= book["end_number"] + int(tail["all_used"])
+        or len(used) != len(set(used))
+        or any(not book["start_number"] <= number < first_unused for number in used)
+        or reconciliation["reconciled_by"] in {
+            book["allocated_by"], book["issued_to_user_id"], *(slip["voided_by"] for slip in voids)
+        }
+        or sorted(set(range(book["start_number"], first_unused)) - set(used)) != book["missing_numbers"]
+    ):
+        raise ValueError("manual OR reconciliation must keep an independent, disjoint and complete sequence")
 
 
 def main():
@@ -523,6 +599,10 @@ def main():
         "readFinanceOperation",
         "readProcurementOperation",
     }
+    trading_transitions = document["x-stage4-booth-trading-transitions"]
+    booth_sales = {}
+    manual_evidence = {}
+    expected_manual_bindings = {}
     for case in examples["cases"]:
         name = case["name"]
         if name in names:
@@ -623,6 +703,33 @@ def main():
                 Decimal(before["authorized_float_php"]), Decimal(before["policy_ceiling_php"])
             ) or Decimal(movement["float_outstanding_php"]) != expected:
                 raise ValueError(f"{name}: float movement, authorization or policy ceiling diverged")
+        if case["operationId"] in BOOTH_SALE_OPERATIONS:
+            if status == "201":
+                check_booth_sale(case)
+                sale = response["body"]["data"]
+                booth_sales[sale["id"]] = case
+                transitions = trading_transitions["sale_booth_states"][case["operationId"]]
+                if transitions[case["before"]["booth_status"]] != case["after"]["booth_status"]:
+                    raise ValueError(f"{name}: booth trading transition diverges")
+            elif case.get("before") != case.get("after"):
+                raise ValueError(f"{name}: rejected sale changed custody")
+        if "book_state_before" in case:
+            book = response["body"]["data"]
+            state = "open" if book["reconciliation"] is None else (
+                "missing_slips" if book["missing_numbers"] else "reconciled"
+            )
+            action = request["body"].get("action", case["operationId"])
+            allowed = trading_transitions["manual_books"][action][case["book_state_before"]]
+            if state not in allowed:
+                raise ValueError(f"{name}: booklet transition diverges")
+            check_manual_or_reconciliation(book)
+            manual_evidence[book["id"]] = book
+        if status.startswith("2") and case["operationId"] in {
+            "recordBoothManualSale", "voidBoothManualOrReceipt", "reconcileBoothManualOrBook"
+        } and "evidence" in request["body"]:
+            body = request["body"]
+            book_id = body.get("manual_or_book_id", request["path"].get("book_id"))
+            expected_manual_bindings[case["operationId"]] = (request["path"], book_id, body)
         if "content" in definition:
             response_media = response.get("media_type", "application/json")
             check_value(
@@ -643,6 +750,14 @@ def main():
                     approval_slot = "operational_approval" if receipt["operation_name"] == "approveBoothOperational" else "financial_approval"
                     if receipt["actor_id"] != result[approval_slot]["actor_id"]:
                         raise ValueError(f"{name}: receipt actor differs from booth approver")
+                if receipt["operation_name"] in BOOTH_SALE_OPERATIONS:
+                    posted = booth_sales[result["id"]]
+                    if (
+                        result != posted["response"]["body"]["data"]
+                        or receipt["action_key"] != posted["request"]["headers"]["X-Action-Key"]
+                        or receipt["actor_id"] != result["recorded_by"]
+                    ):
+                        raise ValueError(f"{name}: recovery must resolve the original sale")
                 if receipt["operation_name"] == "recordBoothFloatMovement" and receipt["actor_id"] != result["verified_by"]:
                     raise ValueError(f"{name}: receipt actor differs from Finance verifier")
                 if case["operationId"] in recovery_by_key_ops:
@@ -753,8 +868,17 @@ def main():
     ceb = participants.get("checkEvidenceBinding", {})
     if ceb.get("public_http_route_permitted") is not False or ceb.get("public_readiness_token_route_permitted") is not False:
         raise ValueError("checkEvidenceBinding must explicitly forbid public HTTP and readiness-token routes")
+    sale_inventory = participants["postBoothSaleInventory"]
+    if (
+        sale_inventory["public_http_route_permitted"] is not False
+        or sale_inventory["source_free_posting_permitted"] is not False
+        or set(sale_inventory["callers"]) != BOOTH_SALE_OPERATIONS
+    ):
+        raise ValueError("Booth sale inventory must be internal and source-bound")
     participant_coverage = set()
     checkout_evidence_bindings = {}
+    manual_bound_versions = set()
+    manual_confirmations = set()
     for case in examples.get("participant_cases", []):
         name = case["name"]
         if name in names:
@@ -764,6 +888,18 @@ def main():
         participant = participants[participant_id]
         check_value(participant["input"]["$ref"], case["input"], name + " input", case.get("input_valid", True))
         check_value(participant["output"]["$ref"], case["output"], name + " output")
+        if participant_id == "postBoothSaleInventory":
+            intent, output = case["input"], case["output"]
+            posted = booth_sales[intent["sale_id"]]
+            sale = posted["response"]["body"]["data"]
+            if (
+                intent["lines"] != posted["request"]["body"]["lines"]
+                or intent["lines"] != output["booth_debits"]
+                or intent["chapter_id"] != posted["request"]["path"]["chapter_id"]
+                or any(intent[key] != output[key] for key in ("sale_id", "booth_id", "event_id"))
+                or any(intent[key] != sale[key] for key in ("booth_id", "event_id"))
+            ):
+                raise ValueError(f"{name}: booth debits must match the committed sale in the same event")
         if participant_id == "prepareBoothCheckoutInventory":
             checkout = case["input"]["checkout"]
             material = checkout["material"]
@@ -790,6 +926,37 @@ def main():
                 )
             ):
                 raise ValueError(f"{name}: movement must match the current signed RF reservation material")
+        if participant_id == "checkEvidenceBinding" and "material" in case:
+            rules = document["x-stage4-manual-or-evidence"]
+            material, supplied, result = case["material"], case["input"], case["output"]
+            check_value(rules["material"]["$ref"], material, name + " immutable slip material")
+            route, book_id, body = expected_manual_bindings.pop(case["operation"])
+            booklet = manual_evidence[book_id]
+            expected_material = {
+                "chapter_id": route["chapter_id"], "booth_id": route["booth_id"], "book_id": book_id,
+                "series_prefix": booklet["series_prefix"], "manual_or_number": body["manual_or_number"],
+            }
+            canonical = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            snapshot = {
+                "target": {"purpose": rules["target_purpose"], "record_id": book_id},
+                "sha256": hashlib.sha256(canonical).hexdigest(), "material_version": booklet["material_version"],
+            }
+            evidence_version = body["evidence"]["version_id"]
+            if (
+                material != expected_material
+                or supplied["chapter_id"] != route["chapter_id"]
+                or supplied["snapshot"] != snapshot
+                or supplied["required_bytes"] != body["evidence"]
+                or supplied["acknowledgment"] is not None
+                or result["outcome"] != "ready"
+                or result["binding"] != body["evidence"]
+                or result["snapshot"] != snapshot
+                or result["acknowledgment_id"] in manual_confirmations
+                or evidence_version in manual_bound_versions
+            ):
+                raise ValueError(f"{name}: stale, reused or mismatched manual slip binding")
+            manual_bound_versions.add(evidence_version)
+            manual_confirmations.add(result["acknowledgment_id"])
         if participant_id == "checkEvidenceBinding" and name.startswith("stage4-02-checkout-binding-"):
             mode = name.removeprefix("stage4-02-checkout-binding-")
             binding_input, binding_output = case["input"], case["output"]
@@ -813,6 +980,8 @@ def main():
         or len({ack["bytes"]["evidence_id"] for ack in checkout_evidence_bindings.values()}) != len(evidence_modes)
     ):
         raise ValueError("Both checkout signature modes require distinct, worked evidence bindings")
+    if expected_manual_bindings:
+        raise ValueError("Missing worked paper binding for a manual OR action")
     if participant_coverage != participants.keys():
         raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
 
@@ -873,7 +1042,43 @@ def main():
             "buyer-deposit procurement for a booth RF",
         )
 
+        live_case = next(c for c in booth_sales.values() if c["operationId"] == "recordBoothLiveSale")
+        manual_case = next(c for c in booth_sales.values() if c["operationId"] == "recordBoothManualSale")
+        manual_sale = manual_case["response"]["body"]["data"]
+        run_structural_probe(
+            lambda: check_booth_sale(live_case | {"after": live_case["after"] | {"stockroom_usable": "470"}}),
+            "second stockroom deduction on booth sale",
+        )
+        run_structural_probe(
+            lambda: check_sale_references(manual_case | {
+                "prior_manual_receipts": [[manual_sale["manual_or_book_id"], manual_sale["manual_or_number"]]]
+            }),
+            "duplicate manual OR reference",
+        )
+        cross_chapter = next(c for c in examples["cases"] if c["name"] == "stage4-03-duplicate-gcash")
+        run_structural_probe(
+            lambda: check_sale_references(manual_case | {
+                "prior_payment_references": cross_chapter["prior_payment_references"]
+            }),
+            "duplicate cross-chapter GCash reference",
+        )
+
         schema_probes = [
+            (
+                "#/components/schemas/BoothManualSaleResult",
+                live_case["response"]["body"],
+                "live sale success returned from the outage endpoint",
+            ),
+            (
+                "#/components/schemas/BoothManualSale",
+                manual_sale | {"electronic_or_issued": True},
+                "second electronic OR on manual sale",
+            ),
+            (
+                "#/components/schemas/BoothSale",
+                manual_sale | {"payment": manual_sale["payment"] | {"verified": False}},
+                "unverified GCash treated as paid",
+            ),
             (
                 "#/components/schemas/ValidationError",
                 {
