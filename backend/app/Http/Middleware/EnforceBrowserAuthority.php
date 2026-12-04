@@ -19,7 +19,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnforceBrowserAuthority
 {
-    public function handle(Request $request, Closure $next, ?string $budget = null, ?string $isolation = null): Response
+    public function handle(Request $request, Closure $next, ?string $budget = null, ?string $isolation = null, int $attempts = 1): Response
     {
         if ($request->isMethod('GET') && DB::transactionLevel() > 0 && ($user = $request->attributes->get(NotificationSubjectRead::class)) instanceof User) {
             $request->setUserResolver(fn () => $user);
@@ -50,7 +50,7 @@ class EnforceBrowserAuthority
                 };
             }
             if ($budget !== 'evidence' || $request->route()?->getActionMethod() !== 'retrieveAttachment') {
-                return $this->authorize($request, $next, $budget, $ipDelay, $namespace);
+                return $this->authorize($request, $next, $budget, $ipDelay, $namespace, attempts: $attempts);
             }
 
             return $this->fencedDownload($request, $next, $ipDelay, $namespace);
@@ -108,6 +108,7 @@ class EnforceBrowserAuthority
         ?int $ipDelay,
         string $namespace,
         bool $countAccountAttempt = true,
+        int $attempts = 1,
     ): Response {
         try {
             $response = DB::transaction(function () use ($request, $next, $budget, $ipDelay, $namespace, $countAccountAttempt) {
@@ -153,7 +154,7 @@ class EnforceBrowserAuthority
                 }
 
                 return $response;
-            });
+            }, $attempts);
         } catch (HttpResponseException $exception) {
             $response = $exception->getResponse();
         } catch (ContractException $denied) {

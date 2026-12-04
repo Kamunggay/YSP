@@ -4,165 +4,48 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Stage3B;
 
-use App\Models\AuditLog;
-use App\Models\Buyer;
-use App\Models\CatalogueItem;
-use App\Models\CatalogueLocation;
-use App\Models\CatalogueUnit;
-use App\Models\CatalogueVariant;
-use App\Models\Chapter;
+use App\Http\Middleware\EnforceStageOneAction;
+use App\Models\ActionReceipt;
 use App\Models\ChapterMembership;
+use App\Models\CustomerRelease;
+use App\Models\CustomerReleaseHistory;
 use App\Models\CustomerReleaseMovement;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\InventoryLot;
-use App\Models\Payment;
-use App\Models\PaymentCreditAllocation;
-use App\Models\PolicyRecord;
-use App\Models\SalesOrder;
-use App\Models\SalesOrderLine;
-use App\Models\SoReservationLotInterval;
-use App\Models\SoStockReservation;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
-use App\Models\User;
-use App\Services\Inventory\PhysicalPostingService;
+use App\Services\Inventory\Participants\CustomerReleaseInventoryParticipant;
 use App\Services\Shared\CanonicalJson;
+use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use OTPHP\TOTP;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpFoundation\Response;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
 
 class Stage3BCustomerReleasePostingTest extends TestCase
 {
     use AuthenticatesBrowserOfficer;
+    use CustomerReleaseFixtures;
     use RefreshDatabase;
-
-    private string $chapterId;
-
-    private string $headId;
-
-    private string $dispatchId;
-
-    private string $financeId;
-
-    private string $buyerId;
-
-    private string $itemId;
-
-    private string $variantId;
-
-    private string $unitId;
-
-    private string $locationId;
-
-    private string $lotId;
-
-    private string $basisSegmentId;
 
     protected function setUp(): void
     {
         parent::setUp();
-        Storage::fake('evidence');
 
-        $this->chapterId = (string) Str::uuid();
-        Chapter::create(['id' => $this->chapterId, 'code' => 'CEB-3B-POST', 'name' => 'Cebu', 'status' => 'live', 'version' => 1]);
-        $this->headId = $this->createOfficer('head.post@ysp.invalid', ['CHAPTER_HEAD']);
-        $this->dispatchId = $this->createOfficer('dispatch.post@ysp.invalid', ['DISPATCH']);
-        $this->financeId = $this->createOfficer('finance.post@ysp.invalid', ['FINANCE']);
-
-        $this->buyerId = (string) Str::uuid();
-        Buyer::create([
-            'id' => $this->buyerId,
-            'chapter_id' => $this->chapterId,
-            'buyer_type' => 'external',
-            'name' => 'Buyer Post',
-            'display_name' => 'Buyer Post',
-            'organization_name' => 'Buyer Post Coop',
-            'contact_person' => 'Buyer Post',
-            'phone' => '+63-917-555-0122',
-            'email' => 'post@coop.invalid',
-            'address' => 'Cebu',
-            'status' => 'active',
-            'version' => 1,
-            'material_version' => 1,
-            'created_by' => $this->dispatchId,
-        ]);
-
-        $this->unitId = (string) Str::uuid();
-        CatalogueUnit::create([
-            'id' => $this->unitId,
-            'chapter_id' => $this->chapterId,
-            'code' => 'PCS',
-            'name' => 'Pieces',
-            'quantity_kind' => 'piece',
-            'quantity_scale' => 0,
-            'state' => 'active',
-            'material_version' => 1,
-        ]);
-        $this->itemId = (string) Str::uuid();
-        CatalogueItem::create([
-            'id' => $this->itemId,
-            'chapter_id' => $this->chapterId,
-            'code' => 'SHIRT',
-            'name' => 'Shirt',
-            'unit_id' => $this->unitId,
-            'state' => 'active',
-            'material_version' => 1,
-        ]);
-        $this->variantId = (string) Str::uuid();
-        CatalogueVariant::create([
-            'id' => $this->variantId,
-            'chapter_id' => $this->chapterId,
-            'item_id' => $this->itemId,
-            'code' => 'SHIRT-L',
-            'sku' => 'SHIRT-L',
-            'name' => 'Large',
-            'label' => 'Large',
-            'unit_id' => $this->unitId,
-            'quantity_scale' => 0,
-            'state' => 'active',
-            'material_version' => 1,
-        ]);
-        $this->locationId = (string) Str::uuid();
-        CatalogueLocation::create([
-            'id' => $this->locationId,
-            'chapter_id' => $this->chapterId,
-            'code' => 'STK-A',
-            'name' => 'Main Stockroom',
-            'kind' => 'stockroom',
-            'state' => 'active',
-            'material_version' => 1,
-        ]);
-
-        app(PhysicalPostingService::class)->createPosting(
-            $this->chapterId,
-            'IPC',
-            (string) Str::uuid(),
-            $this->dispatchId,
-            [[
-                'variant_id' => $this->variantId,
-                'unit_id' => $this->unitId,
-                'location_id' => $this->locationId,
-                'condition' => 'USABLE',
-                'custody' => 'STOCKROOM',
-                'lot_code' => 'LOT-POST-1',
-                'quantity' => 5,
-            ]]
-        );
-        $lot = InventoryLot::where('chapter_id', $this->chapterId)->where('lot_code', 'LOT-POST-1')->firstOrFail();
-        $this->lotId = $lot->id;
-        $this->basisSegmentId = (string) $lot->basis_segment_id;
-
-        $this->seedDrSeriesPolicy();
+        $this->seedCustomerReleaseFixtures();
     }
 
     public function test_dual_mode_acknowledgment_post_revision_mismatch_and_atomic_nine_step_post(): void
     {
         ['so' => $so, 'line' => $line, 'reservation' => $res] = $this->seedProtectedSo('CEBSO-2026-000201', '5', '100.00');
+        $line->update(['demand_state' => 'backorder_replenished_protected']);
+        $res->update(['status' => 'backorder_replenished_protected']);
         $alloc = $this->seedVerifiedAllocation($so->id, $line->id, '500.00');
         $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
 
@@ -312,14 +195,17 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $so->update(['material_version' => 1]);
 
         // Post Batch 1 atomically (9-step sequence)
-        $posted1 = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
-            ->postJson("{$base}/customer-releases/{$rel1Id}/post", [
-                'expected_version' => 3,
-                'expected_material_version' => 1,
-                'expected_so_version' => 1,
-                'expected_so_material_version' => 1,
-                'acknowledgment_id' => $ack1Id,
-            ])
+        $uri1 = "{$base}/customer-releases/{$rel1Id}/post";
+        $key = (string) Str::uuid();
+        $postPayload = [
+            'expected_version' => 3,
+            'expected_material_version' => 1,
+            'expected_so_version' => 1,
+            'expected_so_material_version' => 1,
+            'acknowledgment_id' => $ack1Id,
+        ];
+        $posted1 = $this->asBrowserOfficer($this->dispatchId, $key)
+            ->postJson($uri1, $postPayload)
             ->assertOk()
             ->assertHeader('Cache-Control', 'no-store')
             ->assertJsonPath('data.status', 'posted')
@@ -328,6 +214,17 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ->assertJsonPath('data.posting.so_status_after', 'partially_fulfilled')
             ->assertJsonPath('data.posting.so_version_after', 2)
             ->assertJsonPath('data.posting.rop_visibility_refreshed', true);
+
+        $replayed = $this->asBrowserOfficer($this->dispatchId, $key)->postJson($uri1, $postPayload)
+            ->assertOk()->assertHeader('X-Action-Replayed', 'true');
+        $this->assertSame(CanonicalJson::encode($posted1->json()), CanonicalJson::encode($replayed->json()));
+        $this->asBrowserOfficer($this->dispatchId, $key)
+            ->postJson($uri1, array_replace($postPayload, ['expected_version' => 4]))
+            ->assertConflict()->assertJsonPath('error.code', 'action_key_conflict');
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($uri1, $postPayload)
+            ->assertConflict()->assertJsonPath('error.code', 'already_posted');
+        $this->assertSame('3.000000', $res->fresh()->quantity_active);
+        $this->assertSame('backorder_replenished_protected', $res->fresh()->status);
 
         $this->assertSame('200.00', (string) $alloc->fresh()->consumed_release_coverage_php);
         $this->assertSame('300.00', (string) $alloc->fresh()->unconsumed_release_coverage_php);
@@ -508,270 +405,164 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $this->assertSame($outboxBefore, DomainNotificationOutbox::count());
     }
 
-    /** @return array<string, mixed> */
-    private function uploadEvidence(string $releaseId, string $filename, string $mediaType, string $bytes): array
+    public function test_release_requires_current_approved_so(): void
     {
-        $res = $this->sendRawMultipartPaper(
-            "/api/v1/chapters/{$this->chapterId}/evidence",
-            $this->dispatchId,
-            (string) Str::uuid(),
-            ['purpose' => 'customer_dr_acknowledgment', 'record_id' => $releaseId],
-            [['filename' => $filename, 'media_type' => $mediaType, 'bytes' => $bytes]],
-        )->assertCreated()->json('data');
+        ['so' => $so, 'line' => $line, 'reservation' => $reservation] = $this->seedProtectedSo('CEBSO-2026-000208', '2', '100.00');
+        $credit = $this->seedVerifiedAllocation($so->id, $line->id, '200.00');
+        [$release, $post] = $this->signedRelease($so->id, $line->id, $reservation->id);
+        $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
 
-        return [
-            'evidence_id' => $res['evidence_id'],
-            'version_id' => $res['version_id'],
-            'attachments' => [[
-                'attachment_id' => $res['attachments'][0]['attachment_id'],
-                'sha256' => $res['attachments'][0]['sha256'],
-            ]],
-        ];
-    }
-
-    private function validPngBytes(bool $painted = true): string
-    {
-        $img = imagecreatetruecolor(64, 32);
-        if ($painted) {
-            imageline($img, 4, 18, 50, 8, 0xFFFFFF);
-        }
-        ob_start();
-        imagepng($img);
-        $bytes = (string) ob_get_clean();
-        imagedestroy($img);
-
-        return $bytes;
-    }
-
-    private function validJpegBytes(): string
-    {
-        $img = imagecreatetruecolor(64, 32);
-        ob_start();
-        imagejpeg($img);
-        $bytes = (string) ob_get_clean();
-        imagedestroy($img);
-
-        return $bytes;
-    }
-
-    /** @return array<string, mixed> */
-    private function preparePayload(string $soLineId, string $resId, string $offset, string $qty, int $soVersion = 1): array
-    {
-        return [
-            'expected_so_version' => $soVersion,
-            'expected_so_material_version' => 1,
-            'recipient_name' => 'Buyer Post',
-            'recipient_relationship' => 'buyer_self',
-            'recipient_id_presented' => null,
-            'handed_over_at' => '2026-12-04T02:00:00.000000Z',
-            'acknowledged_at' => null,
-            'recipient_accepts_partial' => true,
-            'lines' => [[
-                'so_line_id' => $soLineId,
-                'reservation_id' => $resId,
-                'release_quantity' => $qty,
-                'intervals' => [[
-                    'lot_id' => $this->lotId,
-                    'basis_segment_id' => $this->basisSegmentId,
-                    'offset_quantity' => $offset,
-                    'quantity' => $qty,
-                ]],
-            ]],
-            'notes' => 'Posting batch',
-        ];
-    }
-
-    private function seedDrSeriesPolicy(): void
-    {
-        $policyId = (string) Str::uuid();
-        $rules = ['document_kind' => 'DR', 'prefix' => 'CEBDR', 'year_basis' => 'Asia/Manila', 'sequence_width' => 6];
-        PolicyRecord::create([
-            'id' => $policyId,
-            'aggregate_id' => $policyId,
-            'chapter_id' => $this->chapterId,
-            'policy_code' => 'reference_series',
-            'policy_version' => 1,
-            'effective_from' => now()->subMinute(),
-            'effective_until' => null,
-            'rules_json' => $rules,
-        ]);
-        AuditLog::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $this->chapterId,
-            'user_id' => $this->headId,
-            'action' => 'controlled:recordPolicy',
-            'entity_type' => 'policy_record',
-            'entity_id' => $policyId,
-            'details' => [
-                'version' => 1,
-                'value_sha256' => CanonicalJson::sha256($rules),
-                'ownership' => 'operational',
-                'subject_id' => null,
-                'value_schema_reference' => '#/components/schemas/DrReferenceSeriesPolicyValue',
-                'approvals' => [['authority' => 'CHAPTER_HEAD', 'user_id' => $this->headId]],
-            ],
-        ]);
-    }
-
-    /** @return array{so: SalesOrder, line: SalesOrderLine, reservation: SoStockReservation} */
-    private function seedProtectedSo(string $soRef, string $qty, string $unitPrice): array
-    {
-        $so = SalesOrder::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $this->chapterId,
-            'buyer_id' => $this->buyerId,
-            'so_number' => $soRef,
-            'so_reference' => $soRef,
-            'buyer_snapshot' => [
-                'buyer_id' => $this->buyerId,
-                'buyer_material_version' => 1,
-                'buyer_type' => 'external',
-                'display_name' => 'Buyer Post',
-                'organization_name' => 'Buyer Post Coop',
-                'contact_person' => 'Buyer Post',
-                'phone' => '+63-917-555-0122',
-                'email' => 'post@coop.invalid',
-                'address' => 'Cebu',
-                'member_reference' => null,
-                'login_account_supported' => false,
-            ],
-            'status' => 'approved',
-            'version' => 1,
-            'material_version' => 1,
-            'created_by' => $this->dispatchId,
-        ]);
-        $line = SalesOrderLine::create([
-            'id' => (string) Str::uuid(),
-            'so_id' => $so->id,
-            'line_number' => 1,
-            'variant_id' => $this->variantId,
-            'unit_id' => $this->unitId,
-            'quantity_scale' => 0,
-            'ordered_quantity' => $qty,
-            'canonical_ordered_quantity' => $qty,
-            'reserved_quantity' => $qty,
-            'canonical_reserved_quantity' => $qty,
-            'demand_state' => 'reserved_paid_protected',
-            'approved_unit_price_php' => $unitPrice,
-            'effective_unit_price_php' => $unitPrice,
-            'line_net_php' => '500.00',
-        ]);
-        $res = SoStockReservation::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $this->chapterId,
-            'so_id' => $so->id,
-            'so_line_id' => $line->id,
-            'variant_id' => $this->variantId,
-            'unit_id' => $this->unitId,
-            'quantity_scale' => 0,
-            'status' => 'reserved_paid_protected',
-            'quantity_reserved' => $qty,
-            'quantity_consumed' => '0',
-            'quantity_released' => '0',
-            'quantity_active' => $qty,
-            'version' => 1,
-        ]);
-        SoReservationLotInterval::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $this->chapterId,
-            'so_reservation_id' => $res->id,
-            'so_id' => $so->id,
-            'so_line_id' => $line->id,
-            'lot_id' => $this->lotId,
-            'basis_segment_id' => $this->basisSegmentId,
-            'offset_quantity' => '0',
-            'quantity' => $qty,
-            'consumed_quantity' => '0',
-            'released_quantity' => '0',
-            'status' => 'active',
-        ]);
-
-        return ['so' => $so, 'line' => $line, 'reservation' => $res];
-    }
-
-    private function seedVerifiedAllocation(string $soId, string $soLineId, string $amountPhp): PaymentCreditAllocation
-    {
-        $pay = Payment::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $this->chapterId,
-            'so_id' => $soId,
-            'so_reference' => 'SO-REF',
-            'buyer_snapshot' => ['buyer_id' => $this->buyerId, 'display_name' => 'Buyer Post'],
-            'payment_account_id' => (string) Str::uuid(),
-            'payment_account_snapshot' => ['payment_account_id' => (string) Str::uuid(), 'channel' => 'cash', 'account_code' => 'CASH', 'label' => 'Cash'],
-            'channel' => 'cash',
-            'amount_php' => $amountPhp,
-            'or_reference' => 'CEBOR-2026-'.random_int(100000, 999999),
-            'allocated_total_php' => $amountPhp,
-            'unallocated_credit_php' => '0.00',
-            'status' => 'verified',
-            'version' => 1,
-            'material_version' => 1,
-            'buyer_paid_at' => now('UTC'),
-            'actual_received_at' => now('UTC'),
-            'submitted_by' => $this->dispatchId,
-            'submitted_by_json' => ['user_id' => $this->dispatchId, 'display_name' => 'Dispatch'],
-            'submitted_at' => now('UTC'),
-            'verified_by' => $this->financeId,
-            'verified_by_json' => ['user_id' => $this->financeId, 'display_name' => 'Finance'],
-            'verified_at' => now('UTC'),
-        ]);
-
-        return PaymentCreditAllocation::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $this->chapterId,
-            'payment_id' => $pay->id,
-            'or_reference' => $pay->or_reference,
-            'so_id' => $soId,
-            'so_line_id' => $soLineId,
-            'purpose' => 'release_coverage',
-            'amount_php' => $amountPhp,
-            'consumed_release_coverage_php' => '0.00',
-            'unconsumed_release_coverage_php' => $amountPhp,
-            'allocated_by' => $this->financeId,
-            'allocated_by_json' => ['user_id' => $this->financeId, 'display_name' => 'Finance'],
-            'allocated_at' => now('UTC'),
-        ]);
-    }
-
-    /** @param list<string> $duties */
-    private function createOfficer(string $email, array $duties): string
-    {
-        $id = (string) Str::uuid();
-        $user = User::create([
-            'id' => $id,
-            'public_id' => $email,
-            'name' => $email,
-            'email' => $email,
-            'password_hash' => hash('sha256', 'Password123!'),
-            'status' => 'active',
-            'version' => 1,
-        ]);
-        $user->mfaCredential()->create([
-            'secret' => '',
-            'encrypted_seed' => TOTP::generate()->getSecret(),
-            'is_confirmed' => true,
-        ]);
-        ChapterMembership::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $this->chapterId,
-            'user_id' => $id,
-            'membership_status' => 'active',
-            'version' => 1,
-        ]);
-        foreach ($duties as $duty) {
-            DutyGrant::create([
-                'id' => (string) Str::uuid(),
-                'chapter_id' => $this->chapterId,
-                'user_id' => $id,
-                'duty_code' => $duty,
-                'status' => 'active',
-                'is_alternate' => false,
-                'valid_from' => now()->subDay(),
-                'valid_until' => null,
-            ]);
+        foreach (['returned_for_revision', 'canceled'] as $index => $status) {
+            $version = $index + 2;
+            $so->update(['status' => $status, 'version' => $version]);
+            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+                ->postJson("{$base}/customer-releases/{$release}/post", array_replace($post, ['expected_so_version' => $version]))
+                ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+                ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $reservation->id, '0', '2', $version))
+                ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
         }
 
-        return $id;
+        $this->assertSame('200.00', $credit->fresh()->unconsumed_release_coverage_php);
+        $this->assertSame('2.000000', $reservation->fresh()->quantity_active);
+        $this->assertDatabaseCount('customer_release_movements', 0);
+        $this->assertDatabaseCount('customer_releases', 1);
+    }
+
+    public function test_coverage_must_be_current_and_allocated_to_the_signed_line(): void
+    {
+        ['so' => $so, 'line' => $line, 'reservation' => $reservation] = $this->seedProtectedSo('CEBSO-2026-000207', '2', '100.00');
+        $otherLine = $line->replicate();
+        $otherLine->fill(['line_number' => 2, 'demand_state' => 'reserved_unpaid'])->save();
+        $otherCredit = $this->seedVerifiedAllocation($so->id, $otherLine->id, '200.00');
+        $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $reservation->id, '0', '2'))
+            ->assertConflict()->assertJsonPath('error.code', 'insufficient_release_coverage');
+        $this->assertDatabaseCount('customer_releases', 0);
+
+        $credit = $this->seedVerifiedAllocation($so->id, $line->id, '200.00');
+        [$release, $payload] = $this->signedRelease($so->id, $line->id, $reservation->id);
+        $this->assertSame('0.00', $credit->fresh()->consumed_release_coverage_php);
+        $credit->update(['unconsumed_release_coverage_php' => '100.00']);
+        $receipts = ActionReceipt::count();
+        $notices = DomainNotificationOutbox::count();
+
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$release}/post", $payload)
+            ->assertConflict()->assertJsonPath('error.code', 'insufficient_release_coverage')
+            ->assertJsonPath('failed_intent_committed', false);
+        $this->assertSame('0.00', $credit->fresh()->consumed_release_coverage_php);
+        $this->assertSame('100.00', $credit->fresh()->unconsumed_release_coverage_php);
+        $this->assertSame('200.00', $otherCredit->fresh()->unconsumed_release_coverage_php);
+        $this->assertSame('2.000000', $reservation->fresh()->quantity_active);
+        $this->assertSame('0.000000', $line->fresh()->fulfilled_quantity);
+        $this->assertSame('acknowledged', CustomerRelease::findOrFail($release)->status);
+        $this->assertSame($receipts, ActionReceipt::count());
+        $this->assertSame($notices, DomainNotificationOutbox::count());
+        $this->assertDatabaseCount('customer_release_movements', 0);
+    }
+
+    public function test_late_inventory_failure_rolls_back_every_posting_effect(): void
+    {
+        ['so' => $so, 'line' => $line, 'reservation' => $reservation] = $this->seedProtectedSo('CEBSO-2026-000204', '2', '100.00');
+        $allocation = $this->seedVerifiedAllocation($so->id, $line->id, '200.00');
+        [$id, $payload] = $this->signedRelease($so->id, $line->id, $reservation->id);
+        $inventory = app(CustomerReleaseInventoryParticipant::class);
+        $outbox = DomainNotificationOutbox::count();
+        $history = CustomerReleaseHistory::count();
+        $receipts = ActionReceipt::count();
+        $this->mock(CustomerReleaseInventoryParticipant::class)
+            ->shouldReceive('prepareCustomerReleaseInventory')->once()
+            ->andReturnUsing(function ($input, $at) use ($inventory): array {
+                $this->assertSame('ready', $inventory->prepareCustomerReleaseInventory($input, $at)['outcome']);
+                $this->assertDatabaseCount('customer_release_movements', 1);
+
+                return ['outcome' => 'rejected', 'reason' => 'stock_ineligible'];
+            });
+
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}/customer-releases/{$id}/post", $payload)
+            ->assertConflict()->assertJsonPath('error.code', 'reservation_conflict')
+            ->assertJsonPath('failed_intent_committed', false);
+
+        $this->assertSame('0.00', $allocation->fresh()->consumed_release_coverage_php);
+        $this->assertSame('2.000000', $reservation->fresh()->quantity_active);
+        $this->assertSame('0.000000', $line->fresh()->fulfilled_quantity);
+        $this->assertSame(1, $so->fresh()->version);
+        $this->assertSame('5.000000', InventoryLot::findOrFail($this->lotId)->quantity_on_hand);
+        $this->assertSame('acknowledged', CustomerRelease::findOrFail($id)->status);
+        $this->assertSame($history, CustomerReleaseHistory::count());
+        $this->assertSame($receipts, ActionReceipt::count());
+        $this->assertSame($outbox, DomainNotificationOutbox::count());
+        $this->assertDatabaseCount('customer_release_movements', 0);
+    }
+
+    #[DataProvider('revocations')]
+    public function test_post_rechecks_authority_before_writes_or_replay(bool $membership, bool $replay): void
+    {
+        ['so' => $so, 'line' => $line, 'reservation' => $reservation] = $this->seedProtectedSo('CEBSO-2026-000205', '2', '100.00');
+        $this->seedVerifiedAllocation($so->id, $line->id, '200.00');
+        [$id, $payload] = $this->signedRelease($so->id, $line->id, $reservation->id);
+        $uri = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}/customer-releases/{$id}/post";
+        $key = (string) Str::uuid();
+        if ($replay) {
+            $this->asBrowserOfficer($this->dispatchId, $key)->postJson($uri, $payload)->assertOk();
+        }
+
+        $outbox = DomainNotificationOutbox::count();
+        $receipts = ActionReceipt::count();
+        $this->app->instance(EnforceStageOneAction::class, new class($membership, $this->dispatchId, $this->chapterId) extends EnforceStageOneAction
+        {
+            public function __construct(private bool $membership, private string $actor, private string $chapter) {}
+
+            public function handle(Request $request, Closure $next, string ...$actions): Response
+            {
+                return parent::handle($request, function (Request $request) use ($next) {
+                    $query = $this->membership ? ChapterMembership::query() : DutyGrant::query();
+                    $query->where('chapter_id', $this->chapter)->where('user_id', $this->actor)->update([$this->membership ? 'membership_status' : 'status' => 'revoked']);
+
+                    return $next($request);
+                }, ...$actions);
+            }
+        });
+
+        $this->asBrowserOfficer($this->dispatchId, $key)->postJson($uri, $payload)
+            ->assertStatus($membership ? 404 : 403)->assertHeaderMissing('X-Action-Replayed');
+        $this->assertSame($outbox, DomainNotificationOutbox::count());
+        $this->assertSame($receipts, ActionReceipt::count());
+        $this->assertDatabaseCount('customer_release_movements', $replay ? 1 : 0);
+    }
+
+    public static function revocations(): array
+    {
+        return [[true, false], [false, false], [true, true], [false, true]];
+    }
+
+    public function test_prepare_rejects_inexact_overlapping_and_ineligible_stock(): void
+    {
+        ['so' => $so, 'line' => $line, 'reservation' => $res] = $this->seedProtectedSo('CEBSO-2026-000203', '2', '100.00');
+        $this->seedVerifiedAllocation($so->id, $line->id, '200.00');
+        $uri = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/customer-releases";
+
+        $overlapping = $this->preparePayload($line->id, $res->id, '0', '2');
+        $overlapping['lines'][0]['intervals'][0]['quantity'] = '1';
+        $overlapping['lines'][0]['intervals'][] = $overlapping['lines'][0]['intervals'][0];
+
+        foreach ([$this->preparePayload($line->id, $res->id, '0.1', '1'), $overlapping] as $payload) {
+            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($uri, $payload)
+                ->assertConflict()
+                ->assertHeader('Cache-Control', 'no-store')
+                ->assertJsonPath('error.code', 'reservation_conflict')
+                ->assertJsonPath('failed_intent_committed', false)
+                ->assertJsonPath('current', null)
+                ->assertJsonPath('setup_blockers', []);
+        }
+
+        InventoryLot::findOrFail($this->lotId)->update(['immediately_allocatable' => false]);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson($uri, $this->preparePayload($line->id, $res->id, '0', '1'))
+            ->assertConflict()->assertJsonPath('error.code', 'reservation_conflict');
+        $this->assertDatabaseCount('customer_releases', 0);
     }
 }

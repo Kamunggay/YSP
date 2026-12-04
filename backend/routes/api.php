@@ -460,7 +460,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
 
     Route::post('/sales-orders/{so_id}/backorder-cost-approvals', [BackorderCostController::class, 'approve'])->name('approveBackorderProcurementCost')->middleware('stage-one.action:sales_orders.approve_backorder_cost');
     Route::post('/sales-orders/{so_id}/backorder-cost-reviews', [BackorderCostController::class, 'resolve'])->name('resolveBackorderCostExceedance')->middleware('stage-one.action:sales_orders.resolve_backorder_cost');
+});
 
+Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed,3', 'stage-one.chapter')->group(function () {
     Route::post('/sales-orders/{so_id}/customer-releases', [CustomerReleaseController::class, 'prepare'])->name('prepareCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');
     Route::put('/customer-releases/{release_id}', [CustomerReleaseController::class, 'revise'])->name('reviseCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');
     Route::post('/customer-releases/{release_id}/cancel', [CustomerReleaseController::class, 'cancel'])->name('cancelCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');

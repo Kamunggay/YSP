@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Delivery;
 
 use App\Exceptions\ContractException;
+use App\Http\BrowserSessionHttp;
 use App\Http\Requests\CustomerReleaseInput;
 use App\Http\Requests\OpeningDraftInput;
 use App\Http\Requests\RepfInput;
@@ -28,6 +29,7 @@ use App\Models\SoReservationLotInterval;
 use App\Models\SoStockReservation;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
+use App\Services\Inventory\CustomerReleaseStock;
 use App\Services\Inventory\Participants\CustomerReleaseInventoryParticipant;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Sales\Participants\CheckAndConsumeReleaseCoverageParticipantInterface;
@@ -39,6 +41,7 @@ use App\Services\Shared\SnapshotPage;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -69,6 +72,7 @@ final class CustomerReleaseService
         private readonly CheckEvidenceBindingParticipant $evidence,
         private readonly ConsumeSoReservationParticipantInterface $reservations,
         private readonly CustomerReleaseInventoryParticipant $inventory,
+        private readonly CustomerReleaseStock $stock,
     ) {}
 
     public function list(Request $request, string $soId): JsonResponse
@@ -150,18 +154,12 @@ final class CustomerReleaseService
 
         $scope = $this->actionScope($chapterId, $actor->id, 'prepareCustomerRelease', $actionKey);
         $fingerprint = CanonicalJson::sha256(['prepareCustomerRelease', $soUuid, $input]);
-        $receipts = ActionReceipt::where($scope);
 
-        if ($existing = (clone $receipts)->first()) {
-            return $this->replay($existing, $fingerprint);
-        }
-
-        try {
-            return DB::transaction(function () use ($soUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint, $receipts): JsonResponse {
-                if ($existing = (clone $receipts)->sharedLock()->first()) {
-                    return $this->replay($existing, $fingerprint);
-                }
-
+        return $this->mutate(
+            $request,
+            $scope,
+            $fingerprint,
+            function (string $operationId) use ($soUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $so = SalesOrder::where('chapter_id', $chapterId)
                     ->whereKey($soUuid)
@@ -171,6 +169,9 @@ final class CustomerReleaseService
 
                 if (! $so) {
                     throw new ContractException(404, 'resource_not_found', 'Sales Order not found.');
+                }
+                if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                    return $this->replay($existing, $fingerprint);
                 }
 
                 if ((int) $so->version !== (int) $input['expected_so_version']
@@ -252,20 +253,15 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'prepared', null, 'prepared', $officer, $input['notes'], $now);
 
                 $serialized = CustomerReleaseResource::serialize($release);
-                $this->storeReceipt($scope, $fingerprint, 'prepareCustomerRelease', $actionKey, $release, $serialized, 201, $now);
+                $this->storeReceipt($scope, $fingerprint, 'prepareCustomerRelease', $actionKey, $release, $serialized, 201, $now, $operationId);
                 $this->outbox->recordIntent('stage3.customer-release.changed.v1', $chapterId, $release->id, 1, 1, committedAt: $now);
 
                 return response()
                     ->json(['data' => $serialized], 201)
                     ->header('X-Action-Replayed', 'false')
                     ->header('Cache-Control', 'no-store');
-            });
-        } catch (UniqueConstraintViolationException) {
-            if ($existing = ActionReceipt::where($scope)->first()) {
-                return $this->replay($existing, $fingerprint);
-            }
-            throw $this->conflict('action_key_conflict', 'Action key already used.');
-        }
+            },
+        );
     }
 
     public function revise(Request $request, string $releaseId, string $actionKey): JsonResponse
@@ -278,22 +274,19 @@ final class CustomerReleaseService
 
         $scope = $this->actionScope($chapterId, $actor->id, 'reviseCustomerRelease', $actionKey);
         $fingerprint = CanonicalJson::sha256(['reviseCustomerRelease', $releaseUuid, $input]);
-        $receipts = ActionReceipt::where($scope);
 
-        if ($existing = (clone $receipts)->first()) {
-            return $this->replay($existing, $fingerprint);
-        }
-
-        try {
-            return DB::transaction(function () use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint, $receipts): JsonResponse {
-                if ($existing = (clone $receipts)->sharedLock()->first()) {
-                    return $this->replay($existing, $fingerprint);
-                }
-
+        return $this->mutate(
+            $request,
+            $scope,
+            $fingerprint,
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
                 if (! $release) {
                     throw new ContractException(404, 'resource_not_found', 'Customer Release not found.');
+                }
+                if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                    return $this->replay($existing, $fingerprint);
                 }
 
                 $current = CustomerReleaseResource::serialize($release);
@@ -387,20 +380,15 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'revised', $wasAcknowledged ? 'invalidated' : $fromStatus, $toStatus, $officer, $input['reason'], $now);
 
                 $serialized = CustomerReleaseResource::serialize($release->fresh());
-                $this->storeReceipt($scope, $fingerprint, 'reviseCustomerRelease', $actionKey, $release, $serialized, 200, $now);
+                $this->storeReceipt($scope, $fingerprint, 'reviseCustomerRelease', $actionKey, $release, $serialized, 200, $now, $operationId);
                 $this->outbox->recordIntent('stage3.customer-release.changed.v1', $chapterId, $release->id, $newVersion, $newMaterialVersion, committedAt: $now);
 
                 return response()
                     ->json(['data' => $serialized])
                     ->header('X-Action-Replayed', 'false')
                     ->header('Cache-Control', 'no-store');
-            });
-        } catch (UniqueConstraintViolationException) {
-            if ($existing = ActionReceipt::where($scope)->first()) {
-                return $this->replay($existing, $fingerprint);
-            }
-            throw $this->conflict('action_key_conflict', 'Action key already used.');
-        }
+            },
+        );
     }
 
     public function cancel(Request $request, string $releaseId, string $actionKey): JsonResponse
@@ -413,22 +401,19 @@ final class CustomerReleaseService
 
         $scope = $this->actionScope($chapterId, $actor->id, 'cancelCustomerRelease', $actionKey);
         $fingerprint = CanonicalJson::sha256(['cancelCustomerRelease', $releaseUuid, $input]);
-        $receipts = ActionReceipt::where($scope);
 
-        if ($existing = (clone $receipts)->first()) {
-            return $this->replay($existing, $fingerprint);
-        }
-
-        try {
-            return DB::transaction(function () use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint, $receipts): JsonResponse {
-                if ($existing = (clone $receipts)->sharedLock()->first()) {
-                    return $this->replay($existing, $fingerprint);
-                }
-
+        return $this->mutate(
+            $request,
+            $scope,
+            $fingerprint,
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
                 if (! $release) {
                     throw new ContractException(404, 'resource_not_found', 'Customer Release not found.');
+                }
+                if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                    return $this->replay($existing, $fingerprint);
                 }
 
                 $current = CustomerReleaseResource::serialize($release);
@@ -463,7 +448,7 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'canceled', $fromStatus, 'canceled', $officer, $input['reason'], $now);
 
                 $serialized = CustomerReleaseResource::serialize($release->fresh());
-                $this->storeReceipt($scope, $fingerprint, 'cancelCustomerRelease', $actionKey, $release, $serialized, 200, $now);
+                $this->storeReceipt($scope, $fingerprint, 'cancelCustomerRelease', $actionKey, $release, $serialized, 200, $now, $operationId);
                 $this->outbox->recordIntent(
                     'stage3.customer-release.changed.v1',
                     $chapterId,
@@ -477,13 +462,8 @@ final class CustomerReleaseService
                     ->json(['data' => $serialized])
                     ->header('X-Action-Replayed', 'false')
                     ->header('Cache-Control', 'no-store');
-            });
-        } catch (UniqueConstraintViolationException) {
-            if ($existing = ActionReceipt::where($scope)->first()) {
-                return $this->replay($existing, $fingerprint);
-            }
-            throw $this->conflict('action_key_conflict', 'Action key already used.');
-        }
+            },
+        );
     }
 
     public function matchAcknowledgment(Request $request, string $releaseId, string $actionKey): JsonResponse
@@ -496,22 +476,19 @@ final class CustomerReleaseService
 
         $scope = $this->actionScope($chapterId, $actor->id, 'matchCustomerReleaseAcknowledgment', $actionKey);
         $fingerprint = CanonicalJson::sha256(['matchCustomerReleaseAcknowledgment', $releaseUuid, $input]);
-        $receipts = ActionReceipt::where($scope);
 
-        if ($existing = (clone $receipts)->first()) {
-            return $this->replay($existing, $fingerprint);
-        }
-
-        try {
-            return DB::transaction(function () use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint, $receipts): JsonResponse {
-                if ($existing = (clone $receipts)->sharedLock()->first()) {
-                    return $this->replay($existing, $fingerprint);
-                }
-
+        return $this->mutate(
+            $request,
+            $scope,
+            $fingerprint,
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
                 if (! $release) {
                     throw new ContractException(404, 'resource_not_found', 'Customer Release not found.');
+                }
+                if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                    return $this->replay($existing, $fingerprint);
                 }
 
                 $current = CustomerReleaseResource::serialize($release);
@@ -576,7 +553,7 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'acknowledgment_matched', $fromStatus, 'acknowledged', $officer, null, $now);
 
                 $serialized = CustomerReleaseResource::serialize($release->fresh());
-                $this->storeReceipt($scope, $fingerprint, 'matchCustomerReleaseAcknowledgment', $actionKey, $release, $serialized, 200, $now);
+                $this->storeReceipt($scope, $fingerprint, 'matchCustomerReleaseAcknowledgment', $actionKey, $release, $serialized, 200, $now, $operationId);
                 $this->outbox->recordIntent(
                     'stage3.customer-release.changed.v1',
                     $chapterId,
@@ -590,13 +567,8 @@ final class CustomerReleaseService
                     ->json(['data' => $serialized])
                     ->header('X-Action-Replayed', 'false')
                     ->header('Cache-Control', 'no-store');
-            });
-        } catch (UniqueConstraintViolationException) {
-            if ($existing = ActionReceipt::where($scope)->first()) {
-                return $this->replay($existing, $fingerprint);
-            }
-            throw $this->conflict('action_key_conflict', 'Action key already used.');
-        }
+            },
+        );
     }
 
     public function post(Request $request, string $releaseId, string $actionKey): JsonResponse
@@ -610,18 +582,12 @@ final class CustomerReleaseService
         // Step 1: idempotency_action_receipt_and_actor_authority
         $scope = $this->actionScope($chapterId, $actor->id, 'postCustomerRelease', $actionKey);
         $fingerprint = CanonicalJson::sha256(['postCustomerRelease', $releaseUuid, $input]);
-        $receipts = ActionReceipt::where($scope);
 
-        if ($existing = (clone $receipts)->first()) {
-            return $this->replay($existing, $fingerprint);
-        }
-
-        try {
-            return DB::transaction(function () use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint, $receipts): JsonResponse {
-                if ($existing = (clone $receipts)->sharedLock()->first()) {
-                    return $this->replay($existing, $fingerprint);
-                }
-
+        return $this->mutate(
+            $request,
+            $scope,
+            $fingerprint,
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $nowStr = $now->format('Y-m-d\TH:i:s.u\Z');
 
@@ -629,6 +595,9 @@ final class CustomerReleaseService
                 $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
                 if (! $release) {
                     throw new ContractException(404, 'resource_not_found', 'Customer Release not found.');
+                }
+                if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                    return $this->replay($existing, $fingerprint);
                 }
 
                 $current = CustomerReleaseResource::serialize($release);
@@ -744,7 +713,6 @@ final class CustomerReleaseService
                 }
 
                 // Steps 8-9: prepareCustomerReleaseInventory
-                $operationId = (string) Str::uuid();
                 $inventoryLines = array_map(static fn (array $ml): array => [
                     'so_line_id' => $ml['so_line_id'],
                     'reservation_id' => $ml['reservation_id'],
@@ -768,7 +736,12 @@ final class CustomerReleaseService
                 ], $now);
 
                 if (($invResult['outcome'] ?? null) !== 'ready') {
-                    throw $this->conflict((string) ($invResult['reason'] ?? 'reservation_conflict'), 'Customer Release inventory deduction failed.', $current);
+                    $reason = $invResult['reason'] ?? 'reservation_conflict';
+                    if ($reason === 'authority_denied') {
+                        throw new ContractException(403, 'duty_denied', 'Current duty does not permit this action.');
+                    }
+
+                    throw $this->conflict($reason === 'stock_ineligible' ? 'reservation_conflict' : $reason, 'Customer Release inventory deduction failed.', $current);
                 }
 
                 $freshRelease = $release->fresh();
@@ -779,13 +752,8 @@ final class CustomerReleaseService
                     ->json(['data' => $serialized])
                     ->header('X-Action-Replayed', 'false')
                     ->header('Cache-Control', 'no-store');
-            });
-        } catch (UniqueConstraintViolationException) {
-            if ($existing = ActionReceipt::where($scope)->first()) {
-                return $this->replay($existing, $fingerprint);
-            }
-            throw $this->conflict('action_key_conflict', 'Action key already used.');
-        }
+            },
+        );
     }
 
     public function readReconciliation(Request $request, string $releaseId): JsonResponse
@@ -825,22 +793,19 @@ final class CustomerReleaseService
 
         $scope = $this->actionScope($chapterId, $actor->id, 'recordCustomerReleaseReconciliation', $actionKey);
         $fingerprint = CanonicalJson::sha256(['recordCustomerReleaseReconciliation', $releaseUuid, $input]);
-        $receipts = ActionReceipt::where($scope);
 
-        if ($existing = (clone $receipts)->first()) {
-            return $this->replay($existing, $fingerprint);
-        }
-
-        try {
-            return DB::transaction(function () use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint, $receipts): JsonResponse {
-                if ($existing = (clone $receipts)->sharedLock()->first()) {
-                    return $this->replay($existing, $fingerprint);
-                }
-
+        return $this->mutate(
+            $request,
+            $scope,
+            $fingerprint,
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
                 if (! $release) {
                     throw new ContractException(404, 'resource_not_found', 'Customer Release not found.');
+                }
+                if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                    return $this->replay($existing, $fingerprint);
                 }
 
                 $current = CustomerReleaseResource::serialize($release);
@@ -907,7 +872,7 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'reconciled', (string) $release->status, (string) $release->status, $officer, $input['reason'], $now);
 
                 $serialized = CustomerReleaseResource::serialize($release->fresh());
-                $this->storeReceipt($scope, $fingerprint, 'recordCustomerReleaseReconciliation', $actionKey, $release, $serialized, 200, $now);
+                $this->storeReceipt($scope, $fingerprint, 'recordCustomerReleaseReconciliation', $actionKey, $release, $serialized, 200, $now, $operationId);
                 $this->outbox->recordIntent(
                     'stage3.customer-release.changed.v1',
                     $chapterId,
@@ -921,13 +886,8 @@ final class CustomerReleaseService
                     ->json(['data' => $serialized])
                     ->header('X-Action-Replayed', 'false')
                     ->header('Cache-Control', 'no-store');
-            });
-        } catch (UniqueConstraintViolationException) {
-            if ($existing = ActionReceipt::where($scope)->first()) {
-                return $this->replay($existing, $fingerprint);
-            }
-            throw $this->conflict('action_key_conflict', 'Action key already used.');
-        }
+            },
+        );
     }
 
     public function history(Request $request, string $releaseId): JsonResponse
@@ -1197,8 +1157,9 @@ final class CustomerReleaseService
             }
 
             $scale = (int) $res->quantity_scale;
-            $releaseQty = BcMath::format((string) $sel['release_quantity'], $scale);
-            if (! BcMath::isPositive($releaseQty) || BcMath::comp($releaseQty, (string) $res->quantity_active) > 0) {
+            $releaseQty = (string) BigDecimal::of($sel['release_quantity'])->toScale($scale, RoundingMode::Down);
+            if (BigDecimal::of($sel['release_quantity'])->compareTo($releaseQty) !== 0
+                || ! BcMath::isPositive($releaseQty) || BcMath::comp($releaseQty, (string) $res->quantity_active) > 0) {
                 throw $this->conflict('reservation_conflict', 'Release quantity exceeds active protected reservation.', $current);
             }
 
@@ -1216,8 +1177,13 @@ final class CustomerReleaseService
                     throw $this->conflict('reservation_conflict', 'Intervals for a single release line must share a stockroom location.', $current);
                 }
 
-                $reqQty = BcMath::format((string) $reqInt['quantity'], $scale);
-                $reqOff = BcMath::format((string) $reqInt['offset_quantity'], $scale);
+                $reqQty = (string) BigDecimal::of($reqInt['quantity'])->toScale($scale, RoundingMode::Down);
+                $reqOff = (string) BigDecimal::of($reqInt['offset_quantity'])->toScale($scale, RoundingMode::Down);
+                if (! BcMath::isPositive($reqQty)
+                    || BigDecimal::of($reqInt['quantity'])->compareTo($reqQty) !== 0
+                    || BigDecimal::of($reqInt['offset_quantity'])->compareTo($reqOff) !== 0) {
+                    throw $this->conflict('reservation_conflict', 'Release interval exceeds the approved quantity scale.', $current);
+                }
                 $reqEnd = BcMath::add($reqOff, $reqQty);
 
                 $matched = $resDbIntervals->first(static function (SoReservationLotInterval $cand) use ($reqInt, $reqOff, $reqEnd): bool {
@@ -1279,6 +1245,10 @@ final class CustomerReleaseService
             ];
             $valueByLine[$lineId] = $lineValue;
             $totalValue = BcMath::format(BcMath::add($totalValue, $lineValue), 2);
+        }
+
+        if ($reason = $this->stock->rejection($lots, $materialLines, $now)) {
+            throw $this->conflict($reason === 'stock_held' ? $reason : 'reservation_conflict', 'Selected stockroom lot intervals are unavailable.', $current);
         }
 
         $preview = $this->coverage->checkAndConsumeReleaseCoverage([
@@ -1430,6 +1400,49 @@ final class CustomerReleaseService
         ]);
     }
 
+    private function mutate(Request $request, array $scope, string $fingerprint, Closure $write): JsonResponse
+    {
+        $operationId = $request->attributes->get('customer_release_operation_id') ?? (string) Str::uuid();
+        $request->attributes->set('customer_release_operation_id', $operationId);
+
+        try {
+            return DB::transaction(function () use ($request, $scope, $fingerprint, $operationId, $write): JsonResponse {
+                $this->requireMutationAuthority($request, $scope['chapter_id'], $scope['user_id'], $scope['operation']);
+                // A missing receipt must not lock a gap before the parent is locked.
+                if ($existing = ActionReceipt::where($scope)->first()) {
+                    return $this->replay($existing, $fingerprint);
+                }
+
+                return $write($operationId);
+            });
+        } catch (UniqueConstraintViolationException $failure) {
+            // The same action key can also race on two different parent records.
+            return DB::transaction(function () use ($request, $scope, $fingerprint, $failure): JsonResponse {
+                $this->requireMutationAuthority($request, $scope['chapter_id'], $scope['user_id'], $scope['operation']);
+                $existing = ActionReceipt::where($scope)->sharedLock()->first();
+                if (! $existing) {
+                    throw $failure;
+                }
+
+                return $this->replay($existing, $fingerprint);
+            });
+        }
+    }
+
+    private function requireMutationAuthority(Request $request, string $chapterId, string $actorId, string $operation): void
+    {
+        $session = BrowserSessionHttp::session($request);
+        $actor = $session?->currentUser();
+        if ($actor?->id !== $actorId) {
+            throw new ContractException(401, 'unauthenticated', 'Sign in again.');
+        }
+        if ($session->next_step !== null) {
+            throw new ContractException(403, 'mfa_incomplete', 'Complete authentication.');
+        }
+
+        ChapterAuthority::forChapter($actor, $chapterId)->requireAction(self::ACTIONS[$operation]);
+    }
+
     /** @return array{chapter_id: string, user_id: string, operation: string, key: string, evidence_scope: string} */
     private function actionScope(string $chapterId, string $userId, string $operation, string $actionKey): array
     {
@@ -1455,9 +1468,8 @@ final class CustomerReleaseService
         array $serialized,
         int $statusCode,
         CarbonImmutable $now,
-        ?string $explicitOperationId = null,
+        string $operationId,
     ): void {
-        $operationId = $explicitOperationId ?? (string) Str::uuid();
         ActionReceipt::create($scope + [
             'id' => $operationId,
             'fingerprint' => $fingerprint,

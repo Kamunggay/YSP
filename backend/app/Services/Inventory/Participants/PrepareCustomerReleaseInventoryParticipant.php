@@ -15,14 +15,12 @@ use App\Models\CustomerRelease;
 use App\Models\CustomerReleaseHistory;
 use App\Models\CustomerReleaseMovement;
 use App\Models\InventoryLot;
-use App\Models\LotRestrictionAssignment;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
-use App\Models\StockHoldRange;
 use App\Models\User;
+use App\Services\Inventory\CustomerReleaseStock;
 use App\Services\Inventory\InventoryReport;
 use App\Services\Inventory\PhysicalPostingService;
-use App\Services\Inventory\StockEligibilityEvaluator;
 use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
@@ -79,7 +77,7 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
 
     public function __construct(
         private readonly PhysicalPostingService $postingService,
-        private readonly StockEligibilityEvaluator $eligibility,
+        private readonly CustomerReleaseStock $stock,
         private readonly StockViewQueryService $stockView,
         private readonly InventoryReport $inventoryReport,
         private readonly DomainNotificationOutboxService $outbox,
@@ -180,48 +178,8 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
             ->get()
             ->keyBy('id');
 
-        if ($lots->count() !== count($lotIds)) {
-            return $this->rejected('stock_ineligible');
-        }
-
-        $activeHoldsByLot = StockHoldRange::where('chapter_id', $chapterId)
-            ->whereIn('lot_id', $lotIds)
-            ->whereHas('hold', fn ($q) => $q->where('status', 'active'))
-            ->orderBy('id')
-            ->lockForUpdate()
-            ->get()
-            ->groupBy('lot_id');
-
-        $restrictedLotIds = LotRestrictionAssignment::whereIn('lot_id', $lotIds)->pluck('lot_id')->flip()->all();
-
-        foreach ($lots as $lot) {
-            if (strtoupper((string) $lot->condition) !== 'USABLE' || strtoupper((string) $lot->custody) !== 'STOCKROOM') {
-                return $this->rejected('stock_ineligible');
-            }
-            $restrictionState = $this->eligibility->restrictionState(
-                $lot,
-                $lot->restrictions_json,
-                isset($restrictedLotIds[$lot->id]),
-                'sale',
-                $now,
-            );
-            if (! in_array($restrictionState, ['unrestricted', 'bounded'], true)) {
-                return $this->rejected('stock_ineligible');
-            }
-            if (BcMath::comp((string) $lot->quantity_on_hand, $deductByLot[$lot->id] ?? '0') < 0) {
-                return $this->rejected('reservation_conflict');
-            }
-        }
-
-        foreach ($input['lines'] as $line) {
-            foreach ($line['intervals'] as $iv) {
-                $lotHolds = $activeHoldsByLot->get($iv['lot_id'], collect());
-                foreach ($lotHolds as $hr) {
-                    if (BcMath::intervalsOverlap((string) $iv['offset_quantity'], (string) $iv['quantity'], (string) $hr->offset_quantity, (string) $hr->quantity)) {
-                        return $this->rejected('stock_held');
-                    }
-                }
-            }
+        if ($reason = $this->stock->rejection($lots, $input['lines'], $now)) {
+            return $this->rejected($reason);
         }
 
         $physicalMovements = [];
