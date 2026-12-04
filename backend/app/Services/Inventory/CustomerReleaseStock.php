@@ -32,6 +32,7 @@ final class CustomerReleaseStock
             }
         }
 
+        $ranges = $this->stockView->loadLotRanges($lots);
         $restricted = LotRestrictionAssignment::whereIn('lot_id', array_keys($requested))->pluck('lot_id')->flip();
         foreach ($requested as $lotId => $intervals) {
             $lot = $lots->get($lotId);
@@ -40,8 +41,8 @@ final class CustomerReleaseStock
             }
 
             $segments = collect($this->eligibility->segments($lot))->keyBy('basis_segment_id');
-            $holds = $this->stockView->getActiveHoldRangesForLot($lot->chapter_id, $lotId);
-            $occupied = $this->stockView->getConsumedIntervalsForLot($lot)['consumed_intervals'];
+            $holds = $ranges[$lotId]['holds'];
+            $occupied = $ranges[$lotId]['consumed'];
             $total = '0';
             foreach ($intervals as $interval) {
                 $offset = $interval['offset_quantity'];

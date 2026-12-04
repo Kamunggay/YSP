@@ -159,7 +159,7 @@ final class CustomerReleaseService
             $request,
             $scope,
             $fingerprint,
-            function (string $operationId) use ($soUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
+            function (string $operationId) use ($soUuid, $input, $chapterId, $actor, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $so = SalesOrder::where('chapter_id', $chapterId)
                     ->whereKey($soUuid)
@@ -253,7 +253,7 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'prepared', null, 'prepared', $officer, $input['notes'], $now);
 
                 $serialized = CustomerReleaseResource::serialize($release);
-                $this->storeReceipt($scope, $fingerprint, 'prepareCustomerRelease', $actionKey, $release, $serialized, 201, $now, $operationId);
+                $this->storeReceipt($scope, $fingerprint, $release, $serialized, 201, $now, $operationId);
                 $this->outbox->recordIntent('stage3.customer-release.changed.v1', $chapterId, $release->id, 1, 1, committedAt: $now);
 
                 return response()
@@ -279,7 +279,7 @@ final class CustomerReleaseService
             $request,
             $scope,
             $fingerprint,
-            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
                 if (! $release) {
@@ -380,7 +380,7 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'revised', $wasAcknowledged ? 'invalidated' : $fromStatus, $toStatus, $officer, $input['reason'], $now);
 
                 $serialized = CustomerReleaseResource::serialize($release->fresh());
-                $this->storeReceipt($scope, $fingerprint, 'reviseCustomerRelease', $actionKey, $release, $serialized, 200, $now, $operationId);
+                $this->storeReceipt($scope, $fingerprint, $release, $serialized, 200, $now, $operationId);
                 $this->outbox->recordIntent('stage3.customer-release.changed.v1', $chapterId, $release->id, $newVersion, $newMaterialVersion, committedAt: $now);
 
                 return response()
@@ -406,7 +406,7 @@ final class CustomerReleaseService
             $request,
             $scope,
             $fingerprint,
-            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
                 if (! $release) {
@@ -448,7 +448,7 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'canceled', $fromStatus, 'canceled', $officer, $input['reason'], $now);
 
                 $serialized = CustomerReleaseResource::serialize($release->fresh());
-                $this->storeReceipt($scope, $fingerprint, 'cancelCustomerRelease', $actionKey, $release, $serialized, 200, $now, $operationId);
+                $this->storeReceipt($scope, $fingerprint, $release, $serialized, 200, $now, $operationId);
                 $this->outbox->recordIntent(
                     'stage3.customer-release.changed.v1',
                     $chapterId,
@@ -481,7 +481,7 @@ final class CustomerReleaseService
             $request,
             $scope,
             $fingerprint,
-            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
                 if (! $release) {
@@ -553,7 +553,7 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'acknowledgment_matched', $fromStatus, 'acknowledged', $officer, null, $now);
 
                 $serialized = CustomerReleaseResource::serialize($release->fresh());
-                $this->storeReceipt($scope, $fingerprint, 'matchCustomerReleaseAcknowledgment', $actionKey, $release, $serialized, 200, $now, $operationId);
+                $this->storeReceipt($scope, $fingerprint, $release, $serialized, 200, $now, $operationId);
                 $this->outbox->recordIntent(
                     'stage3.customer-release.changed.v1',
                     $chapterId,
@@ -587,7 +587,7 @@ final class CustomerReleaseService
             $request,
             $scope,
             $fingerprint,
-            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $nowStr = $now->format('Y-m-d\TH:i:s.u\Z');
 
@@ -746,7 +746,7 @@ final class CustomerReleaseService
 
                 $freshRelease = $release->fresh();
                 $serialized = CustomerReleaseResource::serialize($freshRelease);
-                $this->storeReceipt($scope, $fingerprint, 'postCustomerRelease', $actionKey, $freshRelease, $serialized, 200, $now, $operationId);
+                $this->storeReceipt($scope, $fingerprint, $freshRelease, $serialized, 200, $now, $operationId);
 
                 return response()
                     ->json(['data' => $serialized])
@@ -798,7 +798,7 @@ final class CustomerReleaseService
             $request,
             $scope,
             $fingerprint,
-            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint): JsonResponse {
+            function (string $operationId) use ($releaseUuid, $input, $chapterId, $actor, $scope, $fingerprint): JsonResponse {
                 $now = CarbonImmutable::instance(now('UTC'))->utc();
                 $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
                 if (! $release) {
@@ -872,7 +872,7 @@ final class CustomerReleaseService
                 $this->recordHistory($release, 'reconciled', (string) $release->status, (string) $release->status, $officer, $input['reason'], $now);
 
                 $serialized = CustomerReleaseResource::serialize($release->fresh());
-                $this->storeReceipt($scope, $fingerprint, 'recordCustomerReleaseReconciliation', $actionKey, $release, $serialized, 200, $now, $operationId);
+                $this->storeReceipt($scope, $fingerprint, $release, $serialized, 200, $now, $operationId);
                 $this->outbox->recordIntent(
                     'stage3.customer-release.changed.v1',
                     $chapterId,
@@ -1462,8 +1462,6 @@ final class CustomerReleaseService
     private function storeReceipt(
         array $scope,
         string $fingerprint,
-        string $opName,
-        string $actionKey,
         CustomerRelease $release,
         array $serialized,
         int $statusCode,
@@ -1478,8 +1476,8 @@ final class CustomerReleaseService
                 'operation_id' => $operationId,
                 'chapter_id' => $release->chapter_id,
                 'actor_id' => $scope['user_id'],
-                'operation_name' => $opName,
-                'action_key' => $actionKey,
+                'operation_name' => $scope['operation'],
+                'action_key' => $scope['key'],
                 'resource_kind' => 'customer_release',
                 'resource_id' => $release->id,
                 'committed_version' => (int) $release->version,

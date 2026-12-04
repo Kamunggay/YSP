@@ -66,7 +66,9 @@ final class CheckAndConsumeReleaseCoverageParticipant implements CheckAndConsume
 
         $allSoAllocations = PaymentCreditAllocation::where('chapter_id', $chapterId)
             ->where('so_id', $so->id)
-            ->whereHas('payment', fn ($q) => $q->where('status', 'verified'))
+            ->whereHas('payment', fn ($q) => $q->where('status', 'verified')
+                ->whereColumn('payments.or_reference', 'payment_credit_allocations.or_reference')
+                ->where('payments.or_reference', '!=', ''))
             ->orderBy('allocated_at')
             ->orderBy('id')
             ->lockForUpdate()

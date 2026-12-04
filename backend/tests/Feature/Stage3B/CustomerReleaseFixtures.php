@@ -148,11 +148,11 @@ trait CustomerReleaseFixtures
         $this->seedDrSeriesPolicy();
     }
 
-    protected function signedRelease(string $soId, string $lineId, string $reservationId, string $quantity = '2'): array
+    protected function signedRelease(string $soId, string $lineId, string $reservationId, string $quantity = '2', string $offset = '0'): array
     {
         $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
         $prepared = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
-            ->postJson("{$base}/sales-orders/{$soId}/customer-releases", $this->preparePayload($lineId, $reservationId, '0', $quantity))
+            ->postJson("{$base}/sales-orders/{$soId}/customer-releases", $this->preparePayload($lineId, $reservationId, $offset, $quantity))
             ->assertCreated();
         $releaseId = $prepared->json('data.id');
         $evidence = $this->uploadEvidence($releaseId, 'sig.png', 'image/png', $this->validPngBytes());
@@ -254,32 +254,38 @@ trait CustomerReleaseFixtures
 
     protected function seedDrSeriesPolicy(): void
     {
-        $policyId = (string) Str::uuid();
-        $rules = ['document_kind' => 'DR', 'prefix' => 'CEBDR', 'year_basis' => 'Asia/Manila', 'sequence_width' => 6];
+        $this->seedApprovedPolicy('reference_series', 'DrReferenceSeriesPolicyValue', [
+            'document_kind' => 'DR', 'prefix' => 'CEBDR', 'year_basis' => 'Asia/Manila', 'sequence_width' => 6,
+        ]);
+    }
+
+    protected function seedApprovedPolicy(string $code, string $schema, array $rules, ?string $subject = null, bool $finance = false): void
+    {
+        $id = (string) Str::uuid();
         PolicyRecord::create([
-            'id' => $policyId,
-            'aggregate_id' => $policyId,
+            'id' => $id,
+            'aggregate_id' => $id,
             'chapter_id' => $this->chapterId,
-            'policy_code' => 'reference_series',
+            'policy_code' => $code,
             'policy_version' => 1,
             'effective_from' => now()->subMinute(),
-            'effective_until' => null,
             'rules_json' => $rules,
         ]);
+        $officer = $finance ? $this->financeId : $this->headId;
         AuditLog::create([
             'id' => (string) Str::uuid(),
             'chapter_id' => $this->chapterId,
-            'user_id' => $this->headId,
+            'user_id' => $officer,
             'action' => 'controlled:recordPolicy',
-            'entity_type' => 'policy_record',
-            'entity_id' => $policyId,
+            'entity_type' => $schema === 'DrReferenceSeriesPolicyValue' ? 'policy_record' : 'policy',
+            'entity_id' => $id,
             'details' => [
                 'version' => 1,
                 'value_sha256' => CanonicalJson::sha256($rules),
                 'ownership' => 'operational',
-                'subject_id' => null,
-                'value_schema_reference' => '#/components/schemas/DrReferenceSeriesPolicyValue',
-                'approvals' => [['authority' => 'CHAPTER_HEAD', 'user_id' => $this->headId]],
+                'subject_id' => $subject,
+                'value_schema_reference' => '#/components/schemas/'.$schema,
+                'approvals' => [['authority' => $finance ? 'FINANCE' : 'CHAPTER_HEAD', 'user_id' => $officer]],
             ],
         ]);
     }

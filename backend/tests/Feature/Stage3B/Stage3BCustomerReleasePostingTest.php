@@ -14,6 +14,7 @@ use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\InventoryLot;
+use App\Models\SoStockReservation;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Services\Inventory\Participants\CustomerReleaseInventoryParticipant;
@@ -405,28 +406,76 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $this->assertSame($outboxBefore, DomainNotificationOutbox::count());
     }
 
-    public function test_release_requires_current_approved_so(): void
+    #[DataProvider('orderOutcomes')]
+    public function test_release_requires_current_approved_so(bool $cancel): void
     {
         ['so' => $so, 'line' => $line, 'reservation' => $reservation] = $this->seedProtectedSo('CEBSO-2026-000208', '2', '100.00');
         $credit = $this->seedVerifiedAllocation($so->id, $line->id, '200.00');
         [$release, $post] = $this->signedRelease($so->id, $line->id, $reservation->id);
+        $sales = $this->createOfficer('sales.post@ysp.invalid', ['SALES_OFFICER']);
         $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
+        $order = "{$base}/sales-orders/{$so->id}";
+        $so->update(['status' => 'pending_review']);
+        $transition = function (string $action, string $actor, array $payload) use ($so, $order) {
+            $so->refresh();
 
-        foreach (['returned_for_revision', 'canceled'] as $index => $status) {
-            $version = $index + 2;
-            $so->update(['status' => $status, 'version' => $version]);
-            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
-                ->postJson("{$base}/customer-releases/{$release}/post", array_replace($post, ['expected_so_version' => $version]))
-                ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
-            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
-                ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $reservation->id, '0', '2', $version))
-                ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+            return $this->asBrowserOfficer($actor, (string) Str::uuid())
+                ->postJson("{$order}/{$action}", $payload + [
+                    'expected_version' => $so->version, 'expected_material_version' => $so->material_version,
+                ])->assertOk();
+        };
+        $transition('review', $this->financeId, ['decision' => 'return', 'reason' => 'Confirm the approved terms.'])
+            ->assertJsonPath('data.status', 'returned_for_revision');
+        if ($cancel) {
+            $transition('cancel', $sales, ['reason' => 'Buyer withdrew after return.', 'cancel_line_ids' => null])
+                ->assertJsonPath('data.status', 'canceled');
         }
+        $so->refresh();
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$release}/post", array_replace($post, [
+                'expected_so_version' => $so->version, 'expected_so_material_version' => $so->material_version,
+            ]))->assertConflict()->assertJsonPath('error.code', 'so_version_conflict');
 
+        $prepare = function () use ($so, $order, $line, $reservation) {
+            $so->refresh();
+            $input = $this->preparePayload($line->id, $reservation->id, '0', '2', $so->version);
+            $input['expected_so_material_version'] = $so->material_version;
+
+            return $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+                ->postJson("{$order}/customer-releases", $input);
+        };
+        $prepare()->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
         $this->assertSame('200.00', $credit->fresh()->unconsumed_release_coverage_php);
         $this->assertSame('2.000000', $reservation->fresh()->quantity_active);
         $this->assertDatabaseCount('customer_release_movements', 0);
-        $this->assertDatabaseCount('customer_releases', 1);
+        if ($cancel) {
+            $this->assertDatabaseHas('financial_resolution_obligations', ['so_id' => $so->id, 'amount_php' => '200.00']);
+            $this->assertDatabaseCount('customer_releases', 1);
+
+            return;
+        }
+
+        $this->seedApprovedPolicy('reference_series', 'SoReferenceSeriesPolicyValue', [
+            'document_kind' => 'SO', 'prefix' => 'CEBSO', 'sequence_width' => 6, 'year_basis' => 'Asia/Manila',
+        ]);
+        $this->seedApprovedPolicy('so_sales_policy', 'SoSalesPolicyValue', [
+            'max_preparer_discount_percent' => '10.00', 'max_reviewer_discount_percent' => '25.00',
+            'require_reason_above_discount_percent' => '5.00', 'allow_unapproved_price_override' => false,
+            'require_independent_so_review' => true, 'default_pickup_window_days' => 3, 'allow_custom_pickup_deadline' => false,
+        ], finance: true);
+        $this->seedApprovedPolicy('quantity_scale', 'CatalogueQuantityPolicyValue', [
+            'unit_id' => $this->unitId, 'quantity_kind' => 'piece', 'quantity_scale' => 0,
+        ], $this->variantId);
+        $this->seedApprovedPolicy('price', 'CataloguePricePolicyValue', ['currency' => 'PHP', 'amount' => '100.00'], $this->variantId, finance: true);
+        $transition('revise', $sales, ['reason' => 'Confirmed the approved terms.'])->assertJsonPath('data.status', 'draft');
+        $transition('submit', $sales, ['notes' => 'Ready for independent review.'])->assertJsonPath('data.status', 'pending_review');
+        $transition('review', $this->financeId, ['decision' => 'approve', 'reason' => null])->assertJsonPath('data.status', 'approved');
+        $prepare()->assertCreated()->assertJsonPath('data.material.lines.0.reservation_id', $reservation->id);
+    }
+
+    public static function orderOutcomes(): array
+    {
+        return ['reapproved' => [false], 'canceled' => [true]];
     }
 
     public function test_coverage_must_be_current_and_allocated_to_the_signed_line(): void
@@ -444,13 +493,18 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $credit = $this->seedVerifiedAllocation($so->id, $line->id, '200.00');
         [$release, $payload] = $this->signedRelease($so->id, $line->id, $reservation->id);
         $this->assertSame('0.00', $credit->fresh()->consumed_release_coverage_php);
-        $credit->update(['unconsumed_release_coverage_php' => '100.00']);
+        $payment = $credit->payment;
+        $orReference = $payment->or_reference;
+        $payment->update(['or_reference' => null]);
         $receipts = ActionReceipt::count();
         $notices = DomainNotificationOutbox::count();
+        $post = fn () => $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$release}/post", $payload);
+        $post()->assertConflict()->assertJsonPath('error.code', 'insufficient_release_coverage');
+        $payment->update(['or_reference' => $orReference]);
+        $credit->update(['unconsumed_release_coverage_php' => '100.00']);
 
-        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
-            ->postJson("{$base}/customer-releases/{$release}/post", $payload)
-            ->assertConflict()->assertJsonPath('error.code', 'insufficient_release_coverage')
+        $post()->assertConflict()->assertJsonPath('error.code', 'insufficient_release_coverage')
             ->assertJsonPath('failed_intent_committed', false);
         $this->assertSame('0.00', $credit->fresh()->consumed_release_coverage_php);
         $this->assertSame('100.00', $credit->fresh()->unconsumed_release_coverage_php);
@@ -461,6 +515,42 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $this->assertSame($receipts, ActionReceipt::count());
         $this->assertSame($notices, DomainNotificationOutbox::count());
         $this->assertDatabaseCount('customer_release_movements', 0);
+    }
+
+    public function test_late_credit_posts_only_from_the_replacement_protected_interval(): void
+    {
+        ['reservation' => $other] = $this->seedProtectedSo('CEBSO-2026-000209', '2', '100.00');
+        ['so' => $so, 'line' => $line, 'reservation' => $expired] = $this->seedProtectedSo('CEBSO-2026-000210', '2', '100.00');
+        ['reservation' => $unpaid] = $this->seedProtectedSo('CEBSO-2026-000211', '1', '100.00');
+        $unpaid->update(['status' => 'reserved_unpaid']);
+        $unpaid->intervals()->update(['offset_quantity' => '4']);
+        $expired->update(['status' => 'payment_hold_reservation_expired', 'quantity_active' => '0', 'quantity_released' => '2']);
+        $expired->intervals()->update(['status' => 'released', 'released_quantity' => '2']);
+        $line->update(['reserved_quantity' => '0', 'canonical_reserved_quantity' => '0', 'demand_state' => 'payment_hold_reservation_expired']);
+
+        $allocation = $this->seedVerifiedAllocation($so->id, $line->id, '200.00');
+        $payment = $allocation->payment;
+        $allocation->delete();
+        $payment->update(['allocated_total_php' => '0.00', 'unallocated_credit_php' => '200.00']);
+        $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/payments/{$payment->id}/allocations", [
+                'expected_version' => 1, 'expected_material_version' => 1, 'so_id' => $so->id,
+                'allocations' => [['so_line_id' => $line->id, 'purpose' => 'release_coverage', 'amount_php' => '200.00', 'notes' => null]],
+            ])->assertOk();
+        $replacement = SoStockReservation::where('so_line_id', $line->id)->where('status', 'reserved_paid_protected')->sole();
+        $this->assertSame('2.000000', $replacement->intervals()->sole()->offset_quantity);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $expired->id, '0', '2'))
+            ->assertConflict()->assertJsonPath('error.code', 'reservation_conflict');
+
+        [$release, $payload] = $this->signedRelease($so->id, $line->id, $replacement->id, offset: '2');
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/customer-releases/{$release}/post", $payload)
+            ->assertOk()->assertJsonPath('data.total_consumed_coverage_php', '200.00');
+        $this->assertSame('2.000000', $other->fresh()->quantity_active);
+        $this->assertSame('1.000000', $unpaid->fresh()->quantity_active);
+        $this->assertSame('reserved_unpaid', $unpaid->fresh()->status);
+        $this->assertSame('3.000000', InventoryLot::findOrFail($this->lotId)->quantity_on_hand);
     }
 
     public function test_late_inventory_failure_rolls_back_every_posting_effect(): void
