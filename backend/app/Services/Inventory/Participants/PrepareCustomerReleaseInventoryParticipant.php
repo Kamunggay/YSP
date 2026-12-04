@@ -85,7 +85,7 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
         private readonly DomainNotificationOutboxService $outbox,
     ) {}
 
-    public function prepareCustomerReleaseInventory(array $input): array
+    public function prepareCustomerReleaseInventory(array $input, ?CarbonImmutable $committedAt = null): array
     {
         $this->assertClosedInput($input);
 
@@ -119,7 +119,7 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
 
         $chapterId = (string) $input['chapter_id'];
         $actorId = (string) $input['actor_id'];
-        $now = CarbonImmutable::instance(now('UTC'))->utc();
+        $now = $committedAt ?? CarbonImmutable::instance(now('UTC'))->utc();
 
         $release = CustomerRelease::where('chapter_id', $chapterId)
             ->whereKey((string) ($releaseArr['id'] ?? ''))
@@ -129,13 +129,22 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
             return $this->rejected('version_conflict');
         }
 
+        if ($release->status === 'posted' || $release->handover_fence === 'committed') {
+            return $this->rejected('already_posted');
+        }
+        if (in_array($release->handover_fence, ['disputed', 'unresolved'], true)) {
+            return $this->rejected('handover_unresolved');
+        }
+
         $commit = $input['commit_request'];
         $check = $input['evidence_check'];
         if ($commit['expected_version'] !== (int) $release->version
             || $commit['expected_material_version'] !== (int) $release->material_version) {
             return $this->rejected('version_conflict');
         }
-        if ($check['acknowledgment_id'] !== $commit['acknowledgment_id']
+        if ($release->status !== 'acknowledged'
+            || $check['acknowledgment_id'] !== $releaseArr['acknowledgment']['acknowledgment_id']
+            || $check['acknowledgment_id'] !== $commit['acknowledgment_id']
             || $check['acknowledgment_id'] !== $release->acknowledgment_id
             || CanonicalJson::encode($check['snapshot']) !== CanonicalJson::encode($release->snapshot_json)
             || CanonicalJson::encode($check['binding']) !== CanonicalJson::encode($release->acknowledgment_json['evidence_binding']['bytes'] ?? null)) {
@@ -144,7 +153,8 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
 
         $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($release->so_id)->lockForUpdate()->first();
         if (! $so || $so->status === 'canceled'
-            || $commit['expected_so_material_version'] !== (int) $so->material_version) {
+            || $commit['expected_so_version'] !== (int) $so->version
+            || $commit['expected_so_material_version'] !== (int) ($so->material_version ?? 1)) {
             return $this->rejected('version_conflict');
         }
 
@@ -499,23 +509,9 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
         $check = $input['evidence_check'];
         if (($check['outcome'] ?? null) === 'ready') {
             $this->assertExactKeys($check, ['outcome', 'binding', 'snapshot', 'acknowledgment_id'], 'CheckEvidenceBindingResult');
-            $uuid = ['required', 'string', 'regex:'.AuthInput::UUID];
-            $sha = ['required', 'string', 'regex:/\A[a-f0-9]{64}\z/'];
             if (Validator::make($check, [
-                'acknowledgment_id' => $uuid,
-                'snapshot' => ['required', 'array:target,material_version,sha256'],
-                'snapshot.target' => ['required', 'array:purpose,record_id'],
-                'snapshot.target.purpose' => ['required', 'in:customer_dr_acknowledgment'],
-                'snapshot.target.record_id' => $uuid,
-                'snapshot.material_version' => ['required', 'integer:strict', 'between:1,2147483647'],
-                'snapshot.sha256' => $sha,
-                'binding' => ['required', 'array:evidence_id,version_id,attachments'],
-                'binding.evidence_id' => $uuid,
-                'binding.version_id' => $uuid,
-                'binding.attachments' => ['required', 'array', 'list', 'min:1', 'max:20'],
-                'binding.attachments.*' => ['required', 'array:attachment_id,sha256'],
-                'binding.attachments.*.attachment_id' => $uuid,
-                'binding.attachments.*.sha256' => $sha,
+                'acknowledgment_id' => $postRules['acknowledgment_id'],
+                ...CustomerReleaseInput::evidenceRules('snapshot', 'binding'),
             ])->fails()) {
                 throw new InvalidArgumentException('Invalid CheckEvidenceBindingResult.');
             }

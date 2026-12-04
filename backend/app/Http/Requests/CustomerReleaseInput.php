@@ -38,6 +38,28 @@ final class CustomerReleaseInput
         ];
     }
 
+    public static function evidenceRules(string $snapshot, string $binding): array
+    {
+        $uuid = ['string', 'regex:'.AuthInput::UUID];
+        $sha = ['string', 'regex:/\A[a-f0-9]{64}\z/'];
+
+        return [
+            $snapshot => ['required', 'array:target,material_version,sha256'],
+            "{$snapshot}.target" => ['required', 'array:purpose,record_id'],
+            "{$snapshot}.target.purpose" => ['required', 'string', 'in:customer_dr_acknowledgment'],
+            "{$snapshot}.target.record_id" => ['required', ...$uuid],
+            "{$snapshot}.material_version" => ['required', 'integer:strict', 'min:1'],
+            "{$snapshot}.sha256" => ['required', ...$sha],
+            $binding => ['required', 'array:evidence_id,version_id,attachments'],
+            "{$binding}.evidence_id" => ['required', ...$uuid],
+            "{$binding}.version_id" => ['required', ...$uuid],
+            "{$binding}.attachments" => ['required', 'array', 'list', 'min:1'],
+            "{$binding}.attachments.*" => ['required', 'array:attachment_id,sha256'],
+            "{$binding}.attachments.*.attachment_id" => ['required', ...$uuid],
+            "{$binding}.attachments.*.sha256" => ['required', ...$sha],
+        ];
+    }
+
     public static function write(Request $request, string $operation): array
     {
         [, $payload] = OpeningDraftInput::parseWrite($request, static function (stdClass $raw, array &$errors) use ($operation): array {
@@ -94,19 +116,7 @@ final class CustomerReleaseInput
                 $rules = [
                     'expected_version' => $version,
                     'expected_material_version' => $version,
-                    'expected_snapshot' => ['required', 'array:target,material_version,sha256'],
-                    'expected_snapshot.target' => ['required', 'array:purpose,record_id'],
-                    'expected_snapshot.target.purpose' => ['required', 'string', 'in:customer_dr_acknowledgment'],
-                    'expected_snapshot.target.record_id' => ['required', ...$uuid],
-                    'expected_snapshot.material_version' => $version,
-                    'expected_snapshot.sha256' => ['required', ...$sha],
-                    'evidence' => ['required', 'array:evidence_id,version_id,attachments'],
-                    'evidence.evidence_id' => ['required', ...$uuid],
-                    'evidence.version_id' => ['required', ...$uuid],
-                    'evidence.attachments' => ['required', 'array', 'list', 'min:1', 'max:20'],
-                    'evidence.attachments.*' => ['required', 'array:attachment_id,sha256'],
-                    'evidence.attachments.*.attachment_id' => ['required', ...$uuid],
-                    'evidence.attachments.*.sha256' => ['required', ...$sha],
+                    ...self::evidenceRules('expected_snapshot', 'evidence'),
                     'capture_mode' => ['required', 'string', Rule::in(self::CAPTURE_MODES)],
                     'attachment_media_type' => ['required', 'string', Rule::in(self::MEDIA_TYPES)],
                     'canvas_stroke_metadata' => ['present', 'nullable', 'array:stroke_count,point_count,canvas_width_px,canvas_height_px,captured_duration_ms,ink_coverage_ratio'],

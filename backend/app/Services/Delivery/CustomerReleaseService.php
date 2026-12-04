@@ -765,7 +765,7 @@ final class CustomerReleaseService
                     'coverage_check' => $coverageResult,
                     'reservation_check' => $reservationResult,
                     'lines' => $inventoryLines,
-                ]);
+                ], $now);
 
                 if (($invResult['outcome'] ?? null) !== 'ready') {
                     throw $this->conflict((string) ($invResult['reason'] ?? 'reservation_conflict'), 'Customer Release inventory deduction failed.', $current);

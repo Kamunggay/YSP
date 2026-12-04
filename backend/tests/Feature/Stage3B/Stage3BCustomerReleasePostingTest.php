@@ -15,8 +15,8 @@ use App\Models\ChapterMembership;
 use App\Models\CustomerReleaseMovement;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
-use App\Models\InventoryLot;
 use App\Models\EvidenceBlob;
+use App\Models\InventoryLot;
 use App\Models\Payment;
 use App\Models\PaymentCreditAllocation;
 use App\Models\PolicyRecord;
@@ -257,6 +257,7 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ->postJson("{$base}/customer-releases/{$rel1Id}/acknowledgments", ['evidence' => $ink, 'canvas_stroke_metadata' => null] + $canvas)
             ->assertOk()
             ->assertJsonPath('data.status', 'acknowledged')
+            ->assertHeader('X-Action-Replayed', 'false')
             ->assertJsonPath('data.acknowledgment.capture_mode', 'canvas_signature')
             ->assertJsonPath('data.acknowledgment.evidence_binding.bytes.version_id', $ink['version_id'])
             ->assertJsonPath('data.acknowledgment.evidence_binding.snapshot.sha256', $snap1['sha256'])
@@ -357,6 +358,7 @@ class Stage3BCustomerReleasePostingTest extends TestCase
                 'matches_recipient_proof' => true,
             ])
             ->assertOk()
+            ->assertHeader('X-Action-Replayed', 'false')
             ->assertJsonPath('data.acknowledgment.capture_mode', 'signed_paper_scan');
 
         // Revise Batch 2 from 2 to 3 units -> invalidates prior signed_paper_scan

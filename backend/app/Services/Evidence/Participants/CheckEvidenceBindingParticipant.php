@@ -44,16 +44,6 @@ class CheckEvidenceBindingParticipant
         }
         $blobs = $record->exactVersion($versionId);
 
-        if ($mediaType !== null && $record->technical_state !== 'ready') {
-            return ['outcome' => 'invalid', 'reason' => 'unsafe_content'];
-        }
-
-        [, $reason] = $this->store->checkVersion($blobs, accept: $mediaType === null ? null
-            : static fn (EvidenceBlob $blob, string $bytes): bool => $blob->mime_type === $mediaType
-                && (! $canvas || ($mediaType === 'image/png' && PaperEvidenceContent::hasCanvasInk($bytes))));
-        if ($reason !== null) {
-            return ['outcome' => 'invalid', 'reason' => $reason];
-        }
         $targetMatches = $record->purpose === ($snapshot['target']['purpose'] ?? null)
             && $record->record_id === ($snapshot['target']['record_id'] ?? null);
         if (! $targetMatches) {
@@ -81,6 +71,17 @@ class CheckEvidenceBindingParticipant
             || empty($acknowledgment['matched_at']) || empty($acknowledgment['acknowledged_at'])
             || ($record->purpose === 'actual_issue' && empty($acknowledgment['recipient_id']))) {
             return ['outcome' => 'mismatched', 'reason' => 'acknowledgment_invalid'];
+        }
+
+        if ($mediaType !== null && $record->technical_state !== 'ready') {
+            return ['outcome' => 'invalid', 'reason' => 'unsafe_content'];
+        }
+
+        [, $reason] = $this->store->checkVersion($blobs, accept: $mediaType === null ? null
+            : static fn (EvidenceBlob $blob, string $bytes): bool => $blob->mime_type === $mediaType
+                && (! $canvas || ($mediaType === 'image/png' && PaperEvidenceContent::hasCanvasInk($bytes))));
+        if ($reason !== null) {
+            return ['outcome' => 'invalid', 'reason' => $reason];
         }
 
         return ['outcome' => 'ready', 'binding' => $binding, 'snapshot' => $snapshot, 'acknowledgment_id' => $acknowledgment['acknowledgment_id']];

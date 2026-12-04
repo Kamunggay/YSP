@@ -186,6 +186,10 @@ class Stage3BInventoryDeductionTest extends TestCase
         $out1 = DB::transaction(fn () => $this->callParticipant($so1, $line1, $res1, $restrictedLot, $rel1, '0', '2', '200.00'));
         $this->assertSame(['outcome' => 'rejected', 'reason' => 'stock_ineligible'], $out1);
 
+        SalesOrder::whereKey($so1->id)->increment('version');
+        $stale = DB::transaction(fn () => $this->callParticipant($so1, $line1, $res1, $restrictedLot, $rel1, '0', '2', '200.00'));
+        $this->assertSame(['outcome' => 'rejected', 'reason' => 'version_conflict'], $stale);
+
         // Uninterpreted lot -> stock_ineligible
         $uninterpLot = $this->seedLot(5, 'LOT-UNINTERP', 'uninterpreted', null, false);
         ['so' => $so2, 'line' => $line2, 'reservation' => $res2] = $this->seedOrderWithProtectedReservation($uninterpLot, '2', '100.00');
