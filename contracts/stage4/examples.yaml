@@ -2147,15 +2147,16 @@ cases:
           channel_transaction_reference: null
           payer_name: Cash buyer
           received_at: '2026-12-05T08:00:00.000000Z'
-          verification_evidence: null
       headers:
         X-Action-Key: 64000000-0000-4000-8000-000000000101
     before:
       booth_usable: '100'
       stockroom_usable: '500'
+      booth_status: checked_out
     after:
       booth_usable: '70'
       stockroom_usable: '500'
+      booth_status: trading
     response:
       status: '201'
       body:
@@ -2181,10 +2182,10 @@ cases:
             channel_transaction_reference: null
             payer_name: Cash buyer
             received_at: '2026-12-05T08:00:00.000000Z'
-            verification_evidence: null
             verified: true
             verified_by: 64000000-0000-4000-8000-000000000004
             verified_at: '2026-12-05T08:00:00.000000Z'
+            verification_evidence: null
           original_sold_at: '2026-12-05T08:00:00.000000Z'
           entered_at: '2026-12-05T08:00:00.000000Z'
           entry_mode: live
@@ -2210,7 +2211,6 @@ cases:
           channel_transaction_reference: null
           payer_name: Cash buyer
           received_at: '2026-12-05T08:00:00.000000Z'
-          verification_evidence: null
       headers:
         X-Action-Key: 64000000-0000-4000-8000-000000000102
     before:
@@ -2275,10 +2275,10 @@ cases:
               channel_transaction_reference: null
               payer_name: Cash buyer
               received_at: '2026-12-05T08:00:00.000000Z'
-              verification_evidence: null
               verified: true
               verified_by: 64000000-0000-4000-8000-000000000004
               verified_at: '2026-12-05T08:00:00.000000Z'
+              verification_evidence: null
             original_sold_at: '2026-12-05T08:00:00.000000Z'
             entered_at: '2026-12-05T08:00:00.000000Z'
             entry_mode: live
@@ -2331,10 +2331,10 @@ cases:
               channel_transaction_reference: null
               payer_name: Cash buyer
               received_at: '2026-12-05T08:00:00.000000Z'
-              verification_evidence: null
               verified: true
               verified_by: 64000000-0000-4000-8000-000000000004
               verified_at: '2026-12-05T08:00:00.000000Z'
+              verification_evidence: null
             original_sold_at: '2026-12-05T08:00:00.000000Z'
             entered_at: '2026-12-05T08:00:00.000000Z'
             entry_mode: live
@@ -2375,10 +2375,10 @@ cases:
             channel_transaction_reference: null
             payer_name: Cash buyer
             received_at: '2026-12-05T08:00:00.000000Z'
-            verification_evidence: null
             verified: true
             verified_by: 64000000-0000-4000-8000-000000000004
             verified_at: '2026-12-05T08:00:00.000000Z'
+            verification_evidence: null
           original_sold_at: '2026-12-05T08:00:00.000000Z'
           entered_at: '2026-12-05T08:00:00.000000Z'
           entry_mode: live
@@ -2415,6 +2415,7 @@ cases:
         issued_to_user_id: 64000000-0000-4000-8000-000000000004
       headers:
         X-Action-Key: 64000000-0000-4000-8000-000000000103
+    book_state_before: unallocated
     response:
       status: '201'
       body:
@@ -2514,12 +2515,6 @@ cases:
           channel_transaction_reference: GCASH-130417
           payer_name: Outage buyer
           received_at: '2026-12-05T09:00:00.000000Z'
-          verification_evidence:
-            evidence_id: 64000000-0000-4000-8000-000000000042
-            version_id: 64000000-0000-4000-8000-000000000043
-            attachments:
-            - attachment_id: 64000000-0000-4000-8000-000000000044
-              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
         manual_or_book_id: 64000000-0000-4000-8000-000000000009
         manual_or_number: 101
         original_sold_at: '2026-12-05T09:00:00.000000Z'
@@ -2534,9 +2529,11 @@ cases:
     before:
       booth_usable: '70'
       stockroom_usable: '500'
+      booth_status: trading
     after:
       booth_usable: '65'
       stockroom_usable: '500'
+      booth_status: trading
     prior_manual_receipts: []
     prior_payment_references: []
     response:
@@ -2569,15 +2566,15 @@ cases:
             channel_transaction_reference: GCASH-130417
             payer_name: Outage buyer
             received_at: '2026-12-05T09:00:00.000000Z'
+            verified: true
+            verified_by: 64000000-0000-4000-8000-000000000004
+            verified_at: '2026-12-05T12:00:00.000000Z'
             verification_evidence:
               evidence_id: 64000000-0000-4000-8000-000000000042
               version_id: 64000000-0000-4000-8000-000000000043
               attachments:
               - attachment_id: 64000000-0000-4000-8000-000000000044
                 sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-            verified: true
-            verified_by: 64000000-0000-4000-8000-000000000004
-            verified_at: '2026-12-05T12:00:00.000000Z'
           original_sold_at: '2026-12-05T09:00:00.000000Z'
           entered_at: '2026-12-05T12:00:00.000000Z'
           entry_mode: manual_outage
@@ -2637,15 +2634,15 @@ cases:
               channel_transaction_reference: GCASH-130417
               payer_name: Outage buyer
               received_at: '2026-12-05T09:00:00.000000Z'
+              verified: true
+              verified_by: 64000000-0000-4000-8000-000000000004
+              verified_at: '2026-12-05T12:00:00.000000Z'
               verification_evidence:
                 evidence_id: 64000000-0000-4000-8000-000000000042
                 version_id: 64000000-0000-4000-8000-000000000043
                 attachments:
                 - attachment_id: 64000000-0000-4000-8000-000000000044
                   sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-              verified: true
-              verified_by: 64000000-0000-4000-8000-000000000004
-              verified_at: '2026-12-05T12:00:00.000000Z'
             original_sold_at: '2026-12-05T09:00:00.000000Z'
             entered_at: '2026-12-05T12:00:00.000000Z'
             entry_mode: manual_outage
@@ -2671,12 +2668,6 @@ cases:
           channel_transaction_reference: GCASH-130417
           payer_name: Outage buyer
           received_at: '2026-12-05T09:00:00.000000Z'
-          verification_evidence:
-            evidence_id: 64000000-0000-4000-8000-000000000042
-            version_id: 64000000-0000-4000-8000-000000000043
-            attachments:
-            - attachment_id: 64000000-0000-4000-8000-000000000044
-              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
         manual_or_book_id: 64000000-0000-4000-8000-000000000009
         manual_or_number: 101
         original_sold_at: '2026-12-05T09:00:00.000000Z'
@@ -2721,12 +2712,6 @@ cases:
           channel_transaction_reference: GCASH-130417
           payer_name: Outage buyer
           received_at: '2026-12-05T09:00:00.000000Z'
-          verification_evidence:
-            evidence_id: 64000000-0000-4000-8000-000000000042
-            version_id: 64000000-0000-4000-8000-000000000043
-            attachments:
-            - attachment_id: 64000000-0000-4000-8000-000000000044
-              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
         manual_or_book_id: 64000000-0000-4000-8000-000000000009
         manual_or_number: 106
         original_sold_at: '2026-12-05T09:00:00.000000Z'
@@ -2771,12 +2756,6 @@ cases:
           channel_transaction_reference: GCASH-130417
           payer_name: Outage buyer
           received_at: '2026-12-05T09:00:00.000000Z'
-          verification_evidence:
-            evidence_id: 64000000-0000-4000-8000-000000000042
-            version_id: 64000000-0000-4000-8000-000000000043
-            attachments:
-            - attachment_id: 64000000-0000-4000-8000-000000000044
-              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
         manual_or_book_id: 64000000-0000-4000-8000-000000000009
         manual_or_number: 103
         original_sold_at: '2026-12-05T09:00:00.000000Z'
@@ -2825,12 +2804,6 @@ cases:
           channel_transaction_reference: GCASH-130417
           payer_name: Outage buyer
           received_at: '2026-12-05T09:00:00.000000Z'
-          verification_evidence:
-            evidence_id: 64000000-0000-4000-8000-000000000042
-            version_id: 64000000-0000-4000-8000-000000000043
-            attachments:
-            - attachment_id: 64000000-0000-4000-8000-000000000044
-              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
       headers:
         X-Action-Key: 64000000-0000-4000-8000-000000000109
     before:
@@ -2868,6 +2841,7 @@ cases:
         expected_version: 2
       headers:
         X-Action-Key: 64000000-0000-4000-8000-000000000110
+    book_state_before: open
     response:
       status: '200'
       body:
@@ -2964,6 +2938,7 @@ cases:
           all_used: false
       headers:
         X-Action-Key: 64000000-0000-4000-8000-000000000111
+    book_state_before: open
     response:
       status: '200'
       body:
@@ -3077,6 +3052,7 @@ cases:
         expected_version: 4
       headers:
         X-Action-Key: 64000000-0000-4000-8000-000000000112
+    book_state_before: missing_slips
     response:
       status: '200'
       body:
@@ -3215,15 +3191,15 @@ cases:
             channel_transaction_reference: GCASH-130417
             payer_name: Outage buyer
             received_at: '2026-12-05T09:00:00.000000Z'
+            verified: true
+            verified_by: 64000000-0000-4000-8000-000000000004
+            verified_at: '2026-12-05T12:00:00.000000Z'
             verification_evidence:
               evidence_id: 64000000-0000-4000-8000-000000000042
               version_id: 64000000-0000-4000-8000-000000000043
               attachments:
               - attachment_id: 64000000-0000-4000-8000-000000000044
                 sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-            verified: true
-            verified_by: 64000000-0000-4000-8000-000000000004
-            verified_at: '2026-12-05T12:00:00.000000Z'
           original_sold_at: '2026-12-05T09:00:00.000000Z'
           entered_at: '2026-12-05T12:00:00.000000Z'
           entry_mode: manual_outage
@@ -3919,3 +3895,123 @@ participant_cases:
       - variant_id: 64000000-0000-4000-8000-000000000008
         quantity: '5'
       stockroom_debit_count: 0
+  - name: stage4-03-slip-binding-recordBoothManualSale
+    participantId: checkEvidenceBinding
+    material:
+      chapter_id: 64000000-0000-4000-8000-000000000001
+      booth_id: 64000000-0000-4000-8000-000000000002
+      book_id: 64000000-0000-4000-8000-000000000009
+      series_prefix: PAPER
+      manual_or_number: 101
+    operation: recordBoothManualSale
+    input:
+      chapter_id: 64000000-0000-4000-8000-000000000001
+      actor_id: 64000000-0000-4000-8000-000000000004
+      snapshot:
+        target:
+          purpose: booth_manual_or
+          record_id: 64000000-0000-4000-8000-000000000009
+        material_version: 1
+        sha256: 224b6f532687225712bcc9df6d0f3bc25fc34f4cef00bbc11cfddc7af1769d99
+      required_bytes:
+        evidence_id: 64000000-0000-4000-8000-000000000030
+        version_id: 64000000-0000-4000-8000-000000000031
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000032
+          sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 64000000-0000-4000-8000-000000000030
+        version_id: 64000000-0000-4000-8000-000000000031
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000032
+          sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      snapshot:
+        target:
+          purpose: booth_manual_or
+          record_id: 64000000-0000-4000-8000-000000000009
+        material_version: 1
+        sha256: 224b6f532687225712bcc9df6d0f3bc25fc34f4cef00bbc11cfddc7af1769d99
+      acknowledgment_id: null
+  - name: stage4-03-slip-binding-voidBoothManualOrReceipt
+    participantId: checkEvidenceBinding
+    material:
+      chapter_id: 64000000-0000-4000-8000-000000000001
+      booth_id: 64000000-0000-4000-8000-000000000002
+      book_id: 64000000-0000-4000-8000-000000000009
+      series_prefix: PAPER
+      manual_or_number: 102
+    operation: voidBoothManualOrReceipt
+    input:
+      chapter_id: 64000000-0000-4000-8000-000000000001
+      actor_id: 64000000-0000-4000-8000-000000000004
+      snapshot:
+        target:
+          purpose: booth_manual_or
+          record_id: 64000000-0000-4000-8000-000000000009
+        material_version: 1
+        sha256: cac0b5a2cb8110aec230452d1945116e04b50395839371299a2db2c8ec056100
+      required_bytes:
+        evidence_id: 64000000-0000-4000-8000-000000000033
+        version_id: 64000000-0000-4000-8000-000000000034
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000035
+          sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 64000000-0000-4000-8000-000000000033
+        version_id: 64000000-0000-4000-8000-000000000034
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000035
+          sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      snapshot:
+        target:
+          purpose: booth_manual_or
+          record_id: 64000000-0000-4000-8000-000000000009
+        material_version: 1
+        sha256: cac0b5a2cb8110aec230452d1945116e04b50395839371299a2db2c8ec056100
+      acknowledgment_id: null
+  - name: stage4-03-slip-binding-reconcileBoothManualOrBook
+    participantId: checkEvidenceBinding
+    material:
+      chapter_id: 64000000-0000-4000-8000-000000000001
+      booth_id: 64000000-0000-4000-8000-000000000002
+      book_id: 64000000-0000-4000-8000-000000000009
+      series_prefix: PAPER
+      manual_or_number: 103
+    operation: reconcileBoothManualOrBook
+    input:
+      chapter_id: 64000000-0000-4000-8000-000000000001
+      actor_id: 64000000-0000-4000-8000-000000000007
+      snapshot:
+        target:
+          purpose: booth_manual_or
+          record_id: 64000000-0000-4000-8000-000000000009
+        material_version: 1
+        sha256: 1bf0c0ac5093a9f9413672a9dfcc9fa8bfc610a2cd0ce9feec1c0047da916260
+      required_bytes:
+        evidence_id: 64000000-0000-4000-8000-000000000036
+        version_id: 64000000-0000-4000-8000-000000000037
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000038
+          sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 64000000-0000-4000-8000-000000000036
+        version_id: 64000000-0000-4000-8000-000000000037
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000038
+          sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      snapshot:
+        target:
+          purpose: booth_manual_or
+          record_id: 64000000-0000-4000-8000-000000000009
+        material_version: 1
+        sha256: 1bf0c0ac5093a9f9413672a9dfcc9fa8bfc610a2cd0ce9feec1c0047da916260
+      acknowledgment_id: null

@@ -289,7 +289,7 @@ def check_booth_sale(case):
         if (
             sale["entry_mode"] != "manual_outage"
             or any(sale[key] != request[key] for key in ("manual_or_book_id", "manual_or_number", "original_sold_at", "evidence"))
-            or sale["original_sold_at"] >= sale["entered_at"]
+            or sale["original_sold_at"] > sale["entered_at"]
         ):
             raise ValueError("manual sale must retain its paper receipt, evidence and both clocks")
     elif sale["entry_mode"] != "live" or sale["entered_at"] != sale["original_sold_at"]:
@@ -599,7 +599,10 @@ def main():
         "readFinanceOperation",
         "readProcurementOperation",
     }
+    trading_transitions = document["x-stage4-booth-trading-transitions"]
     booth_sales = {}
+    manual_evidence = {}
+    expected_manual_bindings = {}
     for case in examples["cases"]:
         name = case["name"]
         if name in names:
@@ -705,10 +708,28 @@ def main():
                 check_booth_sale(case)
                 sale = response["body"]["data"]
                 booth_sales[sale["id"]] = case
+                transitions = trading_transitions["sale_booth_states"][case["operationId"]]
+                if transitions[case["before"]["booth_status"]] != case["after"]["booth_status"]:
+                    raise ValueError(f"{name}: booth trading transition diverges")
             elif case.get("before") != case.get("after"):
                 raise ValueError(f"{name}: rejected sale changed custody")
-        if case["operationId"] == "reconcileBoothManualOrBook" and status == "200":
-            check_manual_or_reconciliation(response["body"]["data"])
+        if "book_state_before" in case:
+            book = response["body"]["data"]
+            state = "open" if book["reconciliation"] is None else (
+                "missing_slips" if book["missing_numbers"] else "reconciled"
+            )
+            action = request["body"].get("action", case["operationId"])
+            allowed = trading_transitions["manual_books"][action][case["book_state_before"]]
+            if state not in allowed:
+                raise ValueError(f"{name}: booklet transition diverges")
+            check_manual_or_reconciliation(book)
+            manual_evidence[book["id"]] = book
+        if status.startswith("2") and case["operationId"] in {
+            "recordBoothManualSale", "voidBoothManualOrReceipt", "reconcileBoothManualOrBook"
+        } and "evidence" in request["body"]:
+            body = request["body"]
+            book_id = body.get("manual_or_book_id", request["path"].get("book_id"))
+            expected_manual_bindings[case["operationId"]] = (request["path"], book_id, body)
         if "content" in definition:
             response_media = response.get("media_type", "application/json")
             check_value(
@@ -856,6 +877,7 @@ def main():
         raise ValueError("Booth sale inventory must be internal and source-bound")
     participant_coverage = set()
     checkout_evidence_bindings = {}
+    manual_bound_versions = set()
     for case in examples.get("participant_cases", []):
         name = case["name"]
         if name in names:
@@ -903,6 +925,33 @@ def main():
                 )
             ):
                 raise ValueError(f"{name}: movement must match the current signed RF reservation material")
+        if participant_id == "checkEvidenceBinding" and "material" in case:
+            rules = document["x-stage4-manual-or-evidence"]
+            material, supplied, result = case["material"], case["input"], case["output"]
+            check_value(rules["material"]["$ref"], material, name + " immutable slip material")
+            route, book_id, body = expected_manual_bindings.pop(case["operation"])
+            booklet = manual_evidence[book_id]
+            expected_material = {
+                "chapter_id": route["chapter_id"], "booth_id": route["booth_id"], "book_id": book_id,
+                "series_prefix": booklet["series_prefix"], "manual_or_number": body["manual_or_number"],
+            }
+            canonical = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            snapshot = {
+                "target": {"purpose": rules["target_purpose"], "record_id": book_id},
+                "sha256": hashlib.sha256(canonical).hexdigest(), "material_version": booklet["material_version"],
+            }
+            evidence_version = body["evidence"]["version_id"]
+            if (
+                material != expected_material
+                or supplied["chapter_id"] != route["chapter_id"]
+                or supplied["snapshot"] != snapshot
+                or supplied["required_bytes"] != body["evidence"]
+                or supplied["acknowledgment"] is not None
+                or result != {"outcome": "ready", "binding": body["evidence"], "snapshot": snapshot, "acknowledgment_id": None}
+                or evidence_version in manual_bound_versions
+            ):
+                raise ValueError(f"{name}: stale, reused or mismatched manual slip binding")
+            manual_bound_versions.add(evidence_version)
         if participant_id == "checkEvidenceBinding" and name.startswith("stage4-02-checkout-binding-"):
             mode = name.removeprefix("stage4-02-checkout-binding-")
             binding_input, binding_output = case["input"], case["output"]
@@ -926,6 +975,8 @@ def main():
         or len({ack["bytes"]["evidence_id"] for ack in checkout_evidence_bindings.values()}) != len(evidence_modes)
     ):
         raise ValueError("Both checkout signature modes require distinct, worked evidence bindings")
+    if expected_manual_bindings:
+        raise ValueError("Missing worked paper binding for a manual OR action")
     if participant_coverage != participants.keys():
         raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
 
@@ -1009,7 +1060,12 @@ def main():
 
         schema_probes = [
             (
-                "#/components/schemas/BoothSale",
+                "#/components/schemas/BoothManualSaleResult",
+                live_case["response"]["body"],
+                "live sale success returned from the outage endpoint",
+            ),
+            (
+                "#/components/schemas/BoothManualSale",
                 manual_sale | {"electronic_or_issued": True},
                 "second electronic OR on manual sale",
             ),
