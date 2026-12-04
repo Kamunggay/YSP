@@ -442,9 +442,9 @@ class HandoverInfrastructureTest extends TestCase
     }
 
     /**
-     * Test 5: Legacy idempotency route is superseded and canonical operation recovery lookup works.
+     * Test 5: Legacy lookup stays retired and incomplete receipts remain hidden.
      */
-    public function test_get_operation_by_idempotency_key_lookup(): void
+    public function test_customer_release_lookup_hides_incomplete_receipts(): void
     {
         $actionKey = (string) Str::uuid();
         $releaseId = (string) Str::uuid();
@@ -468,13 +468,12 @@ class HandoverInfrastructureTest extends TestCase
         $this->get("/api/v1/operations/by-idempotency-key/{$actionKey}")
             ->assertStatus(404);
 
-        // Canonical Customer Release operation recovery endpoint
+        // The seeded result lacks the committed Customer Release receipt envelope.
         $lookupResp = $this->asBrowserOfficer($this->userId)
             ->get("/api/v1/chapters/{$this->chapterId}/customer-release-operations/by-key?operation_name=prepareCustomerRelease&action_key={$actionKey}");
 
-        $lookupResp->assertStatus(200)
-            ->assertJsonPath('data.id', $releaseId)
-            ->assertJsonPath('data.status', 'prepared');
+        $lookupResp->assertNotFound()
+            ->assertJsonPath('error.code', 'operation_not_found');
 
         // Unknown key returns 404 operation_not_found
         $unknownKey = (string) Str::uuid();
