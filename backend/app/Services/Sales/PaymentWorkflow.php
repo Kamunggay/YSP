@@ -289,13 +289,25 @@ final class PaymentWorkflow
                 'state' => (string) ($obl->status ?? 'pending_stage4_resolution'),
             ];
         }
+        $allocationIds = PaymentCreditAllocation::where('chapter_id', $chapterId)
+            ->where('payment_id', $payment->id)
+            ->pluck('id')
+            ->all();
+
         $releases = CustomerRelease::where('chapter_id', $chapterId)
             ->where('so_id', $payment->so_id)
+            ->where('status', 'posted')
             ->orderBy('created_at')
             ->orderBy('id')
             ->sharedLock()
             ->get();
         foreach ($releases as $rel) {
+            if (! collect($rel->line_coverages_json)->contains(
+                static fn (array $coverage): bool => array_intersect($coverage['source_allocation_ids'] ?? [], $allocationIds) !== [],
+            )) {
+                continue;
+            }
+
             $records[] = [
                 'kind' => 'customer_release',
                 'id' => $rel->id,

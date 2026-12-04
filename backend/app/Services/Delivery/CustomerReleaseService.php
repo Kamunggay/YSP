@@ -109,7 +109,8 @@ final class CustomerReleaseService
 
         $rows = $query->sharedLock()->get();
         $items = [];
-        foreach ($rows as $release) {
+        $canPost = $eligibleFor !== 'post' || $authority->allows('customer_releases.post');
+        foreach ($canPost ? $rows : [] as $release) {
             if ($eligibleFor !== null && ! $this->isEligibleFor($release, $eligibleFor)) {
                 continue;
             }
@@ -439,6 +440,8 @@ final class CustomerReleaseService
                 $release->update([
                     'version' => $newVersion,
                     'status' => 'canceled',
+                    'acknowledgment_id' => null,
+                    'acknowledgment_json' => null,
                     'canceled_by_json' => $officer,
                     'canceled_at' => $now,
                     'cancellation_reason' => trim((string) $input['reason']),
@@ -604,7 +607,7 @@ final class CustomerReleaseService
                 if ($release->status === 'posted' || $release->handover_fence === 'committed') {
                     throw $this->conflict('already_posted', 'Customer Release is already posted.', $current);
                 }
-                if (in_array($release->handover_fence, ['disputed', 'unresolved'], true)) {
+                if (! $this->postFenceAllowsPosting($release)) {
                     throw $this->conflict('handover_unresolved', 'Customer Release handover fence blocks posting.', $current);
                 }
                 if ((int) $release->version !== (int) $input['expected_version']) {
@@ -809,9 +812,6 @@ final class CustomerReleaseService
                 }
 
                 $current = CustomerReleaseResource::serialize($release);
-                if ($release->status === 'canceled') {
-                    throw $this->conflict('invalid_transition', 'Canceled Customer Releases cannot be reconciled.', $current);
-                }
                 if ((int) $release->version !== (int) $input['expected_version']) {
                     throw $this->conflict('version_conflict', 'Customer Release version conflict.', $current);
                 }
@@ -832,19 +832,29 @@ final class CustomerReleaseService
                 }
 
                 $finding = (string) $input['finding'];
-                $fenceAfter = match ($finding) {
-                    'no_handover' => 'retry_authorized',
-                    'committed' => 'committed',
+                $posted = $release->status === 'posted';
+                $acceptedPostOpId = null;
+                if ($finding === 'committed') {
+                    $acceptedPostOpId = $posted ? ActionReceipt::where('chapter_id', $chapterId)
+                        ->where('operation', 'postCustomerRelease')
+                        ->where('status', 200)
+                        ->where('result->data->outcome', 'committed')
+                        ->where('result->data->resource_id', $release->id)
+                        ->sharedLock()
+                        ->value('id') : null;
+                    if ($acceptedPostOpId === null) {
+                        throw $this->conflict('handover_unresolved', 'Customer Release has no committed post receipt.', $current);
+                    }
+                }
+
+                $retryPermitted = $finding === 'no_handover' && ! $posted && $release->status !== 'canceled';
+                $fenceAfter = match (true) {
+                    $posted => 'committed',
+                    $retryPermitted => 'retry_authorized',
+                    $finding === 'no_handover' => 'none',
                     default => 'unresolved',
                 };
-                $retryPermitted = $finding === 'no_handover';
                 $officer = BuyerResource::actor($actor, $actor->id);
-                $acceptedPostOpId = $finding === 'committed'
-                    ? (ActionReceipt::where('chapter_id', $chapterId)
-                        ->where('operation', 'postCustomerRelease')
-                        ->where('result->data->resource_id', $release->id)
-                        ->value('id'))
-                    : null;
 
                 $rec = CustomerReleaseReconciliation::create([
                     'id' => (string) Str::uuid(),
@@ -1351,16 +1361,20 @@ final class CustomerReleaseService
     private function isEligibleFor(CustomerRelease $release, string $eligible): bool
     {
         $status = (string) $release->status;
-        $fence = (string) $release->handover_fence;
 
         return match ($eligible) {
             'revise', 'cancel' => in_array($status, ['prepared', 'acknowledged', 'invalidated'], true),
             'acknowledge' => in_array($status, ['prepared', 'acknowledged', 'invalidated'], true),
-            'post' => $status === 'acknowledged' && ! in_array($fence, ['committed', 'disputed'], true),
-            'reconcile' => $status !== 'canceled',
+            'post' => $status === 'acknowledged' && $release->acknowledgment_id !== null && $this->postFenceAllowsPosting($release),
+            'reconcile' => ! in_array($release->reconciliation_json['finding'] ?? null, ['committed', 'disputed'], true),
             'print' => true,
             default => false,
         };
+    }
+
+    private function postFenceAllowsPosting(CustomerRelease $release): bool
+    {
+        return in_array($release->handover_fence, ['none', 'retry_authorized'], true);
     }
 
     private function matchesSearch(CustomerRelease $release, string $search): bool

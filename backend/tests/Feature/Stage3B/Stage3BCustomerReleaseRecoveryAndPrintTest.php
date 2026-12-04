@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Stage3B;
 
+use App\Models\ActionReceipt;
 use App\Models\AuditLog;
 use App\Models\Buyer;
 use App\Models\CatalogueItem;
@@ -15,6 +16,7 @@ use App\Models\ChapterMembership;
 use App\Models\CustomerRelease;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
+use App\Models\EvidenceBinding;
 use App\Models\InventoryLot;
 use App\Models\Payment;
 use App\Models\PaymentCreditAllocation;
@@ -31,6 +33,7 @@ use App\Services\Shared\CanonicalJson;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use OTPHP\TOTP;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
@@ -168,7 +171,8 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
     public function test_reconciliation_inspection_trails_escaped_print_and_actor_scoped_recovery(): void
     {
         ['so' => $so, 'line' => $line, 'reservation' => $res] = $this->seedProtectedSo('CEBSO-2026-000301', '5', '100.00');
-        $this->seedVerifiedAllocation($so->id, $line->id, '500.00');
+        $firstPayment = $this->seedVerifiedAllocation($so->id, $line->id, '200.00', 'CEBOR-2026-000301');
+        $secondPayment = $this->seedVerifiedAllocation($so->id, $line->id, '300.00', 'CEBOR-2026-000302');
         SalesInvoice::create([
             'id' => (string) Str::uuid(),
             'chapter_id' => $this->chapterId,
@@ -197,40 +201,53 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             ->assertCreated();
         $relId = $prep->json('data.id');
 
-        $upload = $this->uploadEvidence($relId);
-        $ackKey = (string) Str::uuid();
-        $ack = $this->asBrowserOfficer($this->dispatchId, $ackKey)
-            ->postJson("{$base}/customer-releases/{$relId}/acknowledgments", [
-                'expected_version' => 1,
-                'expected_material_version' => 1,
-                'expected_snapshot' => $prep->json('data.snapshot'),
-                'evidence' => $upload,
-                'capture_mode' => 'canvas_signature',
-                'attachment_media_type' => 'image/png',
-                'canvas_stroke_metadata' => [
-                    'stroke_count' => 2,
-                    'point_count' => 12,
-                    'canvas_width_px' => 200,
-                    'canvas_height_px' => 80,
-                    'captured_duration_ms' => 300,
-                    'ink_coverage_ratio' => 0.12,
-                ],
-                'handed_over_at' => '2026-12-04T04:00:00.000000Z',
-                'acknowledged_at' => '2026-12-04T04:01:00.000000Z',
-                'matches_recipient_proof' => true,
-            ])
-            ->assertOk();
-
+        $ack = $this->acknowledge($base, $relId, $prep->json('data.snapshot'));
         $postKey = (string) Str::uuid();
-        $this->asBrowserOfficer($this->dispatchId, $postKey)
-            ->postJson("{$base}/customer-releases/{$relId}/post", [
-                'expected_version' => 2,
-                'expected_material_version' => 1,
-                'expected_so_version' => 1,
-                'expected_so_material_version' => 1,
-                'acknowledgment_id' => $ack->json('data.acknowledgment.acknowledgment_id'),
-            ])
-            ->assertOk();
+        $postPath = "{$base}/customer-releases/{$relId}/post";
+        $postInput = [
+            'expected_version' => 2,
+            'expected_material_version' => 1,
+            'expected_so_version' => 1,
+            'expected_so_material_version' => 1,
+            'acknowledgment_id' => $ack->json('data.acknowledgment.acknowledgment_id'),
+        ];
+        $picker = "{$base}/sales-orders/{$so->id}/customer-releases?eligible_for=post";
+        $observe = "{$base}/customer-releases/{$relId}/reconciliations";
+        $this->asBrowserOfficer($this->dispatchId)->get($picker)->assertOk()->assertJsonPath('data.0.id', $relId);
+        $this->asBrowserOfficer($this->financeId)->get($picker)->assertOk()->assertJsonCount(0, 'data');
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson($postPath, $postInput)->assertForbidden();
+        $foreign = str_replace($this->chapterId, $this->otherChapterId, $picker);
+        $this->asBrowserOfficer($this->dispatchId)->get($foreign)->assertNotFound();
+
+        $observation = [
+            'expected_version' => 2,
+            'finding' => 'committed',
+            'reason' => 'Observed handover',
+            'evidence' => null,
+        ];
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($observe, $observation)
+            ->assertConflict()->assertJsonPath('error.code', 'handover_unresolved');
+        $observation['finding'] = 'handed_over_unposted';
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($observe, $observation)
+            ->assertOk()->assertJsonPath('data.handover_fence', 'unresolved')
+            ->assertJsonPath('data.reconciliation.retry_permitted', false);
+        $this->asBrowserOfficer($this->dispatchId)->get($picker)->assertOk()->assertJsonCount(0, 'data');
+        $postInput['expected_version'] = 3;
+        $this->asBrowserOfficer($this->dispatchId, $postKey)->postJson($postPath, $postInput)
+            ->assertConflict()->assertJsonPath('error.code', 'handover_unresolved');
+        $observation['expected_version'] = 3;
+        $observation['finding'] = 'no_handover';
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($observe, $observation)
+            ->assertOk()->assertJsonPath('data.handover_fence', 'retry_authorized')
+            ->assertJsonPath('data.reconciliation.retry_permitted', true);
+        $this->asBrowserOfficer($this->dispatchId)->get($picker)->assertOk()->assertJsonPath('data.0.id', $relId);
+        $this->assertSame('500.00', BcMath::format((string) PaymentCreditAllocation::where('so_id', $so->id)->sum('unconsumed_release_coverage_php'), 2));
+        $this->asBrowserOfficer($this->dispatchId)->get("{$base}/customer-releases/{$relId}/movements")
+            ->assertOk()->assertJsonCount(0, 'data');
+
+        $postInput['expected_version'] = 4;
+        $posted = $this->asBrowserOfficer($this->dispatchId, $postKey)->postJson($postPath, $postInput)->assertOk();
+        $this->asBrowserOfficer($this->dispatchId)->get($picker)->assertOk()->assertJsonCount(0, 'data');
 
         // Uncertain-outcome recovery by key & operation_id
         $byKey = $this->asBrowserOfficer($this->dispatchId)
@@ -241,11 +258,35 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             ->assertJsonPath('data.resource_id', $relId)
             ->assertJsonPath('data.result.status', 'posted');
         $opId = $byKey->json('data.operation_id');
+        $this->assertEquals($posted->json('data'), $byKey->json('data.result'));
+        $unknownKey = (string) Str::uuid();
+        $this->asBrowserOfficer($this->dispatchId)
+            ->get("{$base}/customer-release-operations/by-key?operation_name=postCustomerRelease&action_key={$unknownKey}")
+            ->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
 
         $this->asBrowserOfficer($this->dispatchId)
             ->get("{$base}/customer-release-operations/{$opId}")
             ->assertOk()
-            ->assertJsonPath('data.operation_id', $opId);
+            ->assertExactJson($byKey->json());
+
+        $inFlight = ActionReceipt::findOrFail($opId)->replicate();
+        $inFlight->id = (string) Str::uuid();
+        $inFlight->key = (string) Str::uuid();
+        $inFlight->result = [];
+        $inFlight->save();
+        $this->asBrowserOfficer($this->dispatchId)
+            ->get("{$base}/customer-release-operations/{$inFlight->id}")
+            ->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+
+        $postingGrant = DutyGrant::where('chapter_id', $this->chapterId)
+            ->where('user_id', $this->dispatchId)->where('duty_code', 'DISPATCH')->firstOrFail();
+        $postingGrant->update(['duty_code' => 'INDEPENDENT_REVIEWER']);
+        $this->asBrowserOfficer($this->dispatchId)->get("{$base}/customer-release-operations/{$opId}")
+            ->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+        $postingGrant->update(['duty_code' => 'SALES_OFFICER']);
+        $this->asBrowserOfficer($this->dispatchId)->get("{$base}/customer-release-operations/{$opId}")
+            ->assertForbidden();
+        $postingGrant->update(['duty_code' => 'DISPATCH']);
 
         // Wrong actor & foreign chapter receive uniform 404 operation_not_found
         $this->asBrowserOfficer($this->secondDispatchId)
@@ -253,21 +294,31 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             ->assertStatus(404)
             ->assertJsonPath('error.code', 'operation_not_found');
 
-        $this->asBrowserOfficer($this->dispatchId)
-            ->get("{$this->browserOrigin}/api/v1/chapters/{$this->otherChapterId}/customer-release-operations/{$opId}")
-            ->assertStatus(404);
+        $foreignBase = "{$this->browserOrigin}/api/v1/chapters/{$this->otherChapterId}";
+        $this->asBrowserOfficer($this->dispatchId)->get("{$foreignBase}/customer-release-operations/{$opId}")
+            ->assertNotFound()->assertJsonPath('error.code', 'chapter_not_found');
+        $foreignOfficer = $this->createOfficer($this->otherChapterId, 'foreign.rec@ysp.invalid', ['DISPATCH']);
+        $this->asBrowserOfficer($foreignOfficer)->get("{$foreignBase}/customer-release-operations/{$opId}")
+            ->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+
+        $observation['expected_version'] = 5;
+        $observation['finding'] = 'no_handover';
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($observe, $observation)
+            ->assertOk()->assertJsonPath('data.status', 'posted')->assertJsonPath('data.handover_fence', 'committed')
+            ->assertJsonPath('data.reconciliation.retry_permitted', false);
 
         // Record reconciliation (inventory_delta: none) and verify terminal fence blocks second reconciliation
         $recKey = (string) Str::uuid();
         $this->asBrowserOfficer($this->dispatchId, $recKey)
             ->postJson("{$base}/customer-releases/{$relId}/reconciliations", [
-                'expected_version' => 3,
+                'expected_version' => 6,
                 'finding' => 'committed',
                 'reason' => 'Confirmed original post committed cleanly',
                 'evidence' => null,
             ])
             ->assertOk()
-            ->assertJsonPath('data.version', 4)
+            ->assertJsonPath('data.version', 7)
+            ->assertJsonPath('data.reconciliation.accepted_post_operation_id', $opId)
             ->assertJsonPath('data.handover_fence', 'committed')
             ->assertJsonPath('data.reconciliation.inventory_delta', 'none')
             ->assertJsonPath('data.reconciliation.retry_permitted', false);
@@ -276,11 +327,11 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             ->get("{$base}/customer-releases/{$relId}/reconciliation")
             ->assertOk()
             ->assertJsonPath('data.latest_reconciliation.finding', 'committed')
-            ->assertJsonCount(1, 'data.entries');
+            ->assertJsonCount(4, 'data.entries');
 
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/customer-releases/{$relId}/reconciliations", [
-                'expected_version' => 4,
+                'expected_version' => 7,
                 'finding' => 'disputed',
                 'reason' => 'Retry after terminal committed fence must fail',
                 'evidence' => null,
@@ -292,7 +343,7 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
         $this->asBrowserOfficer($this->dispatchId)
             ->get("{$base}/customer-releases/{$relId}/history")
             ->assertOk()
-            ->assertJsonCount(4, 'data');
+            ->assertJsonCount(7, 'data');
 
         $this->asBrowserOfficer($this->dispatchId)
             ->get("{$base}/customer-releases/{$relId}/movements")
@@ -330,28 +381,39 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $res->id, '2', '3', 2))
             ->assertCreated();
         $rel2Id = $prep2->json('data.id');
-        $up2 = $this->uploadEvidence($rel2Id);
-        $ack2 = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
-            ->postJson("{$base}/customer-releases/{$rel2Id}/acknowledgments", [
-                'expected_version' => 1,
-                'expected_material_version' => 1,
-                'expected_snapshot' => $prep2->json('data.snapshot'),
-                'evidence' => $up2,
-                'capture_mode' => 'canvas_signature',
-                'attachment_media_type' => 'image/png',
-                'canvas_stroke_metadata' => [
-                    'stroke_count' => 1,
-                    'point_count' => 10,
-                    'canvas_width_px' => 200,
-                    'canvas_height_px' => 80,
-                    'captured_duration_ms' => 200,
-                    'ink_coverage_ratio' => 0.1,
-                ],
-                'handed_over_at' => '2026-12-04T05:00:00.000000Z',
-                'acknowledged_at' => '2026-12-04T05:01:00.000000Z',
-                'matches_recipient_proof' => true,
-            ])
-            ->assertOk();
+        $ack2 = $this->acknowledge($base, $rel2Id, $prep2->json('data.snapshot'));
+        $prepToCancel = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $res->id, '2', '3', 2))
+            ->assertCreated();
+        $cancelId = $prepToCancel->json('data.id');
+        $ackToCancel = $this->acknowledge($base, $cancelId, $prepToCancel->json('data.snapshot'));
+        $cancelKey = (string) Str::uuid();
+        $cancelInput = ['expected_version' => 2, 'expected_material_version' => 1, 'reason' => 'Canceled before posting'];
+        $cancelPath = "{$base}/customer-releases/{$cancelId}/cancel";
+        $canceled = $this->asBrowserOfficer($this->dispatchId, $cancelKey)->postJson($cancelPath, $cancelInput)
+            ->assertOk()->assertHeader('X-Action-Replayed', 'false')
+            ->assertJsonPath('data.status', 'canceled')->assertJsonPath('data.acknowledgment', null)
+            ->assertJsonPath('data.dr_reference', $prepToCancel->json('data.dr_reference'));
+        $this->assertSame('invalidated', EvidenceBinding::findOrFail($ackToCancel->json('data.acknowledgment.acknowledgment_id'))->status);
+        $cancelReceipt = $this->asBrowserOfficer($this->dispatchId)
+            ->get("{$base}/customer-release-operations/by-key?operation_name=cancelCustomerRelease&action_key={$cancelKey}")
+            ->assertOk()->assertJsonPath('data.status_code', 200);
+        $this->assertEquals($canceled->json('data'), $cancelReceipt->json('data.result'));
+
+        $reconcileKey = (string) Str::uuid();
+        $reconcilePath = "{$base}/customer-releases/{$cancelId}/reconciliations";
+        $observation['expected_version'] = 3;
+        $observation['finding'] = 'disputed';
+        $reconciled = $this->asBrowserOfficer($this->dispatchId, $reconcileKey)->postJson($reconcilePath, $observation)
+            ->assertOk()->assertJsonPath('data.status', 'canceled')->assertJsonPath('data.handover_fence', 'unresolved')
+            ->assertJsonPath('data.reconciliation.retry_permitted', false);
+        $this->asBrowserOfficer($this->dispatchId, $reconcileKey)->postJson($reconcilePath, $observation)
+            ->assertOk()->assertHeader('X-Action-Replayed', 'true')->assertExactJson($reconciled->json());
+        $this->asBrowserOfficer($this->dispatchId, $cancelKey)->postJson($cancelPath, $cancelInput)
+            ->assertOk()->assertHeader('X-Action-Replayed', 'true')->assertExactJson($canceled->json());
+        $this->asBrowserOfficer($this->dispatchId)->get("{$base}/customer-releases/{$cancelId}/history")
+            ->assertOk()->assertJsonCount(4, 'data');
+
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/customer-releases/{$rel2Id}/post", [
                 'expected_version' => 2,
@@ -362,10 +424,43 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             ])
             ->assertOk();
 
+        foreach ([[$firstPayment, $relId, $prep], [$secondPayment, $rel2Id, $prep2]] as [$payment, $releaseId, $prepared]) {
+            $related = $this->asBrowserOfficer($this->financeId)
+                ->get("{$base}/payments/{$payment->id}/related")
+                ->assertOk()
+                ->assertHeader('Cache-Control', 'no-store');
+            $this->assertSame([[
+                'kind' => 'customer_release',
+                'id' => $releaseId,
+                'reference' => $prepared->json('data.dr_reference'),
+                'material_version' => 1,
+                'state' => 'posted',
+            ]], collect($related->json('data'))->where('kind', 'customer_release')->values()->all());
+        }
+
         // Confirm zero coverage left for any further batch
         $this->assertSame('0.00', BcMath::format((string) PaymentCreditAllocation::where('so_id', $so->id)->sum('unconsumed_release_coverage_php'), 2));
-        $this->assertSame(0, CustomerRelease::where('so_id', $so->id)->where('status', '!=', 'posted')->count());
+        $this->assertSame(0, CustomerRelease::where('so_id', $so->id)->whereNotIn('status', ['posted', 'canceled'])->count());
         $this->assertGreaterThanOrEqual(7, DomainNotificationOutbox::where('event_name', 'stage3.customer-release.changed.v1')->count());
+    }
+
+    private function acknowledge(string $base, string $releaseId, array $snapshot): TestResponse
+    {
+        $evidence = $this->uploadEvidence($releaseId);
+
+        return $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$releaseId}/acknowledgments", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'expected_snapshot' => $snapshot,
+                'evidence' => $evidence,
+                'capture_mode' => 'canvas_signature',
+                'attachment_media_type' => 'image/png',
+                'canvas_stroke_metadata' => null,
+                'handed_over_at' => '2026-12-04T04:00:00.000000Z',
+                'acknowledged_at' => '2026-12-04T04:01:00.000000Z',
+                'matches_recipient_proof' => true,
+            ])->assertOk();
     }
 
     /** @return array<string, mixed> */
@@ -531,7 +626,7 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
         return ['so' => $so, 'line' => $line, 'reservation' => $res];
     }
 
-    private function seedVerifiedAllocation(string $soId, string $soLineId, string $amountPhp): void
+    private function seedVerifiedAllocation(string $soId, string $soLineId, string $amountPhp, string $orReference): Payment
     {
         $pay = Payment::create([
             'id' => (string) Str::uuid(),
@@ -543,7 +638,7 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             'payment_account_snapshot' => ['payment_account_id' => (string) Str::uuid(), 'channel' => 'cash', 'account_code' => 'CASH', 'label' => 'Cash'],
             'channel' => 'cash',
             'amount_php' => $amountPhp,
-            'or_reference' => 'CEBOR-2026-000301',
+            'or_reference' => $orReference,
             'allocated_total_php' => $amountPhp,
             'unallocated_credit_php' => '0.00',
             'status' => 'verified',
@@ -562,7 +657,7 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             'id' => (string) Str::uuid(),
             'chapter_id' => $this->chapterId,
             'payment_id' => $pay->id,
-            'or_reference' => 'CEBOR-2026-000301',
+            'or_reference' => $orReference,
             'so_id' => $soId,
             'so_line_id' => $soLineId,
             'purpose' => 'release_coverage',
@@ -571,8 +666,10 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             'unconsumed_release_coverage_php' => $amountPhp,
             'allocated_by' => $this->financeId,
             'allocated_by_json' => ['user_id' => $this->financeId, 'display_name' => 'Finance'],
-            'allocated_at' => now('UTC'),
+            'allocated_at' => $orReference === 'CEBOR-2026-000301' ? now('UTC')->subMinute() : now('UTC'),
         ]);
+
+        return $pay;
     }
 
     /** @param list<string> $duties */

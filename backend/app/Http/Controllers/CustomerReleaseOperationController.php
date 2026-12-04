@@ -44,7 +44,9 @@ final class CustomerReleaseOperationController extends Controller
             'evidence_scope' => '',
         ] + $selector)->whereIn('operation', array_keys(CustomerReleaseService::ACTIONS))->first();
 
-        if ($receipt === null || ! $authority->allows(CustomerReleaseService::ACTIONS[$receipt->operation])) {
+        if ($receipt === null
+            || ($receipt->result['data']['outcome'] ?? null) !== 'committed'
+            || ! $authority->allows(CustomerReleaseService::ACTIONS[$receipt->operation])) {
             throw new ContractException(404, 'operation_not_found', 'Operation not found.');
         }
 
