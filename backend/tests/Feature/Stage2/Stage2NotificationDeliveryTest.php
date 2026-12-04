@@ -235,6 +235,7 @@ class Stage2NotificationDeliveryTest extends TestCase
             'id' => (string) Str::uuid(), 'so_id' => $so->id, 'variant_id' => (string) Str::uuid(), 'unit_id' => (string) Str::uuid(),
             'line_number' => 1, 'ordered_quantity' => '2', 'shortage_quantity' => '2',
             'unit_price' => '10.00', 'line_total' => '20.00',
+            'effective_unit_price_php' => '10.00', 'line_net_php' => '20.00',
             'demand_state' => 'backorder_awaiting_deposit',
         ]);
 
