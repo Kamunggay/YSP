@@ -503,6 +503,1670 @@ cases:
             status: resolved
             version: 2
             material_version: null
+  - name: stage4-02-listBooths
+    operationId: listBooths
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+        - id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: approved
+          version: 6
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval:
+            actor_id: 63000000-0000-4000-8000-000000000007
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+          financial_approval:
+            actor_id: 63000000-0000-4000-8000-000000000008
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+        - id: 63000000-0000-4000-8000-000000000017
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000002
+          status: approved
+          version: 6
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 63000000-0000-4000-8000-000000000018
+            name: January outreach
+            location_id: 63000000-0000-4000-8000-000000000019
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval:
+            actor_id: 63000000-0000-4000-8000-000000000007
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+          financial_approval:
+            actor_id: 63000000-0000-4000-8000-000000000008
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+        page:
+          next_cursor: null
+          snapshot_version: 1
+    before: Both events are accessible, with separate location and custody ledgers.
+  - name: stage4-02-createBooth
+    operationId: createBooth
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      body:
+        event_id: 61000000-0000-4000-8000-000000000001
+        name: December service fair
+        location_id: 63000000-0000-4000-8000-000000000004
+        opens_at: '2026-12-05T02:00:00.000000Z'
+        closes_at: '2026-12-05T09:00:00.000000Z'
+        custodian_id: 10000000-0000-4000-8000-000000000012
+        cashier_id: 63000000-0000-4000-8000-000000000005
+        prices:
+        - variant_id: 63000000-0000-4000-8000-000000000006
+          price_php: '150.00'
+          source: catalogue_price
+          approval_reference: PRICE-001
+        authorized_float_php: '2000.00'
+        remittance_due_at: '2026-12-05T12:00:00.000000Z'
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000101
+    response:
+      status: '201'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: null
+          status: draft
+          version: 1
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval: null
+          financial_approval: null
+  - name: stage4-02-readBooth
+    operationId: readBooth
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: approved
+          version: 6
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval:
+            actor_id: 63000000-0000-4000-8000-000000000007
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+          financial_approval:
+            actor_id: 63000000-0000-4000-8000-000000000008
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+  - name: stage4-02-replaceBooth
+    operationId: replaceBooth
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        expected_version: 1
+        setup:
+          event_id: 61000000-0000-4000-8000-000000000001
+          name: December service fair
+          location_id: 63000000-0000-4000-8000-000000000004
+          opens_at: '2026-12-05T02:00:00.000000Z'
+          closes_at: '2026-12-05T09:00:00.000000Z'
+          custodian_id: 10000000-0000-4000-8000-000000000012
+          cashier_id: 63000000-0000-4000-8000-000000000005
+          prices:
+          - variant_id: 63000000-0000-4000-8000-000000000006
+            price_php: '150.00'
+            source: catalogue_price
+            approval_reference: PRICE-001
+          authorized_float_php: '2000.00'
+          remittance_due_at: '2026-12-05T12:00:00.000000Z'
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000103
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: null
+          status: draft
+          version: 2
+          material_version: 2
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval: null
+          financial_approval: null
+    before:
+      booth_status: draft
+  - name: stage4-02-submitBooth
+    operationId: submitBooth
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        expected_version: 1
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000104
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: pending_approval
+          version: 2
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval: null
+          financial_approval: null
+    before:
+      booth_status: draft
+  - name: stage4-02-approveBoothOperational
+    operationId: approveBoothOperational
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        expected_version: 2
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000105
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: operational_approved
+          version: 3
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval:
+            actor_id: 63000000-0000-4000-8000-000000000007
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+          financial_approval: null
+    before:
+      booth_status: pending_approval
+  - name: stage4-02-approveBoothFinancial
+    operationId: approveBoothFinancial
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        expected_version: 3
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000106
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: approved
+          version: 4
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval:
+            actor_id: 63000000-0000-4000-8000-000000000007
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+          financial_approval:
+            actor_id: 63000000-0000-4000-8000-000000000008
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+    before:
+      booth_status: operational_approved
+  - name: stage4-02-returnBoothForRevision
+    operationId: returnBoothForRevision
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        expected_version: 3
+        reason: Correct the cashier assignment.
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000107
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: returned_for_revision
+          version: 4
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval: null
+          financial_approval: null
+    before:
+      booth_status: operational_approved
+  - name: stage4-02-reviseBooth
+    operationId: reviseBooth
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        expected_version: 4
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000108
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: draft
+          version: 5
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval: null
+          financial_approval: null
+    before:
+      booth_status: returned_for_revision
+  - name: stage4-02-cancelBooth
+    operationId: cancelBooth
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        expected_version: 4
+        reason: Event canceled before checkout.
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000109
+    response:
+      status: '200'
+      body:
+        data:
+          id: d1000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: canceled
+          version: 5
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            cashier_id: 63000000-0000-4000-8000-000000000005
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval: null
+          financial_approval: null
+    before:
+      booth_status: approved
+  - name: stage4-02-listBoothHistory
+    operationId: listBoothHistory
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+        - version: 4
+          material_version: 1
+          status: approved
+          actor_id: 63000000-0000-4000-8000-000000000008
+          occurred_at: '2026-12-05T02:00:00.000000Z'
+          reason: null
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-02-listBoothRelatedRecords
+    operationId: listBoothRelatedRecords
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+        - id: 81000000-0000-4000-8000-000000000001
+          reference: CEB-RF-2026-000001
+          kind: internal_rf
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-02-printBooth
+    operationId: printBooth
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      media_type: text/html
+      body: <!doctype html><title>CEB-BOOTH-2026-000001</title><h1>December service fair</h1>
+      headers:
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
+        X-Content-Type-Options: nosniff
+  - name: stage4-02-listBoothCheckouts
+    operationId: listBoothCheckouts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+        - id: 63000000-0000-4000-8000-000000000002
+          version: 3
+          material_version: 1
+          status: posted
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: d1000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            checkout_id: 63000000-0000-4000-8000-000000000002
+            rf_id: 81000000-0000-4000-8000-000000000001
+            reference: CEB-ISAR-2026-000001
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            lines:
+            - reservation_id: 63000000-0000-4000-8000-000000000009
+              rf_line_id: 63000000-0000-4000-8000-000000000010
+              lot_id: 63000000-0000-4000-8000-000000000011
+              variant_id: 63000000-0000-4000-8000-000000000006
+              unit_id: 63000000-0000-4000-8000-000000000012
+              actual_quantity: '100'
+              price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
+          snapshot:
+            target:
+              purpose: booth_checkout_acknowledgment
+              record_id: 63000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+          acknowledgment:
+            acknowledgment_id: 63000000-0000-4000-8000-000000000016
+            matched_by: 10000000-0000-4000-8000-000000000012
+            matched_at: '2026-12-05T02:00:00.000000Z'
+            recipient_id: 10000000-0000-4000-8000-000000000012
+            acknowledged_at: '2026-12-05T02:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_checkout_acknowledgment
+                record_id: 63000000-0000-4000-8000-000000000002
+              material_version: 1
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+            bytes:
+              evidence_id: 63000000-0000-4000-8000-000000000013
+              version_id: 63000000-0000-4000-8000-000000000014
+              attachments:
+              - attachment_id: 63000000-0000-4000-8000-000000000015
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          posted_at: '2026-12-05T02:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-02-prepareBoothCheckout
+    operationId: prepareBoothCheckout
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        rf_id: 81000000-0000-4000-8000-000000000001
+        expected_rf_version: 4
+        expected_booth_version: 6
+        lines:
+        - rf_line_id: 63000000-0000-4000-8000-000000000010
+          reservation_id: 63000000-0000-4000-8000-000000000009
+          expected_reservation_version: 3
+          expected_reservation_material_version: 2
+          targets:
+          - stock_lot_id: 63000000-0000-4000-8000-000000000011
+            basis_segment_id: 63000000-0000-4000-8000-000000000022
+            offset_quantity: '0'
+            quantity: '60'
+            expected_lot_material_version: 1
+            expected_stock_version: 3
+          - stock_lot_id: 63000000-0000-4000-8000-000000000011
+            basis_segment_id: 63000000-0000-4000-8000-000000000022
+            offset_quantity: '80'
+            quantity: '40'
+            expected_lot_material_version: 1
+            expected_stock_version: 3
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000114
+    response:
+      status: '201'
+      body:
+        data:
+          id: 63000000-0000-4000-8000-000000000002
+          version: 1
+          material_version: 1
+          status: prepared
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: d1000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            checkout_id: 63000000-0000-4000-8000-000000000002
+            rf_id: 81000000-0000-4000-8000-000000000001
+            reference: CEB-ISAR-2026-000001
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            lines:
+            - reservation_id: 63000000-0000-4000-8000-000000000009
+              rf_line_id: 63000000-0000-4000-8000-000000000010
+              lot_id: 63000000-0000-4000-8000-000000000011
+              variant_id: 63000000-0000-4000-8000-000000000006
+              unit_id: 63000000-0000-4000-8000-000000000012
+              actual_quantity: '100'
+              price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
+          snapshot:
+            target:
+              purpose: booth_checkout_acknowledgment
+              record_id: 63000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+          acknowledgment: null
+          posted_at: null
+    before:
+      checkout_status: approved
+      booth_status: approved
+      operational_approved: true
+      financial_approved: true
+      prices_approved: true
+      float_approved: true
+      rf_purpose: booth_checkout
+      event_id: 61000000-0000-4000-8000-000000000001
+  - name: stage4-02-readBoothCheckout
+    operationId: readBoothCheckout
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+        checkout_id: 63000000-0000-4000-8000-000000000002
+    response:
+      status: '200'
+      body:
+        data:
+          id: 63000000-0000-4000-8000-000000000002
+          version: 3
+          material_version: 1
+          status: posted
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: d1000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            checkout_id: 63000000-0000-4000-8000-000000000002
+            rf_id: 81000000-0000-4000-8000-000000000001
+            reference: CEB-ISAR-2026-000001
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            lines:
+            - reservation_id: 63000000-0000-4000-8000-000000000009
+              rf_line_id: 63000000-0000-4000-8000-000000000010
+              lot_id: 63000000-0000-4000-8000-000000000011
+              variant_id: 63000000-0000-4000-8000-000000000006
+              unit_id: 63000000-0000-4000-8000-000000000012
+              actual_quantity: '100'
+              price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
+          snapshot:
+            target:
+              purpose: booth_checkout_acknowledgment
+              record_id: 63000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+          acknowledgment:
+            acknowledgment_id: 63000000-0000-4000-8000-000000000016
+            matched_by: 10000000-0000-4000-8000-000000000012
+            matched_at: '2026-12-05T02:00:00.000000Z'
+            recipient_id: 10000000-0000-4000-8000-000000000012
+            acknowledged_at: '2026-12-05T02:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_checkout_acknowledgment
+                record_id: 63000000-0000-4000-8000-000000000002
+              material_version: 1
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+            bytes:
+              evidence_id: 63000000-0000-4000-8000-000000000013
+              version_id: 63000000-0000-4000-8000-000000000014
+              attachments:
+              - attachment_id: 63000000-0000-4000-8000-000000000015
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          posted_at: '2026-12-05T02:00:00.000000Z'
+  - name: stage4-02-matchBoothCheckoutAcknowledgment
+    operationId: matchBoothCheckoutAcknowledgment
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+        checkout_id: 63000000-0000-4000-8000-000000000002
+      body:
+        expected_version: 1
+        mode: signed_paper_scan
+        recipient_id: 10000000-0000-4000-8000-000000000012
+        acknowledged_at: '2026-12-05T02:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_checkout_acknowledgment
+            record_id: 63000000-0000-4000-8000-000000000002
+          material_version: 1
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+        bytes:
+          evidence_id: 63000000-0000-4000-8000-000000000013
+          version_id: 63000000-0000-4000-8000-000000000014
+          attachments:
+          - attachment_id: 63000000-0000-4000-8000-000000000015
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000116
+    response:
+      status: '200'
+      body:
+        data:
+          id: 63000000-0000-4000-8000-000000000002
+          version: 2
+          material_version: 1
+          status: acknowledgment_matched
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: d1000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            checkout_id: 63000000-0000-4000-8000-000000000002
+            rf_id: 81000000-0000-4000-8000-000000000001
+            reference: CEB-ISAR-2026-000001
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            lines:
+            - reservation_id: 63000000-0000-4000-8000-000000000009
+              rf_line_id: 63000000-0000-4000-8000-000000000010
+              lot_id: 63000000-0000-4000-8000-000000000011
+              variant_id: 63000000-0000-4000-8000-000000000006
+              unit_id: 63000000-0000-4000-8000-000000000012
+              actual_quantity: '100'
+              price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
+          snapshot:
+            target:
+              purpose: booth_checkout_acknowledgment
+              record_id: 63000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+          acknowledgment:
+            acknowledgment_id: 63000000-0000-4000-8000-000000000016
+            matched_by: 10000000-0000-4000-8000-000000000012
+            matched_at: '2026-12-05T02:00:00.000000Z'
+            recipient_id: 10000000-0000-4000-8000-000000000012
+            acknowledged_at: '2026-12-05T02:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_checkout_acknowledgment
+                record_id: 63000000-0000-4000-8000-000000000002
+              material_version: 1
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+            bytes:
+              evidence_id: 63000000-0000-4000-8000-000000000013
+              version_id: 63000000-0000-4000-8000-000000000014
+              attachments:
+              - attachment_id: 63000000-0000-4000-8000-000000000015
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          posted_at: null
+    before:
+      checkout_status: prepared
+      evidence_manifest: Ready application/pdf signed_paper_scan.
+  - name: stage4-02-matchBoothCheckoutAcknowledgment-canvas
+    operationId: matchBoothCheckoutAcknowledgment
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+        checkout_id: 63000000-0000-4000-8000-000000000002
+      body:
+        expected_version: 1
+        mode: canvas_signature
+        recipient_id: 10000000-0000-4000-8000-000000000012
+        acknowledged_at: '2026-12-05T02:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_checkout_acknowledgment
+            record_id: 63000000-0000-4000-8000-000000000002
+          material_version: 1
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+        bytes:
+          evidence_id: 63000000-0000-4000-8000-000000000026
+          version_id: 63000000-0000-4000-8000-000000000027
+          attachments:
+          - attachment_id: 63000000-0000-4000-8000-000000000028
+            sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000151
+    response:
+      status: '200'
+      body:
+        data:
+          id: 63000000-0000-4000-8000-000000000002
+          version: 2
+          material_version: 1
+          status: acknowledgment_matched
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: d1000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            checkout_id: 63000000-0000-4000-8000-000000000002
+            rf_id: 81000000-0000-4000-8000-000000000001
+            reference: CEB-ISAR-2026-000001
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            lines:
+            - reservation_id: 63000000-0000-4000-8000-000000000009
+              rf_line_id: 63000000-0000-4000-8000-000000000010
+              lot_id: 63000000-0000-4000-8000-000000000011
+              variant_id: 63000000-0000-4000-8000-000000000006
+              unit_id: 63000000-0000-4000-8000-000000000012
+              actual_quantity: '100'
+              price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
+          snapshot:
+            target:
+              purpose: booth_checkout_acknowledgment
+              record_id: 63000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+          acknowledgment:
+            acknowledgment_id: 63000000-0000-4000-8000-000000000029
+            matched_by: 10000000-0000-4000-8000-000000000012
+            matched_at: '2026-12-05T02:00:00.000000Z'
+            recipient_id: 10000000-0000-4000-8000-000000000012
+            acknowledged_at: '2026-12-05T02:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_checkout_acknowledgment
+                record_id: 63000000-0000-4000-8000-000000000002
+              material_version: 1
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+            bytes:
+              evidence_id: 63000000-0000-4000-8000-000000000026
+              version_id: 63000000-0000-4000-8000-000000000027
+              attachments:
+              - attachment_id: 63000000-0000-4000-8000-000000000028
+                sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          posted_at: null
+    before:
+      checkout_status: prepared
+      evidence_manifest: Ready image/png canvas_signature with non-empty stroke metadata.
+  - name: stage4-02-postBoothCheckout
+    operationId: postBoothCheckout
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+        checkout_id: 63000000-0000-4000-8000-000000000002
+      body:
+        expected_version: 2
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000118
+    response:
+      status: '200'
+      body:
+        data:
+          id: 63000000-0000-4000-8000-000000000002
+          version: 3
+          material_version: 1
+          status: posted
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: d1000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            checkout_id: 63000000-0000-4000-8000-000000000002
+            rf_id: 81000000-0000-4000-8000-000000000001
+            reference: CEB-ISAR-2026-000001
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            lines:
+            - reservation_id: 63000000-0000-4000-8000-000000000009
+              rf_line_id: 63000000-0000-4000-8000-000000000010
+              lot_id: 63000000-0000-4000-8000-000000000011
+              variant_id: 63000000-0000-4000-8000-000000000006
+              unit_id: 63000000-0000-4000-8000-000000000012
+              actual_quantity: '100'
+              price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
+          snapshot:
+            target:
+              purpose: booth_checkout_acknowledgment
+              record_id: 63000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+          acknowledgment:
+            acknowledgment_id: 63000000-0000-4000-8000-000000000016
+            matched_by: 10000000-0000-4000-8000-000000000012
+            matched_at: '2026-12-05T02:00:00.000000Z'
+            recipient_id: 10000000-0000-4000-8000-000000000012
+            acknowledged_at: '2026-12-05T02:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_checkout_acknowledgment
+                record_id: 63000000-0000-4000-8000-000000000002
+              material_version: 1
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+            bytes:
+              evidence_id: 63000000-0000-4000-8000-000000000013
+              version_id: 63000000-0000-4000-8000-000000000014
+              attachments:
+              - attachment_id: 63000000-0000-4000-8000-000000000015
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          posted_at: '2026-12-05T02:00:00.000000Z'
+    before:
+      checkout_status: acknowledgment_matched
+      booth_status: approved
+      operational_approved: true
+      financial_approved: true
+      prices_approved: true
+      float_approved: true
+      event_id: 61000000-0000-4000-8000-000000000001
+      stockroom_usable: '100'
+      booth_usable: '0'
+      other_event_booth_usable: '20'
+    after:
+      booth_status: checked_out
+      stockroom_usable: '0'
+      booth_usable: '100'
+      other_event_booth_usable: '20'
+      revenue_php: '0.00'
+  - name: stage4-02-cancelBoothCheckout
+    operationId: cancelBoothCheckout
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+        checkout_id: 63000000-0000-4000-8000-000000000002
+      body:
+        expected_version: 1
+        reason: Event setup changed.
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000119
+    response:
+      status: '200'
+      body:
+        data:
+          id: 63000000-0000-4000-8000-000000000002
+          version: 2
+          material_version: 1
+          status: canceled
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: d1000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            checkout_id: 63000000-0000-4000-8000-000000000002
+            rf_id: 81000000-0000-4000-8000-000000000001
+            reference: CEB-ISAR-2026-000001
+            custodian_id: 10000000-0000-4000-8000-000000000012
+            lines:
+            - reservation_id: 63000000-0000-4000-8000-000000000009
+              rf_line_id: 63000000-0000-4000-8000-000000000010
+              lot_id: 63000000-0000-4000-8000-000000000011
+              variant_id: 63000000-0000-4000-8000-000000000006
+              unit_id: 63000000-0000-4000-8000-000000000012
+              actual_quantity: '100'
+              price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
+          snapshot:
+            target:
+              purpose: booth_checkout_acknowledgment
+              record_id: 63000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+          acknowledgment: null
+          posted_at: null
+    before:
+      checkout_status: prepared
+  - name: stage4-02-printBoothCheckout
+    operationId: printBoothCheckout
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+        checkout_id: 63000000-0000-4000-8000-000000000002
+    response:
+      status: '200'
+      media_type: text/html
+      body: <!doctype html><title>CEB-ISAR-2026-000001</title><h1>Signed booth checkout</h1>
+      headers:
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
+        X-Content-Type-Options: nosniff
+  - name: stage4-02-listBoothFloatMovements
+    operationId: listBoothFloatMovements
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+        - id: 63000000-0000-4000-8000-000000000003
+          booth_id: d1000000-0000-4000-8000-000000000001
+          event_id: 61000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: null
+          direction: issue
+          amount_php: '2000.00'
+          transferred_at: '2026-12-05T02:00:00.000000Z'
+          verified_by: 63000000-0000-4000-8000-000000000008
+          float_outstanding_php: '2000.00'
+          revenue_recognized_php: '0.00'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-02-recordBoothFloatMovement
+    operationId: recordBoothFloatMovement
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        expected_booth_version: 7
+        direction: issue
+        amount_php: '2000.00'
+        transferred_at: '2026-12-05T02:00:00.000000Z'
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000122
+    response:
+      status: '201'
+      body:
+        data:
+          id: 63000000-0000-4000-8000-000000000003
+          booth_id: d1000000-0000-4000-8000-000000000001
+          event_id: 61000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: null
+          direction: issue
+          amount_php: '2000.00'
+          transferred_at: '2026-12-05T02:00:00.000000Z'
+          verified_by: 63000000-0000-4000-8000-000000000008
+          float_outstanding_php: '2000.00'
+          revenue_recognized_php: '0.00'
+    before:
+      outstanding_php: '0.00'
+      authorized_float_php: '2000.00'
+      policy_ceiling_php: '2000.00'
+  - name: stage4-02-recordBoothFloatMovement-return
+    operationId: recordBoothFloatMovement
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+      body:
+        expected_booth_version: 8
+        direction: return
+        amount_php: '2000.00'
+        transferred_at: '2026-12-05T02:00:00.000000Z'
+      headers:
+        X-Action-Key: 63000000-0000-4000-8000-000000000152
+    response:
+      status: '201'
+      body:
+        data:
+          id: 63000000-0000-4000-8000-000000000020
+          booth_id: d1000000-0000-4000-8000-000000000001
+          event_id: 61000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: null
+          direction: return
+          amount_php: '2000.00'
+          transferred_at: '2026-12-05T02:00:00.000000Z'
+          verified_by: 63000000-0000-4000-8000-000000000008
+          float_outstanding_php: '0.00'
+          revenue_recognized_php: '0.00'
+    before:
+      outstanding_php: '2000.00'
+      authorized_float_php: '2000.00'
+      policy_ceiling_php: '2000.00'
+  - name: stage4-02-listBoothCandidates
+    operationId: listBoothCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        q: December
+        status: approved
+        event_id: 61000000-0000-4000-8000-000000000001
+        eligible_for: checkout
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+        - id: d1000000-0000-4000-8000-000000000001
+          event_id: 61000000-0000-4000-8000-000000000001
+          name: December service fair
+          reference: CEB-BOOTH-2026-000001
+          status: approved
+          version: 6
+          eligible_for:
+          - rf
+          - checkout
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-02-recover-approveBoothOperational
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: approveBoothOperational
+        action_key: 63000000-0000-4000-8000-000000000105
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 63000000-0000-4000-8000-000000000225
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 63000000-0000-4000-8000-000000000007
+          operation_name: approveBoothOperational
+          action_key: 63000000-0000-4000-8000-000000000105
+          resource_kind: booth
+          resource_id: d1000000-0000-4000-8000-000000000001
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T02:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d1000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            reference: CEB-BOOTH-2026-000001
+            status: operational_approved
+            version: 3
+            material_version: 1
+            prepared_by: 10000000-0000-4000-8000-000000000012
+            setup:
+              event_id: 61000000-0000-4000-8000-000000000001
+              name: December service fair
+              location_id: 63000000-0000-4000-8000-000000000004
+              opens_at: '2026-12-05T02:00:00.000000Z'
+              closes_at: '2026-12-05T09:00:00.000000Z'
+              custodian_id: 10000000-0000-4000-8000-000000000012
+              cashier_id: 63000000-0000-4000-8000-000000000005
+              prices:
+              - variant_id: 63000000-0000-4000-8000-000000000006
+                price_php: '150.00'
+                source: catalogue_price
+                approval_reference: PRICE-001
+              authorized_float_php: '2000.00'
+              remittance_due_at: '2026-12-05T12:00:00.000000Z'
+            operational_approval:
+              actor_id: 63000000-0000-4000-8000-000000000007
+              approved_at: '2026-12-05T02:00:00.000000Z'
+              material_version: 1
+            financial_approval: null
+  - name: stage4-02-recover-postBoothCheckout
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: postBoothCheckout
+        action_key: 63000000-0000-4000-8000-000000000118
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 63000000-0000-4000-8000-000000000226
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 63000000-0000-4000-8000-000000000021
+          operation_name: postBoothCheckout
+          action_key: 63000000-0000-4000-8000-000000000118
+          resource_kind: booth_checkout
+          resource_id: 63000000-0000-4000-8000-000000000002
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T02:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 63000000-0000-4000-8000-000000000002
+            version: 3
+            material_version: 1
+            status: posted
+            material:
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              booth_id: d1000000-0000-4000-8000-000000000001
+              event_id: 61000000-0000-4000-8000-000000000001
+              checkout_id: 63000000-0000-4000-8000-000000000002
+              rf_id: 81000000-0000-4000-8000-000000000001
+              reference: CEB-ISAR-2026-000001
+              custodian_id: 10000000-0000-4000-8000-000000000012
+              lines:
+              - reservation_id: 63000000-0000-4000-8000-000000000009
+                rf_line_id: 63000000-0000-4000-8000-000000000010
+                lot_id: 63000000-0000-4000-8000-000000000011
+                variant_id: 63000000-0000-4000-8000-000000000006
+                unit_id: 63000000-0000-4000-8000-000000000012
+                actual_quantity: '100'
+                price_php: '150.00'
+                reservation_material_version: 2
+                ranges:
+                - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                  basis_segment_id: 63000000-0000-4000-8000-000000000022
+                  offset_quantity: '0'
+                  quantity: '60'
+                - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                  basis_segment_id: 63000000-0000-4000-8000-000000000022
+                  offset_quantity: '80'
+                  quantity: '40'
+            snapshot:
+              target:
+                purpose: booth_checkout_acknowledgment
+                record_id: 63000000-0000-4000-8000-000000000002
+              material_version: 1
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+            acknowledgment:
+              acknowledgment_id: 63000000-0000-4000-8000-000000000016
+              matched_by: 10000000-0000-4000-8000-000000000012
+              matched_at: '2026-12-05T02:00:00.000000Z'
+              recipient_id: 10000000-0000-4000-8000-000000000012
+              acknowledged_at: '2026-12-05T02:00:00.000000Z'
+              snapshot:
+                target:
+                  purpose: booth_checkout_acknowledgment
+                  record_id: 63000000-0000-4000-8000-000000000002
+                material_version: 1
+                sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+              bytes:
+                evidence_id: 63000000-0000-4000-8000-000000000013
+                version_id: 63000000-0000-4000-8000-000000000014
+                attachments:
+                - attachment_id: 63000000-0000-4000-8000-000000000015
+                  sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            posted_at: '2026-12-05T02:00:00.000000Z'
+  - name: stage4-02-read-recovered-checkout
+    operationId: readBoothOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 63000000-0000-4000-8000-000000000226
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 63000000-0000-4000-8000-000000000226
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 63000000-0000-4000-8000-000000000021
+          operation_name: postBoothCheckout
+          action_key: 63000000-0000-4000-8000-000000000118
+          resource_kind: booth_checkout
+          resource_id: 63000000-0000-4000-8000-000000000002
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T02:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 63000000-0000-4000-8000-000000000002
+            version: 3
+            material_version: 1
+            status: posted
+            material:
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              booth_id: d1000000-0000-4000-8000-000000000001
+              event_id: 61000000-0000-4000-8000-000000000001
+              checkout_id: 63000000-0000-4000-8000-000000000002
+              rf_id: 81000000-0000-4000-8000-000000000001
+              reference: CEB-ISAR-2026-000001
+              custodian_id: 10000000-0000-4000-8000-000000000012
+              lines:
+              - reservation_id: 63000000-0000-4000-8000-000000000009
+                rf_line_id: 63000000-0000-4000-8000-000000000010
+                lot_id: 63000000-0000-4000-8000-000000000011
+                variant_id: 63000000-0000-4000-8000-000000000006
+                unit_id: 63000000-0000-4000-8000-000000000012
+                actual_quantity: '100'
+                price_php: '150.00'
+                reservation_material_version: 2
+                ranges:
+                - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                  basis_segment_id: 63000000-0000-4000-8000-000000000022
+                  offset_quantity: '0'
+                  quantity: '60'
+                - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                  basis_segment_id: 63000000-0000-4000-8000-000000000022
+                  offset_quantity: '80'
+                  quantity: '40'
+            snapshot:
+              target:
+                purpose: booth_checkout_acknowledgment
+                record_id: 63000000-0000-4000-8000-000000000002
+              material_version: 1
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+            acknowledgment:
+              acknowledgment_id: 63000000-0000-4000-8000-000000000016
+              matched_by: 10000000-0000-4000-8000-000000000012
+              matched_at: '2026-12-05T02:00:00.000000Z'
+              recipient_id: 10000000-0000-4000-8000-000000000012
+              acknowledged_at: '2026-12-05T02:00:00.000000Z'
+              snapshot:
+                target:
+                  purpose: booth_checkout_acknowledgment
+                  record_id: 63000000-0000-4000-8000-000000000002
+                material_version: 1
+                sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+              bytes:
+                evidence_id: 63000000-0000-4000-8000-000000000013
+                version_id: 63000000-0000-4000-8000-000000000014
+                attachments:
+                - attachment_id: 63000000-0000-4000-8000-000000000015
+                  sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            posted_at: '2026-12-05T02:00:00.000000Z'
+  - name: stage4-02-recover-recordBoothFloatMovement
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: recordBoothFloatMovement
+        action_key: 63000000-0000-4000-8000-000000000122
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 63000000-0000-4000-8000-000000000228
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 63000000-0000-4000-8000-000000000008
+          operation_name: recordBoothFloatMovement
+          action_key: 63000000-0000-4000-8000-000000000122
+          resource_kind: booth_float_movement
+          resource_id: 63000000-0000-4000-8000-000000000003
+          committed_version: 1
+          committed_material_version: null
+          status_code: 201
+          committed_at: '2026-12-05T02:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 63000000-0000-4000-8000-000000000003
+            booth_id: d1000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            version: 1
+            material_version: null
+            direction: issue
+            amount_php: '2000.00'
+            transferred_at: '2026-12-05T02:00:00.000000Z'
+            verified_by: 63000000-0000-4000-8000-000000000008
+            float_outstanding_php: '2000.00'
+            revenue_recognized_php: '0.00'
+  - name: stage4-02-booth-rf-create-incomplete-draft
+    operationId: createInternalRf
+    before: The booth is approved in the same chapter and event. The RF uses exact reservations and chapter-funded
+      rf_shortage procurement if needed.
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      body:
+        purpose: booth_checkout
+        requesting_unit_id: 85000000-0000-4000-8000-000000000001
+        event_id: 61000000-0000-4000-8000-000000000001
+        needed_at: null
+        justification: null
+        lines: []
+        booth_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 40000006-0000-4000-8000-000000000001
+    response:
+      status: '201'
+      body:
+        data:
+          operation_id: 89000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000001
+          operation_name: createInternalRf
+          action_key: 40000006-0000-4000-8000-000000000001
+          rf_id: 81000000-0000-4000-8000-000000000001
+          committed_version: 1
+          committed_material_version: 1
+          committed_progress_version: 1
+          committed_at: '2026-11-09T07:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 81000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            reference: null
+            status: draft
+            version: 1
+            material_version: 1
+            progress_version: 1
+            requester_id: 10000000-0000-4000-8000-000000000001
+            purpose: booth_checkout
+            requesting_unit_id: 85000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            needed_at: null
+            justification: null
+            lines: []
+            approval: null
+            fulfillment: not_approved
+            created_by:
+              user_id: 10000000-0000-4000-8000-000000000001
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              membership_id: 86000000-0000-4000-8000-000000000001
+              duty_grant_id: 87000000-0000-4000-8000-000000000001
+              duty: COMMITTEE_REQUESTER
+              unit_id: 85000000-0000-4000-8000-000000000001
+              acted_at: '2026-11-09T07:00:00.000000Z'
+            created_at: '2026-11-09T07:00:00.000000Z'
+            updated_at: '2026-11-09T07:00:00.000000Z'
+            submitted_at: null
+            setup_blockers: []
+            advancement_blockers:
+            - code: incomplete
+              pointer: /lines
+              message: Add at least one complete line before submitting.
+            booth_id: d1000000-0000-4000-8000-000000000001
+  - name: stage4-02-booth-rf-save-complete-draft
+    operationId: replaceInternalRfDraft
+    before: The booth is approved in the same chapter and event. The RF uses exact reservations and chapter-funded
+      rf_shortage procurement if needed.
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        rf_id: 81000000-0000-4000-8000-000000000001
+      body:
+        expected_version: 1
+        expected_material_version: 1
+        purpose: booth_checkout
+        requesting_unit_id: 85000000-0000-4000-8000-000000000001
+        event_id: 61000000-0000-4000-8000-000000000001
+        needed_at: '2026-11-12T01:00:00.000000Z'
+        justification: Committee internal training materials.
+        lines:
+        - line_id: 82000000-0000-4000-8000-000000000001
+          variant_id: 83000000-0000-4000-8000-000000000001
+          unit_id: 84000000-0000-4000-8000-000000000001
+          requested_quantity: '10'
+        reason: Complete the training request.
+        booth_id: d1000000-0000-4000-8000-000000000001
+      headers:
+        X-Action-Key: 40000006-0000-4000-8000-000000000002
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 89000001-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000001
+          operation_name: replaceInternalRfDraft
+          action_key: 40000006-0000-4000-8000-000000000002
+          rf_id: 81000000-0000-4000-8000-000000000001
+          committed_version: 2
+          committed_material_version: 2
+          committed_progress_version: 1
+          committed_at: '2026-11-09T07:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 81000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            reference: null
+            status: draft
+            version: 2
+            material_version: 2
+            progress_version: 1
+            requester_id: 10000000-0000-4000-8000-000000000001
+            purpose: booth_checkout
+            requesting_unit_id: 85000000-0000-4000-8000-000000000001
+            event_id: 61000000-0000-4000-8000-000000000001
+            needed_at: '2026-11-12T01:00:00.000000Z'
+            justification: Committee internal training materials.
+            lines:
+            - id: 82000000-0000-4000-8000-000000000001
+              variant_id: 83000000-0000-4000-8000-000000000001
+              unit_id: 84000000-0000-4000-8000-000000000001
+              requested_quantity: '10'
+              identity_at_approval: null
+              progress:
+                approved_quantity: null
+                issued_quantity: '0'
+                reserved_quantity: '0'
+                blocked_reserved_quantity: '0'
+                canceled_quantity: '0'
+                remaining_quantity: null
+                unreserved_quantity: null
+            approval: null
+            fulfillment: not_approved
+            created_by:
+              user_id: 10000000-0000-4000-8000-000000000001
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              membership_id: 86000000-0000-4000-8000-000000000001
+              duty_grant_id: 87000000-0000-4000-8000-000000000001
+              duty: COMMITTEE_REQUESTER
+              unit_id: 85000000-0000-4000-8000-000000000001
+              acted_at: '2026-11-09T07:00:00.000000Z'
+            created_at: '2026-11-09T07:00:00.000000Z'
+            updated_at: '2026-11-09T07:00:00.000000Z'
+            submitted_at: null
+            setup_blockers: []
+            advancement_blockers: []
+            booth_id: d1000000-0000-4000-8000-000000000001
+  - name: stage4-02-booth-rf-list-visible-demand
+    operationId: listInternalRfs
+    before: The booth is approved in the same chapter and event. The RF uses exact reservations and chapter-funded
+      rf_shortage procurement if needed.
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        status: approved
+        requesting_unit_id: 85000000-0000-4000-8000-000000000001
+        limit: 25
+        purpose: booth_checkout
+        event_id: 61000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+        - id: 81000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-RF-2026-000001
+          status: approved
+          version: 4
+          material_version: 2
+          progress_version: 1
+          requester_id: 10000000-0000-4000-8000-000000000001
+          purpose: booth_checkout
+          requesting_unit_id: 85000000-0000-4000-8000-000000000001
+          event_id: 61000000-0000-4000-8000-000000000001
+          needed_at: '2026-11-12T01:00:00.000000Z'
+          justification: Committee internal training materials.
+          lines:
+          - id: 82000000-0000-4000-8000-000000000001
+            variant_id: 83000000-0000-4000-8000-000000000001
+            unit_id: 84000000-0000-4000-8000-000000000001
+            requested_quantity: '10'
+            identity_at_approval:
+              variant_id: 83000000-0000-4000-8000-000000000001
+              variant_material_version: 2
+              item_id: 83000001-0000-4000-8000-000000000001
+              item_code: TRAIN
+              variant_code: TRAIN-A
+              display_name: Training materials
+              unit_id: 84000000-0000-4000-8000-000000000001
+              unit_code: EA
+              unit_material_version: 1
+              quantity_scale: 0
+            progress:
+              approved_quantity: '10'
+              issued_quantity: '0'
+              reserved_quantity: '0'
+              blocked_reserved_quantity: '0'
+              canceled_quantity: '0'
+              remaining_quantity: '10'
+              unreserved_quantity: '10'
+          approval:
+            actor:
+              user_id: 10000001-0000-4000-8000-000000000001
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              membership_id: 86000001-0000-4000-8000-000000000001
+              duty_grant_id: 87000001-0000-4000-8000-000000000001
+              duty: RF_APPROVER
+              unit_id: 85000000-0000-4000-8000-000000000001
+              acted_at: '2026-11-09T07:00:00.000000Z'
+            material_version: 2
+            route_policy_id: 88000000-0000-4000-8000-000000000001
+            route_policy_version: 1
+            alternate_authorization_id: null
+          fulfillment: outstanding
+          created_by:
+            user_id: 10000000-0000-4000-8000-000000000001
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            membership_id: 86000000-0000-4000-8000-000000000001
+            duty_grant_id: 87000000-0000-4000-8000-000000000001
+            duty: COMMITTEE_REQUESTER
+            unit_id: 85000000-0000-4000-8000-000000000001
+            acted_at: '2026-11-09T07:00:00.000000Z'
+          created_at: '2026-11-09T07:00:00.000000Z'
+          updated_at: '2026-11-09T07:00:00.000000Z'
+          submitted_at: '2026-11-09T07:00:00.000000Z'
+          setup_blockers: []
+          advancement_blockers: []
+          booth_id: d1000000-0000-4000-8000-000000000001
+        page:
+          next_cursor: null
+          snapshot_version: 4
 procedure_cases:
   - name: stage4-01-record-policy-booth-series
     procedureId: recordPolicy
@@ -967,3 +2631,185 @@ participant_cases:
     output:
       outcome: missing
       reason: evidence_missing
+  - name: stage4-02-checkout-100-stockroom-to-event-booth
+    participantId: prepareBoothCheckoutInventory
+    input:
+      actor_id: 63000000-0000-4000-8000-000000000021
+      checkout:
+        id: 63000000-0000-4000-8000-000000000002
+        version: 2
+        material_version: 1
+        status: acknowledgment_matched
+        material:
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          booth_id: d1000000-0000-4000-8000-000000000001
+          event_id: 61000000-0000-4000-8000-000000000001
+          checkout_id: 63000000-0000-4000-8000-000000000002
+          rf_id: 81000000-0000-4000-8000-000000000001
+          reference: CEB-ISAR-2026-000001
+          custodian_id: 10000000-0000-4000-8000-000000000012
+          lines:
+          - reservation_id: 63000000-0000-4000-8000-000000000009
+            rf_line_id: 63000000-0000-4000-8000-000000000010
+            lot_id: 63000000-0000-4000-8000-000000000011
+            variant_id: 63000000-0000-4000-8000-000000000006
+            unit_id: 63000000-0000-4000-8000-000000000012
+            actual_quantity: '100'
+            price_php: '150.00'
+            reservation_material_version: 2
+            ranges:
+            - stock_lot_id: 63000000-0000-4000-8000-000000000011
+              basis_segment_id: 63000000-0000-4000-8000-000000000022
+              offset_quantity: '0'
+              quantity: '60'
+            - stock_lot_id: 63000000-0000-4000-8000-000000000011
+              basis_segment_id: 63000000-0000-4000-8000-000000000022
+              offset_quantity: '80'
+              quantity: '40'
+        snapshot:
+          target:
+            purpose: booth_checkout_acknowledgment
+            record_id: 63000000-0000-4000-8000-000000000002
+          material_version: 1
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+        acknowledgment:
+          acknowledgment_id: 63000000-0000-4000-8000-000000000016
+          matched_by: 10000000-0000-4000-8000-000000000012
+          matched_at: '2026-12-05T02:00:00.000000Z'
+          recipient_id: 10000000-0000-4000-8000-000000000012
+          acknowledged_at: '2026-12-05T02:00:00.000000Z'
+          snapshot:
+            target:
+              purpose: booth_checkout_acknowledgment
+              record_id: 63000000-0000-4000-8000-000000000002
+            material_version: 1
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+          bytes:
+            evidence_id: 63000000-0000-4000-8000-000000000013
+            version_id: 63000000-0000-4000-8000-000000000014
+            attachments:
+            - attachment_id: 63000000-0000-4000-8000-000000000015
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        posted_at: null
+    output:
+      outcome: ready
+      booth_id: d1000000-0000-4000-8000-000000000001
+      event_id: 61000000-0000-4000-8000-000000000001
+      revenue_recognized_php: '0.00'
+      movements:
+      - reservation_id: 63000000-0000-4000-8000-000000000009
+        lot_id: 63000000-0000-4000-8000-000000000011
+        actual_quantity: '100'
+        from_custody: STOCKROOM
+        to_custody: BOOTH
+        condition: USABLE
+        reservation_material_version: 2
+        ranges:
+        - stock_lot_id: 63000000-0000-4000-8000-000000000011
+          basis_segment_id: 63000000-0000-4000-8000-000000000022
+          offset_quantity: '0'
+          quantity: '60'
+        - stock_lot_id: 63000000-0000-4000-8000-000000000011
+          basis_segment_id: 63000000-0000-4000-8000-000000000022
+          offset_quantity: '80'
+          quantity: '40'
+  - name: stage4-02-checkout-binding-signed_paper_scan
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000012
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: 63000000-0000-4000-8000-000000000002
+        material_version: 1
+        sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+      required_bytes:
+        evidence_id: 63000000-0000-4000-8000-000000000013
+        version_id: 63000000-0000-4000-8000-000000000014
+        attachments:
+        - attachment_id: 63000000-0000-4000-8000-000000000015
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment:
+        acknowledgment_id: 63000000-0000-4000-8000-000000000016
+        matched_by: 10000000-0000-4000-8000-000000000012
+        matched_at: '2026-12-05T02:00:00.000000Z'
+        recipient_id: 10000000-0000-4000-8000-000000000012
+        acknowledged_at: '2026-12-05T02:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_checkout_acknowledgment
+            record_id: 63000000-0000-4000-8000-000000000002
+          material_version: 1
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+        bytes:
+          evidence_id: 63000000-0000-4000-8000-000000000013
+          version_id: 63000000-0000-4000-8000-000000000014
+          attachments:
+          - attachment_id: 63000000-0000-4000-8000-000000000015
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 63000000-0000-4000-8000-000000000013
+        version_id: 63000000-0000-4000-8000-000000000014
+        attachments:
+        - attachment_id: 63000000-0000-4000-8000-000000000015
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: 63000000-0000-4000-8000-000000000002
+        material_version: 1
+        sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+      acknowledgment_id: 63000000-0000-4000-8000-000000000016
+  - name: stage4-02-checkout-binding-canvas_signature
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000012
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: 63000000-0000-4000-8000-000000000002
+        material_version: 1
+        sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+      required_bytes:
+        evidence_id: 63000000-0000-4000-8000-000000000026
+        version_id: 63000000-0000-4000-8000-000000000027
+        attachments:
+        - attachment_id: 63000000-0000-4000-8000-000000000028
+          sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      acknowledgment:
+        acknowledgment_id: 63000000-0000-4000-8000-000000000029
+        matched_by: 10000000-0000-4000-8000-000000000012
+        matched_at: '2026-12-05T02:00:00.000000Z'
+        recipient_id: 10000000-0000-4000-8000-000000000012
+        acknowledged_at: '2026-12-05T02:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_checkout_acknowledgment
+            record_id: 63000000-0000-4000-8000-000000000002
+          material_version: 1
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+        bytes:
+          evidence_id: 63000000-0000-4000-8000-000000000026
+          version_id: 63000000-0000-4000-8000-000000000027
+          attachments:
+          - attachment_id: 63000000-0000-4000-8000-000000000028
+            sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 63000000-0000-4000-8000-000000000026
+        version_id: 63000000-0000-4000-8000-000000000027
+        attachments:
+        - attachment_id: 63000000-0000-4000-8000-000000000028
+          sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: 63000000-0000-4000-8000-000000000002
+        material_version: 1
+        sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+      acknowledgment_id: 63000000-0000-4000-8000-000000000029

@@ -1,6 +1,7 @@
 """Validate the canonical Stage 4 OpenAPI 3.1.1 contract and worked examples."""
 
 import argparse
+import hashlib
 import json
 import re
 from decimal import Decimal
@@ -205,6 +206,40 @@ def check_policy_value_invariants(policy_name, decoded, label):
                 raise ValueError(f"{label}: booth_cash disallowed when allow_booth_cash_refunds is false")
 
 
+
+def check_booth_checkout_gate(gate):
+    if (
+        gate["booth_status"] != "approved"
+        or not gate["operational_approved"]
+        or not gate["financial_approved"]
+        or not gate["prices_approved"]
+        or not gate["float_approved"]
+    ):
+        raise ValueError("Booth checkout requires current independent setup, price and float approvals")
+
+
+def check_booth_approver(actor_id, prepared_by, other_approver_id):
+    if actor_id in (prepared_by, other_approver_id):
+        raise ValueError("403 independence_required")
+
+
+def check_booth_rf_funding(extension):
+    if (extension["shortage"]["funding"], extension["shortage"]["buyer_deposit_permitted"]) != ("chapter_funded", False):
+        raise ValueError("Booth RF shortages must be chapter-funded without buyer deposits")
+
+
+def check_booth_transition(case, transitions):
+    operation = case["operationId"]
+    before = case.get("before", {})
+    data = case["response"]["body"]["data"]
+    if operation in transitions["setup"]:
+        expected = transitions["setup"][operation].get(before["booth_status"])
+    else:
+        expected = transitions["checkout"][operation].get(before["checkout_status"])
+    if expected != data["status"]:
+        raise ValueError(f"{operation}: worked state disagrees with booth transition")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--invalid-example", action="store_true")
@@ -366,7 +401,10 @@ def main():
             if operation_id in operations:
                 raise ValueError(f"Duplicate operation ID: {operation_id}")
             required_action = operation.get("x-required-action")
-            if not required_action or required_action not in action_duties:
+            alternative = operation.get("x-alternative-required-action")
+            if not required_action or required_action not in action_duties or (
+                alternative is not None and alternative not in action_duties
+            ):
                 raise ValueError(f"Operation {operation_id} action missing from x-stage4-action-duties")
             pointer = f"#/paths/{pointer_part(path)}/{method}"
             operations[operation_id] = (pointer, operation)
@@ -434,8 +472,36 @@ def main():
             if not {"200", "400", "401", "403", "404", "429", "503"} <= set(operations[op][1]["responses"]):
                 raise ValueError(f"Recovery operation {op} missing required status branches")
 
+    booth_transitions = document["x-stage4-booth-transitions"]
+    approval = booth_transitions["approval"]
+    if (
+        approval["required_duties"] != ["CHAPTER_HEAD", "FINANCE"]
+        or not approval["preparer_excluded"]
+        or not approval["distinct_approvers_required"]
+        or (approval["denial_status"], approval["denial_code"]) != (403, "independence_required")
+        or not booth_transitions["checkout_and_trading_require_both_approvals"]
+        or not booth_transitions["checkout_requires_approved_prices"]
+        or not booth_transitions["checkout_requires_approved_float"]
+    ):
+        raise ValueError("Booth setup approval duties, independence or checkout gate changed")
+    for action, duty in (("approveBoothOperational", "CHAPTER_HEAD"), ("approveBoothFinancial", "FINANCE")):
+        if action_duties[operations[action][1]["x-required-action"]] != [duty]:
+            raise ValueError(f"{action}: approval action duty does not match its slot")
+    rf_extension = document["x-stage1-compatibility"]["boothRfExtension"]
+    check_booth_rf_funding(rf_extension)
+    if (
+        not rf_extension["same_chapter_approved_booth_required"]
+        or not rf_extension["event_must_match"]
+        or rf_extension["signed_fulfillment"] != "postBoothCheckout"
+        or rf_extension["ordinary_actual_issue_permitted"]
+    ):
+        raise ValueError("Booth RF must use an approved same-chapter/event booth and signed checkout")
+
     # Validate standalone schema examples (including SetupBlocked, Stage4Conflict, ValidationError, CanvasStrokeMetadata)
     names = set()
+    checkout_gate = None
+    booth_approval = None
+    expected_checkout_acknowledgments = {}
     for item in examples.get("schema_examples", []):
         name = item["name"]
         if name in names:
@@ -501,6 +567,62 @@ def main():
         response_pointer, definition = dereference(pointer + "/responses/" + status)
         if status.startswith("2"):
             covered.add(case["operationId"])
+        if status.startswith("2") and case["operationId"] in (booth_transitions["setup"] | booth_transitions["checkout"]):
+            check_booth_transition(case, booth_transitions)
+        if status.startswith("2") and case["operationId"] in ("prepareBoothCheckout", "postBoothCheckout"):
+            checkout_gate = case["before"]
+            check_booth_checkout_gate(checkout_gate)
+        if status.startswith("2") and case["operationId"] in ("approveBoothOperational", "approveBoothFinancial"):
+            booth = response["body"]["data"]
+            slots = ("operational_approval", "financial_approval")
+            slot, other = slots if case["operationId"] == "approveBoothOperational" else slots[::-1]
+            booth_approval = (booth[slot]["actor_id"], booth["prepared_by"],
+                              booth[other]["actor_id"] if booth[other] is not None else None)
+            check_booth_approver(*booth_approval)
+            if booth[slot]["material_version"] != booth["material_version"]:
+                raise ValueError(f"{name}: approval must bind the current material version")
+        if status.startswith("2") and case["operationId"] == "prepareBoothCheckout":
+            signed_lines = response["body"]["data"]["material"]["lines"]
+            selections = request["body"]["lines"]
+            if len(selections) != len(signed_lines) or any(
+                selection["reservation_id"] != line["reservation_id"]
+                or selection["rf_line_id"] != line["rf_line_id"]
+                or selection["expected_reservation_material_version"] != line["reservation_material_version"]
+                or [
+                    {key: target[key] for key in ("stock_lot_id", "basis_segment_id", "offset_quantity", "quantity")}
+                    for target in selection["targets"]
+                ] != line["ranges"]
+                for selection, line in zip(selections, signed_lines, strict=True)
+            ):
+                raise ValueError(f"{name}: signed checkout material differs from the exact selected RF targets")
+        if status.startswith("2") and case["operationId"] == "matchBoothCheckoutAcknowledgment":
+            body = request["body"]
+            acknowledgment = response["body"]["data"]["acknowledgment"]
+            if any(body[key] != acknowledgment[key] for key in ("snapshot", "bytes", "recipient_id", "acknowledged_at")):
+                raise ValueError(f"{name}: returned acknowledgment differs from selected evidence")
+            expected_checkout_acknowledgments[body["mode"]] = acknowledgment
+        if status.startswith("2") and case["operationId"] == "postBoothCheckout":
+            before, after = case["before"], case["after"]
+            checkout = response["body"]["data"]
+            quantities = sum(Decimal(line["actual_quantity"]) for line in checkout["material"]["lines"])
+            if (
+                before["event_id"] != checkout["material"]["event_id"]
+                or Decimal(before["stockroom_usable"]) - Decimal(after["stockroom_usable"]) != quantities
+                or Decimal(after["booth_usable"]) - Decimal(before["booth_usable"]) != quantities
+                or before["other_event_booth_usable"] != after["other_event_booth_usable"]
+                or after["booth_status"] != booth_transitions["post_checkout_booth_status"]
+                or after["revenue_php"] != "0.00"
+            ):
+                raise ValueError(f"{name}: checkout quantities, event isolation or revenue diverged")
+        if status.startswith("2") and case["operationId"] == "recordBoothFloatMovement":
+            before, movement = case["before"], response["body"]["data"]
+            amount = Decimal(movement["amount_php"])
+            outstanding = Decimal(before["outstanding_php"])
+            expected = outstanding + amount if movement["direction"] == "issue" else outstanding - amount
+            if not 0 < amount or not 0 <= expected <= min(
+                Decimal(before["authorized_float_php"]), Decimal(before["policy_ceiling_php"])
+            ) or Decimal(movement["float_outstanding_php"]) != expected:
+                raise ValueError(f"{name}: float movement, authorization or policy ceiling diverged")
         if "content" in definition:
             response_media = response.get("media_type", "application/json")
             check_value(
@@ -512,11 +634,17 @@ def main():
                 receipt = response["body"]["data"]
                 result = receipt["result"]
                 if (
-                    receipt["resource_id"] != result["resource_id"]
+                    receipt["resource_id"] != result.get("id", result.get("resource_id"))
                     or receipt["committed_version"] != result["version"]
                     or receipt["committed_material_version"] != result["material_version"]
                 ):
                     raise ValueError(f"{name}: operation receipt metadata diverges from result")
+                if receipt["operation_name"] in ("approveBoothOperational", "approveBoothFinancial"):
+                    approval_slot = "operational_approval" if receipt["operation_name"] == "approveBoothOperational" else "financial_approval"
+                    if receipt["actor_id"] != result[approval_slot]["actor_id"]:
+                        raise ValueError(f"{name}: receipt actor differs from booth approver")
+                if receipt["operation_name"] == "recordBoothFloatMovement" and receipt["actor_id"] != result["verified_by"]:
+                    raise ValueError(f"{name}: receipt actor differs from Finance verifier")
                 if case["operationId"] in recovery_by_key_ops:
                     if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
                         raise ValueError(f"{name}: by-key recovery receipt diverges from query selectors")
@@ -616,13 +744,17 @@ def main():
         raise ValueError(f"Missing committed reused Stage 1-3 policy example: {sorted(reused_policies.keys() - reused_policy_coverage)}")
 
     # Validate internal synchronous participants & controlled procedures (zero public HTTP routes or readiness tokens)
-    participants = dict(document.get("x-stage4-evidence-participants", {}))
+    participants = document["x-stage4-evidence-participants"] | document["x-stage4-inventory-participants"]
+    booth_inventory = participants["prepareBoothCheckoutInventory"]
+    if booth_inventory["public_http_route_permitted"] or booth_inventory["source_free_posting_permitted"]:
+        raise ValueError("Booth checkout inventory must be internal and source-bound")
     if (participants.keys() | procedures.keys()) & operations.keys():
         raise ValueError("Internal participant or controlled procedure exposed as public HTTP operationId")
     ceb = participants.get("checkEvidenceBinding", {})
     if ceb.get("public_http_route_permitted") is not False or ceb.get("public_readiness_token_route_permitted") is not False:
         raise ValueError("checkEvidenceBinding must explicitly forbid public HTTP and readiness-token routes")
     participant_coverage = set()
+    checkout_evidence_bindings = {}
     for case in examples.get("participant_cases", []):
         name = case["name"]
         if name in names:
@@ -632,8 +764,55 @@ def main():
         participant = participants[participant_id]
         check_value(participant["input"]["$ref"], case["input"], name + " input", case.get("input_valid", True))
         check_value(participant["output"]["$ref"], case["output"], name + " output")
+        if participant_id == "prepareBoothCheckoutInventory":
+            checkout = case["input"]["checkout"]
+            material = checkout["material"]
+            snapshot = checkout["snapshot"]
+            canonical = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            digest = hashlib.sha256(canonical).hexdigest()
+            output = case["output"]
+            if (
+                snapshot["sha256"] != digest
+                or snapshot["target"] != {"purpose": "booth_checkout_acknowledgment", "record_id": checkout["id"]}
+                or snapshot != checkout["acknowledgment"]["snapshot"]
+                or checkout["acknowledgment"]["recipient_id"] != material["custodian_id"]
+                or snapshot["material_version"] != checkout["material_version"]
+                or output["event_id"] != material["event_id"]
+                or output["booth_id"] != material["booth_id"]
+                or len(material["lines"]) != len(output["movements"])
+                or any(
+                    any(movement[key] != line[key] for key in (
+                        "reservation_id", "reservation_material_version", "lot_id", "ranges", "actual_quantity"
+                    ))
+                    or sum(Decimal(interval["quantity"]) for interval in line["ranges"]) != Decimal(line["actual_quantity"])
+                    or any(interval["stock_lot_id"] != line["lot_id"] for interval in line["ranges"])
+                    for line, movement in zip(material["lines"], output["movements"], strict=True)
+                )
+            ):
+                raise ValueError(f"{name}: movement must match the current signed RF reservation material")
+        if participant_id == "checkEvidenceBinding" and name.startswith("stage4-02-checkout-binding-"):
+            mode = name.removeprefix("stage4-02-checkout-binding-")
+            binding_input, binding_output = case["input"], case["output"]
+            acknowledgment = binding_input["acknowledgment"]
+            if (
+                binding_output["outcome"] != "ready"
+                or binding_input["snapshot"] != acknowledgment["snapshot"]
+                or binding_output["snapshot"] != acknowledgment["snapshot"]
+                or binding_input["required_bytes"] != acknowledgment["bytes"]
+                or binding_output["binding"] != acknowledgment["bytes"]
+                or binding_output["acknowledgment_id"] != acknowledgment["acknowledgment_id"]
+            ):
+                raise ValueError(f"{name}: current evidence binding does not match the checkout acknowledgment")
+            checkout_evidence_bindings[mode] = acknowledgment
         if case["output"]["outcome"] == "ready" and case.get("input_valid", True):
             participant_coverage.add(participant_id)
+    evidence_modes = {"canvas_signature", "signed_paper_scan"}
+    if (
+        checkout_evidence_bindings != expected_checkout_acknowledgments
+        or checkout_evidence_bindings.keys() != evidence_modes
+        or len({ack["bytes"]["evidence_id"] for ack in checkout_evidence_bindings.values()}) != len(evidence_modes)
+    ):
+        raise ValueError("Both checkout signature modes require distinct, worked evidence bindings")
     if participant_coverage != participants.keys():
         raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
 
@@ -671,11 +850,27 @@ def main():
         )
         run_structural_probe(
             lambda: check_forbidden_paths(["/api/v1/chapters/{chapter_id}/prepare-booth-checkout-inventory"]),
-            "kebab-case internal participant route",
+            "source-free public booth checkout posting route",
         )
         run_structural_probe(
             lambda: check_closed_objects({"Broken": {"type": "object", "properties": {"x": {"type": "string"}}}}),
             "unclosed object schema missing additionalProperties: false",
+        )
+
+        for field in ("prices_approved", "float_approved"):
+            run_structural_probe(
+                lambda: check_booth_checkout_gate(checkout_gate | {field: False}),
+                f"checkout with unapproved {field.removesuffix('_approved')}",
+            )
+        run_structural_probe(
+            lambda: check_booth_approver(booth_approval[1], booth_approval[1], booth_approval[2]),
+            "booth preparer self-approval",
+        )
+        run_structural_probe(
+            lambda: check_booth_rf_funding(
+                rf_extension | {"shortage": rf_extension["shortage"] | {"funding": "buyer_deposit", "buyer_deposit_permitted": True}}
+            ),
+            "buyer-deposit procurement for a booth RF",
         )
 
         schema_probes = [
