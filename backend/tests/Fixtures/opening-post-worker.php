@@ -25,6 +25,11 @@ if (isset($job['now'])) {
     Carbon::setTestNow($job['now']);
 }
 
+if (isset($job['evidence_root'])) {
+    $kernel->bootstrap();
+    config(['filesystems.disks.evidence.root' => $job['evidence_root']]);
+}
+
 if (isset($job['deadline_options'])) {
     $kernel->bootstrap();
     $exit = Artisan::call('sales-orders:process-due-deadlines', $job['deadline_options']);

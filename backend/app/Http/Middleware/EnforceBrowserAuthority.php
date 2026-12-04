@@ -19,7 +19,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnforceBrowserAuthority
 {
-    public function handle(Request $request, Closure $next, ?string $budget = null, ?string $isolation = null): Response
+    public function handle(Request $request, Closure $next, ?string $budget = null, ?string $isolation = null, int $attempts = 1): Response
     {
         if ($request->isMethod('GET') && DB::transactionLevel() > 0 && ($user = $request->attributes->get(NotificationSubjectRead::class)) instanceof User) {
             $request->setUserResolver(fn () => $user);
@@ -32,6 +32,10 @@ class EnforceBrowserAuthority
             'notifications' => 'notification-authorization',
             default => 'chapter-authority',
         };
+        $previousIsolation = null;
+        if ($attempts > 1) {
+            $request->attributes->set(self::class, true);
+        }
         try {
             $ipDelay = $budget ? BrowserSessionHttp::attempt(
                 'ip:'.hash('sha256', (string) $request->ip()), 60, namespace: $namespace
@@ -43,14 +47,21 @@ class EnforceBrowserAuthority
                 return $admission->getStatusCode() === 204 ? BrowserSessionHttp::noStore($next($request)) : $admission;
             }
             if ($isolation !== null && DB::getDriverName() === 'mysql' && DB::transactionLevel() === 0) {
-                match ($isolation) {
+                $level = match ($isolation) {
                     // Procurement writes must see supply committed while waiting on the variant guard.
-                    'read_committed' => DB::statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED'),
-                    'repeatable_read' => DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'),
+                    'read_committed' => 'READ COMMITTED',
+                    'repeatable_read' => 'REPEATABLE READ',
                 };
+                if ($attempts > 1) {
+                    // A one-shot isolation override is consumed by the first attempt.
+                    $previousIsolation = DB::scalar('SELECT @@SESSION.transaction_isolation');
+                    DB::statement('SET SESSION transaction_isolation = ?', [str_replace(' ', '-', $level)]);
+                } else {
+                    DB::statement('SET TRANSACTION ISOLATION LEVEL '.$level);
+                }
             }
             if ($budget !== 'evidence' || $request->route()?->getActionMethod() !== 'retrieveAttachment') {
-                return $this->authorize($request, $next, $budget, $ipDelay, $namespace);
+                return $this->authorize($request, $next, $budget, $ipDelay, $namespace, attempts: $attempts);
             }
 
             return $this->fencedDownload($request, $next, $ipDelay, $namespace);
@@ -58,6 +69,16 @@ class EnforceBrowserAuthority
             return BrowserSessionHttp::noStore(self::error($denied));
         } catch (PDOException|LockTimeoutException) {
             return BrowserSessionHttp::noStore($this->unavailable($budget));
+        } finally {
+            $request->attributes->remove(self::class);
+            if ($previousIsolation !== null) {
+                try {
+                    DB::statement('SET SESSION transaction_isolation = ?', [$previousIsolation]);
+                } catch (PDOException $failure) {
+                    DB::purge();
+                    report($failure);
+                }
+            }
         }
     }
 
@@ -108,6 +129,7 @@ class EnforceBrowserAuthority
         ?int $ipDelay,
         string $namespace,
         bool $countAccountAttempt = true,
+        int $attempts = 1,
     ): Response {
         try {
             $response = DB::transaction(function () use ($request, $next, $budget, $ipDelay, $namespace, $countAccountAttempt) {
@@ -153,7 +175,7 @@ class EnforceBrowserAuthority
                 }
 
                 return $response;
-            });
+            }, $attempts);
         } catch (HttpResponseException $exception) {
             $response = $exception->getResponse();
         } catch (ContractException $denied) {

@@ -4,6 +4,7 @@ namespace App\Services\Inventory;
 
 use App\Models\ActualIssueLine;
 use App\Models\CatalogueVariant;
+use App\Models\CustomerReleaseMovement;
 use App\Models\InternalRf;
 use App\Models\InventoryLot;
 use App\Models\RfReservationAllocation;
@@ -82,11 +83,21 @@ class StockViewQueryService
         $issues = ActualIssueLine::whereIn('lot_id', $ids)
             ->whereHas('actualIssue', fn ($query) => $query->where('chapter_id', $chapterId)->where('status', 'posted'))
             ->orderBy('id')->when($lock, fn ($query) => $query->sharedLock())->get()->groupBy('lot_id');
+        $releaseMoves = Schema::hasTable('customer_release_movements')
+            ? CustomerReleaseMovement::where('chapter_id', $chapterId)
+                ->orderBy('id')
+                ->when($lock, fn ($query) => $query->sharedLock())
+                ->get()
+            : collect();
 
         $ranges = [];
         foreach ($lots as $lot) {
             $ranges[$lot->id] = [
-                'consumed' => $this->consumedIntervals($lot, $issues->get($lot->id, collect()))['consumed_intervals'],
+                'consumed' => $this->consumedIntervals(
+                    $lot,
+                    $issues->get($lot->id, collect()),
+                    $this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
+                )['consumed_intervals'],
                 'holds' => $holds->get($lot->id, collect())->map(fn (StockHoldRange $range) => [
                     'hold_id' => $range->hold_id,
                     'offset' => BcMath::str($range->offset_quantity),
@@ -479,10 +490,40 @@ class StockViewQueryService
             $postedLinesQuery->where('actual_issue_id', '!=', $excludeIssueId);
         }
 
-        return $this->consumedIntervals($lot, $postedLinesQuery->sharedLock()->get());
+        $releaseMoves = Schema::hasTable('customer_release_movements')
+            ? CustomerReleaseMovement::where('chapter_id', $lot->chapter_id)->sharedLock()->get()
+            : collect();
+
+        return $this->consumedIntervals(
+            $lot,
+            $postedLinesQuery->sharedLock()->get(),
+            $this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
+        );
     }
 
-    private function consumedIntervals(InventoryLot $lot, Collection $postedLines): array
+    /**
+     * @param  Collection<int, CustomerReleaseMovement>  $movements
+     * @return list<array{offset: string, quantity: string}>
+     */
+    private function customerReleaseIntervalsForLot(string $lotId, Collection $movements): array
+    {
+        $intervals = [];
+        foreach ($movements as $mov) {
+            foreach ($mov->intervals_json ?? [] as $iv) {
+                if (($iv['lot_id'] ?? null) === $lotId && BcMath::isPositive((string) ($iv['quantity'] ?? '0'))) {
+                    $intervals[] = [
+                        'offset' => BcMath::str((string) ($iv['offset_quantity'] ?? '0')),
+                        'quantity' => BcMath::str((string) $iv['quantity']),
+                    ];
+                }
+            }
+        }
+
+        return $intervals;
+    }
+
+    /** @param list<array{offset: string, quantity: string}> $releaseIntervals */
+    private function consumedIntervals(InventoryLot $lot, Collection $postedLines, array $releaseIntervals = []): array
     {
         $basisTotal = BcMath::str($lot->original_quantity ?? $lot->quantity_on_hand);
         $onHand = BcMath::str($lot->quantity_on_hand);
@@ -503,6 +544,11 @@ class StockViewQueryService
                 ];
                 $explicitSum = BcMath::add($explicitSum, $qty);
             }
+        }
+
+        foreach ($releaseIntervals as $ri) {
+            $intervals[] = $ri;
+            $explicitSum = BcMath::add($explicitSum, $ri['quantity']);
         }
 
         $unindexedConsumed = BcMath::sub($totalConsumed, $explicitSum);

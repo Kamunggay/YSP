@@ -64,6 +64,31 @@ final class PaperEvidenceContent
         return $image !== false && ! $warning ? null : 'malformed_content';
     }
 
+    public static function hasCanvasInk(string $bytes): bool
+    {
+        $image = imagecreatefromstring($bytes);
+        if ($image === false) {
+            return false;
+        }
+
+        imagepalettetotruecolor($image);
+        $background = self::visiblePixel((int) imagecolorat($image, 0, 0));
+        for ($y = 0, $height = imagesy($image); $y < $height; $y++) {
+            for ($x = 0, $width = imagesx($image); $x < $width; $x++) {
+                if (self::visiblePixel((int) imagecolorat($image, $x, $y)) !== $background) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static function visiblePixel(int $pixel): int
+    {
+        return ($pixel >> 24) === 127 ? 0x7F000000 : $pixel;
+    }
+
     private function completePng(string $bytes): bool
     {
         if (! str_starts_with($bytes, "\x89PNG\r\n\x1a\n")) {

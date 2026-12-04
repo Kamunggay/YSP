@@ -20,9 +20,12 @@ class ReferenceSequenceService
         'DA' => 'DaReferenceSeriesPolicyValue',
         'SI' => 'SiReferenceSeriesPolicyValue',
         'OR' => 'OrReferenceSeriesPolicyValue',
+        'DR' => 'DrReferenceSeriesPolicyValue',
     ];
 
     private const STAGE_2_SERIES = ['REPF', 'PO', 'DA'];
+
+    private const STAGE_3_DELIVERY_SERIES = ['DR'];
 
     private const FINANCIAL_SERIES = ['SI', 'OR'];
 
@@ -48,6 +51,7 @@ class ReferenceSequenceService
             $year = now('Asia/Manila')->year;
             $required = $requireApprovedPolicy
                 || in_array($documentKind, self::STAGE_2_SERIES, true)
+                || in_array($documentKind, self::STAGE_3_DELIVERY_SERIES, true)
                 || isset(self::STAGE_3_CONSUMER_SERIES_SCHEMAS[$documentKind])
                 || in_array($documentKind, self::FINANCIAL_SERIES, true);
             $policy = $required ? $this->resolveSeriesPolicy($chapterId, $documentKind, required: true) :
@@ -105,6 +109,7 @@ class ReferenceSequenceService
     {
         $required = $required
             || in_array($documentKind, self::STAGE_2_SERIES, true)
+            || in_array($documentKind, self::STAGE_3_DELIVERY_SERIES, true)
             || isset(self::STAGE_3_CONSUMER_SERIES_SCHEMAS[$documentKind])
             || in_array($documentKind, self::FINANCIAL_SERIES, true);
         $owner = in_array($documentKind, self::FINANCIAL_SERIES, true) ? 'FINANCE' : 'CHAPTER_HEAD';

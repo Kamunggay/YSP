@@ -7,6 +7,7 @@ use App\Http\Requests\AuthInput;
 use App\Models\EvidenceBinding;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
+use App\Services\Evidence\PaperEvidenceContent;
 use App\Services\Evidence\PaperEvidenceStore;
 use App\Services\Shared\CanonicalJson;
 use DomainException;
@@ -19,7 +20,7 @@ class CheckEvidenceBindingParticipant
     /**
      * The caller holds current authority and the target lock and supplies a domain-validated acknowledgment.
      */
-    private function checkExact(array $input): array
+    private function checkExact(array $input, ?string $mediaType = null, bool $canvas = false): array
     {
         $required = $input['required_bytes'];
         $snapshot = $input['snapshot'];
@@ -42,11 +43,13 @@ class CheckEvidenceBindingParticipant
             return ['outcome' => 'mismatched', 'reason' => 'bytes_changed'];
         }
         $blobs = $record->exactVersion($versionId);
-
-        [, $reason] = $this->store->checkVersion($blobs);
-        if ($reason !== null) {
-            return ['outcome' => 'invalid', 'reason' => $reason];
+        if ($mediaType === null) {
+            [, $reason] = $this->store->checkVersion($blobs);
+            if ($reason !== null) {
+                return ['outcome' => 'invalid', 'reason' => $reason];
+            }
         }
+
         $targetMatches = $record->purpose === ($snapshot['target']['purpose'] ?? null)
             && $record->record_id === ($snapshot['target']['record_id'] ?? null);
         if (! $targetMatches) {
@@ -74,6 +77,21 @@ class CheckEvidenceBindingParticipant
             || empty($acknowledgment['matched_at']) || empty($acknowledgment['acknowledged_at'])
             || ($record->purpose === 'actual_issue' && empty($acknowledgment['recipient_id']))) {
             return ['outcome' => 'mismatched', 'reason' => 'acknowledgment_invalid'];
+        }
+
+        if ($mediaType !== null) {
+            if ($record->technical_state !== 'ready') {
+                return ['outcome' => 'invalid', 'reason' => 'unsafe_content'];
+            }
+
+            [, $reason] = $this->store->checkVersion(
+                $blobs,
+                accept: static fn (EvidenceBlob $blob, string $bytes): bool => $blob->mime_type === $mediaType
+                    && (! $canvas || ($mediaType === 'image/png' && PaperEvidenceContent::hasCanvasInk($bytes))),
+            );
+            if ($reason !== null) {
+                return ['outcome' => 'invalid', 'reason' => $reason];
+            }
         }
 
         return ['outcome' => 'ready', 'binding' => $binding, 'snapshot' => $snapshot, 'acknowledgment_id' => $acknowledgment['acknowledgment_id']];
@@ -145,10 +163,11 @@ class CheckEvidenceBindingParticipant
             ->update(['status' => 'invalidated']);
     }
 
-    public function recordMatch(string $chapterId, string $actorId, array $snapshot, array $bytes, ?string $recipientId, string $recipientName, string $acknowledgedAt, ?array $current): EvidenceBinding
+    public function recordMatch(string $chapterId, string $actorId, array $snapshot, array $bytes, ?string $recipientId, string $recipientName, string $acknowledgedAt, ?array $current, ?string $mediaType = null, bool $canvas = false): EvidenceBinding
     {
         $id = $bytes['evidence_id'] ?? null;
-        if (is_string($id) && preg_match(AuthInput::UUID, $id)
+        if ($snapshot['target']['purpose'] !== 'customer_dr_acknowledgment'
+            && is_string($id) && preg_match(AuthInput::UUID, $id)
             && ! EvidenceRecord::where('chapter_id', $chapterId)->whereKey($id)
                 ->where('purpose', $snapshot['target']['purpose'])->where('record_id', $snapshot['target']['record_id'])
                 ->sharedLock()->first(['id'])) {
@@ -164,7 +183,7 @@ class CheckEvidenceBindingParticipant
             'snapshot' => $snapshot,
             'bytes' => $bytes,
         ];
-        $this->verifyMatch($chapterId, $actorId, $snapshot, $bytes, $acknowledgment, $current);
+        $this->verifyMatch($chapterId, $actorId, $snapshot, $bytes, $acknowledgment, $current, $mediaType, $canvas);
 
         return EvidenceBinding::create([
             'id' => $acknowledgment['acknowledgment_id'],
@@ -181,13 +200,13 @@ class CheckEvidenceBindingParticipant
         ]);
     }
 
-    public function verifyMatch(string $chapterId, string $actorId, array $snapshot, ?array $bytes, ?array $acknowledgment, ?array $current): void
+    public function verifyMatch(string $chapterId, string $actorId, array $snapshot, ?array $bytes, ?array $acknowledgment, ?array $current, ?string $mediaType = null, bool $canvas = false): array
     {
         try {
-            $result = $this->check([
+            $result = $this->checkExact([
                 'chapter_id' => $chapterId, 'actor_id' => $actorId, 'snapshot' => $snapshot,
                 'required_bytes' => $bytes, 'acknowledgment' => $acknowledgment,
-            ]);
+            ], $mediaType, $canvas);
         } catch (ContractException $exception) {
             if ($exception->statusCode !== 503) {
                 throw $exception;
@@ -197,7 +216,7 @@ class CheckEvidenceBindingParticipant
         }
         if ($result['outcome'] !== 'ready') {
             $code = match ($result['outcome']) {
-                'invalid' => 'evidence_invalid',
+                'invalid' => $snapshot['target']['purpose'] === 'customer_dr_acknowledgment' ? 'evidence_mismatch' : 'evidence_invalid',
                 'missing' => $result['reason'] === 'evidence_missing' || $snapshot['target']['purpose'] === 'hold_clearance'
                     ? 'evidence_missing' : 'acknowledgment_missing',
                 default => 'evidence_mismatch',
@@ -208,6 +227,8 @@ class CheckEvidenceBindingParticipant
                 ],
             );
         }
+
+        return $result;
     }
 
     /**

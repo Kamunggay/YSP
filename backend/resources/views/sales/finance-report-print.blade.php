@@ -32,6 +32,9 @@
             @foreach ($order['verified_official_receipts'] as $or)
                 <p>OR {{ $or['or_reference'] }} ({{ $or['channel'] }}) · Amount PHP {{ $or['amount_php'] }} · Allocated PHP {{ $or['allocated_amount_php'] }} · Independent Reconciliation: {{ $or['independent_reconciliation_required'] ? 'Required' : 'Not Required' }}</p>
             @endforeach
+            @foreach ($order['posted_customer_releases'] as $rel)
+                <p>Customer DR {{ $rel['dr_reference'] }} ({{ $rel['status'] }}) · Posted {{ $rel['posted_at'] }} · Coverage Consumed PHP {{ $rel['release_coverage_consumed_php'] }}</p>
+            @endforeach
             @foreach ($order['financial_resolution_obligations'] as $obl)
                 <p>Pending Stage 4 Obligation ({{ $obl['kind'] }}): PHP {{ $obl['amount_php'] }} · {{ $obl['reason'] }}</p>
             @endforeach

@@ -38,6 +38,9 @@ final class StageTwoEvidenceTarget
         'payment_verification_proof' => [
             'payments' => ['payments.read', 'payments.verify', ['pending_verification']],
         ],
+        'customer_dr_acknowledgment' => [
+            'customer_releases' => ['customer_releases.read', 'customer_releases.acknowledge', ['prepared', 'acknowledged', 'invalidated']],
+        ],
     ];
 
     public static function supports(string $purpose): bool
@@ -95,6 +98,7 @@ final class StageTwoEvidenceTarget
                             ->sharedLock()
                             ->exists(),
                     'payment_verification_proof' => $target->status === 'pending_verification',
+                    'customer_dr_acknowledgment' => in_array($target->status, ['prepared', 'acknowledged', 'invalidated'], true),
                     default => true,
                 };
             }
