@@ -1018,7 +1018,8 @@ cases:
       media_type: text/html
       body: <!doctype html><title>CEB-BOOTH-2026-000001</title><h1>December service fair</h1>
       headers:
-        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
         X-Content-Type-Options: nosniff
   - name: stage4-02-listBoothCheckouts
     operationId: listBoothCheckouts
@@ -1050,12 +1051,22 @@ cases:
               unit_id: 63000000-0000-4000-8000-000000000012
               actual_quantity: '100'
               price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
           snapshot:
             target:
               purpose: booth_checkout_acknowledgment
               record_id: 63000000-0000-4000-8000-000000000002
             material_version: 1
-            sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
           acknowledgment:
             acknowledgment_id: 63000000-0000-4000-8000-000000000016
             matched_by: 10000000-0000-4000-8000-000000000012
@@ -1067,7 +1078,7 @@ cases:
                 purpose: booth_checkout_acknowledgment
                 record_id: 63000000-0000-4000-8000-000000000002
               material_version: 1
-              sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
             bytes:
               evidence_id: 63000000-0000-4000-8000-000000000013
               version_id: 63000000-0000-4000-8000-000000000014
@@ -1089,8 +1100,23 @@ cases:
         expected_rf_version: 4
         expected_booth_version: 6
         lines:
-        - reservation_id: 63000000-0000-4000-8000-000000000009
-          actual_quantity: '100'
+        - rf_line_id: 63000000-0000-4000-8000-000000000010
+          reservation_id: 63000000-0000-4000-8000-000000000009
+          expected_reservation_version: 3
+          expected_reservation_material_version: 2
+          targets:
+          - stock_lot_id: 63000000-0000-4000-8000-000000000011
+            basis_segment_id: 63000000-0000-4000-8000-000000000022
+            offset_quantity: '0'
+            quantity: '60'
+            expected_lot_material_version: 1
+            expected_stock_version: 3
+          - stock_lot_id: 63000000-0000-4000-8000-000000000011
+            basis_segment_id: 63000000-0000-4000-8000-000000000022
+            offset_quantity: '80'
+            quantity: '40'
+            expected_lot_material_version: 1
+            expected_stock_version: 3
       headers:
         X-Action-Key: 63000000-0000-4000-8000-000000000114
     response:
@@ -1117,17 +1143,31 @@ cases:
               unit_id: 63000000-0000-4000-8000-000000000012
               actual_quantity: '100'
               price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
           snapshot:
             target:
               purpose: booth_checkout_acknowledgment
               record_id: 63000000-0000-4000-8000-000000000002
             material_version: 1
-            sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
           acknowledgment: null
           posted_at: null
     before:
       checkout_status: approved
       booth_status: approved
+      operational_approved: true
+      financial_approved: true
+      prices_approved: true
+      float_approved: true
       rf_purpose: booth_checkout
       event_id: 61000000-0000-4000-8000-000000000001
   - name: stage4-02-readBoothCheckout
@@ -1161,12 +1201,22 @@ cases:
               unit_id: 63000000-0000-4000-8000-000000000012
               actual_quantity: '100'
               price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
           snapshot:
             target:
               purpose: booth_checkout_acknowledgment
               record_id: 63000000-0000-4000-8000-000000000002
             material_version: 1
-            sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
           acknowledgment:
             acknowledgment_id: 63000000-0000-4000-8000-000000000016
             matched_by: 10000000-0000-4000-8000-000000000012
@@ -1178,7 +1228,7 @@ cases:
                 purpose: booth_checkout_acknowledgment
                 record_id: 63000000-0000-4000-8000-000000000002
               material_version: 1
-              sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
             bytes:
               evidence_id: 63000000-0000-4000-8000-000000000013
               version_id: 63000000-0000-4000-8000-000000000014
@@ -1203,7 +1253,7 @@ cases:
             purpose: booth_checkout_acknowledgment
             record_id: 63000000-0000-4000-8000-000000000002
           material_version: 1
-          sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
         bytes:
           evidence_id: 63000000-0000-4000-8000-000000000013
           version_id: 63000000-0000-4000-8000-000000000014
@@ -1236,12 +1286,22 @@ cases:
               unit_id: 63000000-0000-4000-8000-000000000012
               actual_quantity: '100'
               price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
           snapshot:
             target:
               purpose: booth_checkout_acknowledgment
               record_id: 63000000-0000-4000-8000-000000000002
             material_version: 1
-            sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
           acknowledgment:
             acknowledgment_id: 63000000-0000-4000-8000-000000000016
             matched_by: 10000000-0000-4000-8000-000000000012
@@ -1253,7 +1313,7 @@ cases:
                 purpose: booth_checkout_acknowledgment
                 record_id: 63000000-0000-4000-8000-000000000002
               material_version: 1
-              sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
             bytes:
               evidence_id: 63000000-0000-4000-8000-000000000013
               version_id: 63000000-0000-4000-8000-000000000014
@@ -1263,6 +1323,7 @@ cases:
           posted_at: null
     before:
       checkout_status: prepared
+      evidence_manifest: Ready application/pdf signed_paper_scan.
   - name: stage4-02-matchBoothCheckoutAcknowledgment-canvas
     operationId: matchBoothCheckoutAcknowledgment
     request:
@@ -1280,13 +1341,13 @@ cases:
             purpose: booth_checkout_acknowledgment
             record_id: 63000000-0000-4000-8000-000000000002
           material_version: 1
-          sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
         bytes:
-          evidence_id: 63000000-0000-4000-8000-000000000013
-          version_id: 63000000-0000-4000-8000-000000000014
+          evidence_id: 63000000-0000-4000-8000-000000000026
+          version_id: 63000000-0000-4000-8000-000000000027
           attachments:
-          - attachment_id: 63000000-0000-4000-8000-000000000015
-            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          - attachment_id: 63000000-0000-4000-8000-000000000028
+            sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       headers:
         X-Action-Key: 63000000-0000-4000-8000-000000000151
     response:
@@ -1313,14 +1374,24 @@ cases:
               unit_id: 63000000-0000-4000-8000-000000000012
               actual_quantity: '100'
               price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
           snapshot:
             target:
               purpose: booth_checkout_acknowledgment
               record_id: 63000000-0000-4000-8000-000000000002
             material_version: 1
-            sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
           acknowledgment:
-            acknowledgment_id: 63000000-0000-4000-8000-000000000016
+            acknowledgment_id: 63000000-0000-4000-8000-000000000029
             matched_by: 10000000-0000-4000-8000-000000000012
             matched_at: '2026-12-05T02:00:00.000000Z'
             recipient_id: 10000000-0000-4000-8000-000000000012
@@ -1330,16 +1401,17 @@ cases:
                 purpose: booth_checkout_acknowledgment
                 record_id: 63000000-0000-4000-8000-000000000002
               material_version: 1
-              sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
             bytes:
-              evidence_id: 63000000-0000-4000-8000-000000000013
-              version_id: 63000000-0000-4000-8000-000000000014
+              evidence_id: 63000000-0000-4000-8000-000000000026
+              version_id: 63000000-0000-4000-8000-000000000027
               attachments:
-              - attachment_id: 63000000-0000-4000-8000-000000000015
-                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              - attachment_id: 63000000-0000-4000-8000-000000000028
+                sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
           posted_at: null
     before:
       checkout_status: prepared
+      evidence_manifest: Ready image/png canvas_signature with non-empty stroke metadata.
   - name: stage4-02-postBoothCheckout
     operationId: postBoothCheckout
     request:
@@ -1375,12 +1447,22 @@ cases:
               unit_id: 63000000-0000-4000-8000-000000000012
               actual_quantity: '100'
               price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
           snapshot:
             target:
               purpose: booth_checkout_acknowledgment
               record_id: 63000000-0000-4000-8000-000000000002
             material_version: 1
-            sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
           acknowledgment:
             acknowledgment_id: 63000000-0000-4000-8000-000000000016
             matched_by: 10000000-0000-4000-8000-000000000012
@@ -1392,7 +1474,7 @@ cases:
                 purpose: booth_checkout_acknowledgment
                 record_id: 63000000-0000-4000-8000-000000000002
               material_version: 1
-              sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
             bytes:
               evidence_id: 63000000-0000-4000-8000-000000000013
               version_id: 63000000-0000-4000-8000-000000000014
@@ -1403,6 +1485,10 @@ cases:
     before:
       checkout_status: acknowledgment_matched
       booth_status: approved
+      operational_approved: true
+      financial_approved: true
+      prices_approved: true
+      float_approved: true
       event_id: 61000000-0000-4000-8000-000000000001
       stockroom_usable: '100'
       booth_usable: '0'
@@ -1449,12 +1535,22 @@ cases:
               unit_id: 63000000-0000-4000-8000-000000000012
               actual_quantity: '100'
               price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
           snapshot:
             target:
               purpose: booth_checkout_acknowledgment
               record_id: 63000000-0000-4000-8000-000000000002
             material_version: 1
-            sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
           acknowledgment: null
           posted_at: null
     before:
@@ -1471,7 +1567,8 @@ cases:
       media_type: text/html
       body: <!doctype html><title>CEB-ISAR-2026-000001</title><h1>Signed booth checkout</h1>
       headers:
-        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
         X-Content-Type-Options: nosniff
   - name: stage4-02-listBoothFloatMovements
     operationId: listBoothFloatMovements
@@ -1602,7 +1699,7 @@ cases:
         data:
           operation_id: 63000000-0000-4000-8000-000000000225
           chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000012
+          actor_id: 63000000-0000-4000-8000-000000000007
           operation_name: approveBoothOperational
           action_key: 63000000-0000-4000-8000-000000000105
           resource_kind: booth
@@ -1654,7 +1751,7 @@ cases:
         data:
           operation_id: 63000000-0000-4000-8000-000000000226
           chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000012
+          actor_id: 63000000-0000-4000-8000-000000000021
           operation_name: postBoothCheckout
           action_key: 63000000-0000-4000-8000-000000000118
           resource_kind: booth_checkout
@@ -1685,12 +1782,22 @@ cases:
                 unit_id: 63000000-0000-4000-8000-000000000012
                 actual_quantity: '100'
                 price_php: '150.00'
+                reservation_material_version: 2
+                ranges:
+                - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                  basis_segment_id: 63000000-0000-4000-8000-000000000022
+                  offset_quantity: '0'
+                  quantity: '60'
+                - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                  basis_segment_id: 63000000-0000-4000-8000-000000000022
+                  offset_quantity: '80'
+                  quantity: '40'
             snapshot:
               target:
                 purpose: booth_checkout_acknowledgment
                 record_id: 63000000-0000-4000-8000-000000000002
               material_version: 1
-              sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
             acknowledgment:
               acknowledgment_id: 63000000-0000-4000-8000-000000000016
               matched_by: 10000000-0000-4000-8000-000000000012
@@ -1702,7 +1809,7 @@ cases:
                   purpose: booth_checkout_acknowledgment
                   record_id: 63000000-0000-4000-8000-000000000002
                 material_version: 1
-                sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+                sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
               bytes:
                 evidence_id: 63000000-0000-4000-8000-000000000013
                 version_id: 63000000-0000-4000-8000-000000000014
@@ -1722,7 +1829,7 @@ cases:
         data:
           operation_id: 63000000-0000-4000-8000-000000000226
           chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000012
+          actor_id: 63000000-0000-4000-8000-000000000021
           operation_name: postBoothCheckout
           action_key: 63000000-0000-4000-8000-000000000118
           resource_kind: booth_checkout
@@ -1753,12 +1860,22 @@ cases:
                 unit_id: 63000000-0000-4000-8000-000000000012
                 actual_quantity: '100'
                 price_php: '150.00'
+                reservation_material_version: 2
+                ranges:
+                - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                  basis_segment_id: 63000000-0000-4000-8000-000000000022
+                  offset_quantity: '0'
+                  quantity: '60'
+                - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                  basis_segment_id: 63000000-0000-4000-8000-000000000022
+                  offset_quantity: '80'
+                  quantity: '40'
             snapshot:
               target:
                 purpose: booth_checkout_acknowledgment
                 record_id: 63000000-0000-4000-8000-000000000002
               material_version: 1
-              sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+              sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
             acknowledgment:
               acknowledgment_id: 63000000-0000-4000-8000-000000000016
               matched_by: 10000000-0000-4000-8000-000000000012
@@ -1770,7 +1887,7 @@ cases:
                   purpose: booth_checkout_acknowledgment
                   record_id: 63000000-0000-4000-8000-000000000002
                 material_version: 1
-                sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+                sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
               bytes:
                 evidence_id: 63000000-0000-4000-8000-000000000013
                 version_id: 63000000-0000-4000-8000-000000000014
@@ -1792,7 +1909,7 @@ cases:
         data:
           operation_id: 63000000-0000-4000-8000-000000000228
           chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000012
+          actor_id: 63000000-0000-4000-8000-000000000008
           operation_name: recordBoothFloatMovement
           action_key: 63000000-0000-4000-8000-000000000122
           resource_kind: booth_float_movement
@@ -1977,6 +2094,7 @@ cases:
         limit: 25
         purpose: booth_checkout
         event_id: 61000000-0000-4000-8000-000000000001
+        booth_id: d1000000-0000-4000-8000-000000000001
     response:
       status: '200'
       body:
@@ -2538,12 +2656,22 @@ participant_cases:
             unit_id: 63000000-0000-4000-8000-000000000012
             actual_quantity: '100'
             price_php: '150.00'
+            reservation_material_version: 2
+            ranges:
+            - stock_lot_id: 63000000-0000-4000-8000-000000000011
+              basis_segment_id: 63000000-0000-4000-8000-000000000022
+              offset_quantity: '0'
+              quantity: '60'
+            - stock_lot_id: 63000000-0000-4000-8000-000000000011
+              basis_segment_id: 63000000-0000-4000-8000-000000000022
+              offset_quantity: '80'
+              quantity: '40'
         snapshot:
           target:
             purpose: booth_checkout_acknowledgment
             record_id: 63000000-0000-4000-8000-000000000002
           material_version: 1
-          sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
         acknowledgment:
           acknowledgment_id: 63000000-0000-4000-8000-000000000016
           matched_by: 10000000-0000-4000-8000-000000000012
@@ -2555,7 +2683,7 @@ participant_cases:
               purpose: booth_checkout_acknowledgment
               record_id: 63000000-0000-4000-8000-000000000002
             material_version: 1
-            sha256: 25ef2cd9e78d77fb3047a31fcb83b397c6b849c4b3bce7d3e7bacc4ac22a886c
+            sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
           bytes:
             evidence_id: 63000000-0000-4000-8000-000000000013
             version_id: 63000000-0000-4000-8000-000000000014
@@ -2575,3 +2703,113 @@ participant_cases:
         from_custody: STOCKROOM
         to_custody: BOOTH
         condition: USABLE
+        reservation_material_version: 2
+        ranges:
+        - stock_lot_id: 63000000-0000-4000-8000-000000000011
+          basis_segment_id: 63000000-0000-4000-8000-000000000022
+          offset_quantity: '0'
+          quantity: '60'
+        - stock_lot_id: 63000000-0000-4000-8000-000000000011
+          basis_segment_id: 63000000-0000-4000-8000-000000000022
+          offset_quantity: '80'
+          quantity: '40'
+  - name: stage4-02-checkout-binding-signed_paper_scan
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000012
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: 63000000-0000-4000-8000-000000000002
+        material_version: 1
+        sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+      required_bytes:
+        evidence_id: 63000000-0000-4000-8000-000000000013
+        version_id: 63000000-0000-4000-8000-000000000014
+        attachments:
+        - attachment_id: 63000000-0000-4000-8000-000000000015
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment:
+        acknowledgment_id: 63000000-0000-4000-8000-000000000016
+        matched_by: 10000000-0000-4000-8000-000000000012
+        matched_at: '2026-12-05T02:00:00.000000Z'
+        recipient_id: 10000000-0000-4000-8000-000000000012
+        acknowledged_at: '2026-12-05T02:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_checkout_acknowledgment
+            record_id: 63000000-0000-4000-8000-000000000002
+          material_version: 1
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+        bytes:
+          evidence_id: 63000000-0000-4000-8000-000000000013
+          version_id: 63000000-0000-4000-8000-000000000014
+          attachments:
+          - attachment_id: 63000000-0000-4000-8000-000000000015
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 63000000-0000-4000-8000-000000000013
+        version_id: 63000000-0000-4000-8000-000000000014
+        attachments:
+        - attachment_id: 63000000-0000-4000-8000-000000000015
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: 63000000-0000-4000-8000-000000000002
+        material_version: 1
+        sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+      acknowledgment_id: 63000000-0000-4000-8000-000000000016
+  - name: stage4-02-checkout-binding-canvas_signature
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000012
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: 63000000-0000-4000-8000-000000000002
+        material_version: 1
+        sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+      required_bytes:
+        evidence_id: 63000000-0000-4000-8000-000000000026
+        version_id: 63000000-0000-4000-8000-000000000027
+        attachments:
+        - attachment_id: 63000000-0000-4000-8000-000000000028
+          sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      acknowledgment:
+        acknowledgment_id: 63000000-0000-4000-8000-000000000029
+        matched_by: 10000000-0000-4000-8000-000000000012
+        matched_at: '2026-12-05T02:00:00.000000Z'
+        recipient_id: 10000000-0000-4000-8000-000000000012
+        acknowledged_at: '2026-12-05T02:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_checkout_acknowledgment
+            record_id: 63000000-0000-4000-8000-000000000002
+          material_version: 1
+          sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+        bytes:
+          evidence_id: 63000000-0000-4000-8000-000000000026
+          version_id: 63000000-0000-4000-8000-000000000027
+          attachments:
+          - attachment_id: 63000000-0000-4000-8000-000000000028
+            sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 63000000-0000-4000-8000-000000000026
+        version_id: 63000000-0000-4000-8000-000000000027
+        attachments:
+        - attachment_id: 63000000-0000-4000-8000-000000000028
+          sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: 63000000-0000-4000-8000-000000000002
+        material_version: 1
+        sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
+      acknowledgment_id: 63000000-0000-4000-8000-000000000029

@@ -2,15 +2,15 @@ openapi: 3.1.1
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: YSP Stage 4 Canonical Operations API
-  version: 4.0.0-ticket01
+  version: 4.0.0-ticket02
   summary: Canonical Stage 4 OpenAPI 3.1.1 baseline for Event Booths, ADJ, Financial Resolutions, Supplier Follow-Ups, and Recovery
   description: >-
-    Canonical Stage 4 contract package baseline (Issue #51, Ticket 01). Reuses Stage 1,
+    Canonical Stage 4 contract package through Ticket 02 (Issue #51). Reuses Stage 1,
     Stage 2, and Stage 3 transport, session/MFA/CSRF, X-Action-Key idempotency,
     snapshot-bound cursor pagination, scalar formats, canonical 14-duty vocabulary,
     and closed error/conflict envelopes verbatim. Defines CLI-only Stage 4 recordPolicy
     extensions, 12 additive EvidencePurpose values with verbatim checkEvidenceBinding,
-    x-stage4-action-duties, and safe GET action-receipt recovery scaffolds.
+    x-stage4-action-duties, booth setup and checkout, float custody, and safe GET action-receipt recovery.
 servers:
   - url: /
     description: Same-origin Laravel API gateway served behind browser session and CSRF protection.
@@ -18,6 +18,14 @@ security: []
 tags:
   - name: Candidates
     description: Searchable server-restricted candidate pickers for authorized chapter officers.
+  - name: Booths
+    description: Event booth setup, approvals and searchable candidates.
+  - name: Booth Checkouts
+    description: Signed RF stockroom-to-booth custody checkout.
+  - name: Booth Close-Out
+    description: Finance-verified booth float movements.
+  - name: Internal RFs
+    description: Additive Stage 1 RF purpose and booth linkage.
   - name: Booth Operations
     description: Safe GET action-receipt recovery for committed Stage 4 Booth operations.
   - name: ADJ Operations
@@ -32,7 +40,8 @@ x-stage1-stage2-stage3-compatibility:
     - Stage 1 /evidence* and Stage 2/3 GET /candidates/evidence extended additively with 12 Stage 4 EvidencePurpose values.
     - Stage 3 /finance-operations/by-key and /finance-operations/{operation_id} extended additively with Stage 4 FinancialResolution operation names.
     - Stage 2 /procurement-operations/by-key and /procurement-operations/{operation_id} extended additively with Stage 4 SupplierFollowup operation names.
-    - Planned Tickets 02-08 extend Stage 1 /internal-rfs* (purpose booth_checkout), GET /alerts, GET /reports/finance[/print], and GET /reports/control[/print] additively without altering Stage 1-3 contracts.
+    - Ticket 02 extends Stage 1 /internal-rfs* with purpose booth_checkout and its conditional booth link.
+    - Later tickets extend GET /alerts, GET /reports/finance[/print], and GET /reports/control[/print] additively.
   forbidden_scope:
     - Stage 5 full regression, multi-laptop presentation rehearsal, acceptance dossier assembly, and host/tunnel/restart procedures.
     - RPT-07 binary PDF generation and CSV export streaming routes.
@@ -95,7 +104,7 @@ x-stage4-action-duties:
     - CHAPTER_HEAD
     - FINANCE
     - INDEPENDENT_REVIEWER
-  booth.read:
+  booths.read:
   - BOOTH_CUSTODIAN
   - BOOTH_CASHIER
   - INVENTORY
@@ -103,24 +112,37 @@ x-stage4-action-duties:
   - FINANCE
   - CHAPTER_HEAD
   - INDEPENDENT_REVIEWER
-  booth.prepare:
+  booths.manage:
   - BOOTH_CUSTODIAN
-  booth.approve_operational:
+  booths.approve_operational:
   - CHAPTER_HEAD
-  booth.approve_financial:
+  booths.approve_financial:
   - FINANCE
-  booth.return:
-  - CHAPTER_HEAD
-  - FINANCE
-  booth.checkout_prepare:
+  booth_checkouts.read:
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
   - INVENTORY
   - DISPATCH
-  booth.checkout_match:
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  booth_remittances.read:
   - BOOTH_CUSTODIAN
-  booth.checkout_post:
+  - BOOTH_CASHIER
   - INVENTORY
   - DISPATCH
-  booth.float_verify:
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  booth_checkouts.prepare:
+  - INVENTORY
+  - DISPATCH
+  booth_checkouts.acknowledge:
+  - BOOTH_CUSTODIAN
+  booth_checkouts.post:
+  - INVENTORY
+  - DISPATCH
+  booth_remittances.manage:
   - FINANCE
   rf.read:
   - COMMITTEE_REQUESTER
@@ -371,6 +393,11 @@ x-stage1-compatibility:
     event_must_match: true
     allocation_queue: INV-09
     reservation_basis: exact eligible lot intervals
+    signed_fulfillment: postBoothCheckout
+    ordinary_actual_issue_permitted: false
+    ordinary_actual_issue_blocked_operations:
+    - prepareActualIssue
+    - postActualIssue
     shortage:
       repf_kind: rf_shortage
       funding: chapter_funded
@@ -419,6 +446,8 @@ x-stage4-booth-transitions:
       prepared: canceled
       acknowledgment_matched: canceled
   checkout_and_trading_require_both_approvals: true
+  checkout_requires_approved_prices: true
+  checkout_requires_approved_float: true
   post_checkout_booth_status: checked_out
 x-stage4-inventory-participants:
   prepareBoothCheckoutInventory:
@@ -433,9 +462,17 @@ x-stage4-inventory-participants:
       $ref: '#/components/schemas/BoothCheckoutInventoryInput'
     output:
       $ref: '#/components/schemas/BoothCheckoutInventoryResult'
-    description: Under caller transaction and locks, recheck approved booth/RF, matching event, current evidence
-      and exact active reservations; return source-linked STOCKROOM USABLE to event BOOTH USABLE movement plan and
-      persist it once with RF issue progress and receipt. Roll back together on failure.
+    lock_order:
+      - Booth
+      - BoothCheckout
+      - checkEvidenceBinding
+      - RF reservation consumption
+      - STOCKROOM USABLE lots FOR UPDATE
+    description: >-
+      Recheck current approval, event, bound evidence and exact eligible RF reservations in the caller transaction.
+      Transfer the exact units once to the event BOOTH USABLE lots and commit immutable custody movements,
+      booth and RF history, the operation receipt and outbox atomically.
+      The later notification slice defines the committed event envelope and refresh operations.
 paths:
   /api/v1/chapters/{chapter_id}/candidates/evidence:
     get:
@@ -875,7 +912,7 @@ paths:
     get:
       operationId: listBooths
       tags:
-      - Booth Operations
+      - Booths
       summary: listBooths
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. List current authorized booths.
@@ -889,6 +926,8 @@ paths:
       - $ref: '#/components/parameters/SnapshotCursor'
       - $ref: '#/components/parameters/BoothStatusFilter'
       - $ref: '#/components/parameters/BoothEventFilter'
+      - $ref: '#/components/parameters/CandidateSearchQuery'
+      - $ref: '#/components/parameters/BoothEligibilityFilter'
       responses:
         '200':
           description: Authorized current view.
@@ -919,11 +958,11 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
+      x-required-action: booths.read
     post:
       operationId: createBooth
       tags:
-      - Booth Operations
+      - Booths
       summary: createBooth
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Create draft with event-owned
@@ -978,7 +1017,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.prepare
+      x-required-action: booths.manage
       requestBody:
         required: true
         content:
@@ -989,7 +1028,7 @@ paths:
     get:
       operationId: readBooth
       tags:
-      - Booth Operations
+      - Booths
       summary: readBooth
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Read setup, status and approvals.
@@ -1026,11 +1065,11 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
+      x-required-action: booths.read
     put:
       operationId: replaceBooth
       tags:
-      - Booth Operations
+      - Booths
       summary: replaceBooth
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Replace the original preparer’s
@@ -1084,7 +1123,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.prepare
+      x-required-action: booths.manage
       requestBody:
         required: true
         content:
@@ -1095,7 +1134,7 @@ paths:
     post:
       operationId: submitBooth
       tags:
-      - Booth Operations
+      - Booths
       summary: submitBooth
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Allocate BOOTH reference once
@@ -1149,7 +1188,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.prepare
+      x-required-action: booths.manage
       requestBody:
         required: true
         content:
@@ -1160,7 +1199,7 @@ paths:
     post:
       operationId: approveBoothOperational
       tags:
-      - Booth Operations
+      - Booths
       summary: approveBoothOperational
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Verify event, location, authorized
@@ -1215,7 +1254,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.approve_operational
+      x-required-action: booths.approve_operational
       requestBody:
         required: true
         content:
@@ -1226,7 +1265,7 @@ paths:
     post:
       operationId: approveBoothFinancial
       tags:
-      - Booth Operations
+      - Booths
       summary: approveBoothFinancial
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Verify effective catalogue
@@ -1281,7 +1320,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.approve_financial
+      x-required-action: booths.approve_financial
       requestBody:
         required: true
         content:
@@ -1292,7 +1331,7 @@ paths:
     post:
       operationId: returnBoothForRevision
       tags:
-      - Booth Operations
+      - Booths
       summary: returnBoothForRevision
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Record reason and clear both
@@ -1345,7 +1384,8 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.return
+      x-required-action: booths.approve_operational
+      x-alternative-required-action: booths.approve_financial
       requestBody:
         required: true
         content:
@@ -1356,7 +1396,7 @@ paths:
     post:
       operationId: reviseBooth
       tags:
-      - Booth Operations
+      - Booths
       summary: reviseBooth
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Original preparer reopens draft
@@ -1410,7 +1450,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.prepare
+      x-required-action: booths.manage
       requestBody:
         required: true
         content:
@@ -1421,7 +1461,7 @@ paths:
     post:
       operationId: cancelBooth
       tags:
-      - Booth Operations
+      - Booths
       summary: cancelBooth
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Cancel before posted custody;
@@ -1475,7 +1515,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.prepare
+      x-required-action: booths.manage
       requestBody:
         required: true
         content:
@@ -1486,7 +1526,7 @@ paths:
     get:
       operationId: listBoothHistory
       tags:
-      - Booth Operations
+      - Booths
       summary: listBoothHistory
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Read versioned booth history.
@@ -1529,12 +1569,12 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
-  /api/v1/chapters/{chapter_id}/booths/{booth_id}/related-records:
+      x-required-action: booths.read
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/related:
     get:
       operationId: listBoothRelatedRecords
       tags:
-      - Booth Operations
+      - Booths
       summary: listBoothRelatedRecords
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Read only independently authorized
@@ -1577,12 +1617,12 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
+      x-required-action: booths.read
   /api/v1/chapters/{chapter_id}/booths/{booth_id}/print:
     get:
       operationId: printBooth
       tags:
-      - Booth Operations
+      - Booths
       summary: printBooth
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Render approved setup, assignments
@@ -1624,12 +1664,12 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
+      x-required-action: booths.read
   /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts:
     get:
       operationId: listBoothCheckouts
       tags:
-      - Booth Operations
+      - Booth Checkouts
       summary: listBoothCheckouts
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. List signed custody checkout
@@ -1672,11 +1712,11 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
+      x-required-action: booth_checkouts.read
     post:
       operationId: prepareBoothCheckout
       tags:
-      - Booth Operations
+      - Booth Checkouts
       summary: prepareBoothCheckout
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Require approved booth, both
@@ -1734,7 +1774,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.checkout_prepare
+      x-required-action: booth_checkouts.prepare
       requestBody:
         required: true
         content:
@@ -1745,7 +1785,7 @@ paths:
     get:
       operationId: readBoothCheckout
       tags:
-      - Booth Operations
+      - Booth Checkouts
       summary: readBoothCheckout
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Read preparation, evidence
@@ -1784,12 +1824,12 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
-  /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts/{checkout_id}/match-acknowledgment:
+      x-required-action: booth_checkouts.read
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts/{checkout_id}/acknowledgments:
     post:
       operationId: matchBoothCheckoutAcknowledgment
       tags:
-      - Booth Operations
+      - Booth Checkouts
       summary: matchBoothCheckoutAcknowledgment
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Assigned custodian counts actual
@@ -1846,7 +1886,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.checkout_match
+      x-required-action: booth_checkouts.acknowledge
       requestBody:
         required: true
         content:
@@ -1857,7 +1897,7 @@ paths:
     post:
       operationId: postBoothCheckout
       tags:
-      - Booth Operations
+      - Booth Checkouts
       summary: postBoothCheckout
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Require matched current custodian
@@ -1915,7 +1955,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.checkout_post
+      x-required-action: booth_checkouts.post
       requestBody:
         required: true
         content:
@@ -1926,7 +1966,7 @@ paths:
     post:
       operationId: cancelBoothCheckout
       tags:
-      - Booth Operations
+      - Booth Checkouts
       summary: cancelBoothCheckout
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Cancel prepared or matched
@@ -1981,7 +2021,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.checkout_prepare
+      x-required-action: booth_checkouts.prepare
       requestBody:
         required: true
         content:
@@ -1992,7 +2032,7 @@ paths:
     get:
       operationId: printBoothCheckout
       tags:
-      - Booth Operations
+      - Booth Checkouts
       summary: printBoothCheckout
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Render protected IS_AR HTML
@@ -2035,12 +2075,12 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
+      x-required-action: booth_checkouts.read
   /api/v1/chapters/{chapter_id}/booths/{booth_id}/float-movements:
     get:
       operationId: listBoothFloatMovements
       tags:
-      - Booth Operations
+      - Booth Close-Out
       summary: listBoothFloatMovements
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Read event-scoped Finance-verified
@@ -2083,11 +2123,11 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
+      x-required-action: booth_remittances.read
     post:
       operationId: recordBoothFloatMovement
       tags:
-      - Booth Operations
+      - Booth Close-Out
       summary: recordBoothFloatMovement
       description: 'Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Finance verifies issue or return
@@ -2143,7 +2183,7 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.float_verify
+      x-required-action: booth_remittances.manage
       requestBody:
         required: true
         content:
@@ -2154,7 +2194,7 @@ paths:
     get:
       operationId: listBoothCandidates
       tags:
-      - Booth Operations
+      - Booths
       summary: listBoothCandidates
       description: Reauthorize current individual session, chapter membership, duty and record assignment on every
         request. Foreign or hidden records return uniform 404 after chapter admission. Search normalized booth name,
@@ -2202,12 +2242,12 @@ paths:
       - Glenn
       - Leader
       x-existence: new
-      x-required-action: booth.read
+      x-required-action: booths.read
   /api/v1/chapters/{chapter_id}/internal-rfs:
     get:
       operationId: listInternalRfs
       tags:
-      - Internal RF
+      - Internal RFs
       x-existence: extended
       x-required-action: rf.read
       x-owner: Glenn
@@ -2230,6 +2270,7 @@ paths:
       - $ref: '#/components/parameters/RfStatusFilter'
       - $ref: '#/components/parameters/RfUnitFilter'
       - $ref: '#/components/parameters/InternalRfPurposeFilter'
+      - $ref: '#/components/parameters/InternalRfBoothFilter'
       - $ref: '#/components/parameters/BoothEventFilter'
       responses:
         '200':
@@ -2258,7 +2299,7 @@ paths:
     post:
       operationId: createInternalRf
       tags:
-      - Internal RF
+      - Internal RFs
       x-existence: extended
       x-required-action: rf.draft
       x-owner: Glenn
@@ -2325,7 +2366,7 @@ paths:
     put:
       operationId: replaceInternalRfDraft
       tags:
-      - Internal RF
+      - Internal RFs
       x-existence: extended
       x-required-action: rf.draft
       x-owner: Glenn
@@ -2727,6 +2768,13 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/Stage1Uuid'
+    InternalRfBoothFilter:
+      name: booth_id
+      in: query
+      required: false
+      description: Filter authorized RFs to the selected same-chapter booth.
+      schema:
+        $ref: '#/components/schemas/Uuid'
     InternalRfPurposeFilter:
       name: purpose
       in: query
@@ -5608,16 +5656,77 @@ components:
           minItems: 0
           items:
             $ref: '#/components/schemas/BoothEligibleFor'
-    BoothCheckoutSelection:
+    IssueLineSelection:
       type: object
       additionalProperties: false
       required:
+      - rf_line_id
       - reservation_id
-      - actual_quantity
+      - expected_reservation_version
+      - expected_reservation_material_version
+      - targets
       properties:
+        rf_line_id:
+          $ref: '#/components/schemas/Uuid'
         reservation_id:
           $ref: '#/components/schemas/Uuid'
-        actual_quantity:
+        expected_reservation_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_reservation_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ReviewedStockTarget'
+    ReviewedStockTarget:
+      type: object
+      additionalProperties: false
+      required:
+      - stock_lot_id
+      - basis_segment_id
+      - offset_quantity
+      - quantity
+      - expected_lot_material_version
+      - expected_stock_version
+      properties:
+        stock_lot_id:
+          $ref: '#/components/schemas/Uuid'
+        basis_segment_id:
+          $ref: '#/components/schemas/Uuid'
+        offset_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        expected_lot_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        expected_stock_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+    StockRange:
+      type: object
+      additionalProperties: false
+      required:
+      - stock_lot_id
+      - basis_segment_id
+      - offset_quantity
+      - quantity
+      properties:
+        stock_lot_id:
+          $ref: '#/components/schemas/Uuid'
+        basis_segment_id:
+          $ref: '#/components/schemas/Uuid'
+        offset_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        quantity:
           $ref: '#/components/schemas/StockQuantity'
     PrepareBoothCheckoutInput:
       type: object
@@ -5642,7 +5751,7 @@ components:
           type: array
           minItems: 1
           items:
-            $ref: '#/components/schemas/BoothCheckoutSelection'
+            $ref: '#/components/schemas/IssueLineSelection'
     BoothCheckoutLine:
       type: object
       additionalProperties: false
@@ -5652,6 +5761,8 @@ components:
       - lot_id
       - variant_id
       - unit_id
+      - reservation_material_version
+      - ranges
       - actual_quantity
       - price_php
       properties:
@@ -5665,6 +5776,16 @@ components:
           $ref: '#/components/schemas/Uuid'
         unit_id:
           $ref: '#/components/schemas/Uuid'
+        reservation_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        ranges:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/StockRange'
         actual_quantity:
           $ref: '#/components/schemas/StockQuantity'
         price_php:
@@ -5961,6 +6082,8 @@ components:
       required:
       - reservation_id
       - lot_id
+      - reservation_material_version
+      - ranges
       - actual_quantity
       - from_custody
       - to_custody
@@ -5970,6 +6093,16 @@ components:
           $ref: '#/components/schemas/Uuid'
         lot_id:
           $ref: '#/components/schemas/Uuid'
+        reservation_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        ranges:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/StockRange'
         actual_quantity:
           $ref: '#/components/schemas/StockQuantity'
         from_custody:

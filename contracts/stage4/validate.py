@@ -401,7 +401,10 @@ def main():
             if operation_id in operations:
                 raise ValueError(f"Duplicate operation ID: {operation_id}")
             required_action = operation.get("x-required-action")
-            if not required_action or required_action not in action_duties:
+            alternative = operation.get("x-alternative-required-action")
+            if not required_action or required_action not in action_duties or (
+                alternative is not None and alternative not in action_duties
+            ):
                 raise ValueError(f"Operation {operation_id} action missing from x-stage4-action-duties")
             pointer = f"#/paths/{pointer_part(path)}/{method}"
             operations[operation_id] = (pointer, operation)
@@ -477,6 +480,8 @@ def main():
         or not approval["distinct_approvers_required"]
         or (approval["denial_status"], approval["denial_code"]) != (403, "independence_required")
         or not booth_transitions["checkout_and_trading_require_both_approvals"]
+        or not booth_transitions["checkout_requires_approved_prices"]
+        or not booth_transitions["checkout_requires_approved_float"]
     ):
         raise ValueError("Booth setup approval duties, independence or checkout gate changed")
     for action, duty in (("approveBoothOperational", "CHAPTER_HEAD"), ("approveBoothFinancial", "FINANCE")):
@@ -484,11 +489,19 @@ def main():
             raise ValueError(f"{action}: approval action duty does not match its slot")
     rf_extension = document["x-stage1-compatibility"]["boothRfExtension"]
     check_booth_rf_funding(rf_extension)
-    if not rf_extension["same_chapter_approved_booth_required"] or not rf_extension["event_must_match"]:
-        raise ValueError("Booth RF must reference an approved same-chapter booth and the matching event")
+    if (
+        not rf_extension["same_chapter_approved_booth_required"]
+        or not rf_extension["event_must_match"]
+        or rf_extension["signed_fulfillment"] != "postBoothCheckout"
+        or rf_extension["ordinary_actual_issue_permitted"]
+    ):
+        raise ValueError("Booth RF must use an approved same-chapter/event booth and signed checkout")
 
     # Validate standalone schema examples (including SetupBlocked, Stage4Conflict, ValidationError, CanvasStrokeMetadata)
     names = set()
+    checkout_gate = None
+    booth_approval = None
+    expected_checkout_acknowledgments = {}
     for item in examples.get("schema_examples", []):
         name = item["name"]
         if name in names:
@@ -556,6 +569,38 @@ def main():
             covered.add(case["operationId"])
         if status.startswith("2") and case["operationId"] in (booth_transitions["setup"] | booth_transitions["checkout"]):
             check_booth_transition(case, booth_transitions)
+        if status.startswith("2") and case["operationId"] in ("prepareBoothCheckout", "postBoothCheckout"):
+            checkout_gate = case["before"]
+            check_booth_checkout_gate(checkout_gate)
+        if status.startswith("2") and case["operationId"] in ("approveBoothOperational", "approveBoothFinancial"):
+            booth = response["body"]["data"]
+            slots = ("operational_approval", "financial_approval")
+            slot, other = slots if case["operationId"] == "approveBoothOperational" else slots[::-1]
+            booth_approval = (booth[slot]["actor_id"], booth["prepared_by"],
+                              booth[other]["actor_id"] if booth[other] is not None else None)
+            check_booth_approver(*booth_approval)
+            if booth[slot]["material_version"] != booth["material_version"]:
+                raise ValueError(f"{name}: approval must bind the current material version")
+        if status.startswith("2") and case["operationId"] == "prepareBoothCheckout":
+            signed_lines = response["body"]["data"]["material"]["lines"]
+            selections = request["body"]["lines"]
+            if len(selections) != len(signed_lines) or any(
+                selection["reservation_id"] != line["reservation_id"]
+                or selection["rf_line_id"] != line["rf_line_id"]
+                or selection["expected_reservation_material_version"] != line["reservation_material_version"]
+                or [
+                    {key: target[key] for key in ("stock_lot_id", "basis_segment_id", "offset_quantity", "quantity")}
+                    for target in selection["targets"]
+                ] != line["ranges"]
+                for selection, line in zip(selections, signed_lines, strict=True)
+            ):
+                raise ValueError(f"{name}: signed checkout material differs from the exact selected RF targets")
+        if status.startswith("2") and case["operationId"] == "matchBoothCheckoutAcknowledgment":
+            body = request["body"]
+            acknowledgment = response["body"]["data"]["acknowledgment"]
+            if any(body[key] != acknowledgment[key] for key in ("snapshot", "bytes", "recipient_id", "acknowledged_at")):
+                raise ValueError(f"{name}: returned acknowledgment differs from selected evidence")
+            expected_checkout_acknowledgments[body["mode"]] = acknowledgment
         if status.startswith("2") and case["operationId"] == "postBoothCheckout":
             before, after = case["before"], case["after"]
             checkout = response["body"]["data"]
@@ -594,6 +639,12 @@ def main():
                     or receipt["committed_material_version"] != result["material_version"]
                 ):
                     raise ValueError(f"{name}: operation receipt metadata diverges from result")
+                if receipt["operation_name"] in ("approveBoothOperational", "approveBoothFinancial"):
+                    approval_slot = "operational_approval" if receipt["operation_name"] == "approveBoothOperational" else "financial_approval"
+                    if receipt["actor_id"] != result[approval_slot]["actor_id"]:
+                        raise ValueError(f"{name}: receipt actor differs from booth approver")
+                if receipt["operation_name"] == "recordBoothFloatMovement" and receipt["actor_id"] != result["verified_by"]:
+                    raise ValueError(f"{name}: receipt actor differs from Finance verifier")
                 if case["operationId"] in recovery_by_key_ops:
                     if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
                         raise ValueError(f"{name}: by-key recovery receipt diverges from query selectors")
@@ -703,6 +754,7 @@ def main():
     if ceb.get("public_http_route_permitted") is not False or ceb.get("public_readiness_token_route_permitted") is not False:
         raise ValueError("checkEvidenceBinding must explicitly forbid public HTTP and readiness-token routes")
     participant_coverage = set()
+    checkout_evidence_bindings = {}
     for case in examples.get("participant_cases", []):
         name = case["name"]
         if name in names:
@@ -716,7 +768,8 @@ def main():
             checkout = case["input"]["checkout"]
             material = checkout["material"]
             snapshot = checkout["snapshot"]
-            digest = hashlib.sha256(json.dumps(material, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            canonical = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            digest = hashlib.sha256(canonical).hexdigest()
             output = case["output"]
             if (
                 snapshot["sha256"] != digest
@@ -726,22 +779,42 @@ def main():
                 or snapshot["material_version"] != checkout["material_version"]
                 or output["event_id"] != material["event_id"]
                 or output["booth_id"] != material["booth_id"]
-                or [
-                    (line["reservation_id"], line["lot_id"], line["actual_quantity"]) for line in material["lines"]
-                ] != [
-                    (line["reservation_id"], line["lot_id"], line["actual_quantity"]) for line in output["movements"]
-                ]
+                or len(material["lines"]) != len(output["movements"])
+                or any(
+                    any(movement[key] != line[key] for key in (
+                        "reservation_id", "reservation_material_version", "lot_id", "ranges", "actual_quantity"
+                    ))
+                    or sum(Decimal(interval["quantity"]) for interval in line["ranges"]) != Decimal(line["actual_quantity"])
+                    or any(interval["stock_lot_id"] != line["lot_id"] for interval in line["ranges"])
+                    for line, movement in zip(material["lines"], output["movements"], strict=True)
+                )
             ):
                 raise ValueError(f"{name}: movement must match the current signed RF reservation material")
+        if participant_id == "checkEvidenceBinding" and name.startswith("stage4-02-checkout-binding-"):
+            mode = name.removeprefix("stage4-02-checkout-binding-")
+            binding_input, binding_output = case["input"], case["output"]
+            acknowledgment = binding_input["acknowledgment"]
+            if (
+                binding_output["outcome"] != "ready"
+                or binding_input["snapshot"] != acknowledgment["snapshot"]
+                or binding_output["snapshot"] != acknowledgment["snapshot"]
+                or binding_input["required_bytes"] != acknowledgment["bytes"]
+                or binding_output["binding"] != acknowledgment["bytes"]
+                or binding_output["acknowledgment_id"] != acknowledgment["acknowledgment_id"]
+            ):
+                raise ValueError(f"{name}: current evidence binding does not match the checkout acknowledgment")
+            checkout_evidence_bindings[mode] = acknowledgment
         if case["output"]["outcome"] == "ready" and case.get("input_valid", True):
             participant_coverage.add(participant_id)
+    evidence_modes = {"canvas_signature", "signed_paper_scan"}
+    if (
+        checkout_evidence_bindings != expected_checkout_acknowledgments
+        or checkout_evidence_bindings.keys() != evidence_modes
+        or len({ack["bytes"]["evidence_id"] for ack in checkout_evidence_bindings.values()}) != len(evidence_modes)
+    ):
+        raise ValueError("Both checkout signature modes require distinct, worked evidence bindings")
     if participant_coverage != participants.keys():
         raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
-
-    checkout_gate = dict(booth_status="approved", operational_approved=True, financial_approved=True,
-                         prices_approved=True, float_approved=True)
-    check_booth_checkout_gate(checkout_gate)
-    check_booth_approver("head", "preparer", "finance")
 
     print(
         "Versions: "
@@ -777,7 +850,7 @@ def main():
         )
         run_structural_probe(
             lambda: check_forbidden_paths(["/api/v1/chapters/{chapter_id}/prepare-booth-checkout-inventory"]),
-            "kebab-case internal participant route",
+            "source-free public booth checkout posting route",
         )
         run_structural_probe(
             lambda: check_closed_objects({"Broken": {"type": "object", "properties": {"x": {"type": "string"}}}}),
@@ -790,11 +863,13 @@ def main():
                 f"checkout with unapproved {field.removesuffix('_approved')}",
             )
         run_structural_probe(
-            lambda: check_booth_approver("preparer", "preparer", "finance"),
+            lambda: check_booth_approver(booth_approval[1], booth_approval[1], booth_approval[2]),
             "booth preparer self-approval",
         )
         run_structural_probe(
-            lambda: check_booth_rf_funding({"shortage": {"funding": "buyer_deposit", "buyer_deposit_permitted": True}}),
+            lambda: check_booth_rf_funding(
+                rf_extension | {"shortage": rf_extension["shortage"] | {"funding": "buyer_deposit", "buyer_deposit_permitted": True}}
+            ),
             "buyer-deposit procurement for a booth RF",
         )
 
