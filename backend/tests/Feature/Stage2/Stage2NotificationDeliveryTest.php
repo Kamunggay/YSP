@@ -218,21 +218,21 @@ class Stage2NotificationDeliveryTest extends TestCase
 
     public function test_sales_order_commit_reaches_an_independent_authorized_session(): void
     {
-        $chapter = Chapter::create(['code' => 'SYN-S3WS', 'name' => 'Stage 3 Reverb Chapter', 'status' => 'live']);
+        $chapter = Chapter::create(['id' => (string) Str::uuid(), 'code' => 'SYN-S3WS', 'name' => 'Stage 3 Reverb Chapter', 'status' => 'live']);
         $writer = $this->officer($chapter, ['SALES_OFFICER']);
         $reader = $this->officer($chapter, ['SALES_OFFICER']);
         $denied = $this->officer($chapter, ['INVENTORY']);
         $buyer = Buyer::create([
-            'chapter_id' => $chapter->id, 'buyer_type' => 'external', 'status' => 'active',
+            'id' => (string) Str::uuid(), 'chapter_id' => $chapter->id, 'buyer_type' => 'external', 'status' => 'active',
             'display_name' => 'Buyer', 'name' => 'Buyer', 'created_by' => $writer->id,
         ]);
         $so = SalesOrder::create([
-            'chapter_id' => $chapter->id, 'buyer_id' => $buyer->id, 'status' => 'approved',
+            'id' => (string) Str::uuid(), 'chapter_id' => $chapter->id, 'buyer_id' => $buyer->id, 'status' => 'approved',
             'so_number' => 'SO-SOCKET', 'so_reference' => 'SO-SOCKET', 'created_by' => $writer->id,
             'version' => 1, 'material_version' => 1,
         ]);
         $line = SalesOrderLine::create([
-            'so_id' => $so->id, 'variant_id' => (string) Str::uuid(), 'unit_id' => (string) Str::uuid(),
+            'id' => (string) Str::uuid(), 'so_id' => $so->id, 'variant_id' => (string) Str::uuid(), 'unit_id' => (string) Str::uuid(),
             'line_number' => 1, 'ordered_quantity' => '2', 'shortage_quantity' => '2',
             'unit_price' => '10.00', 'line_total' => '20.00',
             'demand_state' => 'backorder_awaiting_deposit',
