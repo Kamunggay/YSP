@@ -46,4 +46,34 @@ final class CustomerReleaseController extends Controller
     {
         return $this->service->post($request, $releaseId, (string) $request->header('X-Action-Key'));
     }
+
+    public function reconciliation(Request $request, string $chapterId, string $releaseId): JsonResponse
+    {
+        return $this->service->readReconciliation($request, $releaseId);
+    }
+
+    public function recordReconciliation(Request $request, string $chapterId, string $releaseId): JsonResponse
+    {
+        return $this->service->recordReconciliation($request, $releaseId, (string) $request->header('X-Action-Key'));
+    }
+
+    public function history(Request $request, string $chapterId, string $releaseId): JsonResponse
+    {
+        return $this->service->history($request, $releaseId);
+    }
+
+    public function movements(Request $request, string $chapterId, string $releaseId): JsonResponse
+    {
+        return $this->service->movements($request, $releaseId);
+    }
+
+    public function related(Request $request, string $chapterId, string $releaseId): JsonResponse
+    {
+        return $this->service->related($request, $releaseId);
+    }
+
+    public function print(Request $request, string $chapterId, string $releaseId)
+    {
+        return $this->service->printHtml($request, $releaseId);
+    }
 }

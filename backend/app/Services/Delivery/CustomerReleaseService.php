@@ -14,8 +14,13 @@ use App\Models\ActionReceipt;
 use App\Models\CatalogueVariant;
 use App\Models\CustomerRelease;
 use App\Models\CustomerReleaseHistory;
+use App\Models\CustomerReleaseMovement;
+use App\Models\CustomerReleaseReconciliation;
+use App\Models\FinancialResolutionObligation;
 use App\Models\InventoryLot;
+use App\Models\Payment;
 use App\Models\PaymentCreditAllocation;
+use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\SoReservationLotInterval;
@@ -36,6 +41,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -755,6 +761,330 @@ final class CustomerReleaseService
             }
             throw $this->conflict('action_key_conflict', 'Action key already used.');
         }
+    }
+
+    public function readReconciliation(Request $request, string $releaseId): JsonResponse
+    {
+        RepfInput::selectors($request);
+        $release = $this->findRelease($request, $releaseId, 'shared');
+        $entries = CustomerReleaseReconciliation::where('chapter_id', $release->chapter_id)
+            ->where('release_id', $release->id)
+            ->orderBy('observed_at')
+            ->orderBy('id')
+            ->sharedLock()
+            ->get()
+            ->map(fn (CustomerReleaseReconciliation $r): array => CustomerReleaseResource::reconciliationArray($r))
+            ->all();
+
+        return response()
+            ->json([
+                'data' => [
+                    'release_id' => $release->id,
+                    'dr_reference' => $release->dr_reference,
+                    'status' => (string) $release->status,
+                    'handover_fence' => (string) $release->handover_fence,
+                    'latest_reconciliation' => $release->reconciliation_json,
+                    'entries' => $entries,
+                ],
+            ])
+            ->header('Cache-Control', 'no-store');
+    }
+
+    public function recordReconciliation(Request $request, string $releaseId, string $actionKey): JsonResponse
+    {
+        $input = CustomerReleaseInput::write($request, 'recordCustomerReleaseReconciliation');
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $chapterId = $authority->chapter->id;
+        $actor = $request->user();
+        $releaseUuid = OpeningDraftInput::requireUuid($releaseId, 'customer release identifier');
+
+        $scope = $this->actionScope($chapterId, $actor->id, 'recordCustomerReleaseReconciliation', $actionKey);
+        $fingerprint = CanonicalJson::sha256(['recordCustomerReleaseReconciliation', $releaseUuid, $input]);
+        $receipts = ActionReceipt::where($scope);
+
+        if ($existing = (clone $receipts)->first()) {
+            return $this->replay($existing, $fingerprint);
+        }
+
+        try {
+            return DB::transaction(function () use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint, $receipts): JsonResponse {
+                if ($existing = (clone $receipts)->sharedLock()->first()) {
+                    return $this->replay($existing, $fingerprint);
+                }
+
+                $now = CarbonImmutable::instance(now('UTC'))->utc();
+                $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
+                if (! $release) {
+                    throw new ContractException(404, 'resource_not_found', 'Customer Release not found.');
+                }
+
+                $current = CustomerReleaseResource::serialize($release);
+                if ($release->status === 'canceled') {
+                    throw $this->conflict('invalid_transition', 'Canceled Customer Releases cannot be reconciled.', $current);
+                }
+                if ((int) $release->version !== (int) $input['expected_version']) {
+                    throw $this->conflict('version_conflict', 'Customer Release version conflict.', $current);
+                }
+
+                $priorRec = $release->reconciliation_json;
+                if (is_array($priorRec) && in_array($priorRec['finding'] ?? '', ['committed', 'disputed'], true)) {
+                    throw $this->conflict('handover_unresolved', 'Customer Release reconciliation is already terminally fenced.', $current);
+                }
+
+                $verifiedEvidence = null;
+                if (is_array($input['evidence'])) {
+                    $verifiedEvidence = $this->evidence->verifyCurrentBytes(
+                        $chapterId,
+                        $input['evidence'],
+                        'customer_dr_acknowledgment',
+                        static fn ($rec): bool => $rec->record_id === $release->id,
+                    );
+                }
+
+                $finding = (string) $input['finding'];
+                $fenceAfter = match ($finding) {
+                    'no_handover' => 'retry_authorized',
+                    'committed' => 'committed',
+                    default => 'unresolved',
+                };
+                $retryPermitted = $finding === 'no_handover';
+                $officer = BuyerResource::actor($actor, $actor->id);
+                $acceptedPostOpId = $finding === 'committed'
+                    ? (ActionReceipt::where('chapter_id', $chapterId)
+                        ->where('operation', 'postCustomerRelease')
+                        ->where('result->data->resource_id', $release->id)
+                        ->value('id'))
+                    : null;
+
+                $rec = CustomerReleaseReconciliation::create([
+                    'id' => (string) Str::uuid(),
+                    'chapter_id' => $chapterId,
+                    'release_id' => $release->id,
+                    'observed_by_json' => $officer,
+                    'observed_at' => $now,
+                    'finding' => $finding,
+                    'reason' => trim((string) $input['reason']),
+                    'evidence_json' => $verifiedEvidence,
+                    'accepted_post_operation_id' => $acceptedPostOpId,
+                    'retry_permitted' => $retryPermitted,
+                    'inventory_delta' => 'none',
+                ]);
+                $recArray = CustomerReleaseResource::reconciliationArray($rec);
+
+                $newVersion = (int) $release->version + 1;
+                $release->update([
+                    'version' => $newVersion,
+                    'handover_fence' => $fenceAfter,
+                    'reconciliation_json' => $recArray,
+                    'updated_at' => $now,
+                ]);
+
+                $this->recordHistory($release, 'reconciled', (string) $release->status, (string) $release->status, $officer, $input['reason'], $now);
+
+                $serialized = CustomerReleaseResource::serialize($release->fresh());
+                $this->storeReceipt($scope, $fingerprint, 'recordCustomerReleaseReconciliation', $actionKey, $release, $serialized, 200, $now);
+                $this->outbox->recordIntent(
+                    'stage3.customer-release.changed.v1',
+                    $chapterId,
+                    $release->id,
+                    $newVersion,
+                    (int) $release->material_version,
+                    committedAt: $now,
+                );
+
+                return response()
+                    ->json(['data' => $serialized])
+                    ->header('X-Action-Replayed', 'false')
+                    ->header('Cache-Control', 'no-store');
+            });
+        } catch (UniqueConstraintViolationException) {
+            if ($existing = ActionReceipt::where($scope)->first()) {
+                return $this->replay($existing, $fingerprint);
+            }
+            throw $this->conflict('action_key_conflict', 'Action key already used.');
+        }
+    }
+
+    public function history(Request $request, string $releaseId): JsonResponse
+    {
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $selectors = RepfInput::selectors($request, ['limit', 'cursor']);
+        $limit = $this->parseLimit($selectors['limit'] ?? null);
+        $release = $this->findRelease($request, $releaseId, 'shared');
+
+        $entries = CustomerReleaseHistory::where('chapter_id', $authority->chapter->id)
+            ->where('release_id', $release->id)
+            ->orderBy('sequence_no')
+            ->orderBy('id')
+            ->sharedLock()
+            ->get()
+            ->map(fn (CustomerReleaseHistory $h): array => CustomerReleaseResource::historyArray($h))
+            ->all();
+
+        return SnapshotPage::response(
+            $request,
+            $authority->chapter->id,
+            'customer_releases:history:'.$release->id,
+            ['release_id' => $release->id],
+            $limit,
+            $selectors['cursor'] ?? null,
+            $entries,
+            (int) $release->version,
+        )->header('Cache-Control', 'no-store');
+    }
+
+    public function movements(Request $request, string $releaseId): JsonResponse
+    {
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $selectors = RepfInput::selectors($request, ['limit', 'cursor']);
+        $limit = $this->parseLimit($selectors['limit'] ?? null);
+        $release = $this->findRelease($request, $releaseId, 'shared');
+
+        $items = CustomerReleaseMovement::where('chapter_id', $authority->chapter->id)
+            ->where('release_id', $release->id)
+            ->orderBy('posted_at')
+            ->orderBy('id')
+            ->sharedLock()
+            ->get()
+            ->map(fn (CustomerReleaseMovement $m): array => CustomerReleaseResource::movementArray($m))
+            ->all();
+
+        return SnapshotPage::response(
+            $request,
+            $authority->chapter->id,
+            'customer_releases:movements:'.$release->id,
+            ['release_id' => $release->id],
+            $limit,
+            $selectors['cursor'] ?? null,
+            $items,
+            (int) $release->version,
+        )->header('Cache-Control', 'no-store');
+    }
+
+    public function related(Request $request, string $releaseId): JsonResponse
+    {
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $chapterId = $authority->chapter->id;
+        $selectors = RepfInput::selectors($request, ['limit', 'cursor']);
+        $limit = $this->parseLimit($selectors['limit'] ?? null);
+        $release = $this->findRelease($request, $releaseId, 'shared');
+
+        $records = [];
+        $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($release->so_id)->sharedLock()->first();
+        if ($so) {
+            $records[] = [
+                'kind' => 'sales_order',
+                'id' => $so->id,
+                'reference' => $so->so_reference,
+                'material_version' => (int) ($so->material_version ?? 1),
+                'state' => (string) $so->status,
+            ];
+        }
+
+        $si = SalesInvoice::where('chapter_id', $chapterId)->where('so_id', $release->so_id)->sharedLock()->first();
+        if ($si) {
+            $records[] = [
+                'kind' => 'sales_invoice',
+                'id' => $si->id,
+                'reference' => $si->si_reference,
+                'material_version' => (int) $si->material_version,
+                'state' => (string) $si->status,
+            ];
+        }
+
+        $allocIds = [];
+        foreach ($release->line_coverages_json ?? [] as $lc) {
+            foreach ($lc['source_allocation_ids'] ?? [] as $aid) {
+                $allocIds[] = $aid;
+            }
+        }
+        if ($allocIds !== []) {
+            $paymentIds = PaymentCreditAllocation::where('chapter_id', $chapterId)
+                ->whereIn('id', array_values(array_unique($allocIds)))
+                ->pluck('payment_id')
+                ->unique()
+                ->values()
+                ->all();
+            foreach (Payment::where('chapter_id', $chapterId)->whereIn('id', $paymentIds)->orderBy('id')->sharedLock()->get() as $pay) {
+                $records[] = [
+                    'kind' => 'payment',
+                    'id' => $pay->id,
+                    'reference' => $pay->or_reference,
+                    'material_version' => (int) $pay->material_version,
+                    'state' => (string) $pay->status,
+                ];
+            }
+        }
+
+        $lotIds = [];
+        foreach ($release->material_json['lines'] ?? [] as $ml) {
+            foreach ($ml['intervals'] ?? [] as $iv) {
+                $lotIds[] = $iv['lot_id'];
+            }
+        }
+        if ($lotIds !== []) {
+            foreach (InventoryLot::where('chapter_id', $chapterId)->whereIn('id', array_values(array_unique($lotIds)))->orderBy('id')->sharedLock()->get() as $lot) {
+                $records[] = [
+                    'kind' => 'stock_lot',
+                    'id' => $lot->id,
+                    'reference' => $lot->lot_code,
+                    'material_version' => (int) ($lot->material_version ?? 1),
+                    'state' => strtolower((string) $lot->condition),
+                ];
+            }
+        }
+
+        if (is_array($release->acknowledgment_json)) {
+            $evId = $release->acknowledgment_json['evidence_binding']['bytes']['evidence_id'] ?? null;
+            if (is_string($evId)) {
+                $records[] = [
+                    'kind' => 'evidence',
+                    'id' => $evId,
+                    'reference' => null,
+                    'material_version' => (int) $release->material_version,
+                    'state' => $release->status === 'invalidated' ? 'invalidated' : 'matched',
+                ];
+            }
+        }
+
+        foreach (FinancialResolutionObligation::where('chapter_id', $chapterId)->where('so_id', $release->so_id)->orderBy('id')->sharedLock()->get() as $obl) {
+            $records[] = [
+                'kind' => 'financial_resolution_obligation',
+                'id' => $obl->id,
+                'reference' => null,
+                'material_version' => 1,
+                'state' => (string) ($obl->status ?? 'pending_stage4_resolution'),
+            ];
+        }
+
+        return SnapshotPage::response(
+            $request,
+            $chapterId,
+            'customer_releases:related:'.$release->id,
+            ['release_id' => $release->id],
+            $limit,
+            $selectors['cursor'] ?? null,
+            $records,
+            (int) $release->version,
+        )->header('Cache-Control', 'no-store');
+    }
+
+    public function printHtml(Request $request, string $releaseId): Response
+    {
+        RepfInput::selectors($request);
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $release = $this->findRelease($request, $releaseId, 'shared');
+        $html = view('delivery.customer-release-print', [
+            'release' => CustomerReleaseResource::serialize($release),
+            'chapter' => (string) ($authority->chapter->name ?? $authority->chapter->code),
+        ])->render();
+
+        return response($html, 200, [
+            'Content-Type' => 'text/html; charset=UTF-8',
+            'Cache-Control' => 'no-store',
+            'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     /**

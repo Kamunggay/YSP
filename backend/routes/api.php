@@ -8,6 +8,7 @@ use App\Http\Controllers\CandidateListController;
 use App\Http\Controllers\CatalogueController;
 use App\Http\Controllers\ChapterAccessController;
 use App\Http\Controllers\CustomerReleaseController;
+use App\Http\Controllers\CustomerReleaseOperationController;
 use App\Http\Controllers\DonationController;
 use App\Http\Controllers\DonationMutationController;
 use App\Http\Controllers\DonationOperationController;
@@ -432,7 +433,14 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/finance-operations/{operation_id}', [FinanceOperationController::class, 'show'])->middleware('stage-one.action:finance_operations.read');
 
     Route::get('/sales-orders/{so_id}/customer-releases', [CustomerReleaseController::class, 'index'])->middleware('stage-one.action:customer_releases.read');
+    Route::get('/customer-release-operations/by-key', [CustomerReleaseOperationController::class, 'byKey'])->middleware('stage-one.action:customer_release_operations.read');
+    Route::get('/customer-release-operations/{operation_id}', [CustomerReleaseOperationController::class, 'show'])->middleware('stage-one.action:customer_release_operations.read');
     Route::get('/customer-releases/{release_id}', [CustomerReleaseController::class, 'show'])->middleware('stage-one.action:customer_releases.read');
+    Route::get('/customer-releases/{release_id}/reconciliation', [CustomerReleaseController::class, 'reconciliation'])->middleware('stage-one.action:customer_releases.read');
+    Route::get('/customer-releases/{release_id}/history', [CustomerReleaseController::class, 'history'])->middleware('stage-one.action:customer_releases.read');
+    Route::get('/customer-releases/{release_id}/movements', [CustomerReleaseController::class, 'movements'])->middleware('stage-one.action:customer_releases.read');
+    Route::get('/customer-releases/{release_id}/related', [CustomerReleaseController::class, 'related'])->middleware('stage-one.action:customer_releases.read');
+    Route::get('/customer-releases/{release_id}/print', [CustomerReleaseController::class, 'print'])->middleware('stage-one.action:customer_releases.read');
 });
 
 // The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
@@ -458,4 +466,5 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/customer-releases/{release_id}/cancel', [CustomerReleaseController::class, 'cancel'])->name('cancelCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');
     Route::post('/customer-releases/{release_id}/acknowledgments', [CustomerReleaseController::class, 'acknowledge'])->name('matchCustomerReleaseAcknowledgment')->middleware('stage-one.action:customer_releases.acknowledge');
     Route::post('/customer-releases/{release_id}/post', [CustomerReleaseController::class, 'post'])->name('postCustomerRelease')->middleware('stage-one.action:customer_releases.post');
+    Route::post('/customer-releases/{release_id}/reconciliations', [CustomerReleaseController::class, 'recordReconciliation'])->name('recordCustomerReleaseReconciliation')->middleware('stage-one.action:customer_releases.reconcile');
 });
