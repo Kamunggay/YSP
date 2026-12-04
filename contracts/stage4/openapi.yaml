@@ -183,6 +183,39 @@ x-stage4-action-duties:
   - BOOTH_CUSTODIAN
   - BOOTH_CASHIER
   - FINANCE
+  booth_counts.read:
+  - INVENTORY
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  - FINANCE
+  booth_counts.record:
+  - INVENTORY
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  booth_returns.read:
+  - INVENTORY
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  - FINANCE
+  - BOOTH_CUSTODIAN
+  booth_returns.prepare:
+  - INVENTORY
+  - DISPATCH
+  booth_returns.acknowledge:
+  - INVENTORY
+  - DISPATCH
+  booth_returns.post:
+  - INVENTORY
+  - DISPATCH
+  booth_remittances.review:
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  booths.close:
+  - CHAPTER_HEAD
+  - FINANCE
 x-stage4-policy-values:
   reference_series_booth:
     setting_key: reference_series
@@ -523,6 +556,31 @@ x-stage4-manual-or-evidence:
     reuse of the same bound evidence version for another slip. Invoke checkEvidenceBinding inside the book transaction
     with acknowledgment null. A ready binding returns the immutable paper confirmation UUID in acknowledgment_id,
     the current snapshot and exact required bytes. Paper confirmation needs no handover signature.
+x-stage4-booth-closeout:
+  count_booth_states:
+    checked_out: closing_in_progress
+    trading: closing_in_progress
+    closing_in_progress: closing_in_progress
+  return_states:
+    prepareBoothReturn:
+      unprepared: prepared
+    matchBoothReturnAcknowledgment:
+      prepared: acknowledgment_matched
+    postBoothReturn:
+      acknowledgment_matched: posted
+    cancelBoothReturn:
+      prepared: canceled
+      acknowledgment_matched: canceled
+  close_booth_states:
+    closing_in_progress: closed
+  independence:
+    excluded_user_history:
+    - custodian
+    - cashier
+    denial_status: 403
+    denial_code: independence_required
+  expected_cash_due: float_issued + verified_cash_sales - executed_booth_cash_refunds - prior_verified_sales_remittances
+    - prior_verified_float_returns
 x-stage4-inventory-participants:
   prepareBoothCheckoutInventory:
     owner: Efren
@@ -567,6 +625,28 @@ x-stage4-inventory-participants:
     description: Within the caller transaction lock booth then eligible lots in stable order, recheck holds, damage,
       donor and permitted-use restrictions, and available quantity, and apply only the sale lines once as BOOTH
       custody debits. A shortage rejects the whole sale. Stockroom has zero debits.
+  prepareBoothReturnInventory:
+    owner: Efren
+    reviewers:
+    - Glenn
+    - Leader
+    public_http_route_permitted: false
+    source_free_posting_permitted: false
+    caller: postBoothReturn
+    input:
+      $ref: '#/components/schemas/BoothReturnInventoryInput'
+    output:
+      $ref: '#/components/schemas/BoothReturnInventoryResult'
+    lock_order:
+    - Booth
+    - BoothReturn
+    - checkEvidenceBinding
+    - BOOTH USABLE lots FOR UPDATE
+    - STOCKROOM USABLE lots FOR UPDATE
+    description: Inside the caller transaction, recheck the current signed snapshot, count, exact ranges and remaining
+      usable custody. Transfer once from BOOTH to STOCKROOM USABLE, refresh ROP visibility, and commit immutable movement,
+      receipt and outbox atomically. Create no PO, DA or IPC receipt.
+
 paths:
   /api/v1/chapters/{chapter_id}/candidates/evidence:
     get:
@@ -2284,6 +2364,746 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/BoothFloatInput'
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/counts:
+    get:
+      operationId: listBoothCounts
+      tags:
+      - Booth Close-Out
+      summary: listBoothCounts
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Read immutable independent counts and linked discrepancies. Cursor
+        expires in five minutes and binds chapter, actor, booth, filters and snapshot. Sort by occurrence time then
+        ID; an expired or changed scope returns snapshot_stale.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothCountList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_counts.read
+    post:
+      operationId: recordBoothClosingCount
+      tags:
+      - Booth Close-Out
+      summary: recordBoothClosingCount
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Compare independently observed usable, damaged and unexplained
+        quantities with expected unsold custody derived from signed checkout, committed sales and approved movements.
+        Reject any current or former booth custodian or cashier by immutable user ID with 403 independence_required.
+        Require signed booth_count_sheet targeted to the booth ID and bind its exact bytes to the count snapshot through checkEvidenceBinding. Atomically hold damaged units unavailable for sale/issue,
+        create linked booth_damage and booth_count_variance ADJ drafts per affected variant via Connector G, and enter
+        closing_in_progress. Preserve custody and stockroom balances until authorized posting. Require exact Origin
+        and CSRF. Authorize before replay. Fingerprint the canonical body and target by chapter, actor, operation
+        and action key. Replay the original committed snapshot before version checks. Changed intent returns action_key_conflict.
+        Rejected intents consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '201':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothCountResult'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BoothCloseoutActionDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/BoothStateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_counts.record
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordBoothClosingCountInput'
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns:
+    get:
+      operationId: listBoothReturns
+      tags:
+      - Booth Close-Out
+      summary: listBoothReturns
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Read signed usable return records for this booth. Cursor expires
+        in five minutes and binds chapter, actor, booth, filters and snapshot. Sort by occurrence time then ID; an
+        expired or changed scope returns snapshot_stale.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothReturnList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_returns.read
+    post:
+      operationId: prepareBoothReturn
+      tags:
+      - Booth Close-Out
+      summary: prepareBoothReturn
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Allocate a once-only IS_AR reference for exact lot/range units
+        independently verified usable on the current count. Require the intended stockroom receiver. Reject held,
+        already returned or committed ranges and quantities outside remaining counted usable custody. Unresolved damage,
+        variance and remittance do not block verified usable returns. Require exact Origin and CSRF. Authorize before
+        replay. Fingerprint the canonical body and target by chapter, actor, operation and action key. Replay the
+        original committed snapshot before version checks. Changed intent returns action_key_conflict. Rejected intents
+        consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '201':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothReturnResult'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BoothCloseoutActionDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/BoothReturnStateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_returns.prepare
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrepareBoothReturnInput'
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns/{return_id}/acknowledgments:
+    post:
+      operationId: matchBoothReturnAcknowledgment
+      tags:
+      - Booth Close-Out
+      summary: matchBoothReturnAcknowledgment
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Match the intended stockroom receiver and exact signed IS_AR material
+        using checkEvidenceBinding with booth_return_acknowledgment. Accept canvas_signature PNG with nonempty stroke
+        metadata or signed_paper_scan. Preserve acknowledgment separately from hashed material. Require exact Origin
+        and CSRF. Authorize before replay. Fingerprint the canonical body and target by chapter, actor, operation
+        and action key. Replay the original committed snapshot before version checks. Changed intent returns action_key_conflict.
+        Rejected intents consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/BoothReturnId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BoothCloseoutActionDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/BoothReturnStateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothReturnResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_returns.acknowledge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchBoothReturnInput'
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns/{return_id}/post:
+    post:
+      operationId: postBoothReturn
+      tags:
+      - Booth Close-Out
+      summary: postBoothReturn
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Post acknowledgment_matched returns through prepareBoothReturnInventory
+        inside the transaction. Allow verified good returns while damage, variance or remittance is unresolved. Require
+        exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target by chapter, actor,
+        operation and action key. Replay the original committed snapshot before version checks. Changed intent returns
+        action_key_conflict. Rejected intents consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/BoothReturnId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BoothCloseoutActionDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/BoothReturnStateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothReturnResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_returns.post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BoothVersionInput'
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns/{return_id}/cancel:
+    post:
+      operationId: cancelBoothReturn
+      tags:
+      - Booth Close-Out
+      summary: cancelBoothReturn
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Cancel before posting with mandatory reason; retain the allocated
+        reference, signed history and custody quantities. Require exact Origin and CSRF. Authorize before replay.
+        Fingerprint the canonical body and target by chapter, actor, operation and action key. Replay the original
+        committed snapshot before version checks. Changed intent returns action_key_conflict. Rejected intents consume
+        no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/BoothReturnId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BoothCloseoutActionDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/BoothReturnStateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothReturnResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_returns.prepare
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BoothReasonInput'
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns/{return_id}/print:
+    get:
+      operationId: printBoothReturn
+      tags:
+      - Booth Close-Out
+      summary: printBoothReturn
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Render protected IS_AR HTML with signed quantities, receiver and
+        acknowledgment status.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/BoothReturnId'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/PrintCsp'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_returns.read
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/remittances:
+    get:
+      operationId: listBoothRemittances
+      tags:
+      - Booth Close-Out
+      summary: listBoothRemittances
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Read verified remittances and live cash and GCash reconciliation
+        from the same snapshot. Cursor expires in five minutes and binds chapter, actor, booth, filters and snapshot.
+        Sort by occurrence time then ID; an expired or changed scope returns snapshot_stale.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothRemittanceList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_remittances.read
+    post:
+      operationId: recordBoothRemittance
+      tags:
+      - Booth Close-Out
+      summary: recordBoothRemittance
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Require independent verification by immutable user ID and exact
+        booth_remittance_proof binding through checkEvidenceBinding. Record a cash sales deposit once or independently
+        verify official-account GCash already collected by reference, without receiving it again. Float returns belong
+        only to float movements. Reject duplicate proof or transfer and any cash movement beyond the verified sales
+        amount due. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target
+        by chapter, actor, operation and action key. Replay the original committed snapshot before version checks.
+        Changed intent returns action_key_conflict. Rejected intents consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '201':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothRemittanceResult'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BoothCloseoutActionDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/BoothStateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_remittances.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordBoothRemittanceInput'
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/closeout-review:
+    post:
+      operationId: recordBoothCloseoutReview
+      tags:
+      - Booth Close-Out
+      summary: recordBoothCloseoutReview
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Bind the review and actual physical cash count to the current
+        close-out facts and revision. Any actor who served as custodian or cashier is excluded by immutable user ID
+        even with INDEPENDENT_REVIEWER, FINANCE or CHAPTER_HEAD. Material stock, booklet, ADJ or money changes invalidate
+        prior sign-off. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and
+        target by chapter, actor, operation and action key. Replay the original committed snapshot before version
+        checks. Changed intent returns action_key_conflict. Rejected intents consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '201':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothCloseoutReviewResult'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BoothCloseoutActionDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/BoothStateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booth_remittances.review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordBoothCloseoutReviewInput'
+  /api/v1/chapters/{chapter_id}/booths/{booth_id}/close:
+    post:
+      operationId: closeBooth
+      tags:
+      - Booth Close-Out
+      summary: closeBooth
+      description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
+        return uniform 404 after chapter admission. Lock and recheck current custody, booklet reconciliation and missing
+        slips, linked damage/variance ADJs, float, cash, official-account GCash and current independent sign-off.
+        Return 409 booth_closure_blocked with all itemized findings when any remains open. Otherwise move closing_in_progress
+        to closed and complete booth RF closure subject to RF-08, retaining all source links. Require exact Origin
+        and CSRF. Authorize before replay. Fingerprint the canonical body and target by chapter, actor, operation
+        and action key. Replay the original committed snapshot before version checks. Changed intent returns action_key_conflict.
+        Rejected intents consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/BoothId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/BoothCloseoutActionDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          description: Current booth conflicts or itemized closure blockers.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/BoothClosureConflict'
+                - allOf:
+                  - $ref: '#/components/schemas/BoothStateConflict'
+                  - properties:
+                      error:
+                        properties:
+                          code:
+                            not:
+                              const: booth_closure_blocked
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: booths.close
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BoothVersionInput'
   /api/v1/chapters/{chapter_id}/booths/{booth_id}/eligible-stock:
     get:
       operationId: listBoothEligibleStock
@@ -3408,6 +4228,12 @@ components:
       schema:
         $ref: '#/components/schemas/Uuid'
       example: 4f000000-0000-4000-8000-000000000001
+    BoothReturnId:
+      name: return_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
     BoothId:
       name: booth_id
       in: path
@@ -3785,6 +4611,24 @@ components:
             oneOf:
             - $ref: '#/components/schemas/BoothCheckoutStateConflict'
             - $ref: '#/components/schemas/SetupBlocked'
+    BoothCloseoutActionDenied:
+      description: Chapter/action denial, or independence_required for a current or former booth custodian or cashier.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BoothReturnStateConflict:
+      description: Current authorized state conflict. For setup_blocked, return SetupBlocked.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BoothReturnStateConflict'
     BoothActionDenied:
       description: Chapter/action denial or independence_required for the preparer or the other approval actor.
       headers:
@@ -6561,6 +7405,7 @@ components:
           - booth_count
           - booth_return
           - booth_remittance
+          - booth_closeout_review
         resource_id:
           $ref: '#/components/schemas/Uuid'
         committed_version:
@@ -6801,33 +7646,101 @@ components:
             result:
               $ref: '#/components/schemas/BoothManualSale'
       - if:
-          not:
-            properties:
-              operation_name:
-                type: string
-                enum:
-                - createBooth
-                - replaceBooth
-                - submitBooth
-                - approveBoothOperational
-                - approveBoothFinancial
-                - returnBoothForRevision
-                - reviseBooth
-                - cancelBooth
-                - prepareBoothCheckout
-                - matchBoothCheckoutAcknowledgment
-                - postBoothCheckout
-                - cancelBoothCheckout
-                - recordBoothFloatMovement
-                - recordBoothLiveSale
-                - allocateBoothManualOrBook
-                - voidBoothManualOrReceipt
-                - reconcileBoothManualOrBook
-                - recordBoothManualSale
+          properties:
+            operation_name:
+              const: recordBoothClosingCount
         then:
           properties:
+            resource_kind:
+              const: booth_count
+            status_code:
+              const: 201
             result:
-              $ref: '#/components/schemas/RecoveryResourceSummary'
+              $ref: '#/components/schemas/BoothCount'
+      - if:
+          properties:
+            operation_name:
+              const: prepareBoothReturn
+        then:
+          properties:
+            resource_kind:
+              const: booth_return
+            status_code:
+              const: 201
+            result:
+              $ref: '#/components/schemas/BoothReturn'
+      - if:
+          properties:
+            operation_name:
+              const: matchBoothReturnAcknowledgment
+        then:
+          properties:
+            resource_kind:
+              const: booth_return
+            status_code:
+              const: 200
+            result:
+              $ref: '#/components/schemas/BoothReturn'
+      - if:
+          properties:
+            operation_name:
+              const: postBoothReturn
+        then:
+          properties:
+            resource_kind:
+              const: booth_return
+            status_code:
+              const: 200
+            result:
+              $ref: '#/components/schemas/BoothReturn'
+      - if:
+          properties:
+            operation_name:
+              const: cancelBoothReturn
+        then:
+          properties:
+            resource_kind:
+              const: booth_return
+            status_code:
+              const: 200
+            result:
+              $ref: '#/components/schemas/BoothReturn'
+      - if:
+          properties:
+            operation_name:
+              const: recordBoothRemittance
+        then:
+          properties:
+            resource_kind:
+              const: booth_remittance
+            status_code:
+              const: 201
+            result:
+              $ref: '#/components/schemas/BoothRemittance'
+      - if:
+          properties:
+            operation_name:
+              const: recordBoothCloseoutReview
+        then:
+          properties:
+            resource_kind:
+              const: booth_closeout_review
+            status_code:
+              const: 201
+            result:
+              $ref: '#/components/schemas/BoothCloseoutReview'
+      - if:
+          properties:
+            operation_name:
+              const: closeBooth
+        then:
+          properties:
+            resource_kind:
+              const: booth
+            status_code:
+              const: 200
+            result:
+              $ref: '#/components/schemas/Booth'
     BoothOperationResult:
       type: object
       additionalProperties: false
@@ -7611,6 +8524,725 @@ components:
           anyOf:
           - $ref: '#/components/schemas/UtcInstant'
           - type: 'null'
+    BoothCountLineInput:
+      type: object
+      additionalProperties: false
+      required:
+      - variant_id
+      - usable_quantity
+      - damaged_quantity
+      - unexplained_quantity
+      - condition
+      properties:
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        usable_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        damaged_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        unexplained_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        condition:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    BoothCountLine:
+      type: object
+      additionalProperties: false
+      required:
+      - variant_id
+      - usable_quantity
+      - damaged_quantity
+      - unexplained_quantity
+      - condition
+      - expected_quantity
+      - damage_adj_id
+      - variance_adj_id
+      properties:
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        usable_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        damaged_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        unexplained_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        condition:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        expected_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        damage_adj_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        variance_adj_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+    RecordBoothClosingCountInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_booth_version
+      - counted_at
+      - lines
+      - evidence
+      properties:
+        expected_booth_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        counted_at:
+          $ref: '#/components/schemas/UtcInstant'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BoothCountLineInput'
+        evidence:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+    BoothCount:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - booth_id
+      - version
+      - material_version
+      - counted_at
+      - recorded_by
+      - lines
+      - evidence
+      - snapshot
+      - evidence_confirmation_id
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        booth_id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        counted_at:
+          $ref: '#/components/schemas/UtcInstant'
+        recorded_by:
+          $ref: '#/components/schemas/Uuid'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BoothCountLine'
+        evidence:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+        snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        evidence_confirmation_id:
+          $ref: '#/components/schemas/Uuid'
+    BoothReturnLine:
+      type: object
+      additionalProperties: false
+      required:
+      - variant_id
+      - lot_id
+      - quantity
+      - ranges
+      properties:
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        lot_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        ranges:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/StockRange'
+    PrepareBoothReturnInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_booth_version
+      - count_id
+      - lines
+      - stockroom_receiver_id
+      properties:
+        expected_booth_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        count_id:
+          $ref: '#/components/schemas/Uuid'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BoothReturnLine'
+        stockroom_receiver_id:
+          $ref: '#/components/schemas/Uuid'
+    BoothReturnEvidenceMaterial:
+      type: object
+      additionalProperties: false
+      required:
+      - chapter_id
+      - booth_id
+      - event_id
+      - return_id
+      - count_id
+      - reference
+      - stockroom_receiver_id
+      - lines
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        booth_id:
+          $ref: '#/components/schemas/Uuid'
+        event_id:
+          $ref: '#/components/schemas/Uuid'
+        return_id:
+          $ref: '#/components/schemas/Uuid'
+        count_id:
+          $ref: '#/components/schemas/Uuid'
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        stockroom_receiver_id:
+          $ref: '#/components/schemas/Uuid'
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BoothReturnLine'
+    MatchBoothReturnInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - mode
+      - recipient_id
+      - acknowledged_at
+      - snapshot
+      - bytes
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        mode:
+          $ref: '#/components/schemas/HandoverAcknowledgmentMode'
+        recipient_id:
+          $ref: '#/components/schemas/Uuid'
+        acknowledged_at:
+          $ref: '#/components/schemas/UtcInstant'
+        snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        bytes:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+    BoothReturn:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - booth_id
+      - version
+      - material_version
+      - status
+      - material
+      - snapshot
+      - acknowledgment
+      - posted_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        booth_id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status:
+          type: string
+          enum:
+          - prepared
+          - acknowledgment_matched
+          - posted
+          - canceled
+        material:
+          $ref: '#/components/schemas/BoothReturnEvidenceMaterial'
+        snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        acknowledgment:
+          anyOf:
+          - $ref: '#/components/schemas/EvidenceMatchAcknowledgment'
+          - type: 'null'
+        posted_at:
+          anyOf:
+          - $ref: '#/components/schemas/UtcInstant'
+          - type: 'null'
+      allOf:
+      - if:
+          properties:
+            status:
+              type: string
+              enum:
+              - acknowledgment_matched
+              - posted
+        then:
+          properties:
+            acknowledgment:
+              $ref: '#/components/schemas/EvidenceMatchAcknowledgment'
+      - if:
+          properties:
+            status:
+              const: posted
+        then:
+          properties:
+            posted_at:
+              $ref: '#/components/schemas/UtcInstant'
+        else:
+          properties:
+            posted_at:
+              const: null
+    BoothReturnInventoryInput:
+      type: object
+      additionalProperties: false
+      required:
+      - booth_id
+      - return_record
+      properties:
+        booth_id:
+          $ref: '#/components/schemas/Uuid'
+        return_record:
+          $ref: '#/components/schemas/BoothReturn'
+    BoothReturnCustodyMovement:
+      type: object
+      additionalProperties: false
+      required:
+      - movement_id
+      - from_location
+      - to_location
+      - disposition
+      - destination_lot_id
+      - line
+      properties:
+        movement_id:
+          $ref: '#/components/schemas/Uuid'
+        from_location:
+          const: BOOTH
+        to_location:
+          const: STOCKROOM
+        disposition:
+          const: USABLE
+        destination_lot_id:
+          $ref: '#/components/schemas/Uuid'
+        line:
+          $ref: '#/components/schemas/BoothReturnLine'
+    BoothReturnInventoryResult:
+      type: object
+      additionalProperties: false
+      required:
+      - outcome
+      - booth_id
+      - return_id
+      - movements
+      - rop_refreshed
+      properties:
+        outcome:
+          const: ready
+        booth_id:
+          $ref: '#/components/schemas/Uuid'
+        return_id:
+          $ref: '#/components/schemas/Uuid'
+        movements:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BoothReturnCustodyMovement'
+        rop_refreshed:
+          const: true
+    BoothCashDifference:
+      type: string
+      pattern: ^-?(0|[1-9][0-9]*)\.[0-9]{2}$
+    BoothCashReconciliationSummary:
+      type: object
+      additionalProperties: false
+      required:
+      - float_issued_php
+      - verified_cash_sales_php
+      - executed_booth_cash_refunds_php
+      - prior_verified_sales_remittances_php
+      - prior_verified_float_returns_php
+      - float_still_due_php
+      - sales_cash_still_due_php
+      - actual_counted_cash_php
+      - gcash_expected_total_php
+      - gcash_verified_total_php
+      - expected_cash_due_php
+      - cash_difference_php
+      - gcash_difference_php
+      properties:
+        float_issued_php:
+          $ref: '#/components/schemas/PhpAmount'
+        verified_cash_sales_php:
+          $ref: '#/components/schemas/PhpAmount'
+        executed_booth_cash_refunds_php:
+          $ref: '#/components/schemas/PhpAmount'
+        prior_verified_sales_remittances_php:
+          $ref: '#/components/schemas/PhpAmount'
+        prior_verified_float_returns_php:
+          $ref: '#/components/schemas/PhpAmount'
+        float_still_due_php:
+          $ref: '#/components/schemas/PhpAmount'
+        sales_cash_still_due_php:
+          $ref: '#/components/schemas/PhpAmount'
+        actual_counted_cash_php:
+          $ref: '#/components/schemas/PhpAmount'
+        gcash_expected_total_php:
+          $ref: '#/components/schemas/PhpAmount'
+        gcash_verified_total_php:
+          $ref: '#/components/schemas/PhpAmount'
+        expected_cash_due_php:
+          $ref: '#/components/schemas/BoothCashDifference'
+        cash_difference_php:
+          $ref: '#/components/schemas/BoothCashDifference'
+        gcash_difference_php:
+          $ref: '#/components/schemas/BoothCashDifference'
+    RecordBoothRemittanceInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_booth_version
+      - channel
+      - amount_php
+      - transfer_reference
+      - verified_at
+      - evidence
+      properties:
+        expected_booth_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        channel:
+          type: string
+          enum:
+          - cash
+          - gcash
+        amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        transfer_reference:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        verified_at:
+          $ref: '#/components/schemas/UtcInstant'
+        evidence:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+    BoothRemittance:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - booth_id
+      - version
+      - material_version
+      - channel
+      - amount_php
+      - transfer_reference
+      - verified_at
+      - evidence
+      - verified_by
+      - snapshot
+      - evidence_confirmation_id
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        booth_id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        channel:
+          type: string
+          enum:
+          - cash
+          - gcash
+        amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        transfer_reference:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        verified_at:
+          $ref: '#/components/schemas/UtcInstant'
+        evidence:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+        verified_by:
+          $ref: '#/components/schemas/Uuid'
+        snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        evidence_confirmation_id:
+          $ref: '#/components/schemas/Uuid'
+    RecordBoothCloseoutReviewInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_booth_version
+      - actual_counted_cash_php
+      properties:
+        expected_booth_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        actual_counted_cash_php:
+          $ref: '#/components/schemas/PhpAmount'
+    BoothCloseoutReview:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - booth_id
+      - version
+      - material_version
+      - reviewed_by
+      - reviewed_at
+      - reviewed_booth_version
+      - reconciliation
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        booth_id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          const: null
+        reviewed_by:
+          $ref: '#/components/schemas/Uuid'
+        reviewed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        reviewed_booth_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        reconciliation:
+          $ref: '#/components/schemas/BoothCashReconciliationSummary'
+    BoothClosureBlocker:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - resource_id
+      - message
+      properties:
+        code:
+          type: string
+          enum:
+          - remaining_custody
+          - manual_or_unreconciled
+          - manual_or_missing_numbers
+          - unresolved_damage_adj
+          - unresolved_count_variance_adj
+          - float_unreconciled
+          - cash_unreconciled
+          - gcash_unreconciled
+          - independent_review_missing
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        message:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    BoothClosureConflict:
+      type: object
+      additionalProperties: false
+      required:
+      - request_id
+      - error
+      - failed_intent_committed
+      - current
+      - setup_blockers
+      - closure_blockers
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+          - code
+          - message
+          properties:
+            code:
+              const: booth_closure_blocked
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+        failed_intent_committed:
+          const: false
+        current:
+          $ref: '#/components/schemas/Booth'
+        setup_blockers:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SetupBlocker'
+        closure_blockers:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/BoothClosureBlocker'
+    BoothCountResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/BoothCount'
+    BoothReturnResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/BoothReturn'
+    BoothRemittanceResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/BoothRemittance'
+    BoothCloseoutReviewResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/BoothCloseoutReview'
+    BoothCountList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BoothCount'
+        page:
+          $ref: '#/components/schemas/Page'
+    BoothReturnList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BoothReturn'
+        page:
+          $ref: '#/components/schemas/Page'
+    BoothRemittanceList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      - reconciliation
+      properties:
+        data:
+          type: array
+          minItems: 0
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BoothRemittance'
+        page:
+          $ref: '#/components/schemas/Page'
+        reconciliation:
+          $ref: '#/components/schemas/BoothCashReconciliationSummary'
+    BoothReturnStateConflict:
+      type: object
+      additionalProperties: false
+      required:
+      - request_id
+      - error
+      - failed_intent_committed
+      - current
+      - setup_blockers
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+          - code
+          - message
+          properties:
+            code:
+              $ref: '#/components/schemas/Stage4ConflictCode'
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+        failed_intent_committed:
+          const: false
+        current:
+          anyOf:
+          - $ref: '#/components/schemas/BoothReturn'
+          - type: 'null'
+        setup_blockers:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SetupBlocker'
     BoothFloatInput:
       type: object
       additionalProperties: false
