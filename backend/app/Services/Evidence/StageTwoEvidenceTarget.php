@@ -93,6 +93,7 @@ final class StageTwoEvidenceTarget
                         ->contains(fn (SalesOrderLine $line) => $line->canRecordBuyerAcceptance()),
                     'payment_submission_proof' => $editable && $table === 'sales_orders',
                     'payment_verification_proof' => $editable,
+                    'customer_dr_acknowledgment' => $editable && $target->handover_fence !== 'committed',
                     default => true,
                 };
                 if (! $selectable) {
