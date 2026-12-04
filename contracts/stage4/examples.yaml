@@ -1,0 +1,969 @@
+context:
+  chapter_id: 60000000-0000-4000-8000-000000000001
+  actor_id: 10000000-0000-4000-8000-000000000012
+  event_id: 61000000-0000-4000-8000-000000000001
+  booth_id: d1000000-0000-4000-8000-000000000001
+  adj_id: d2000000-0000-4000-8000-000000000001
+  resolution_id: d3000000-0000-4000-8000-000000000001
+  followup_id: d4000000-0000-4000-8000-000000000001
+request_defaults:
+  headers:
+    Origin: https://ysp.example.invalid
+    X-Action-Key: 41000000-0000-4000-8000-000000000001
+    Cookie: ysp_session=synthetic; XSRF-TOKEN=synthetic-xsrf
+    X-XSRF-TOKEN: synthetic-xsrf
+    Accept: application/json
+    Content-Type: application/json
+response_defaults:
+  headers:
+    Cache-Control: no-store
+    X-Action-Replayed: 'false'
+schema_examples:
+  - name: stage4-01-setup-blocked-missing-booth-policy
+    schema: '#/components/schemas/SetupBlocked'
+    value:
+      request_id: 55000000-0000-4000-8000-000000000001
+      error:
+        code: setup_blocked
+        message: Booth operations require an approved booth_policy for this chapter.
+        blockers:
+          - setting_key: booth_policy
+            subject_id: null
+            state: missing
+            approval_owner: FINANCE
+            message: Record and approve booth_policy via CLI recordPolicy before creating a booth.
+  - name: stage4-01-setup-blocked-missing-adj-operational-policy
+    schema: '#/components/schemas/SetupBlocked'
+    value:
+      request_id: 55000000-0000-4000-8000-000000000002
+      error:
+        code: setup_blocked
+        message: ADJ operations require an approved adj_operational_policy for this chapter.
+        blockers:
+          - setting_key: adj_operational_policy
+            subject_id: null
+            state: missing
+            approval_owner: CHAPTER_HEAD
+            message: Record and approve adj_operational_policy via CLI recordPolicy before submitting ADJs.
+  - name: stage4-01-setup-blocked-expired-adj-financial-policy
+    schema: '#/components/schemas/SetupBlocked'
+    value:
+      request_id: 55000000-0000-4000-8000-000000000003
+      error:
+        code: setup_blocked
+        message: Refund execution requires an active adj_financial_policy.
+        blockers:
+          - setting_key: adj_financial_policy
+            subject_id: null
+            state: expired
+            approval_owner: FINANCE
+            message: Renew adj_financial_policy via CLI recordPolicy.
+  - name: stage4-01-conflict-booth-closure-blocked
+    schema: '#/components/schemas/Stage4Conflict'
+    value:
+      request_id: 55000000-0000-4000-8000-000000000004
+      error:
+        code: booth_closure_blocked
+        message: Booth cannot close while custody, manual OR reconciliation, ADJ, or remittance blockers remain open.
+      failed_intent_committed: false
+      current: null
+      setup_blockers: []
+  - name: stage4-01-validation-error-rfc6901
+    schema: '#/components/schemas/ValidationError'
+    value:
+      request_id: 55000000-0000-4000-8000-000000000005
+      error:
+        code: invalid_input
+        message: Request validation failed.
+        fields:
+          - pointer: /max_float_php
+            code: invalid_format
+            message: Amount must use two decimal places.
+          - pointer: /lines/0/quantity
+            code: required
+            message: Quantity is required.
+  - name: stage4-01-canvas-stroke-metadata-valid
+    schema: '#/components/schemas/CanvasStrokeMetadata'
+    value:
+      stroke_count: 3
+      point_count: 142
+      canvas_width_px: 640
+      canvas_height_px: 240
+      captured_duration_ms: 1850
+      ink_coverage_ratio: 0.084
+cases:
+  - name: stage4-01-evidence-candidates-dual-mode-booth-checkout
+    operationId: listEvidenceCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        purpose: booth_checkout_acknowledgment
+        record_id: d1000000-0000-4000-8000-000000000101
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - evidence_id: c4000000-0000-4000-8000-000000000401
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            target:
+              purpose: booth_checkout_acknowledgment
+              record_id: d1000000-0000-4000-8000-000000000101
+            version_id: c4000000-0000-4000-8000-000000000402
+            version: 1
+            technical_state: ready
+            uploaded_by: 10000000-0000-4000-8000-000000000012
+            uploaded_by_name: Efren Booth Lead
+            uploaded_by_public_id: efren.booth@ysp.invalid
+            uploaded_at: '2026-12-04T06:15:00.000000Z'
+            replacement_reason: null
+            attachments:
+              - attachment_id: c4000000-0000-4000-8000-000000000403
+                position: 1
+                media_type: image/png
+                byte_length: 18432
+                sha256: '1111111111111111111111111111111111111111111111111111111111111111'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-01-evidence-candidates-refund-execution-proof
+    operationId: listEvidenceCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        purpose: refund_execution_proof
+        record_id: d3000000-0000-4000-8000-000000000001
+        q: RFND
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data:
+          - evidence_id: c4000000-0000-4000-8000-000000000411
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            target:
+              purpose: refund_execution_proof
+              record_id: d3000000-0000-4000-8000-000000000001
+            version_id: c4000000-0000-4000-8000-000000000412
+            version: 1
+            technical_state: ready
+            uploaded_by: 10000000-0000-4000-8000-000000000003
+            uploaded_by_name: Chapter Finance
+            uploaded_by_public_id: finance.cebu@ysp.invalid
+            uploaded_at: '2026-12-04T07:05:00.000000Z'
+            replacement_reason: null
+            attachments:
+              - attachment_id: c4000000-0000-4000-8000-000000000413
+                position: 1
+                media_type: application/pdf
+                byte_length: 42100
+                sha256: '2222222222222222222222222222222222222222222222222222222222222222'
+        page:
+          next_cursor: null
+          snapshot_version: 2
+  - name: stage4-01-evidence-candidates-invalid-purpose-400
+    operationId: listEvidenceCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        purpose: unknown_stage4_purpose
+        record_id: d1000000-0000-4000-8000-000000000101
+    invalid_parameters:
+      - query.purpose
+    response:
+      status: '400'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000011
+        error:
+          code: invalid_selector
+          message: Unsupported evidence purpose selector.
+  - name: stage4-01-evidence-candidates-foreign-parent-404
+    operationId: listEvidenceCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        purpose: adj_inspection_evidence
+        record_id: d2000000-0000-4000-8000-000000000999
+    response:
+      status: '404'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000012
+        error:
+          code: resource_not_found
+          message: Target record was not found in this chapter.
+  - name: stage4-01-evidence-candidates-snapshot-stale-409
+    operationId: listEvidenceCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        purpose: booth_count_sheet
+        record_id: d1000000-0000-4000-8000-000000000001
+        cursor: c3RhZ2U0LWV4cGlyZWQtY3Vyc29y
+    response:
+      status: '409'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000013
+        error:
+          code: snapshot_stale
+          message: Evidence candidate snapshot expired; restart from page 1.
+  - name: stage4-01-booth-operation-by-key-200
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: recordBoothLiveSale
+        action_key: 41000000-0000-4000-8000-000000000401
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4d000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000012
+          operation_name: recordBoothLiveSale
+          action_key: 41000000-0000-4000-8000-000000000401
+          resource_kind: booth_sale
+          resource_id: d1100000-0000-4000-8000-000000000001
+          committed_version: 1
+          committed_material_version: null
+          status_code: 201
+          committed_at: '2026-12-04T06:30:00.000000Z'
+          outcome: committed
+          result:
+            resource_id: d1100000-0000-4000-8000-000000000001
+            reference_number: CEBOR-2026-000101
+            status: recorded
+            version: 1
+            material_version: null
+  - name: stage4-01-booth-operation-by-key-other-actor-404
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: recordBoothLiveSale
+        action_key: 41000000-0000-4000-8000-000000000499
+    response:
+      status: '404'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000014
+        error:
+          code: operation_not_found
+          message: Operation receipt was not found for this actor and chapter.
+  - name: stage4-01-booth-operation-read-200
+    operationId: readBoothOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 4d000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4d000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000012
+          operation_name: recordBoothLiveSale
+          action_key: 41000000-0000-4000-8000-000000000401
+          resource_kind: booth_sale
+          resource_id: d1100000-0000-4000-8000-000000000001
+          committed_version: 1
+          committed_material_version: null
+          status_code: 201
+          committed_at: '2026-12-04T06:30:00.000000Z'
+          outcome: committed
+          result:
+            resource_id: d1100000-0000-4000-8000-000000000001
+            reference_number: CEBOR-2026-000101
+            status: recorded
+            version: 1
+            material_version: null
+  - name: stage4-01-adj-operation-by-key-200
+    operationId: findAdjOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: approveAdj
+        action_key: 41000000-0000-4000-8000-000000000402
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4e000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000002
+          operation_name: approveAdj
+          action_key: 41000000-0000-4000-8000-000000000402
+          resource_kind: adj
+          resource_id: d2000000-0000-4000-8000-000000000001
+          committed_version: 4
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-04T06:40:00.000000Z'
+          outcome: committed
+          result:
+            resource_id: d2000000-0000-4000-8000-000000000001
+            reference_number: CEBADJ-2026-000001
+            status: approved
+            version: 4
+            material_version: 1
+  - name: stage4-01-adj-operation-by-key-404
+    operationId: findAdjOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: approveAdj
+        action_key: 41000000-0000-4000-8000-000000000498
+    response:
+      status: '404'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000015
+        error:
+          code: operation_not_found
+          message: Operation receipt was not found for this actor and chapter.
+  - name: stage4-01-adj-operation-read-200
+    operationId: readAdjOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 4e000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4e000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000002
+          operation_name: approveAdj
+          action_key: 41000000-0000-4000-8000-000000000402
+          resource_kind: adj
+          resource_id: d2000000-0000-4000-8000-000000000001
+          committed_version: 4
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-04T06:40:00.000000Z'
+          outcome: committed
+          result:
+            resource_id: d2000000-0000-4000-8000-000000000001
+            reference_number: CEBADJ-2026-000001
+            status: approved
+            version: 4
+            material_version: 1
+  - name: stage4-01-finance-operation-by-key-200
+    operationId: findFinanceOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: executeFinancialResolution
+        action_key: 41000000-0000-4000-8000-000000000403
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4c000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000003
+          operation_name: executeFinancialResolution
+          action_key: 41000000-0000-4000-8000-000000000403
+          resource_kind: financial_resolution
+          resource_id: d3000000-0000-4000-8000-000000000001
+          committed_version: 3
+          committed_material_version: null
+          status_code: 200
+          committed_at: '2026-12-04T07:10:00.000000Z'
+          outcome: committed
+          result:
+            resource_id: d3000000-0000-4000-8000-000000000001
+            reference_number: CEBRFND-2026-000001
+            status: executed
+            version: 3
+            material_version: null
+  - name: stage4-01-finance-operation-by-key-404
+    operationId: findFinanceOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: executeFinancialResolution
+        action_key: 41000000-0000-4000-8000-000000000497
+    response:
+      status: '404'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000016
+        error:
+          code: operation_not_found
+          message: Operation receipt was not found for this actor and chapter.
+  - name: stage4-01-finance-operation-read-200
+    operationId: readFinanceOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 4c000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4c000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000003
+          operation_name: executeFinancialResolution
+          action_key: 41000000-0000-4000-8000-000000000403
+          resource_kind: financial_resolution
+          resource_id: d3000000-0000-4000-8000-000000000001
+          committed_version: 3
+          committed_material_version: null
+          status_code: 200
+          committed_at: '2026-12-04T07:10:00.000000Z'
+          outcome: committed
+          result:
+            resource_id: d3000000-0000-4000-8000-000000000001
+            reference_number: CEBRFND-2026-000001
+            status: executed
+            version: 3
+            material_version: null
+  - name: stage4-01-procurement-operation-by-key-200
+    operationId: findProcurementOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: resolveSupplierFollowup
+        action_key: 41000000-0000-4000-8000-000000000404
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4f000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000005
+          operation_name: resolveSupplierFollowup
+          action_key: 41000000-0000-4000-8000-000000000404
+          resource_kind: supplier_followup
+          resource_id: d4000000-0000-4000-8000-000000000001
+          committed_version: 2
+          committed_material_version: null
+          status_code: 200
+          committed_at: '2026-12-04T07:20:00.000000Z'
+          outcome: committed
+          result:
+            resource_id: d4000000-0000-4000-8000-000000000001
+            reference_number: null
+            status: resolved
+            version: 2
+            material_version: null
+  - name: stage4-01-procurement-operation-by-key-404
+    operationId: findProcurementOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: resolveSupplierFollowup
+        action_key: 41000000-0000-4000-8000-000000000496
+    response:
+      status: '404'
+      body:
+        request_id: 55000000-0000-4000-8000-000000000017
+        error:
+          code: operation_not_found
+          message: Operation receipt was not found for this actor and chapter.
+  - name: stage4-01-procurement-operation-read-200
+    operationId: readProcurementOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 4f000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 4f000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 10000000-0000-4000-8000-000000000005
+          operation_name: resolveSupplierFollowup
+          action_key: 41000000-0000-4000-8000-000000000404
+          resource_kind: supplier_followup
+          resource_id: d4000000-0000-4000-8000-000000000001
+          committed_version: 2
+          committed_material_version: null
+          status_code: 200
+          committed_at: '2026-12-04T07:20:00.000000Z'
+          outcome: committed
+          result:
+            resource_id: d4000000-0000-4000-8000-000000000001
+            reference_number: null
+            status: resolved
+            version: 2
+            material_version: null
+procedure_cases:
+  - name: stage4-01-record-policy-booth-series
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000501
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000001
+      expected_version: 0
+      reason: Initialize Cebu chapter BOOTH reference series.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000001
+          approver_id: 10000000-0000-4000-8000-000000000002
+          authority: CHAPTER_HEAD
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: HEAD-MEMO-2026-401
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: operational
+        value: '{"document_kind":"BOOTH","prefix":"CEBBTH","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/BoothReferenceSeriesPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000501
+      target_id: 74000000-0000-4000-8000-000000000001
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000001
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-record-policy-adj-series
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000502
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000002
+      expected_version: 0
+      reason: Initialize Cebu chapter ADJ reference series.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000002
+          approver_id: 10000000-0000-4000-8000-000000000002
+          authority: CHAPTER_HEAD
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: HEAD-MEMO-2026-402
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: operational
+        value: '{"document_kind":"ADJ","prefix":"CEBADJ","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/AdjReferenceSeriesPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000502
+      target_id: 74000000-0000-4000-8000-000000000002
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000002
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-record-policy-rfnd-series
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000503
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000003
+      expected_version: 0
+      reason: Initialize Cebu chapter RFND reference series.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000003
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-403
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: financial
+        value: '{"document_kind":"RFND","prefix":"CEBRFND","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/RfndReferenceSeriesPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000503
+      target_id: 74000000-0000-4000-8000-000000000003
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000003
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-record-policy-booth-policy
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000504
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000004
+      expected_version: 0
+      reason: Approve Cebu chapter booth_policy governing floats, remittances, overrides, and manual OR booklets.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000004
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-404
+      input:
+        setting_key: booth_policy
+        subject_id: null
+        ownership: financial
+        value: '{"allow_event_price_override":true,"allow_manual_or_booklets":true,"default_remittance_window_hours":24,"max_float_php":"5000.00","max_manual_or_booklet_size":200,"require_finance_approval_for_price_override":true,"require_independent_closeout_review":true}'
+        value_schema_reference: '#/components/schemas/BoothPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000504
+      target_id: 74000000-0000-4000-8000-000000000004
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000004
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-record-policy-adj-operational-policy
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000505
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000005
+      expected_version: 0
+      reason: Approve Cebu chapter adj_operational_policy governing return window, ordinary claim duties, and GOV-06 fallback duties.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000005
+          approver_id: 10000000-0000-4000-8000-000000000002
+          authority: CHAPTER_HEAD
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: HEAD-MEMO-2026-405
+      input:
+        setting_key: adj_operational_policy
+        subject_id: null
+        ownership: operational
+        value: '{"ordinary_claim_approving_duties":["SALES_REVIEWER","INVENTORY","CHAPTER_HEAD"],"require_inspection_before_claim_approval":true,"require_recount_before_variance_approval":true,"return_window_days":14,"variance_fallback_approving_duties":["INDEPENDENT_REVIEWER","INVENTORY"]}'
+        value_schema_reference: '#/components/schemas/AdjOperationalPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000505
+      target_id: 74000000-0000-4000-8000-000000000005
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000005
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-record-policy-adj-financial-policy
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000506
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000006
+      expected_version: 0
+      reason: Approve Cebu chapter adj_financial_policy governing booth cash refunds and separate refund execution.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000006
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-406
+      input:
+        setting_key: adj_financial_policy
+        subject_id: null
+        ownership: financial
+        value: '{"allow_booth_cash_refunds":true,"allowed_refund_disbursement_sources":["chapter_treasury","booth_cash"],"max_booth_cash_refund_php":"1000.00","require_refund_execution_proof":true,"require_separate_refund_execution":true}'
+        value_schema_reference: '#/components/schemas/AdjFinancialPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000506
+      target_id: 74000000-0000-4000-8000-000000000006
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000006
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-reuse-stage1-is-ar-series
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000507
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000007
+      expected_version: 0
+      reason: Reuse Stage 1 IS_AR reference series for booth checkout and return custody transfers.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000007
+          approver_id: 10000000-0000-4000-8000-000000000002
+          authority: CHAPTER_HEAD
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: HEAD-MEMO-2026-407
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: operational
+        value: '{"document_kind":"IS_AR","prefix":"CEBIS","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/IssueReferenceSeriesPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000507
+      target_id: 74000000-0000-4000-8000-000000000007
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000007
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-reuse-stage3-or-series
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000508
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000008
+      expected_version: 0
+      reason: Reuse Stage 3 OR reference series for Track 2 booth sales and unequal-exchange extra payments.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000008
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-408
+      input:
+        setting_key: reference_series
+        subject_id: null
+        ownership: financial
+        value: '{"document_kind":"OR","prefix":"CEBOR","sequence_width":6,"year_basis":"Asia/Manila"}'
+        value_schema_reference: '#/components/schemas/OrReferenceSeriesPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000508
+      target_id: 74000000-0000-4000-8000-000000000008
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000008
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-reuse-stage3-payment-accounts
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000509
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000009
+      expected_version: 0
+      reason: Reuse Stage 3 payment_accounts for booth sales, remittances, and unequal-exchange extra payments.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000009
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-409
+      input:
+        setting_key: payment_accounts
+        subject_id: null
+        ownership: financial
+        value: '{"accounts":[{"account_code":"CEB_CASH_TREASURY","active":true,"channel":"cash","label":"Cebu Chapter Cash Treasury","masked_account_number":null,"payment_account_id":"b2000000-0000-4000-8000-000000000001","treasury_or_account_holder":"YSP Cebu Treasury"},{"account_code":"CEB_GCASH_OFFICIAL","active":true,"channel":"gcash","label":"YSP Cebu Official GCash","masked_account_number":"****-***-4412","payment_account_id":"b2000000-0000-4000-8000-000000000002","treasury_or_account_holder":"YSP Cebu Chapter"}]}'
+        value_schema_reference: '#/components/schemas/PaymentAccountsPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000509
+      target_id: 74000000-0000-4000-8000-000000000009
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000009
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-reuse-stage1-price
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000510
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000010
+      expected_version: 0
+      reason: Reuse Stage 1 variant unit selling price policy.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000010
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-410
+      input:
+        setting_key: price
+        subject_id: 81000000-0000-4000-8000-000000000001
+        ownership: financial
+        value: '{"amount":"250.00","currency":"PHP"}'
+        value_schema_reference: '#/components/schemas/CataloguePricePolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000510
+      target_id: 74000000-0000-4000-8000-000000000010
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000010
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-reuse-stage1-quantity-scale
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000511
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000011
+      expected_version: 0
+      reason: Reuse Stage 1 variant quantity_scale policy.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000011
+          approver_id: 10000000-0000-4000-8000-000000000002
+          authority: CHAPTER_HEAD
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: HEAD-MEMO-2026-411
+      input:
+        setting_key: quantity_scale
+        subject_id: 81000000-0000-4000-8000-000000000001
+        ownership: operational
+        value: '{"quantity_kind":"piece","quantity_scale":0,"unit_id":"82000000-0000-4000-8000-000000000001"}'
+        value_schema_reference: '#/components/schemas/CatalogueQuantityPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000511
+      target_id: 74000000-0000-4000-8000-000000000011
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000011
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+  - name: stage4-01-reuse-stage1-valuation-rounding
+    procedureId: recordPolicy
+    input:
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000512
+      operator_id: 10000000-0000-4000-8000-000000000001
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      target_id: 74000000-0000-4000-8000-000000000012
+      expected_version: 0
+      reason: Reuse Stage 1 valuation_rounding policy.
+      approvals:
+        - id: 74100000-0000-4000-8000-000000000012
+          approver_id: 10000000-0000-4000-8000-000000000003
+          authority: FINANCE
+          approved_at: '2026-12-04T05:00:00.000000Z'
+          evidence_reference: FIN-MEMO-2026-412
+      input:
+        setting_key: valuation_rounding
+        subject_id: null
+        ownership: financial
+        value: '{"currency":"PHP","round_at":"accepted_line","rounding_mode":"half_up","unit_value_scale":2,"valuation_basis_reference":"YSP-VAL-2026"}'
+        value_schema_reference: '#/components/schemas/OpeningValuationPolicyValue'
+        effective_from: '2026-12-04T05:05:00.000000Z'
+        effective_until: null
+    output:
+      outcome: committed
+      procedure_id: recordPolicy
+      action_key: 41000000-0000-4000-8000-000000000512
+      target_id: 74000000-0000-4000-8000-000000000012
+      version: 1
+      audit_id: 74200000-0000-4000-8000-000000000012
+      committed_at: '2026-12-04T05:05:00.000000Z'
+      session_effect: none
+participant_cases:
+  - name: stage4-01-check-evidence-binding-booth-checkout-ready
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000012
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: d1000000-0000-4000-8000-000000000101
+        material_version: 1
+        sha256: '3333333333333333333333333333333333333333333333333333333333333333'
+      required_bytes:
+        evidence_id: c4000000-0000-4000-8000-000000000401
+        version_id: c4000000-0000-4000-8000-000000000402
+        attachments:
+          - attachment_id: c4000000-0000-4000-8000-000000000403
+            sha256: '1111111111111111111111111111111111111111111111111111111111111111'
+      acknowledgment:
+        acknowledgment_id: c5000000-0000-4000-8000-000000000401
+        matched_by: 10000000-0000-4000-8000-000000000012
+        matched_at: '2026-12-04T06:16:00.000000Z'
+        recipient_id: 10000000-0000-4000-8000-000000000013
+        acknowledged_at: '2026-12-04T06:15:30.000000Z'
+        snapshot:
+          target:
+            purpose: booth_checkout_acknowledgment
+            record_id: d1000000-0000-4000-8000-000000000101
+          material_version: 1
+          sha256: '3333333333333333333333333333333333333333333333333333333333333333'
+        bytes:
+          evidence_id: c4000000-0000-4000-8000-000000000401
+          version_id: c4000000-0000-4000-8000-000000000402
+          attachments:
+            - attachment_id: c4000000-0000-4000-8000-000000000403
+              sha256: '1111111111111111111111111111111111111111111111111111111111111111'
+    output:
+      outcome: ready
+      binding:
+        evidence_id: c4000000-0000-4000-8000-000000000401
+        version_id: c4000000-0000-4000-8000-000000000402
+        attachments:
+          - attachment_id: c4000000-0000-4000-8000-000000000403
+            sha256: '1111111111111111111111111111111111111111111111111111111111111111'
+      snapshot:
+        target:
+          purpose: booth_checkout_acknowledgment
+          record_id: d1000000-0000-4000-8000-000000000101
+        material_version: 1
+        sha256: '3333333333333333333333333333333333333333333333333333333333333333'
+      acknowledgment_id: c5000000-0000-4000-8000-000000000401
+  - name: stage4-01-check-evidence-binding-refund-proof-missing
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 10000000-0000-4000-8000-000000000003
+      snapshot:
+        target:
+          purpose: refund_execution_proof
+          record_id: d3000000-0000-4000-8000-000000000001
+        material_version: 1
+        sha256: '4444444444444444444444444444444444444444444444444444444444444444'
+      required_bytes: null
+      acknowledgment: null
+    output:
+      outcome: missing
+      reason: evidence_missing

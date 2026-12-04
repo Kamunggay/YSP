@@ -1,0 +1,3142 @@
+openapi: 3.1.1
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: YSP Stage 4 Canonical Operations API
+  version: 4.0.0-ticket01
+  summary: Canonical Stage 4 OpenAPI 3.1.1 baseline for Event Booths, ADJ, Financial Resolutions, Supplier Follow-Ups, and Recovery
+  description: >-
+    Canonical Stage 4 contract package baseline (Issue #51, Ticket 01). Reuses Stage 1,
+    Stage 2, and Stage 3 transport, session/MFA/CSRF, X-Action-Key idempotency,
+    snapshot-bound cursor pagination, scalar formats, canonical 14-duty vocabulary,
+    and closed error/conflict envelopes verbatim. Defines CLI-only Stage 4 recordPolicy
+    extensions, 12 additive EvidencePurpose values with verbatim checkEvidenceBinding,
+    x-stage4-action-duties, and safe GET action-receipt recovery scaffolds.
+servers:
+  - url: /
+    description: Same-origin Laravel API gateway served behind browser session and CSRF protection.
+security: []
+tags:
+  - name: Candidates
+    description: Searchable server-restricted candidate pickers for authorized chapter officers.
+  - name: Booth Operations
+    description: Safe GET action-receipt recovery for committed Stage 4 Booth operations.
+  - name: ADJ Operations
+    description: Safe GET action-receipt recovery for committed Stage 4 ADJ operations.
+  - name: Finance Operations
+    description: Safe GET action-receipt recovery extending Stage 3 Finance operations with Stage 4 Financial Resolutions.
+  - name: Procurement Operations
+    description: Safe GET action-receipt recovery extending Stage 2 Procurement operations with Stage 4 Supplier Follow-Ups.
+x-stage1-stage2-stage3-compatibility:
+  existing_operations_intact: true
+  additive_extensions_only:
+    - Stage 1 /evidence* and Stage 2/3 GET /candidates/evidence extended additively with 12 Stage 4 EvidencePurpose values.
+    - Stage 3 /finance-operations/by-key and /finance-operations/{operation_id} extended additively with Stage 4 FinancialResolution operation names.
+    - Stage 2 /procurement-operations/by-key and /procurement-operations/{operation_id} extended additively with Stage 4 SupplierFollowup operation names.
+    - Planned Tickets 02-08 extend Stage 1 /internal-rfs* (purpose booth_checkout), GET /alerts, GET /reports/finance[/print], and GET /reports/control[/print] additively without altering Stage 1-3 contracts.
+  forbidden_scope:
+    - Stage 5 full regression, multi-laptop presentation rehearsal, acceptance dossier assembly, and host/tunnel/restart procedures.
+    - RPT-07 binary PDF generation and CSV export streaming routes.
+    - Public HTTP policy-mutation routes, public readiness-token routes, source-free public posting routes, and public HTTP test-clock bypasses.
+x-stage4-deferred-reporting:
+  binary_pdf_export_permitted: false
+  csv_export_permitted: false
+  deferred_requirement: RPT-07
+  description: Printable HTML /print views are covered in Tickets 02-07; binary PDF and CSV exports remain deferred under RPT-07.
+x-controlled-procedures:
+  recordPolicy:
+    input:
+      $ref: '#/components/schemas/RecordPolicyProcedure'
+    output:
+      $ref: '#/components/schemas/ControlledSetupResult'
+    transport: controlled-command-only; no HTTP route; executable command syntax belongs to later runtime implementation
+x-stage4-action-duties:
+  evidence.read:
+    - INVENTORY
+    - RECEIVING
+    - DISPATCH
+    - RF_APPROVER
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - PURCHASING
+    - BUDGET_APPROVER
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+    - BOOTH_CUSTODIAN
+    - BOOTH_CASHIER
+  booth_operations.read:
+    - BOOTH_CUSTODIAN
+    - BOOTH_CASHIER
+    - INVENTORY
+    - DISPATCH
+    - FINANCE
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  adj_operations.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - BOOTH_CUSTODIAN
+    - BOOTH_CASHIER
+    - INVENTORY
+    - DISPATCH
+    - FINANCE
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  finance_operations.read:
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - FINANCE
+    - INDEPENDENT_REVIEWER
+    - CHAPTER_HEAD
+  repf.read:
+    - INVENTORY
+    - PURCHASING
+    - BUDGET_APPROVER
+    - CHAPTER_HEAD
+    - FINANCE
+    - INDEPENDENT_REVIEWER
+x-stage4-policy-values:
+  reference_series_booth:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/BoothReferenceSeriesPolicyValue'
+  reference_series_adj:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/AdjReferenceSeriesPolicyValue'
+  reference_series_rfnd:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/RfndReferenceSeriesPolicyValue'
+  booth_policy:
+    setting_key: booth_policy
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/BoothPolicyValue'
+  adj_operational_policy:
+    setting_key: adj_operational_policy
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/AdjOperationalPolicyValue'
+  adj_financial_policy:
+    setting_key: adj_financial_policy
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/AdjFinancialPolicyValue'
+x-stage1-stage3-reused-policy-values:
+  reference_series_is_ar:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/IssueReferenceSeriesPolicyValue'
+  reference_series_or:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/OrReferenceSeriesPolicyValue'
+  payment_accounts:
+    setting_key: payment_accounts
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/PaymentAccountsPolicyValue'
+  price:
+    setting_key: price
+    subject_scope: variant
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/CataloguePricePolicyValue'
+  quantity_scale:
+    setting_key: quantity_scale
+    subject_scope: variant
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/CatalogueQuantityPolicyValue'
+  valuation_rounding:
+    setting_key: valuation_rounding
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/OpeningValuationPolicyValue'
+x-reference-series-policy-identity:
+  setting_key: reference_series
+  discriminator: value_schema_reference
+  subject_id: null
+  applicability_key:
+    - chapter_id
+    - setting_key
+    - subject_id
+    - value_schema_reference
+  families:
+    opening:
+      schema:
+        $ref: '#/components/schemas/OpeningReferencePolicyValue'
+      consumers:
+        - submitIpc
+        - postOpeningRm
+        - postReceivingReport
+      counter_scopes:
+        - IPC
+        - RM
+    internal_rf:
+      schema:
+        $ref: '#/components/schemas/RfReferenceSeriesPolicyValue'
+      consumers:
+        - submitInternalRf
+      counter_scopes:
+        - RF
+    actual_issue:
+      schema:
+        $ref: '#/components/schemas/IssueReferenceSeriesPolicyValue'
+      consumers:
+        - prepareActualIssue
+        - prepareBoothCheckout
+        - prepareBoothReturn
+      counter_scopes:
+        - IS_AR
+    repf:
+      schema:
+        $ref: '#/components/schemas/RepfReferenceSeriesPolicyValue'
+      consumers:
+        - submitRepf
+      counter_scopes:
+        - REPF
+    purchase_order:
+      schema:
+        $ref: '#/components/schemas/PoReferenceSeriesPolicyValue'
+      consumers:
+        - approvePurchaseOrder
+      counter_scopes:
+        - PO
+    donation_acknowledgment:
+      schema:
+        $ref: '#/components/schemas/DaReferenceSeriesPolicyValue'
+      consumers:
+        - acknowledgeDonation
+      counter_scopes:
+        - DA
+    sales_order:
+      schema:
+        $ref: '#/components/schemas/SoReferenceSeriesPolicyValue'
+      consumers:
+        - submitSalesOrder
+      counter_scopes:
+        - SO
+    customer_dr:
+      schema:
+        $ref: '#/components/schemas/DrReferenceSeriesPolicyValue'
+      consumers:
+        - prepareCustomerRelease
+      counter_scopes:
+        - DR
+    sales_invoice:
+      schema:
+        $ref: '#/components/schemas/SiReferenceSeriesPolicyValue'
+      consumers:
+        - issueSalesInvoice
+      counter_scopes:
+        - SI
+    official_receipt:
+      schema:
+        $ref: '#/components/schemas/OrReferenceSeriesPolicyValue'
+      consumers:
+        - verifyPaymentAndIssueOr
+        - recordBoothLiveSale
+        - collectUnequalExchangePayment
+      counter_scopes:
+        - OR
+    booth:
+      schema:
+        $ref: '#/components/schemas/BoothReferenceSeriesPolicyValue'
+      consumers:
+        - submitBooth
+      counter_scopes:
+        - BOOTH
+    adj:
+      schema:
+        $ref: '#/components/schemas/AdjReferenceSeriesPolicyValue'
+      consumers:
+        - submitAdj
+      counter_scopes:
+        - ADJ
+    refund:
+      schema:
+        $ref: '#/components/schemas/RfndReferenceSeriesPolicyValue'
+      consumers:
+        - executeFinancialResolution
+      counter_scopes:
+        - RFND
+  description: >-
+    Extends Stage 1, Stage 2, and Stage 3 reference_series family identity additively
+    with BOOTH, ADJ (operational / CHAPTER_HEAD), and RFND (financial / FINANCE)
+    while reusing IS_AR and OR.
+x-stage4-evidence-participants:
+  checkEvidenceBinding:
+    owner: Leader
+    public_http_route_permitted: false
+    public_readiness_token_route_permitted: false
+    dual_mode_purposes:
+      - booth_checkout_acknowledgment
+      - booth_return_acknowledgment
+      - adj_replacement_acknowledgment
+    standard_purposes:
+      - booth_manual_or
+      - booth_count_sheet
+      - booth_remittance_proof
+      - adj_claim_evidence
+      - adj_inspection_evidence
+      - adj_variance_count_sheet
+      - adj_quarantine_disposition
+      - refund_execution_proof
+      - supplier_followup_evidence
+    consumers:
+      - Efren booth checkout/return, manual outage, closing count, and remittance flows
+      - Efren ADJ claim, inspection, recount, replacement handover, and quarantine disposition flows
+      - Efren FinancialResolution refund execution proof
+      - Leader SupplierFollowup resolution proof
+    input:
+      $ref: '#/components/schemas/CheckEvidenceBindingInput'
+    output:
+      $ref: '#/components/schemas/CheckEvidenceBindingResult'
+    description: >-
+      Reused verbatim from Stages 1-3. Internal synchronous participant with zero
+      public HTTP readiness-token or evidence-binding routes.
+paths:
+  /api/v1/chapters/{chapter_id}/candidates/evidence:
+    get:
+      operationId: listEvidenceCandidates
+      tags:
+        - Candidates
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Glenn
+      x-existence: extended
+      x-required-action: evidence.read
+      summary: Search ready current signed-paper or canvas evidence manifests for an authorized target
+      description: >-
+        Additive Stage 4 extension of Stage 2/3 GET /candidates/evidence supporting
+        the 12 Stage 4 EvidencePurpose values (3 dual-mode handover acknowledgments and
+        9 standard PaperEvidence purposes) alongside all 14 Stage 1-3 purposes on Stage 1
+        /evidence* and Stage 2/3 /candidates/evidence. Every page rechecks active chapter,
+        current duty and subject-read authority, parent record ownership/eligibility,
+        purpose, and readiness; cross-chapter, foreign-parent, revoked, superseded, and
+        unready evidence are excluded and return uniform 404 resource_not_found when the
+        target is unauthorized.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/EvidenceCandidatePurpose'
+        - $ref: '#/components/parameters/EvidenceCandidateRecordId'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/SnapshotCursor'
+        - $ref: '#/components/parameters/CandidateSearchQuery'
+      responses:
+        '200':
+          description: Current authorized page of ready evidence candidates.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceCandidateList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/chapters/{chapter_id}/booth-operations/by-key:
+    get:
+      operationId: findBoothOperationByKey
+      tags:
+        - Booth Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: booth_operations.read
+      summary: Recover a committed booth operation receipt by operation name and action key
+      description: >-
+        Recovers the immutable committed action receipt for an uncertain Stage 4 Booth,
+        Booth Checkout, Live/Manual Sale, Manual OR Book, Float Movement, Closing Count,
+        Return, Remittance, or Close-Out mutation. Restricted strictly to the original
+        immutable actor who still holds current chapter membership, booth_operations.read,
+        and the originating mutation's current required action duty. Unknown, in-flight,
+        foreign-chapter, or other-actor lookups return uniform 404 operation_not_found.
+        Never log query strings containing action_key.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/BoothOperationNameParam'
+        - $ref: '#/components/parameters/BoothActionKeyLookup'
+      responses:
+        '200':
+          description: Authorized immutable committed booth action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/chapters/{chapter_id}/booth-operations/{operation_id}:
+    get:
+      operationId: readBoothOperation
+      tags:
+        - Booth Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: booth_operations.read
+      summary: Read a committed booth operation receipt by operation ID
+      description: >-
+        Reads the immutable committed action receipt for a Stage 4 Booth operation by
+        server-assigned operation_id. Restricted strictly to the original immutable actor
+        who still holds current chapter membership, booth_operations.read, and the
+        originating mutation's current required action duty; returns uniform 404
+        operation_not_found otherwise.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/BoothOperationId'
+      responses:
+        '200':
+          description: Authorized immutable committed booth action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoothOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/chapters/{chapter_id}/adj-operations/by-key:
+    get:
+      operationId: findAdjOperationByKey
+      tags:
+        - ADJ Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: adj_operations.read
+      summary: Recover a committed ADJ operation receipt by operation name and action key
+      description: >-
+        Recovers the immutable committed action receipt for an uncertain Stage 4 ADJ
+        claim, variance, inspection, recount, approval, stock posting, replacement
+        handover, or quarantine disposition mutation. Restricted strictly to the original
+        immutable actor who still holds current chapter membership, adj_operations.read,
+        and the originating mutation's current required action duty. Returns uniform 404
+        operation_not_found otherwise. Never log query strings containing action_key.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/AdjOperationNameParam'
+        - $ref: '#/components/parameters/AdjActionKeyLookup'
+      responses:
+        '200':
+          description: Authorized immutable committed ADJ action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/chapters/{chapter_id}/adj-operations/{operation_id}:
+    get:
+      operationId: readAdjOperation
+      tags:
+        - ADJ Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: new
+      x-required-action: adj_operations.read
+      summary: Read a committed ADJ operation receipt by operation ID
+      description: >-
+        Reads the immutable committed action receipt for a Stage 4 ADJ operation by
+        server-assigned operation_id. Restricted strictly to the original immutable actor
+        who still holds current chapter membership, adj_operations.read, and the
+        originating mutation's current required action duty; returns uniform 404
+        operation_not_found otherwise.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/AdjOperationId'
+      responses:
+        '200':
+          description: Authorized immutable committed ADJ action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/chapters/{chapter_id}/finance-operations/by-key:
+    get:
+      operationId: findFinanceOperationByKey
+      tags:
+        - Finance Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: extended
+      x-required-action: finance_operations.read
+      summary: Recover a committed finance operation receipt including Stage 4 financial resolutions
+      description: >-
+        Additive Stage 4 extension of Stage 3 GET /finance-operations/by-key preserving
+        all Stage 3 Sales Invoice, Payment, OR, Credit Allocation, and Backorder Cost
+        Gate operations while adding Stage 4 FinancialResolution and unequal-exchange
+        extra payment operations. Restricted strictly to the original immutable actor
+        who still holds current chapter membership, finance_operations.read, and the
+        originating mutation's current required action duty; returns uniform 404
+        operation_not_found otherwise. Never log query strings containing action_key.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/FinanceOperationNameParam'
+        - $ref: '#/components/parameters/FinanceActionKeyLookup'
+      responses:
+        '200':
+          description: Authorized immutable committed finance action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/chapters/{chapter_id}/finance-operations/{operation_id}:
+    get:
+      operationId: readFinanceOperation
+      tags:
+        - Finance Operations
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Glenn
+        - Leader
+      x-existence: extended
+      x-required-action: finance_operations.read
+      summary: Read a committed finance operation receipt by operation ID
+      description: >-
+        Additive Stage 4 extension of Stage 3 GET /finance-operations/{operation_id}
+        covering both Stage 3 Finance operations and Stage 4 FinancialResolution
+        operations. Restricted strictly to the original immutable actor who still holds
+        current chapter membership, finance_operations.read, and the originating
+        mutation's current required action duty; returns uniform 404 operation_not_found
+        otherwise.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/FinanceOperationId'
+      responses:
+        '200':
+          description: Authorized immutable committed finance action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinanceOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/chapters/{chapter_id}/procurement-operations/by-key:
+    get:
+      operationId: findProcurementOperationByKey
+      tags:
+        - Procurement Operations
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Glenn
+      x-existence: extended
+      x-required-action: repf.read
+      summary: Recover a committed procurement operation receipt including Stage 4 supplier follow-ups
+      description: >-
+        Additive Stage 4 extension of Stage 2 GET /procurement-operations/by-key
+        preserving all 22 Stage 2 RepF/Quotation/PO operations while adding Stage 4
+        SupplierFollowup operations. Restricted strictly to the original immutable actor
+        who still holds current chapter membership, repf.read, and the originating
+        mutation's current required action duty; returns uniform 404 operation_not_found
+        otherwise. Never log query strings containing action_key.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/ProcurementOperationNameParam'
+        - $ref: '#/components/parameters/ProcurementActionKeyLookup'
+      responses:
+        '200':
+          description: Authorized immutable committed procurement action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcurementOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/chapters/{chapter_id}/procurement-operations/{operation_id}:
+    get:
+      operationId: readProcurementOperation
+      tags:
+        - Procurement Operations
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+        - Efren
+        - Glenn
+      x-existence: extended
+      x-required-action: repf.read
+      summary: Read a committed procurement operation receipt by operation ID
+      description: >-
+        Additive Stage 4 extension of Stage 2 GET /procurement-operations/{operation_id}
+        covering all Stage 2 procurement mutations and Stage 4 SupplierFollowup
+        mutations. Restricted strictly to the original immutable actor who still holds
+        current chapter membership, repf.read, and the originating mutation's current
+        required action duty; returns uniform 404 operation_not_found otherwise.
+      security:
+        - browserSession: []
+      parameters:
+        - $ref: '#/components/parameters/ChapterId'
+        - $ref: '#/components/parameters/ProcurementOperationId'
+      responses:
+        '200':
+          description: Authorized immutable committed procurement action receipt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcurementOperationResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/OperationNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    browserSession:
+      type: apiKey
+      in: cookie
+      name: ysp_session
+      description: Opaque server-side session cookie with full MFA inherited verbatim from Stages 1-3.
+    csrfProof:
+      type: apiKey
+      in: header
+      name: X-XSRF-TOKEN
+      description: URL-decoded XSRF-TOKEN cookie tied to this browser session; required with exact Origin on unsafe methods.
+  headers:
+    NoStore:
+      required: true
+      schema:
+        const: no-store
+      example: no-store
+      description: Applies to every /api/v1 Stage 4 response including errors, 204s, and printable HTML.
+    ActionReplayed:
+      required: true
+      schema:
+        type: string
+        enum:
+          - 'true'
+          - 'false'
+      example: 'false'
+      description: false on first commitment, true on authorized same-key/same-payload snapshot replay.
+    RetryAfter:
+      required: true
+      schema:
+        type: string
+        pattern: ^[1-9][0-9]*$
+      example: '60'
+      description: Positive integer delta seconds until next allowed attempt.
+    PrintCsp:
+      required: true
+      schema:
+        const: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+      example: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+      description: Non-executable Content-Security-Policy inherited verbatim from Stages 1-3 printable HTML routes.
+    NoSniff:
+      required: true
+      schema:
+        const: nosniff
+      example: nosniff
+      description: Prevents MIME sniffing on printable HTML views.
+  parameters:
+    ChapterId:
+      in: path
+      name: chapter_id
+      required: true
+      description: Opaque resource chapter UUID. Current membership admission precedes identifier validation and existence disclosure.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 60000000-0000-4000-8000-000000000001
+    Origin:
+      in: header
+      name: Origin
+      required: true
+      description: Must equal configured browser origin on all unsafe Stage 4 requests; missing/null/foreign is denied with 403 origin_denied.
+      schema:
+        type: string
+        format: uri
+      example: https://ysp.example.invalid
+    ActionKey:
+      in: header
+      name: X-Action-Key
+      required: true
+      description: Client-generated UUID per intent, scoped to chapter + immutable actor + operationId with RFC 8785 canonical validated payload fingerprinting.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 41000000-0000-4000-8000-000000000001
+    PageLimit:
+      in: query
+      name: limit
+      required: false
+      description: Integer page size (1 to 100, default 25). Reject repeated or non-integer values with 400 invalid_selector.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+      example: 25
+    SnapshotCursor:
+      in: query
+      name: cursor
+      required: false
+      description: Omit on first page. Five-minute opaque snapshot-bound cursor encoding actor, chapter, authority version, normalized filters, sort, limit, and snapshot version.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 1024
+        pattern: \S
+      example: c3RhZ2U0LWN1cnNvci12MQ==
+    CandidateSearchQuery:
+      in: query
+      name: q
+      required: false
+      description: Trim outer ASCII spaces; case-insensitive literal substring match on readable names, codes, references, or digests; no wildcards.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 80
+        pattern: \S
+      example: BOOTH
+    EvidenceCandidatePurpose:
+      in: query
+      name: purpose
+      required: true
+      description: Required Stage 1, Stage 2, Stage 3, or Stage 4 EvidencePurpose for the target record.
+      schema:
+        $ref: '#/components/schemas/EvidencePurpose'
+      example: booth_checkout_acknowledgment
+    EvidenceCandidateRecordId:
+      in: query
+      name: record_id
+      required: true
+      description: Required chapter-owned target record UUID; unknown, foreign, wrong source kind, or unauthorized target returns uniform 404 resource_not_found.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: d1000000-0000-4000-8000-000000000001
+    BoothOperationNameParam:
+      in: query
+      name: operation_name
+      required: true
+      description: Exact Stage 4 booth mutation operationId whose committed receipt is being recovered.
+      schema:
+        $ref: '#/components/schemas/BoothOperationName'
+      example: recordBoothLiveSale
+    BoothActionKeyLookup:
+      in: query
+      name: action_key
+      required: true
+      description: Original actor X-Action-Key UUID for booth recovery lookup; sensitive selector, never log query strings.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 41000000-0000-4000-8000-000000000401
+    BoothOperationId:
+      in: path
+      name: operation_id
+      required: true
+      description: Server-assigned immutable booth operation receipt UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 4d000000-0000-4000-8000-000000000001
+    AdjOperationNameParam:
+      in: query
+      name: operation_name
+      required: true
+      description: Exact Stage 4 ADJ mutation operationId whose committed receipt is being recovered.
+      schema:
+        $ref: '#/components/schemas/AdjOperationName'
+      example: approveAdj
+    AdjActionKeyLookup:
+      in: query
+      name: action_key
+      required: true
+      description: Original actor X-Action-Key UUID for ADJ recovery lookup; sensitive selector, never log query strings.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 41000000-0000-4000-8000-000000000402
+    AdjOperationId:
+      in: path
+      name: operation_id
+      required: true
+      description: Server-assigned immutable ADJ operation receipt UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 4e000000-0000-4000-8000-000000000001
+    FinanceOperationNameParam:
+      in: query
+      name: operation_name
+      required: true
+      description: Exact Stage 3 or Stage 4 finance mutation operationId whose committed receipt is being recovered.
+      schema:
+        $ref: '#/components/schemas/FinanceOperationName'
+      example: executeFinancialResolution
+    FinanceActionKeyLookup:
+      in: query
+      name: action_key
+      required: true
+      description: Original actor X-Action-Key UUID for finance recovery lookup; sensitive selector, never log query strings.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 41000000-0000-4000-8000-000000000403
+    FinanceOperationId:
+      in: path
+      name: operation_id
+      required: true
+      description: Server-assigned immutable finance operation receipt UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 4c000000-0000-4000-8000-000000000001
+    ProcurementOperationNameParam:
+      in: query
+      name: operation_name
+      required: true
+      description: Exact Stage 2 or Stage 4 procurement/supplier-followup mutation operationId whose committed receipt is being recovered.
+      schema:
+        $ref: '#/components/schemas/ProcurementOperationName'
+      example: resolveSupplierFollowup
+    ProcurementActionKeyLookup:
+      in: query
+      name: action_key
+      required: true
+      description: Original actor X-Action-Key UUID for procurement recovery lookup; sensitive selector, never log query strings.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 41000000-0000-4000-8000-000000000404
+    ProcurementOperationId:
+      in: path
+      name: operation_id
+      required: true
+      description: Server-assigned immutable procurement operation receipt UUID.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      example: 4f000000-0000-4000-8000-000000000001
+  responses:
+    InvalidSelector:
+      description: Unknown, repeated, or malformed query selector, malformed path UUID after admission, or foreign/malformed cursor.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: invalid_selector
+    MalformedRequest:
+      description: Malformed JSON, missing or malformed action key, duplicate key/header, or invalid selector.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - malformed_request
+                          - invalid_selector
+    Unauthenticated:
+      description: Missing, expired, revoked, or disabled session; restart password sign-in.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: unauthenticated
+    ChapterAccessDenied:
+      description: mfa_incomplete for limited authentication, duty_denied for insufficient chapter duty, or independence_required for preparer/custodian slot conflict.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - mfa_incomplete
+                          - duty_denied
+                          - independence_required
+    ResourceNotFound:
+      description: Uniform chapter_not_found for unknown/inactive/foreign chapter or missing membership; uniform resource_not_found for unknown/foreign/unauthorized target within an admitted chapter.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - chapter_not_found
+                          - resource_not_found
+    OperationNotFound:
+      description: Uniform chapter_not_found for unknown/foreign chapter or missing membership; uniform operation_not_found for unknown, in-flight, foreign-chapter, or other-actor receipts.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        enum:
+                          - chapter_not_found
+                          - operation_not_found
+    SnapshotStaleConflict:
+      description: Five-minute snapshot cursor expired or underlying records/authority changed; restart from page 1.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: snapshot_stale
+    SetupBlockedConflict:
+      description: Missing, unapproved, future-effective, or expired controlled CLI policy blocks execution.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SetupBlocked'
+    ValidationFailed:
+      description: Request validation failed with RFC 6901 request-relative field pointers.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+    UnsupportedMedia:
+      description: Unsafe JSON operations require Content-Type application/json.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: unsupported_media_type
+    CsrfMismatch:
+      description: Missing, mismatched, or stale CSRF proof; refresh CSRF before retrying.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: csrf_mismatch
+    Throttled:
+      description: Trusted-IP or per-account sliding-window rate limit exceeded.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: throttled
+    Unavailable:
+      description: Transient persistence or service failure; no diagnostic SQL or secrets exposed.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Error'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        const: unavailable
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+      pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+      description: Lowercase opaque UUID; never a display or reference sequence.
+    UtcInstant:
+      type: string
+      format: date-time
+      pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$
+      description: UTC RFC 3339 timestamp with six fractional digits and Z suffix.
+    StockQuantity:
+      type: string
+      pattern: ^(0|[1-9][0-9]{0,11})(\.[0-9]{1,6})?$
+      description: Canonical nonnegative decimal quantity string matching exact approved variant scale (0 to 6); never silently rounded.
+    PhpAmount:
+      type: string
+      pattern: ^(0|[1-9][0-9]{0,11})\.[0-9]{2}$
+      description: Canonical nonnegative PHP monetary string with exact two decimal places.
+    PercentDecimal:
+      type: string
+      pattern: ^(100\.00|(0|[1-9][0-9]?)\.[0-9]{2})$
+      description: Nonnegative percentage from 0.00 to 100.00 with exact two decimal places.
+    Duty:
+      type: string
+      enum:
+        - COMMITTEE_REQUESTER
+        - RF_APPROVER
+        - SALES_OFFICER
+        - SALES_REVIEWER
+        - FINANCE
+        - INVENTORY
+        - PURCHASING
+        - BUDGET_APPROVER
+        - RECEIVING
+        - DISPATCH
+        - BOOTH_CUSTODIAN
+        - BOOTH_CASHIER
+        - INDEPENDENT_REVIEWER
+        - CHAPTER_HEAD
+      description: Canonical Stage 1 14-duty vocabulary reused verbatim in Stage 4.
+    ActorSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+        - display_name
+      properties:
+        user_id:
+          $ref: '#/components/schemas/Uuid'
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+    Page:
+      type: object
+      additionalProperties: false
+      required:
+        - next_cursor
+        - snapshot_version
+      properties:
+        next_cursor:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 1024
+              pattern: \S
+            - type: 'null'
+        snapshot_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+    Error:
+      type: object
+      required:
+        - error
+        - request_id
+      additionalProperties: false
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          required:
+            - code
+            - message
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              pattern: ^[a-z][a-z0-9_]*$
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+    ValidationError:
+      type: object
+      required:
+        - error
+        - request_id
+      additionalProperties: false
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - fields
+          additionalProperties: false
+          properties:
+            code:
+              const: invalid_input
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+            fields:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required:
+                  - pointer
+                  - code
+                  - message
+                additionalProperties: false
+                properties:
+                  pointer:
+                    type: string
+                    pattern: ^(/([^~/]|~[01])*)*$
+                  code:
+                    enum:
+                      - required
+                      - invalid_format
+                      - too_long
+                      - unexpected_field
+                      - invalid_type
+                  message:
+                    type: string
+                    minLength: 1
+                    maxLength: 200
+    PolicySettingKey:
+      type: string
+      enum:
+        - quantity_scale
+        - valuation_rounding
+        - ipc_authorization
+        - rf_approval_route
+        - reference_series
+        - rop
+        - target_level
+        - price
+        - allocation_priority
+        - purchasing_quotation_policy
+        - da_authorization
+        - payment_accounts
+        - so_sales_policy
+        - booth_policy
+        - adj_operational_policy
+        - adj_financial_policy
+      description: Controlled Stage 1-4 policy setting keys; zero public HTTP policy-mutation routes.
+    SetupBlocker:
+      type: object
+      required:
+        - setting_key
+        - subject_id
+        - state
+        - approval_owner
+        - message
+      additionalProperties: false
+      properties:
+        setting_key:
+          $ref: '#/components/schemas/PolicySettingKey'
+        subject_id:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        state:
+          enum:
+            - missing
+            - unapproved
+            - not_effective
+            - expired
+        approval_owner:
+          enum:
+            - CHAPTER_HEAD
+            - FINANCE
+        message:
+          type: string
+          minLength: 1
+          maxLength: 200
+    SetupBlocked:
+      type: object
+      required:
+        - request_id
+        - error
+      additionalProperties: false
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - blockers
+          additionalProperties: false
+          properties:
+            code:
+              const: setup_blocked
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+            blockers:
+              type: array
+              minItems: 1
+              maxItems: 50
+              items:
+                $ref: '#/components/schemas/SetupBlocker'
+    Stage4ConflictCode:
+      type: string
+      enum:
+        - version_conflict
+        - material_version_conflict
+        - so_version_conflict
+        - action_key_conflict
+        - snapshot_stale
+        - invalid_transition
+        - target_locked
+        - setup_blocked
+        - evidence_missing
+        - evidence_invalid
+        - evidence_mismatch
+        - acknowledgment_missing
+        - reservation_ineligible
+        - reservation_conflict
+        - stock_held
+        - discount_policy_exceeded
+        - duplicate_payment_reference
+        - allocation_exceeds_credit
+        - insufficient_release_coverage
+        - so_funding_gate_unmet
+        - backorder_cost_review_required
+        - already_posted
+        - handover_unresolved
+        - booth_closure_blocked
+        - insufficient_booth_stock
+        - manual_or_range_overlap
+        - duplicate_manual_or_reference
+        - manual_or_out_of_range
+        - return_window_expired
+        - claim_quantity_exceeds_original
+        - dual_approval_incomplete
+        - additional_payment_unverified
+        - refund_exceeds_unconsumed_credit
+        - quarantine_disposition_pending
+        - supplier_followup_pending
+    Stage4Conflict:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - error
+        - failed_intent_committed
+        - current
+        - setup_blockers
+      properties:
+        request_id:
+          $ref: '#/components/schemas/Uuid'
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          properties:
+            code:
+              $ref: '#/components/schemas/Stage4ConflictCode'
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+        failed_intent_committed:
+          const: false
+        current:
+          type: 'null'
+          description: Baseline closed null slot; resource conflicts in Tickets 02-06 define typed closed current resource schemas or null.
+        setup_blockers:
+          type: array
+          minItems: 0
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/SetupBlocker'
+    SetupApproval:
+      type: object
+      required:
+        - id
+        - approver_id
+        - authority
+        - approved_at
+        - evidence_reference
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        approver_id:
+          $ref: '#/components/schemas/Uuid'
+        authority:
+          enum:
+            - PROVIDER_PROVISIONING
+            - PROVIDER_RECOVERY
+            - CHAPTER_HEAD
+            - FINANCE
+        approved_at:
+          $ref: '#/components/schemas/UtcInstant'
+        evidence_reference:
+          type: string
+          minLength: 1
+          maxLength: 200
+    BoundedRestriction:
+      type: object
+      additionalProperties: false
+      required:
+        - state
+        - allowed_uses
+        - event_ids
+        - requesting_unit_ids
+        - effective_from
+        - effective_until
+        - interpretation_id
+        - source_condition_reference
+      properties:
+        state:
+          type: string
+          enum:
+            - unrestricted
+            - bounded
+            - uninterpreted
+        allowed_uses:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+            enum:
+              - internal_use
+              - sale
+              - booth_custody
+        event_ids:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Uuid'
+        requesting_unit_ids:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Uuid'
+        effective_from:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        effective_until:
+          anyOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        interpretation_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        source_condition_reference:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 200
+            - type: 'null'
+      description: Verbatim Stage 1 BoundedRestriction vocabulary per ADR 0004.
+    OperationalReferenceSeriesFamily:
+      type: string
+      enum:
+        - '#/components/schemas/OpeningReferencePolicyValue'
+        - '#/components/schemas/RfReferenceSeriesPolicyValue'
+        - '#/components/schemas/IssueReferenceSeriesPolicyValue'
+        - '#/components/schemas/RepfReferenceSeriesPolicyValue'
+        - '#/components/schemas/PoReferenceSeriesPolicyValue'
+        - '#/components/schemas/DaReferenceSeriesPolicyValue'
+        - '#/components/schemas/SoReferenceSeriesPolicyValue'
+        - '#/components/schemas/DrReferenceSeriesPolicyValue'
+        - '#/components/schemas/BoothReferenceSeriesPolicyValue'
+        - '#/components/schemas/AdjReferenceSeriesPolicyValue'
+    FinancialReferenceSeriesFamily:
+      type: string
+      enum:
+        - '#/components/schemas/SiReferenceSeriesPolicyValue'
+        - '#/components/schemas/OrReferenceSeriesPolicyValue'
+        - '#/components/schemas/RfndReferenceSeriesPolicyValue'
+    ReferenceSeriesFamily:
+      type: string
+      enum:
+        - '#/components/schemas/OpeningReferencePolicyValue'
+        - '#/components/schemas/RfReferenceSeriesPolicyValue'
+        - '#/components/schemas/IssueReferenceSeriesPolicyValue'
+        - '#/components/schemas/RepfReferenceSeriesPolicyValue'
+        - '#/components/schemas/PoReferenceSeriesPolicyValue'
+        - '#/components/schemas/DaReferenceSeriesPolicyValue'
+        - '#/components/schemas/SoReferenceSeriesPolicyValue'
+        - '#/components/schemas/DrReferenceSeriesPolicyValue'
+        - '#/components/schemas/SiReferenceSeriesPolicyValue'
+        - '#/components/schemas/OrReferenceSeriesPolicyValue'
+        - '#/components/schemas/BoothReferenceSeriesPolicyValue'
+        - '#/components/schemas/AdjReferenceSeriesPolicyValue'
+        - '#/components/schemas/RfndReferenceSeriesPolicyValue'
+    OpeningReferencePolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - ipc_prefix
+        - rm_prefix
+        - minimum_digits
+      properties:
+        ipc_prefix:
+          type: string
+          minLength: 1
+          maxLength: 40
+        rm_prefix:
+          type: string
+          minLength: 1
+          maxLength: 40
+        minimum_digits:
+          type: integer
+          minimum: 1
+          maximum: 12
+      description: Shared chapter IPC/RM reference-series family inherited verbatim from Stage 1 and Stage 2.
+    RfReferenceSeriesPolicyValue:
+      type: object
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      additionalProperties: false
+      properties:
+        document_kind:
+          const: RF
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    IssueReferenceSeriesPolicyValue:
+      type: object
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      additionalProperties: false
+      properties:
+        document_kind:
+          const: IS_AR
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    RepfReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: REPF
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    PoReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: PO
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    DaReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: DA
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    SoReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: SO
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    DrReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: DR
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    SiReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: SI
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    OrReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: OR
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    BoothReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: BOOTH
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    AdjReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: ADJ
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    RfndReferenceSeriesPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - document_kind
+        - prefix
+        - year_basis
+        - sequence_width
+      properties:
+        document_kind:
+          const: RFND
+        prefix:
+          type: string
+          pattern: ^[A-Z0-9]{1,12}$
+        year_basis:
+          const: Asia/Manila
+        sequence_width:
+          type: integer
+          minimum: 6
+          maximum: 12
+    PaymentChannel:
+      type: string
+      enum:
+        - cash
+        - gcash
+    ApprovedPaymentAccountEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - payment_account_id
+        - channel
+        - account_code
+        - label
+        - treasury_or_account_holder
+        - masked_account_number
+        - active
+      properties:
+        payment_account_id:
+          $ref: '#/components/schemas/Uuid'
+        channel:
+          $ref: '#/components/schemas/PaymentChannel'
+        account_code:
+          type: string
+          pattern: ^[A-Z0-9_-]{2,40}$
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        treasury_or_account_holder:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        masked_account_number:
+          anyOf:
+            - type: string
+              minLength: 4
+              maxLength: 40
+              pattern: \S
+            - type: 'null'
+        active:
+          type: boolean
+      allOf:
+        - if:
+            properties:
+              channel:
+                const: gcash
+          then:
+            properties:
+              masked_account_number:
+                type: string
+                minLength: 4
+                maxLength: 40
+                pattern: \S
+        - if:
+            properties:
+              channel:
+                const: cash
+          then:
+            properties:
+              masked_account_number:
+                type: 'null'
+    PaymentAccountsPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - accounts
+      properties:
+        accounts:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ApprovedPaymentAccountEntry'
+    CataloguePricePolicyValue:
+      type: object
+      required:
+        - currency
+        - amount
+      additionalProperties: false
+      properties:
+        currency:
+          const: PHP
+        amount:
+          $ref: '#/components/schemas/PhpAmount'
+    CatalogueQuantityPolicyValue:
+      type: object
+      required:
+        - unit_id
+        - quantity_kind
+        - quantity_scale
+      additionalProperties: false
+      properties:
+        unit_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity_kind:
+          enum:
+            - piece
+            - kit
+            - measured
+        quantity_scale:
+          type: integer
+          minimum: 0
+          maximum: 6
+      allOf:
+        - if:
+            properties:
+              quantity_kind:
+                enum:
+                  - piece
+                  - kit
+          then:
+            properties:
+              quantity_scale:
+                const: 0
+    OpeningValuationPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - currency
+        - unit_value_scale
+        - rounding_mode
+        - round_at
+        - valuation_basis_reference
+      properties:
+        currency:
+          const: PHP
+        unit_value_scale:
+          const: 2
+        rounding_mode:
+          type: string
+          enum:
+            - half_up
+            - half_even
+            - down
+        round_at:
+          const: accepted_line
+        valuation_basis_reference:
+          type: string
+          minLength: 1
+          maxLength: 200
+    BoothPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - max_float_php
+        - default_remittance_window_hours
+        - allow_event_price_override
+        - require_finance_approval_for_price_override
+        - allow_manual_or_booklets
+        - max_manual_or_booklet_size
+        - require_independent_closeout_review
+      properties:
+        max_float_php:
+          $ref: '#/components/schemas/PhpAmount'
+        default_remittance_window_hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+        allow_event_price_override:
+          type: boolean
+        require_finance_approval_for_price_override:
+          const: true
+        allow_manual_or_booklets:
+          type: boolean
+        max_manual_or_booklet_size:
+          type: integer
+          minimum: 1
+          maximum: 5000
+        require_independent_closeout_review:
+          const: true
+    AdjOperationalPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - return_window_days
+        - ordinary_claim_approving_duties
+        - variance_fallback_approving_duties
+        - require_inspection_before_claim_approval
+        - require_recount_before_variance_approval
+      properties:
+        return_window_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+        ordinary_claim_approving_duties:
+          type: array
+          minItems: 1
+          maxItems: 14
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Duty'
+        variance_fallback_approving_duties:
+          type: array
+          minItems: 1
+          maxItems: 14
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Duty'
+          contains:
+            not:
+              enum:
+                - CHAPTER_HEAD
+                - FINANCE
+        require_inspection_before_claim_approval:
+          const: true
+        require_recount_before_variance_approval:
+          const: true
+    AdjFinancialPolicyValue:
+      type: object
+      additionalProperties: false
+      required:
+        - allow_booth_cash_refunds
+        - max_booth_cash_refund_php
+        - require_separate_refund_execution
+        - require_refund_execution_proof
+        - allowed_refund_disbursement_sources
+      properties:
+        allow_booth_cash_refunds:
+          type: boolean
+        max_booth_cash_refund_php:
+          $ref: '#/components/schemas/PhpAmount'
+        require_separate_refund_execution:
+          const: true
+        require_refund_execution_proof:
+          const: true
+        allowed_refund_disbursement_sources:
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - chapter_treasury
+              - booth_cash
+      allOf:
+        - if:
+            properties:
+              allow_booth_cash_refunds:
+                const: false
+          then:
+            properties:
+              max_booth_cash_refund_php:
+                const: '0.00'
+              allowed_refund_disbursement_sources:
+                items:
+                  const: chapter_treasury
+    RecordPolicyProcedure:
+      type: object
+      required:
+        - procedure_id
+        - action_key
+        - operator_id
+        - chapter_id
+        - target_id
+        - expected_version
+        - reason
+        - approvals
+        - input
+      additionalProperties: false
+      properties:
+        procedure_id:
+          const: recordPolicy
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        operator_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        target_id:
+          $ref: '#/components/schemas/Uuid'
+        expected_version:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        approvals:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/SetupApproval'
+        input:
+          type: object
+          required:
+            - setting_key
+            - subject_id
+            - ownership
+            - value
+            - value_schema_reference
+            - effective_from
+            - effective_until
+          additionalProperties: false
+          properties:
+            setting_key:
+              $ref: '#/components/schemas/PolicySettingKey'
+            subject_id:
+              oneOf:
+                - $ref: '#/components/schemas/Uuid'
+                - type: 'null'
+            ownership:
+              enum:
+                - operational
+                - financial
+            value:
+              type: string
+              minLength: 1
+              maxLength: 4000
+              description: Exact canonical compact JSON string validated against value_schema_reference.
+            value_schema_reference:
+              type: string
+              minLength: 1
+              maxLength: 200
+            effective_from:
+              $ref: '#/components/schemas/UtcInstant'
+            effective_until:
+              oneOf:
+                - $ref: '#/components/schemas/UtcInstant'
+                - type: 'null'
+          allOf:
+            - if:
+                properties:
+                  setting_key:
+                    enum:
+                      - valuation_rounding
+                      - price
+                      - payment_accounts
+                      - so_sales_policy
+                      - booth_policy
+                      - adj_financial_policy
+              then:
+                properties:
+                  ownership:
+                    const: financial
+            - if:
+                properties:
+                  setting_key:
+                    enum:
+                      - quantity_scale
+                      - ipc_authorization
+                      - rf_approval_route
+                      - rop
+                      - target_level
+                      - allocation_priority
+                      - purchasing_quotation_policy
+                      - da_authorization
+                      - adj_operational_policy
+              then:
+                properties:
+                  ownership:
+                    const: operational
+            - if:
+                properties:
+                  setting_key:
+                    const: reference_series
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    $ref: '#/components/schemas/ReferenceSeriesFamily'
+            - if:
+                properties:
+                  setting_key:
+                    const: reference_series
+                  value_schema_reference:
+                    $ref: '#/components/schemas/FinancialReferenceSeriesFamily'
+              then:
+                properties:
+                  ownership:
+                    const: financial
+            - if:
+                properties:
+                  setting_key:
+                    const: reference_series
+                  value_schema_reference:
+                    $ref: '#/components/schemas/OperationalReferenceSeriesFamily'
+              then:
+                properties:
+                  ownership:
+                    const: operational
+            - if:
+                properties:
+                  setting_key:
+                    const: payment_accounts
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    const: '#/components/schemas/PaymentAccountsPolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: booth_policy
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    const: '#/components/schemas/BoothPolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: adj_operational_policy
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    const: '#/components/schemas/AdjOperationalPolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: adj_financial_policy
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    const: '#/components/schemas/AdjFinancialPolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: price
+              then:
+                properties:
+                  subject_id:
+                    $ref: '#/components/schemas/Uuid'
+                  value_schema_reference:
+                    const: '#/components/schemas/CataloguePricePolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: quantity_scale
+              then:
+                properties:
+                  subject_id:
+                    $ref: '#/components/schemas/Uuid'
+                  value_schema_reference:
+                    const: '#/components/schemas/CatalogueQuantityPolicyValue'
+            - if:
+                properties:
+                  setting_key:
+                    const: valuation_rounding
+              then:
+                properties:
+                  subject_id:
+                    type: 'null'
+                  value_schema_reference:
+                    const: '#/components/schemas/OpeningValuationPolicyValue'
+      allOf:
+        - if:
+            properties:
+              input:
+                properties:
+                  ownership:
+                    const: financial
+          then:
+            properties:
+              approvals:
+                contains:
+                  properties:
+                    authority:
+                      const: FINANCE
+        - if:
+            properties:
+              input:
+                properties:
+                  ownership:
+                    const: operational
+          then:
+            properties:
+              approvals:
+                contains:
+                  properties:
+                    authority:
+                      const: CHAPTER_HEAD
+    ControlledSetupResult:
+      oneOf:
+        - type: object
+          required:
+            - outcome
+            - procedure_id
+            - action_key
+            - target_id
+            - version
+            - audit_id
+            - committed_at
+            - session_effect
+          additionalProperties: false
+          properties:
+            outcome:
+              enum:
+                - committed
+                - replayed
+            procedure_id:
+              enum:
+                - prepareAccount
+                - setAccountStatus
+                - prepareChapter
+                - setMembership
+                - setDuty
+                - setAlternate
+                - recordPolicy
+                - resetMfa
+            action_key:
+              $ref: '#/components/schemas/Uuid'
+            target_id:
+              $ref: '#/components/schemas/Uuid'
+            version:
+              type: integer
+              minimum: 1
+              maximum: 2147483647
+            audit_id:
+              $ref: '#/components/schemas/Uuid'
+            committed_at:
+              $ref: '#/components/schemas/UtcInstant'
+            session_effect:
+              enum:
+                - none
+                - recheck_authority
+                - revoke_all
+                - require_reenrollment
+        - type: object
+          required:
+            - outcome
+            - procedure_id
+            - action_key
+            - code
+            - audit_id
+          additionalProperties: false
+          properties:
+            outcome:
+              const: rejected
+            procedure_id:
+              enum:
+                - prepareAccount
+                - setAccountStatus
+                - prepareChapter
+                - setMembership
+                - setDuty
+                - setAlternate
+                - recordPolicy
+                - resetMfa
+            action_key:
+              $ref: '#/components/schemas/Uuid'
+            code:
+              enum:
+                - operator_denied
+                - approval_required
+                - identity_verification_required
+                - invalid_input
+                - version_conflict
+                - action_key_conflict
+                - setup_blocked
+                - unavailable
+            audit_id:
+              $ref: '#/components/schemas/Uuid'
+    EvidencePurpose:
+      type: string
+      enum:
+        - opening_receipt
+        - hold_clearance
+        - actual_issue
+        - quotation_attachment
+        - po_supplier_dr
+        - da_acknowledgment
+        - da_receipt
+        - donor_restriction_resolution
+        - receiving_discrepancy
+        - missing_source_hold
+        - payment_submission_proof
+        - payment_verification_proof
+        - customer_dr_acknowledgment
+        - so_buyer_acceptance_evidence
+        - booth_checkout_acknowledgment
+        - booth_return_acknowledgment
+        - adj_replacement_acknowledgment
+        - booth_manual_or
+        - booth_count_sheet
+        - booth_remittance_proof
+        - adj_claim_evidence
+        - adj_inspection_evidence
+        - adj_variance_count_sheet
+        - adj_quarantine_disposition
+        - refund_execution_proof
+        - supplier_followup_evidence
+      description: >-
+        Additive extension of Stage 1, Stage 2, and Stage 3 EvidencePurpose values with
+        the 12 Stage 4 purposes (3 dual-mode handover acknowledgments and 9 standard
+        PaperEvidence purposes). Uploaded and retrieved through Stage 1 /evidence* routes
+        and Stage 2-4 GET /candidates/evidence; verified internally via checkEvidenceBinding.
+    HandoverAcknowledgmentMode:
+      type: string
+      enum:
+        - canvas_signature
+        - signed_paper_scan
+      description: Dual-mode acknowledgment mode for booth checkout/return and ADJ replacement handovers.
+    CanvasStrokeMetadata:
+      type: object
+      additionalProperties: false
+      required:
+        - stroke_count
+        - point_count
+        - canvas_width_px
+        - canvas_height_px
+        - captured_duration_ms
+        - ink_coverage_ratio
+      properties:
+        stroke_count:
+          type: integer
+          minimum: 1
+          maximum: 5000
+        point_count:
+          type: integer
+          minimum: 2
+          maximum: 200000
+        canvas_width_px:
+          type: integer
+          minimum: 64
+          maximum: 4096
+        canvas_height_px:
+          type: integer
+          minimum: 32
+          maximum: 2048
+        captured_duration_ms:
+          type: integer
+          minimum: 1
+          maximum: 3600000
+        ink_coverage_ratio:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1
+    EvidenceTarget:
+      type: object
+      additionalProperties: false
+      required:
+        - purpose
+        - record_id
+      properties:
+        purpose:
+          $ref: '#/components/schemas/EvidencePurpose'
+        record_id:
+          $ref: '#/components/schemas/Uuid'
+    EvidenceSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - target
+        - material_version
+        - sha256
+      properties:
+        target:
+          $ref: '#/components/schemas/EvidenceTarget'
+        material_version:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+    EvidenceByteBinding:
+      type: object
+      additionalProperties: false
+      required:
+        - evidence_id
+        - version_id
+        - attachments
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Uuid'
+        version_id:
+          $ref: '#/components/schemas/Uuid'
+        attachments:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - attachment_id
+              - sha256
+            properties:
+              attachment_id:
+                $ref: '#/components/schemas/Uuid'
+              sha256:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+    EvidenceMatchAcknowledgment:
+      type: object
+      additionalProperties: false
+      required:
+        - acknowledgment_id
+        - matched_by
+        - matched_at
+        - recipient_id
+        - acknowledged_at
+        - snapshot
+        - bytes
+      properties:
+        acknowledgment_id:
+          $ref: '#/components/schemas/Uuid'
+        matched_by:
+          $ref: '#/components/schemas/Uuid'
+        matched_at:
+          $ref: '#/components/schemas/UtcInstant'
+        recipient_id:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        acknowledged_at:
+          $ref: '#/components/schemas/UtcInstant'
+        snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        bytes:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+    CheckEvidenceBindingInput:
+      type: object
+      additionalProperties: false
+      required:
+        - chapter_id
+        - actor_id
+        - snapshot
+        - required_bytes
+        - acknowledgment
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        snapshot:
+          $ref: '#/components/schemas/EvidenceSnapshot'
+        required_bytes:
+          oneOf:
+            - $ref: '#/components/schemas/EvidenceByteBinding'
+            - type: 'null'
+        acknowledgment:
+          oneOf:
+            - $ref: '#/components/schemas/EvidenceMatchAcknowledgment'
+            - type: 'null'
+    CheckEvidenceBindingResult:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - binding
+            - snapshot
+            - acknowledgment_id
+          properties:
+            outcome:
+              const: ready
+            binding:
+              $ref: '#/components/schemas/EvidenceByteBinding'
+            snapshot:
+              $ref: '#/components/schemas/EvidenceSnapshot'
+            acknowledgment_id:
+              $ref: '#/components/schemas/Uuid'
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - reason
+          properties:
+            outcome:
+              const: missing
+            reason:
+              enum:
+                - evidence_missing
+                - acknowledgment_missing
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - reason
+          properties:
+            outcome:
+              const: invalid
+            reason:
+              enum:
+                - object_missing
+                - integrity_failed
+                - unsafe_content
+        - type: object
+          additionalProperties: false
+          required:
+            - outcome
+            - reason
+          properties:
+            outcome:
+              const: mismatched
+            reason:
+              enum:
+                - target_mismatch
+                - snapshot_changed
+                - superseded_version
+                - bytes_changed
+                - acknowledgment_invalid
+    EvidenceCandidateAttachment:
+      type: object
+      additionalProperties: false
+      required:
+        - attachment_id
+        - position
+        - media_type
+        - byte_length
+        - sha256
+      properties:
+        attachment_id:
+          $ref: '#/components/schemas/Uuid'
+        position:
+          type: integer
+          minimum: 1
+          maximum: 20
+        media_type:
+          type: string
+          enum:
+            - application/pdf
+            - image/png
+            - image/jpeg
+        byte_length:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+    EvidenceCandidate:
+      type: object
+      additionalProperties: false
+      required:
+        - evidence_id
+        - chapter_id
+        - target
+        - version_id
+        - version
+        - technical_state
+        - uploaded_by
+        - uploaded_by_name
+        - uploaded_by_public_id
+        - uploaded_at
+        - replacement_reason
+        - attachments
+      properties:
+        evidence_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        target:
+          $ref: '#/components/schemas/EvidenceTarget'
+        version_id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        technical_state:
+          const: ready
+        uploaded_by:
+          $ref: '#/components/schemas/Uuid'
+        uploaded_by_name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        uploaded_by_public_id:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        uploaded_at:
+          $ref: '#/components/schemas/UtcInstant'
+        replacement_reason:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+        attachments:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/EvidenceCandidateAttachment'
+    EvidenceCandidateList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/EvidenceCandidate'
+        page:
+          $ref: '#/components/schemas/Page'
+    RecoveryResourceSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - resource_id
+        - reference_number
+        - status
+        - version
+        - material_version
+      properties:
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        reference_number:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 64
+              pattern: \S
+            - type: 'null'
+        status:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[a-z][a-z0-9_]*$
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 2147483647
+            - type: 'null'
+      description: Closed baseline recovery summary scaffold; Tickets 02-06 replace or narrow with typed resource schemas.
+    BoothOperationName:
+      type: string
+      enum:
+        - createBooth
+        - replaceBooth
+        - submitBooth
+        - approveBoothOperational
+        - approveBoothFinancial
+        - returnBoothForRevision
+        - reviseBooth
+        - cancelBooth
+        - closeBooth
+        - prepareBoothCheckout
+        - matchBoothCheckoutAcknowledgment
+        - postBoothCheckout
+        - cancelBoothCheckout
+        - recordBoothLiveSale
+        - allocateBoothManualOrBook
+        - voidBoothManualOrReceipt
+        - reconcileBoothManualOrBook
+        - recordBoothManualSale
+        - recordBoothFloatMovement
+        - recordBoothClosingCount
+        - prepareBoothReturn
+        - matchBoothReturnAcknowledgment
+        - postBoothReturn
+        - cancelBoothReturn
+        - recordBoothRemittance
+        - recordBoothCloseoutReview
+    BoothOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          $ref: '#/components/schemas/BoothOperationName'
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          enum:
+            - booth
+            - booth_checkout
+            - booth_sale
+            - booth_manual_or_book
+            - booth_float_movement
+            - booth_count
+            - booth_return
+            - booth_remittance
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 2147483647
+            - type: 'null'
+        status_code:
+          type: integer
+          enum:
+            - 200
+            - 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/RecoveryResourceSummary'
+    BoothOperationResult:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/BoothOperationReceipt'
+    AdjOperationName:
+      type: string
+      enum:
+        - createAdj
+        - replaceAdj
+        - submitAdj
+        - recordAdjInspection
+        - recordAdjRecount
+        - approveAdj
+        - returnAdjForRevision
+        - rejectAdj
+        - reviseAdj
+        - postAdj
+        - prepareAdjReplacementHandover
+        - matchAdjReplacementAcknowledgment
+        - postAdjReplacementHandover
+        - recordAdjQuarantineDisposition
+        - cancelAdj
+    AdjOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          $ref: '#/components/schemas/AdjOperationName'
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          const: adj
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status_code:
+          type: integer
+          enum:
+            - 200
+            - 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/RecoveryResourceSummary'
+    AdjOperationResult:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/AdjOperationReceipt'
+    FinanceOperationName:
+      type: string
+      enum:
+        - issueSalesInvoice
+        - recordSalesInvoiceAdjustment
+        - recordPaymentSubmission
+        - verifyPaymentAndIssueOr
+        - rejectPaymentSubmission
+        - allocatePaymentCredit
+        - approveBackorderProcurementCost
+        - resolveBackorderCostExceedance
+        - createFinancialResolution
+        - approveFinancialResolution
+        - rejectFinancialResolution
+        - executeFinancialResolution
+        - collectUnequalExchangePayment
+      description: Additive extension of Stage 3 FinanceOperationName with Stage 4 FinancialResolution mutations.
+    FinanceOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          $ref: '#/components/schemas/FinanceOperationName'
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          enum:
+            - sales_invoice
+            - payment
+            - backorder_cost_decision
+            - financial_resolution
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 2147483647
+            - type: 'null'
+        status_code:
+          type: integer
+          enum:
+            - 200
+            - 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/RecoveryResourceSummary'
+    FinanceOperationResult:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/FinanceOperationReceipt'
+    ProcurementOperationName:
+      type: string
+      enum:
+        - createRepf
+        - replaceRepf
+        - submitRepf
+        - reviewRepfBudget
+        - resumeRepfReview
+        - reviseRepf
+        - cancelRepf
+        - createRepfQuotation
+        - replaceRepfQuotation
+        - deleteRepfQuotation
+        - recordSupplierSelection
+        - createPurchaseOrder
+        - replacePurchaseOrder
+        - submitPurchaseOrder
+        - approvePurchaseOrder
+        - returnPurchaseOrder
+        - rejectPurchaseOrder
+        - recordPurchaseOrderAcknowledgment
+        - proposePurchaseOrderAmendment
+        - approvePurchaseOrderAmendment
+        - closeShortPurchaseOrder
+        - cancelPurchaseOrder
+        - createSupplierFollowup
+        - recordSupplierFollowupContact
+        - resolveSupplierFollowup
+      description: Additive extension of Stage 2 ProcurementOperationName with Stage 4 SupplierFollowup mutations.
+    ProcurementOperationReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - operation_id
+        - chapter_id
+        - actor_id
+        - operation_name
+        - action_key
+        - resource_kind
+        - resource_id
+        - committed_version
+        - committed_material_version
+        - status_code
+        - committed_at
+        - outcome
+        - result
+      properties:
+        operation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        operation_name:
+          $ref: '#/components/schemas/ProcurementOperationName'
+        action_key:
+          $ref: '#/components/schemas/Uuid'
+        resource_kind:
+          enum:
+            - repf
+            - quotation
+            - quotation_deletion
+            - supplier_selection
+            - purchase_order
+            - purchase_order_amendment
+            - supplier_followup
+        resource_id:
+          $ref: '#/components/schemas/Uuid'
+        committed_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        committed_material_version:
+          anyOf:
+            - type: integer
+              minimum: 1
+              maximum: 2147483647
+            - type: 'null'
+        status_code:
+          type: integer
+          enum:
+            - 200
+            - 201
+        committed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        outcome:
+          const: committed
+        result:
+          $ref: '#/components/schemas/RecoveryResourceSummary'
+    ProcurementOperationResult:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/ProcurementOperationReceipt'

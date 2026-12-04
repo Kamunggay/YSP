@@ -1,0 +1,92 @@
+# Stage 4 canonical operation agreement
+
+Specification: [#51](https://github.com/Kamunggay/YSP/issues/51), Ticket `01` (`stage4-contracts-01` baseline). Candidate for Efren's consequential-boundary review, Glenn's UI/query consumer review, and Leader's coordination review; automated contract validation does not constitute human sign-off. Source PRD, TRD (including Appendices C and D), `APP-FLOW.md`, `MVP-DELIVERY-SCOPE.md`, `MVP-IMPLEMENTATION-PLAN.md`, ADR 0001, ADR 0002, ADR 0004, ADR 0005, `CONTEXT.md`, and `GLOSSARY.md` retain governing authority.
+
+This baseline slice delivers only the canonical Stage 4 OpenAPI 3.1.1 specification (`openapi.yaml`), worked examples (`examples.yaml`), standards-aware validator (`validate.py`), pinned dependency list (`validation-requirements.txt`), and this normative operation agreement. Zero Laravel runtime code, database migrations, React UI components, or CI workflow changes are included.
+
+## 1. Shared Stage 1, Stage 2 & Stage 3 conventions inherited verbatim
+
+All Stage 4 routes live under `/api/v1/chapters/{chapter_id}/...` and reuse Stage 1, Stage 2, and Stage 3 transport and authority rules verbatim:
+
+| Concern | Verbatim rule carried into Stage 4 |
+| --- | --- |
+| Session & CSRF security | Same-origin `ysp_session` cookie + full MFA (`browserSession`) on all protected routes; exact configured `Origin` + URL-decoded `X-XSRF-TOKEN` (`csrfProof`) on all unsafe methods (`419 csrf_mismatch`, `415 unsupported_media_type`). Zero bearer tokens or client-selectable roles. |
+| Caching & Print CSP | `Cache-Control: no-store` on every response, including errors, `204`, and `/print` HTML views (`PrintCsp` + `NoSniff`, omitting raw evidence URLs and signature images). |
+| Idempotency & optimistic concurrency | Unsafe mutations require `X-Action-Key` UUID scoped to `chapter + immutable actor + operationId` with RFC 8785 canonical validated payload fingerprinting, emit `X-Action-Replayed: true\|false`, replay authorized identical repeats before version/state checks, and return `409 action_key_conflict` on changed payloads. Rejected/rolled-back writes leave keys unconsumed; `expected_version` / `expected_material_version` are checked under commit locks, and material edits invalidate prior acknowledgments. |
+| Pagination | `limit` integer `1..100` (default `25`), opaque 5-minute snapshot-bound `cursor` (`page: {next_cursor, snapshot_version}`). Expired or mutated snapshot returns `409 snapshot_stale`; unknown, repeated, or malformed selectors return `400 invalid_selector`. |
+| Scalars & closed objects | Lowercase `Uuid`, UTC `UtcInstant` (`YYYY-MM-DDTHH:MM:SS.ffffffZ`, displayed in `Asia/Manila`), nonnegative exact variant-scale `StockQuantity` (`0..6`, zero silent rounding), two-decimal `PhpAmount`, `PercentDecimal`, Stage 1 `BoundedRestriction` (ADR 0004), closed schemas (`additionalProperties: false`), anchor-free YAML. |
+| Error & blocker envelopes | Closed `Error`, `ValidationError` (`code: invalid_input`, RFC 6901 pointers, `fields[*].code` in `{required, invalid_format, too_long, unexpected_field, invalid_type}`), `SetupBlocked` (`error.blockers: SetupBlocker[]`), and `Stage4Conflict` (`failed_intent_committed: false`, authorized `current` or `null`, `setup_blockers`). Uniform `404` (`chapter_not_found`, `resource_not_found`, `operation_not_found`) after current chapter admission. |
+| Canonical 14-duty vocabulary | Reuses Stage 1's 14 `Duty` values verbatim (`COMMITTEE_REQUESTER`, `RF_APPROVER`, `SALES_OFFICER`, `SALES_REVIEWER`, `FINANCE`, `INVENTORY`, `PURCHASING`, `BUDGET_APPROVER`, `RECEIVING`, `DISPATCH`, `BOOTH_CUSTODIAN`, `BOOTH_CASHIER`, `INDEPENDENT_REVIEWER`, `CHAPTER_HEAD`). |
+
+## 2. Explicit Stage 1–3 compatibility and out-of-scope boundaries
+
+- **Stage 1, Stage 2 & Stage 3 preservation (`x-stage1-stage2-stage3-compatibility`):** All existing Stage 1, Stage 2, and Stage 3 operations remain intact unless extended strictly additively:
+  - Ticket 01 extends Stage 1 `/evidence*` and Stage 2/3 `GET /candidates/evidence` additively with 12 Stage 4 `EvidencePurpose` values (`listEvidenceCandidates`), extends Stage 3 `/finance-operations/*` additively with Stage 4 `FinancialResolution` operations, and extends Stage 2 `/procurement-operations/*` additively with Stage 4 `SupplierFollowup` operations.
+  - Subsequent Stage 4 tickets extend Stage 1 `/internal-rfs*` (`purpose: booth_checkout`, `booth_id`), Stage 2/3 `GET /alerts`, Stage 3 `GET /reports/finance[/print]`, and Stage 2 `GET /reports/control[/print]` additively.
+- **Forbidden scope (`x-stage4-deferred-reporting` and non-Stage-4 exclusions):** Stage 5 full regression, multi-laptop presentation rehearsal, acceptance dossier assembly, and host/tunnel/restart procedures are excluded. Binary PDF generation and CSV export streaming (`RPT-07`) remain deferred (`binary_pdf_export_permitted: false`, `csv_export_permitted: false`). Public HTTP policy-mutation routes, public readiness-token routes, source-free public inventory/finance/ADJ posting routes, and public HTTP test-clock bypasses are strictly forbidden.
+
+## 3. Team ownership boundaries and non-negotiable Stage 4 rules
+
+| Workstream / Slice | Backend owner | UI / caller consumer | Reviewers |
+| --- | --- | --- | --- |
+| CLI `recordPolicy` extensions (`BOOTH`, `ADJ`, `RFND`, `booth_policy`, `adj_operational_policy`, `adj_financial_policy`) | Leader | Efren, Glenn consume resulting `SetupBlocker`s only | Efren, Glenn |
+| Additive `EvidencePurpose` (`listEvidenceCandidates`) & verbatim `checkEvidenceBinding` | Leader | Glenn dual-mode/paper uploader UI; Efren booth, ADJ, financial, and supplier consumers | Efren, Glenn |
+| `/booth-operations/*` recovery & Booths, Checkouts, Live/Manual Sales, Float, Counts, Returns, Remittances, Closure | Efren | Glenn UI & scoped `GET /booths/{booth_id}/eligible-stock` | Glenn, Leader |
+| `/adj-operations/*` recovery & Unified ADJ Register, Inspection/Recount, Approvals, Replacements, Quarantine | Efren | Glenn Stage 4 ADJ UI | Glenn, Leader |
+| Extended `/finance-operations/*` recovery & Financial Resolutions / Refunds / Unequal-Exchange Extra Payments | Efren | Glenn Financial Resolution UI | Glenn, Leader |
+| Extended `/procurement-operations/*` recovery & `/supplier-followups*` (`checkAndLinkSupplierCommitment`) | Leader | Glenn Supplier Follow-Up UI | Efren, Glenn |
+| Extended `GET /alerts`, extended `GET /reports/control[/print]`, Reverb outbox & canonical contract coordination | Leader | Glenn Alerts/Control/Notifications UI | Efren, Glenn |
+| `GET /reports/booths[/print]`, extended `GET /reports/finance[/print]`, candidate pickers (`booths`, `claim-sources`, `financial-obligations`) | Efren | Glenn Reports & Picker UI | Glenn, Leader |
+| Additive Stage 1 `/internal-rfs*` (`booth_checkout`), `GET /booths/{booth_id}/eligible-stock`, Stage 4 primary UI | Glenn | Officer browser sessions | Efren, Leader |
+
+**Non-negotiable Stage 4 business controls enforced across all tickets:**
+- **Branch-specific ADJ vs. `GOV-06` dual approval:** Ordinary customer returns/exchanges do **not** require universal dual Chapter Head/Finance approval; count variances and booth damage **do** require `GOV-06` dual independent `CHAPTER_HEAD` + `FINANCE` approval (with distinct second-approver fallback on role overlap) blocking preparer and affected custodian in every slot (`403 independence_required`).
+- **Track 1 vs. Track 2 claim evidence:** Track 1 claims (`OR + signed Customer DR`) and Track 2 booth claims (`booth OR`) remain strictly distinct; nondefective returns are never auto-treated as resalable (`resalable + unsalable_nondefective + defective == claimed`).
+- **Single custody/stockroom accounting & float isolation:** Booth checkout transfers `STOCKROOM -> BOOTH` once; live and manual booth sales debit `BOOTH` custody once with zero second stockroom deduction; cash float movements are never revenue and are reconciled independently from sales cash and GCash.
+- **Separate refund approval and execution:** `FINANCE` approval (`approved_pending_execution`) is strictly separated from actual execution (`executed`, once-only `RFND` reference, `refund_execution_proof`, `adjustPaymentCoverageForRefund`), and Stage 3 funded-cancellation obligations clear only when both money and Leader `SupplierFollowup` resolve.
+
+## 4. Controlled CLI-only `recordPolicy` extensions and reused policies
+
+Zero public HTTP routes exist for `recordPolicy`. Missing, unapproved, future-effective, or expired policies block affected operations with `409 setup_blocked` (`SetupBlocker[]`) and zero silent defaults.
+
+| Policy setting (`setting_key`) | Scope & `ownership` | Required `approval_owner` | Schema & Ticket 01 contract |
+| --- | --- | --- | --- |
+| `reference_series` (`BOOTH`) | Chapter, `operational` | `CHAPTER_HEAD` | `BoothReferenceSeriesPolicyValue` (`document_kind: BOOTH`, `Asia/Manila` yearly series, `6..12` width). |
+| `reference_series` (`ADJ`) | Chapter, `operational` | `CHAPTER_HEAD` | `AdjReferenceSeriesPolicyValue` (`document_kind: ADJ`, `Asia/Manila` yearly series, `6..12` width). |
+| `reference_series` (`RFND`) | Chapter, `financial` | `FINANCE` | `RfndReferenceSeriesPolicyValue` (`document_kind: RFND`, `Asia/Manila` yearly series, `6..12` width). |
+| `booth_policy` | Chapter, `financial` | `FINANCE` | `BoothPolicyValue`: `max_float_php`, `default_remittance_window_hours` (`1..168`), `allow_event_price_override`, `require_finance_approval_for_price_override: true`, `allow_manual_or_booklets`, `max_manual_or_booklet_size` (`1..5000`), `require_independent_closeout_review: true`. |
+| `adj_operational_policy` | Chapter, `operational` | `CHAPTER_HEAD` | `AdjOperationalPolicyValue`: `return_window_days` (`1..365`), `ordinary_claim_approving_duties`, `variance_fallback_approving_duties` (must include at least one duty outside `{CHAPTER_HEAD, FINANCE}`), `require_inspection_before_claim_approval: true`, `require_recount_before_variance_approval: true`. |
+| `adj_financial_policy` | Chapter, `financial` | `FINANCE` | `AdjFinancialPolicyValue`: `allow_booth_cash_refunds`, `max_booth_cash_refund_php`, `require_separate_refund_execution: true`, `require_refund_execution_proof: true`, `allowed_refund_disbursement_sources` (`chapter_treasury` / `booth_cash`; when `allow_booth_cash_refunds: false`, max must be `"0.00"` and `booth_cash` excluded). |
+| `IS_AR`, `price`, `quantity_scale`, `valuation_rounding` | Reused Stage 1 | Stage 1 owner (`CHAPTER_HEAD` / `FINANCE`) | Reused verbatim (`IssueReferenceSeriesPolicyValue`, `CataloguePricePolicyValue`, `CatalogueQuantityPolicyValue`, `OpeningValuationPolicyValue`) for booth checkout/return `IS_AR`, approved event unit prices, exact variant scales, and PHP rounding. |
+| `OR`, `payment_accounts` | Reused Stage 3 | `FINANCE` | Reused verbatim (`OrReferenceSeriesPolicyValue`, `PaymentAccountsPolicyValue`) for booth live sales, unequal-exchange extra payments, and approved cash/official-GCash channels. |
+
+## 5. Additive `EvidencePurpose` and verbatim `checkEvidenceBinding`
+
+Stage 4 extends `EvidencePurpose` additively on Stage 1 `/evidence*` and Stage 2/3 `GET /candidates/evidence` with 12 purposes (bringing the closed enum to 26 values total), while preserving all 14 Stage 1–3 purposes and Leader's internal `checkEvidenceBinding` participant with zero public readiness-token HTTP routes:
+
+- **3 dual-mode handover acknowledgment purposes** (supporting `HandoverAcknowledgmentMode`: on-device `canvas_signature` PNG with non-empty `CanvasStrokeMetadata` OR `signed_paper_scan`):
+  - `booth_checkout_acknowledgment` (`Efren`, `BOOTH_CUSTODIAN` receipt at booth checkout)
+  - `booth_return_acknowledgment` (`Efren`, `INVENTORY` receipt at usable booth return)
+  - `adj_replacement_acknowledgment` (`Efren`, recipient replacement handover receipt)
+- **9 standard `PaperEvidence` purposes:**
+  - `booth_manual_or`, `booth_count_sheet`, `booth_remittance_proof`, `adj_claim_evidence`, `adj_inspection_evidence`, `adj_variance_count_sheet`, `adj_quarantine_disposition`, `refund_execution_proof`, `supplier_followup_evidence`.
+
+Every `GET /candidates/evidence` page and every consuming submission rechecks active chapter membership, current duty and subject-read authority, parent record ownership/eligibility, purpose match, exact evidence version/bytes (`version_id`, attachment `sha256`), and binding freshness; revoked, superseded, cross-chapter, foreign-parent, or unready evidence is excluded on read and rejected on submission.
+
+## 6. Action-receipt recovery scaffolds
+
+Safe `GET` recovery routes (`by-key` declared before `{operation_id}`) expose only committed immutable receipts (`BoothOperationResult`, `AdjOperationResult`, `FinanceOperationResult`, `ProcurementOperationResult`) strictly to the **original immutable actor** who still holds current chapter membership, the recovery read duty (`booth_operations.read`, `adj_operations.read`, `finance_operations.read`, or `repf.read`), and the originating mutation's current required duty:
+- `/booth-operations/by-key` & `/booth-operations/{operation_id}` (`Efren`, `booth_operations.read`)
+- `/adj-operations/by-key` & `/adj-operations/{operation_id}` (`Efren`, `adj_operations.read`)
+- `/finance-operations/by-key` & `/finance-operations/{operation_id}` (`Efren`, `finance_operations.read` — extended with Stage 4 `FinancialResolution` ops)
+- `/procurement-operations/by-key` & `/procurement-operations/{operation_id}` (`Leader`, `repf.read` — extended with Stage 4 `SupplierFollowup` ops)
+
+Unknown, in-flight, foreign-chapter, or other-actor requests return uniform `404 operation_not_found`. Query strings containing `action_key` must never be logged.
+
+## 7. Requirement traceability and downstream acceptance obligations
+
+| Requirement | Baseline contract coverage and downstream acceptance obligation |
+| --- | --- |
+| `DOC-01`–`DOC-11`, `SEC-01`–`SEC-03` | `browserSession` + `csrfProof`, `Cache-Control: no-store`, `X-Action-Key` + strict `/booth-operations/*`, `/adj-operations/*`, `/finance-operations/*`, `/procurement-operations/*` recovery (zero `action_key` logging), additive `EvidencePurpose` + `checkEvidenceBinding`, closed Draft 2020-12 schemas, and uniform `404` anti-enumeration. |
+| `GOV-05`–`GOV-07` | Canonical 14-duty `x-stage4-action-duties`, CLI-only `recordPolicy` (`BOOTH`/`ADJ`/`RFND`/`booth_policy`/`adj_operational_policy`/`adj_financial_policy`), `409 setup_blocked`, and `Stage4Conflict` (`failed_intent_committed: false`). |
+| `BTH-01`–`BTH-14`, `ADJ-01`–`ADJ-10`, `PAY-09`–`PAY-12`, `RPT-01`/`03`/`05`/`06` | Governed by Ticket 01 baseline policies, evidence/acknowledgment primitives, and recovery endpoints; downstream HTTP/MySQL acceptance tests (`AC-05`, `AC-06`, `AC-13`, `AC-17`, `AC-18`, `AC-20`, `ADD-AC-07`, `ADD-AC-08`, `ADD-AC-10`) must provision setup solely via CLI `recordPolicy` and multi-laptop HTTPS/WSS UI verification must exercise zero raw UUID/version/hash copying. |
