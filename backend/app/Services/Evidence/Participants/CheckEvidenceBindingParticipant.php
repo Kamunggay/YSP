@@ -43,6 +43,12 @@ class CheckEvidenceBindingParticipant
             return ['outcome' => 'mismatched', 'reason' => 'bytes_changed'];
         }
         $blobs = $record->exactVersion($versionId);
+        if ($mediaType === null) {
+            [, $reason] = $this->store->checkVersion($blobs);
+            if ($reason !== null) {
+                return ['outcome' => 'invalid', 'reason' => $reason];
+            }
+        }
 
         $targetMatches = $record->purpose === ($snapshot['target']['purpose'] ?? null)
             && $record->record_id === ($snapshot['target']['record_id'] ?? null);
@@ -73,15 +79,19 @@ class CheckEvidenceBindingParticipant
             return ['outcome' => 'mismatched', 'reason' => 'acknowledgment_invalid'];
         }
 
-        if ($mediaType !== null && $record->technical_state !== 'ready') {
-            return ['outcome' => 'invalid', 'reason' => 'unsafe_content'];
-        }
+        if ($mediaType !== null) {
+            if ($record->technical_state !== 'ready') {
+                return ['outcome' => 'invalid', 'reason' => 'unsafe_content'];
+            }
 
-        [, $reason] = $this->store->checkVersion($blobs, accept: $mediaType === null ? null
-            : static fn (EvidenceBlob $blob, string $bytes): bool => $blob->mime_type === $mediaType
-                && (! $canvas || ($mediaType === 'image/png' && PaperEvidenceContent::hasCanvasInk($bytes))));
-        if ($reason !== null) {
-            return ['outcome' => 'invalid', 'reason' => $reason];
+            [, $reason] = $this->store->checkVersion(
+                $blobs,
+                accept: static fn (EvidenceBlob $blob, string $bytes): bool => $blob->mime_type === $mediaType
+                    && (! $canvas || ($mediaType === 'image/png' && PaperEvidenceContent::hasCanvasInk($bytes))),
+            );
+            if ($reason !== null) {
+                return ['outcome' => 'invalid', 'reason' => $reason];
+            }
         }
 
         return ['outcome' => 'ready', 'binding' => $binding, 'snapshot' => $snapshot, 'acknowledgment_id' => $acknowledgment['acknowledgment_id']];
