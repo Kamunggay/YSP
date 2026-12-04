@@ -25,6 +25,19 @@ final class CustomerReleaseInput
 
     public const RECONCILIATION_FINDINGS = ['no_handover', 'handed_over_unposted', 'committed', 'disputed'];
 
+    public static function postRules(): array
+    {
+        $version = ['required', 'integer:strict', 'between:1,2147483647'];
+
+        return [
+            'expected_version' => $version,
+            'expected_material_version' => $version,
+            'expected_so_version' => $version,
+            'expected_so_material_version' => $version,
+            'acknowledgment_id' => ['required', 'string', 'regex:'.AuthInput::UUID],
+        ];
+    }
+
     public static function write(Request $request, string $operation): array
     {
         [, $payload] = OpeningDraftInput::parseWrite($request, static function (stdClass $raw, array &$errors) use ($operation): array {
@@ -108,13 +121,7 @@ final class CustomerReleaseInput
                     'matches_recipient_proof' => ['required', 'boolean:strict', 'accepted'],
                 ];
             } elseif ($operation === 'postCustomerRelease') {
-                $rules = [
-                    'expected_version' => $version,
-                    'expected_material_version' => $version,
-                    'expected_so_version' => $version,
-                    'expected_so_material_version' => $version,
-                    'acknowledgment_id' => ['required', ...$uuid],
-                ];
+                $rules = self::postRules();
             } elseif ($operation === 'recordCustomerReleaseReconciliation') {
                 $rules = [
                     'expected_version' => $version,
@@ -170,9 +177,10 @@ final class CustomerReleaseInput
                     if ($media !== 'image/png') {
                         $errors[] = RepfInput::field('/attachment_media_type', 'Canvas signature requires image/png media type.', 'invalid_format');
                     }
-                    if (! is_array($strokes)) {
-                        $errors[] = RepfInput::field('/canvas_stroke_metadata', 'Canvas signature requires non-empty stroke metadata.', 'required');
-                    } else {
+                    if (is_array($strokes) && isset($strokes['ink_coverage_ratio']) && is_string($strokes['ink_coverage_ratio'])) {
+                        $errors[] = RepfInput::field('/canvas_stroke_metadata/ink_coverage_ratio', 'Ink coverage ratio must be a number.', 'invalid_type');
+                    }
+                    if (is_array($strokes)) {
                         foreach (['stroke_count', 'point_count', 'canvas_width_px', 'canvas_height_px', 'captured_duration_ms', 'ink_coverage_ratio'] as $sk) {
                             if (! array_key_exists($sk, $strokes)) {
                                 $errors[] = RepfInput::field("/canvas_stroke_metadata/{$sk}", "{$sk} is required.", 'required');

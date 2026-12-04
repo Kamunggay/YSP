@@ -16,6 +16,7 @@ use App\Models\CustomerReleaseMovement;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\InventoryLot;
+use App\Models\EvidenceBlob;
 use App\Models\Payment;
 use App\Models\PaymentCreditAllocation;
 use App\Models\PolicyRecord;
@@ -199,37 +200,120 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'invalid_input');
 
+        $validStrokes = [
+            'stroke_count' => 3,
+            'point_count' => 42,
+            'canvas_width_px' => 64,
+            'canvas_height_px' => 32,
+            'captured_duration_ms' => 1200,
+            'ink_coverage_ratio' => 0.15,
+        ];
+        $canvas = [
+            'expected_version' => 1,
+            'expected_material_version' => 1,
+            'expected_snapshot' => $snap1,
+            'evidence' => $pngUpload,
+            'capture_mode' => 'canvas_signature',
+            'attachment_media_type' => 'image/png',
+            'canvas_stroke_metadata' => $validStrokes,
+            'handed_over_at' => '2026-12-04T02:00:00.123456Z',
+            'acknowledged_at' => '2026-12-04T02:01:00.654321Z',
+            'matches_recipient_proof' => true,
+        ];
+        $this->sendRawMultipartPaper(
+            "/api/v1/chapters/{$this->chapterId}/evidence/{$pngUpload['evidence_id']}/versions",
+            $this->dispatchId,
+            (string) Str::uuid(),
+            ['expected_version' => '1', 'reason' => 'Capture a clearer signature'],
+            [['filename' => 'replacement.png', 'media_type' => 'image/png', 'bytes' => $pngBytes]],
+        )->assertCreated();
+
+        $blank = $this->uploadEvidence($rel1Id, 'blank.png', 'image/png', $this->validPngBytes(false));
+        $differentParent = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $res->id, '2', '1'))
+            ->assertCreated();
+        $wrong = $this->uploadEvidence($differentParent->json('data.id'), 'wrong.png', 'image/png', $pngBytes);
+        $ink = $this->uploadEvidence($rel1Id, 'ink.png', 'image/png', $pngBytes);
+        $changedBytes = $ink;
+        $changedBytes['attachments'][0]['sha256'] = str_repeat('0', 64);
+        foreach ([
+            ['evidence' => $blank],
+            ['evidence' => $wrong],
+            ['evidence' => $pngUpload],
+            ['evidence' => $changedBytes],
+            ['evidence' => $ink, 'capture_mode' => 'signed_paper_scan', 'attachment_media_type' => 'image/jpeg', 'canvas_stroke_metadata' => null],
+        ] as $changes) {
+            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+                ->postJson("{$base}/customer-releases/{$rel1Id}/acknowledgments", $changes + $canvas)
+                ->assertConflict()
+                ->assertJsonPath('error.code', 'evidence_mismatch')
+                ->assertJsonPath('current.version', 1)
+                ->assertJsonPath('current.acknowledgment', null)
+                ->assertJsonPath('failed_intent_committed', false);
+        }
+
         // Method A (canvas_signature PNG) succeeds
         $ack1 = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
-            ->postJson("{$base}/customer-releases/{$rel1Id}/acknowledgments", [
-                'expected_version' => 1,
-                'expected_material_version' => 1,
-                'expected_snapshot' => $snap1,
-                'evidence' => $pngUpload,
-                'capture_mode' => 'canvas_signature',
-                'attachment_media_type' => 'image/png',
-                'canvas_stroke_metadata' => [
-                    'stroke_count' => 3,
-                    'point_count' => 42,
-                    'canvas_width_px' => 320,
-                    'canvas_height_px' => 140,
-                    'captured_duration_ms' => 1200,
-                    'ink_coverage_ratio' => 0.15,
-                ],
-                'handed_over_at' => '2026-12-04T02:00:00.000000Z',
-                'acknowledged_at' => '2026-12-04T02:01:00.000000Z',
-                'matches_recipient_proof' => true,
-            ])
+            ->postJson("{$base}/customer-releases/{$rel1Id}/acknowledgments", ['evidence' => $ink, 'canvas_stroke_metadata' => null] + $canvas)
             ->assertOk()
             ->assertJsonPath('data.status', 'acknowledged')
-            ->assertJsonPath('data.acknowledgment.capture_mode', 'canvas_signature');
+            ->assertJsonPath('data.acknowledgment.capture_mode', 'canvas_signature')
+            ->assertJsonPath('data.acknowledgment.evidence_binding.bytes.version_id', $ink['version_id'])
+            ->assertJsonPath('data.acknowledgment.evidence_binding.snapshot.sha256', $snap1['sha256'])
+            ->assertJsonPath('data.acknowledgment.handed_over_at', $canvas['handed_over_at'])
+            ->assertJsonPath('data.acknowledgment.acknowledged_at', $canvas['acknowledged_at']);
 
-        $ack1Id = $ack1->json('data.acknowledgment.acknowledgment_id');
+        $refreshed = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$rel1Id}/acknowledgments", [
+                'expected_version' => 2,
+                'evidence' => $ink,
+            ] + $canvas)
+            ->assertOk()
+            ->assertJsonPath('data.acknowledgment.canvas_stroke_metadata.stroke_count', 3)
+            ->assertJsonPath('data.version', 3);
+        $ack1Id = $refreshed->json('data.acknowledgment.acknowledgment_id');
+
+        $blob = EvidenceBlob::findOrFail($ink['attachments'][0]['attachment_id']);
+        $post = [
+            'expected_version' => 3,
+            'expected_material_version' => 1,
+            'expected_so_version' => 1,
+            'expected_so_material_version' => 1,
+            'acknowledgment_id' => $ack1Id,
+        ];
+        foreach ([false, true] as $missing) {
+            if ($missing) {
+                Storage::disk('evidence')->delete($blob->payload_path);
+            } else {
+                Storage::disk('evidence')->put($blob->payload_path, $this->validPngBytes(false));
+            }
+            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+                ->postJson("{$base}/customer-releases/{$rel1Id}/post", $post)
+                ->assertConflict()
+                ->assertJsonPath('error.code', 'evidence_mismatch')
+                ->assertJsonPath('current.version', 3);
+        }
+        Storage::disk('evidence')->put($blob->payload_path, $pngBytes);
+
+        $so->update(['material_version' => 2]);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$rel1Id}/post", [
+                'expected_version' => 3,
+                'expected_material_version' => 1,
+                'expected_so_version' => 1,
+                'expected_so_material_version' => 2,
+                'acknowledgment_id' => $ack1Id,
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'so_version_conflict')
+            ->assertJsonPath('current.status', 'acknowledged')
+            ->assertJsonPath('failed_intent_committed', false);
+        $so->update(['material_version' => 1]);
 
         // Post Batch 1 atomically (9-step sequence)
         $posted1 = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/customer-releases/{$rel1Id}/post", [
-                'expected_version' => 2,
+                'expected_version' => 3,
                 'expected_material_version' => 1,
                 'expected_so_version' => 1,
                 'expected_so_material_version' => 1,
@@ -285,6 +369,18 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'invalidated')
             ->assertJsonPath('data.acknowledgment', null);
+
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$rel2Id}/post", [
+                'expected_version' => 3,
+                'expected_material_version' => 2,
+                'expected_so_version' => 2,
+                'expected_so_material_version' => 1,
+                'acknowledgment_id' => $ack2v1->json('data.acknowledgment.acknowledgment_id'),
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'acknowledgment_missing')
+            ->assertJsonPath('current.status', 'invalidated');
 
         // Trying to match stale snapshot returns 409 evidence_mismatch
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
@@ -431,9 +527,12 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         ];
     }
 
-    private function validPngBytes(): string
+    private function validPngBytes(bool $painted = true): string
     {
         $img = imagecreatetruecolor(64, 32);
+        if ($painted) {
+            imageline($img, 4, 18, 50, 8, 0xFFFFFF);
+        }
         ob_start();
         imagepng($img);
         $bytes = (string) ob_get_clean();

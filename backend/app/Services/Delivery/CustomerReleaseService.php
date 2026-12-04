@@ -16,6 +16,7 @@ use App\Models\CustomerRelease;
 use App\Models\CustomerReleaseHistory;
 use App\Models\CustomerReleaseMovement;
 use App\Models\CustomerReleaseReconciliation;
+use App\Models\EvidenceBinding;
 use App\Models\FinancialResolutionObligation;
 use App\Models\InventoryLot;
 use App\Models\Payment;
@@ -526,7 +527,7 @@ final class CustomerReleaseService
                 if ((int) $release->material_version !== (int) $input['expected_material_version']) {
                     throw $this->conflict('material_version_conflict', 'Customer Release material version conflict.', $current);
                 }
-                if (CanonicalJson::encode($input['expected_snapshot']) !== CanonicalJson::encode($release->snapshot_json)) {
+                if (CanonicalJson::encode($input['expected_snapshot']) !== CanonicalJson::encode($this->currentEvidenceSnapshot($release, $current))) {
                     throw $this->conflict('evidence_mismatch', 'Expected snapshot does not match current Customer Release material.', $current);
                 }
 
@@ -543,6 +544,8 @@ final class CustomerReleaseService
                     $release->recipient_name,
                     $input['acknowledged_at'],
                     $current,
+                    $input['attachment_media_type'],
+                    $input['capture_mode'] === 'canvas_signature',
                 );
 
                 $acknowledgment = [
@@ -653,13 +656,34 @@ final class CustomerReleaseService
 
                 // Step 4: check_evidence_binding
                 $ack = $release->acknowledgment_json;
-                $this->evidence->verifyMatch(
+                $snapshot = $this->currentEvidenceSnapshot($release, $current);
+                $binding = EvidenceBinding::where('chapter_id', $chapterId)
+                    ->where('source_type', 'customer_dr_acknowledgment')->where('source_id', $release->id)
+                    ->where('status', 'active')->whereKey($input['acknowledgment_id'])->sharedLock()->first();
+                if (! $binding || $binding->recipient_name !== $release->recipient_name
+                    || $binding->item_fingerprint !== $snapshot['sha256']
+                    || $binding->evidence_id !== ($ack['evidence_binding']['bytes']['evidence_id'] ?? null)
+                    || $binding->blob_id !== ($ack['evidence_binding']['bytes']['attachments'][0]['attachment_id'] ?? null)
+                    || CanonicalJson::encode($binding->match_projection) !== CanonicalJson::encode($ack['evidence_binding'] ?? null)
+                    || ($ack['acknowledgment_id'] ?? null) !== $binding->id
+                    || ($ack['recipient_name'] ?? null) !== $release->recipient_name
+                    || ($ack['handed_over_at'] ?? null) !== $current['handed_over_at']
+                    || ($ack['acknowledged_at'] ?? null) !== $current['acknowledged_at']
+                    || ($ack['acknowledged_at'] ?? null) !== ($binding->match_projection['acknowledged_at'] ?? null)
+                    || ! in_array($ack['capture_mode'] ?? null, CustomerReleaseInput::CAPTURE_MODES, true)
+                    || ! in_array($ack['attachment_media_type'] ?? null, CustomerReleaseInput::MEDIA_TYPES, true)) {
+                    throw $this->conflict('evidence_mismatch', 'Acknowledgment does not match the current Customer Release.', $current);
+                }
+
+                $evidenceCheck = $this->evidence->verifyMatch(
                     $chapterId,
                     $actor->id,
-                    $release->snapshot_json,
-                    $ack['evidence_binding']['bytes'] ?? null,
-                    $ack['evidence_binding'] ?? null,
+                    $snapshot,
+                    $binding->match_projection['bytes'],
+                    $binding->match_projection,
                     $current,
+                    $ack['attachment_media_type'],
+                    $ack['capture_mode'] === 'canvas_signature',
                 );
 
                 // Step 5: sales_order_and_lines_for_update
@@ -668,7 +692,8 @@ final class CustomerReleaseService
                     throw new ContractException(404, 'resource_not_found', 'Sales Order not found.');
                 }
                 if ((int) $so->version !== (int) $input['expected_so_version']
-                    || (int) ($so->material_version ?? 1) !== (int) $input['expected_so_material_version']) {
+                    || (int) ($so->material_version ?? 1) !== (int) $input['expected_so_material_version']
+                    || (int) ($so->material_version ?? 1) !== ($release->material_json['so_material_version'] ?? null)) {
                     throw $this->conflict('so_version_conflict', 'Sales Order version conflict.', $current);
                 }
                 if ($so->status === 'canceled' || ! in_array((string) $so->status, ['approved', 'partially_fulfilled'], true)) {
@@ -735,8 +760,8 @@ final class CustomerReleaseService
                     'actor_id' => $actor->id,
                     'operation_id' => $operationId,
                     'release' => $current,
-                    'commit_request' => $input + ['committed_at' => $nowStr],
-                    'evidence_check' => ['outcome' => 'ready'],
+                    'commit_request' => $input,
+                    'evidence_check' => $evidenceCheck,
                     'coverage_check' => $coverageResult,
                     'reservation_check' => $reservationResult,
                     'lines' => $inventoryLines,
@@ -1321,6 +1346,22 @@ final class CustomerReleaseService
             'line_coverages' => $lineCoverages,
             'total_merchandise_value_php' => $totalValue,
         ];
+    }
+
+    private function currentEvidenceSnapshot(CustomerRelease $release, array $current): array
+    {
+        $snapshot = [
+            'target' => ['purpose' => 'customer_dr_acknowledgment', 'record_id' => $release->id],
+            'material_version' => (int) $release->material_version,
+            'sha256' => CanonicalJson::sha256($release->material_json),
+        ];
+
+        if (CanonicalJson::encode($snapshot) !== CanonicalJson::encode($release->snapshot_json)
+            || ($release->material_json['recipient_name'] ?? null) !== $release->recipient_name) {
+            throw $this->conflict('evidence_mismatch', 'Customer Release material does not match its evidence snapshot.', $current);
+        }
+
+        return $snapshot;
     }
 
     private function findRelease(Request $request, string $releaseId, string $lock): CustomerRelease

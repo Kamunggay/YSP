@@ -318,6 +318,7 @@ class Stage3BSalesCrossSeamTest extends TestCase
     {
         $img = imagecreatetruecolor(64, 32);
         ob_start();
+        imageline($img, 4, 18, 50, 8, 0xFFFFFF);
         imagepng($img);
         $bytes = (string) ob_get_clean();
         imagedestroy($img);

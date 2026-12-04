@@ -271,8 +271,19 @@ class Stage3BInventoryDeductionTest extends TestCase
                 'handover_fence' => $release->handover_fence,
                 'acknowledgment' => $release->acknowledgment_json,
             ],
-            'commit_request' => ['acknowledgment_id' => $release->acknowledgment_id, 'committed_at' => $nowStr],
-            'evidence_check' => ['outcome' => 'ready'],
+            'commit_request' => [
+                'expected_version' => $release->version,
+                'expected_material_version' => $release->material_version,
+                'expected_so_version' => $so->version,
+                'expected_so_material_version' => $so->material_version,
+                'acknowledgment_id' => $release->acknowledgment_id,
+            ],
+            'evidence_check' => [
+                'outcome' => 'ready',
+                'binding' => $release->acknowledgment_json['evidence_binding']['bytes'],
+                'snapshot' => $release->snapshot_json,
+                'acknowledgment_id' => $release->acknowledgment_id,
+            ],
             'coverage_check' => $cov,
             'reservation_check' => $resConsume,
             'lines' => [[
@@ -313,8 +324,19 @@ class Stage3BInventoryDeductionTest extends TestCase
                 'handover_fence' => $release->handover_fence,
                 'acknowledgment' => $release->acknowledgment_json,
             ],
-            'commit_request' => ['acknowledgment_id' => $release->acknowledgment_id],
-            'evidence_check' => ['outcome' => 'ready'],
+            'commit_request' => [
+                'expected_version' => $release->version,
+                'expected_material_version' => $release->material_version,
+                'expected_so_version' => $so->version,
+                'expected_so_material_version' => $so->material_version,
+                'acknowledgment_id' => $release->acknowledgment_id,
+            ],
+            'evidence_check' => [
+                'outcome' => 'ready',
+                'binding' => $release->acknowledgment_json['evidence_binding']['bytes'],
+                'snapshot' => $release->snapshot_json,
+                'acknowledgment_id' => $release->acknowledgment_id,
+            ],
             'coverage_check' => ['outcome' => 'ready', 'consumed_items' => [['so_line_id' => $line->id, 'consumed_coverage_php' => $valuePhp, 'remaining_line_coverage_php' => '0.00']]],
             'reservation_check' => ['outcome' => 'ready', 'consumed_items' => [['so_line_id' => $line->id, 'line_demand_state_after' => 'reserved_paid_protected']]],
             'lines' => [[
@@ -467,7 +489,15 @@ class Stage3BInventoryDeductionTest extends TestCase
             'handed_over_at' => now('UTC'),
             'acknowledged_at' => now('UTC'),
             'acknowledgment_id' => $ackId,
-            'acknowledgment_json' => ['acknowledgment_id' => $ackId, 'handed_over_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z')],
+            'acknowledgment_json' => [
+                'acknowledgment_id' => $ackId,
+                'handed_over_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
+                'evidence_binding' => ['bytes' => [
+                    'evidence_id' => (string) Str::uuid(),
+                    'version_id' => (string) Str::uuid(),
+                    'attachments' => [['attachment_id' => (string) Str::uuid(), 'sha256' => str_repeat('b', 64)]],
+                ]],
+            ],
             'line_coverages_json' => [[
                 'so_line_id' => $line->id,
                 'batch_line_merchandise_value_php' => $valuePhp,

@@ -69,6 +69,17 @@ class Stage3BInventoryContractTest extends TestCase
             $this->assertStringContainsString('closed schema', $e->getMessage());
         }
 
+        foreach (['commit_request' => ['committed_at' => '2026-12-04T02:00:00.000000Z'], 'evidence_check' => ['unexpected' => true]] as $field => $extra) {
+            $bad = $validInput;
+            $bad[$field] += $extra;
+            try {
+                DB::transaction(fn () => $participant->prepareCustomerReleaseInventory($bad));
+                $this->fail("Expected closed schema rejection for {$field}.");
+            } catch (InvalidArgumentException $e) {
+                $this->assertStringContainsString('closed schema', $e->getMessage());
+            }
+        }
+
         // Closed rejection outcomes map deterministically
         $alreadyPosted = $validInput;
         $alreadyPosted['release']['status'] = 'posted';
@@ -78,7 +89,7 @@ class Stage3BInventoryContractTest extends TestCase
         );
 
         $badEvidence = $validInput;
-        $badEvidence['evidence_check'] = ['outcome' => 'mismatched'];
+        $badEvidence['evidence_check'] = ['outcome' => 'mismatched', 'reason' => 'snapshot_changed'];
         $this->assertSame(
             ['outcome' => 'rejected', 'reason' => 'evidence_mismatch'],
             DB::transaction(fn () => $participant->prepareCustomerReleaseInventory($badEvidence))
@@ -102,6 +113,8 @@ class Stage3BInventoryContractTest extends TestCase
     /** @return array<string, mixed> */
     private function sampleInput(): array
     {
+        $ackId = (string) Str::uuid();
+
         return [
             'chapter_id' => (string) Str::uuid(),
             'actor_id' => (string) Str::uuid(),
@@ -109,10 +122,29 @@ class Stage3BInventoryContractTest extends TestCase
             'release' => [
                 'status' => 'acknowledged',
                 'handover_fence' => 'none',
-                'acknowledgment' => ['acknowledgment_id' => (string) Str::uuid()],
+                'acknowledgment' => ['acknowledgment_id' => $ackId],
             ],
-            'commit_request' => ['acknowledgment_id' => (string) Str::uuid()],
-            'evidence_check' => ['outcome' => 'ready'],
+            'commit_request' => [
+                'expected_version' => 2,
+                'expected_material_version' => 1,
+                'expected_so_version' => 1,
+                'expected_so_material_version' => 1,
+                'acknowledgment_id' => $ackId,
+            ],
+            'evidence_check' => [
+                'outcome' => 'ready',
+                'binding' => [
+                    'evidence_id' => (string) Str::uuid(),
+                    'version_id' => (string) Str::uuid(),
+                    'attachments' => [['attachment_id' => (string) Str::uuid(), 'sha256' => str_repeat('b', 64)]],
+                ],
+                'snapshot' => [
+                    'target' => ['purpose' => 'customer_dr_acknowledgment', 'record_id' => (string) Str::uuid()],
+                    'material_version' => 1,
+                    'sha256' => str_repeat('a', 64),
+                ],
+                'acknowledgment_id' => $ackId,
+            ],
             'coverage_check' => ['outcome' => 'ready'],
             'reservation_check' => ['outcome' => 'ready'],
             'lines' => [
