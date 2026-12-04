@@ -120,7 +120,7 @@ Both safe recovery routes expose typed immutable `BoothOperationReceipt` results
 
 Efren owns the close-out routes and `prepareBoothReturnInventory`. Glenn consumes the status, signed print and itemized blocker contracts in the officer UI and owns eligible-stock and ROP compatibility. Leader coordinates the contract and owns the shared `checkEvidenceBinding` participant and event infrastructure.
 
-**BTH-07, BTH-09, BTH-10, GOV-05 and Connector G.** `listBoothCounts` shows immutable count sheets, the server-derived expected quantity and links to the ADJ drafts. `recordBoothClosingCount` derives expected custody per variant from checkout less committed sales and approved outbound movements, plus approved inbound corrections. The sheet records actual usable and damaged units and the absolute unexplained difference. The expected versus observed quantities retain the direction of that difference. Require one count line per affected variant and exact variant precision. Exclude every current or former booth custodian and cashier by immutable user ID. In the count transaction, hold damaged units from sale or issue, create linked `booth_damage` and `booth_count_variance` drafts as applicable, and retain booth custody and stockroom balances until authorized posting. Ticket 05 owns the downstream ADJ lifecycle and GOV-06 approval.
+**BTH-07, BTH-09, BTH-10, GOV-05 and Connector G.** `listBoothCounts` shows immutable count sheets, the server-derived expected quantity and links to the ADJ drafts. `recordBoothClosingCount` derives expected custody per variant from checkout less committed sales and approved outbound movements, plus approved inbound corrections. The sheet records actual usable and damaged units and the absolute unexplained difference. The expected versus observed quantities retain the direction of that difference. Require one count line per affected variant and exact variant precision. Exclude every current or former booth custodian and cashier by immutable user ID. In the count transaction, hold damaged units from sale or issue, create linked `booth_damage` and `booth_count_variance` drafts as applicable, and retain booth custody and stockroom balances until authorized posting. The unified ADJ lifecycle governs downstream GOV-06 approval.
 
 **BTH-08 and BTH-13.** `listBoothReturns` shows prepared, matched, posted and canceled records. `prepareBoothReturn` allocates one IS_AR reference for the exact verified usable booth lot ranges and intended stockroom receiver. Enforce positive quantities, exact variant scale, and disjoint ranges; reserve the remaining counted usable entitlement across concurrent preparations and release it on `cancelBoothReturn`. Cancellation needs a reason and is available before posting. `matchBoothReturnAcknowledgment` binds the recipient and signed paper scan or canvas PNG with nonempty stroke metadata to the immutable return snapshot. `printBoothReturn` serves protected IS_AR HTML. `postBoothReturn` rechecks the current count, exact unheld ranges and evidence inside its transaction. The internal `prepareBoothReturnInventory` locks booth, return, evidence, booth lots and stockroom lots in that order, moves verified stock from BOOTH to STOCKROOM USABLE once, refreshes ROP and commits movement, receipt and outbox atomically. The movement creates zero PO, DA or IPC receipts. Open damage, count variance and remittance discrepancies permit these verified returns.
 
@@ -129,3 +129,53 @@ Efren owns the close-out routes and `prepareBoothReturnInventory`. Glenn consume
 **BTH-06, GOV-07 and ADD-AC-10.** `recordBoothRemittance` pins proof to one uniquely verified sales cash deposit or one official-account GCash verification. A Finance officer or an Independent Reviewer verifies the remittance independently of everyone who served as booth custodian or cashier. A GCash verification confirms an existing account receipt and adds zero physical cash or additional buyer payments. Float returns go through `recordBoothFloatMovement` and are excluded from sales remittances. `listBoothRemittances` reports a live reconciliation on the list snapshot. Cash due equals float issued plus verified cash sales, less executed booth-cash refunds, prior verified sales remittances and prior verified float returns. Float still due equals float issued less verified float returns. Sales cash still due equals verified cash sales less executed booth-cash refunds and prior verified sales remittances. Actual counted cash comes from an independent count; cash difference equals actual minus due. The official-account GCash difference equals verified minus expected GCash. A cash discrepancy requires investigation and an audited, approved resolution before closure. Calculated balances and differences can use signed two-decimal strings when prior deposits and subsequent authorized refunds produce a negative balance. The ADD-AC-10 example yields cash sales still due PHP 3,000.00 and float still due PHP 0.00, with PHP 3,000.00 account GCash reconciled separately.
 
 **BTH-14 and GOV-05/GOV-07.** `recordBoothCloseoutReview` records an independent Finance, Independent Reviewer or Chapter Head actor and the current reconciliation revision. Anyone who served as custodian or cashier receives `403 independence_required` even if they now hold one of those duties. Relevant stock, booklet, ADJ or money changes invalidate the sign-off. `closeBooth` locks the booth and checks current facts before committing closure. The `409 booth_closure_blocked` response identifies each positive custody balance, unreconciled or missing-number booklet, unresolved linked damage or count variance ADJ, float/cash/GCash exception and absent or stale independent review. Successful closure retains the RF, IS_AR, OR, count, ADJ and remittance links and applies RF-08 to the associated RF. AC-05 returns 70 from a checkout of 100 and sales of 30, leaving booth custody zero and stockroom net -30 before clean closure. AC-06 posts 60 usable units while damage, missing stock, missing manual OR and unremitted sales cash still block closure. Recovery returns the committed typed snapshots for all eight mutations by action key and operation ID.
+
+## 11. Unified Stock Adjustment / Return Slip
+
+Efren owns the chapter ADJ register, claim-source picker, typed action recovery and
+the internal `prepareAdjInventory` participant. Glenn owns the officer screens
+and consumes the fresh Stockroom, ROP and Connector A views. Leader owns the
+existing evidence binding and CLI policy contracts, coordinates the canonical
+contract, and owns the supplier follow-up seam. Ticket 06 defines the financial
+and supplier follow-up operations.
+
+- **ADJ-01–03, INV-13–14, Connectors F and G.** Use the picker for genuine
+  Track 1 OR + signed Customer DR or Track 2 booth OR, including approved outage
+  entries. Recheck source/line eligibility, policy return window and cumulative
+  non-rejected/non-canceled quantities under write locks against actual handover
+  or sale. Bind claim intake evidence to the original OR or booth sale before the draft exists.
+  Submission allocates one yearly ADJ reference. Claims require explicit
+  Inventory line splits and bound inspection evidence. Variances and booth damage
+  require an independent second count with signed evidence. Later-found stock
+  uses the locked opening IPC and a linked count, without editing the balance.
+  Use the existing count-linked drafts from Connector G and one ADJ per count
+  and exception kind.
+- **ADJ-04, ADJ-07, GOV-05–06, ADD-06.** Ordinary claims need an independent
+  policy-duty approval. Refunds and unequal exchanges add a separate Finance
+  approval. For variances and booth damage, Chapter Head and Finance are required
+  slots. If the same eligible person fills both, a distinct authorized alternate
+  or policy-duty co-approver must fill the fallback slot. The preparer and affected
+  custodians are excluded from every GOV-06 slot. The ADJ exposes recorded approvals
+  with actor, duty, material version, reason and time, required and remaining slots,
+  applicable duties, approved alternate authority, actor eligibility, and blocking reasons. Return, rejection, and cancellation
+  retain reasons and history. Revision retains the reference and invalidates
+  inspection, recount and approval decisions for the previous material version.
+- **ADJ-05–10, Connector A.** Post once for each approved source action. Resalable
+  quantities retain original provenance as Stockroom usable stock. Unsalable
+  nondefective and defective quantities enter quarantine. Variances append approved
+  signed corrections against the affected location and custody. In the same
+  transaction, update stock, ROP and availability and commit the action receipt and
+  outbox. Prepare and match replacement handover evidence before stock deduction.
+  Bind the buyer or authorized recipient and exact range selections to the approved
+  replacement entitlement. Eligibility excludes held stock, uninterpreted basis and bounded basis ineligible
+  for sale under ADR 0004. Verified additional payment is required when the buyer
+  owes an unequal-exchange balance. Signed independent disposition moves only the
+  authorized quarantine quantity. Pending replacement, quarantine, financial or
+  supplier work keeps the ADJ in `posted_pending_followup`.
+- **AC-13, AC-17, ADD-AC-08.** Worked examples exercise a booth OR even exchange,
+  a Track 1 OR + signed Customer DR defect journey with quarantine and supplier
+  follow-up, the later-found stock correction, and the Chapter Head/Finance
+  overlap and fallback. Recovery returns the exact committed snapshot. Negative
+  probes cover independence in every variance slot, incomplete overlap, nondefective
+  inspection bypass, Track 1 without signed DR, cumulative overclaim, and a
+  source-free posting route.
