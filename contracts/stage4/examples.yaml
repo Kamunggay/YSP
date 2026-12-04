@@ -211,36 +211,6 @@ cases:
         error:
           code: snapshot_stale
           message: Evidence candidate snapshot expired; restart from page 1.
-  - name: stage4-01-booth-operation-by-key-200
-    operationId: findBoothOperationByKey
-    request:
-      path:
-        chapter_id: 60000000-0000-4000-8000-000000000001
-      query:
-        operation_name: recordBoothLiveSale
-        action_key: 41000000-0000-4000-8000-000000000401
-    response:
-      status: '200'
-      body:
-        data:
-          operation_id: 4d000000-0000-4000-8000-000000000001
-          chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000012
-          operation_name: recordBoothLiveSale
-          action_key: 41000000-0000-4000-8000-000000000401
-          resource_kind: booth_sale
-          resource_id: d1100000-0000-4000-8000-000000000001
-          committed_version: 1
-          committed_material_version: null
-          status_code: 201
-          committed_at: '2026-12-04T06:30:00.000000Z'
-          outcome: committed
-          result:
-            resource_id: d1100000-0000-4000-8000-000000000001
-            reference_number: CEBOR-2026-000101
-            status: recorded
-            version: 1
-            material_version: null
   - name: stage4-01-booth-operation-by-key-other-actor-404
     operationId: findBoothOperationByKey
     request:
@@ -256,34 +226,6 @@ cases:
         error:
           code: operation_not_found
           message: Operation receipt was not found for this actor and chapter.
-  - name: stage4-01-booth-operation-read-200
-    operationId: readBoothOperation
-    request:
-      path:
-        chapter_id: 60000000-0000-4000-8000-000000000001
-        operation_id: 4d000000-0000-4000-8000-000000000001
-    response:
-      status: '200'
-      body:
-        data:
-          operation_id: 4d000000-0000-4000-8000-000000000001
-          chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000012
-          operation_name: recordBoothLiveSale
-          action_key: 41000000-0000-4000-8000-000000000401
-          resource_kind: booth_sale
-          resource_id: d1100000-0000-4000-8000-000000000001
-          committed_version: 1
-          committed_material_version: null
-          status_code: 201
-          committed_at: '2026-12-04T06:30:00.000000Z'
-          outcome: committed
-          result:
-            resource_id: d1100000-0000-4000-8000-000000000001
-            reference_number: CEBOR-2026-000101
-            status: recorded
-            version: 1
-            material_version: null
   - name: stage4-01-adj-operation-by-key-200
     operationId: findAdjOperationByKey
     request:
@@ -2167,6 +2109,1132 @@ cases:
         page:
           next_cursor: null
           snapshot_version: 4
+  - name: stage4-03-eligible-stock
+    operationId: listBoothEligibleStock
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      query:
+        q: kit
+    response:
+      status: '200'
+      body:
+        data:
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          sku: KIT01
+          name: Event kit
+          quantity_scale: 0
+          eligible_quantity: '100'
+          event_unit_price_php: '50.00'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-03-AC-05-live-sale
+    operationId: recordBoothLiveSale
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      body:
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          quantity: '30'
+        payment:
+          channel: cash
+          amount_php: '1500.00'
+          payment_account_id: null
+          channel_transaction_reference: null
+          payer_name: Cash buyer
+          received_at: '2026-12-05T08:00:00.000000Z'
+          verification_evidence: null
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000101
+    before:
+      booth_usable: '100'
+      stockroom_usable: '500'
+    after:
+      booth_usable: '70'
+      stockroom_usable: '500'
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000011
+          booth_id: 64000000-0000-4000-8000-000000000002
+          event_id: 64000000-0000-4000-8000-000000000003
+          version: 1
+          material_version: 1
+          manual_or_book_id: null
+          manual_or_number: null
+          evidence: null
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000008
+            quantity: '30'
+            quantity_scale: 0
+            unit_price_php: '50.00'
+            line_total_php: '1500.00'
+          payment:
+            channel: cash
+            amount_php: '1500.00'
+            payment_account_id: null
+            channel_transaction_reference: null
+            payer_name: Cash buyer
+            received_at: '2026-12-05T08:00:00.000000Z'
+            verification_evidence: null
+            verified: true
+            verified_by: 64000000-0000-4000-8000-000000000004
+            verified_at: '2026-12-05T08:00:00.000000Z'
+          original_sold_at: '2026-12-05T08:00:00.000000Z'
+          entered_at: '2026-12-05T08:00:00.000000Z'
+          entry_mode: live
+          recorded_by: 64000000-0000-4000-8000-000000000004
+          receipt_reference: OR-2026-000001
+          electronic_or_issued: true
+          independent_reconciliation_required: true
+          total_php: '1500.00'
+  - name: stage4-03-ADD-AC-07-oversale
+    operationId: recordBoothLiveSale
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      body:
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          quantity: '71'
+        payment:
+          channel: cash
+          amount_php: '3550.00'
+          payment_account_id: null
+          channel_transaction_reference: null
+          payer_name: Cash buyer
+          received_at: '2026-12-05T08:00:00.000000Z'
+          verification_evidence: null
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000102
+    before:
+      booth_usable: '70'
+      stockroom_usable: '500'
+    after:
+      booth_usable: '70'
+      stockroom_usable: '500'
+    response:
+      status: '409'
+      body:
+        request_id: 64000000-0000-4000-8000-000000000025
+        error:
+          code: insufficient_booth_stock
+          message: Booth operation rejected.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+  - name: stage4-03-recordBoothLiveSale-recovery
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+      query:
+        operation_name: recordBoothLiveSale
+        action_key: 64000000-0000-4000-8000-000000000101
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000201
+          chapter_id: 64000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000004
+          operation_name: recordBoothLiveSale
+          action_key: 64000000-0000-4000-8000-000000000101
+          resource_kind: booth_sale
+          resource_id: 64000000-0000-4000-8000-000000000011
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000011
+            booth_id: 64000000-0000-4000-8000-000000000002
+            event_id: 64000000-0000-4000-8000-000000000003
+            version: 1
+            material_version: 1
+            manual_or_book_id: null
+            manual_or_number: null
+            evidence: null
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000008
+              quantity: '30'
+              quantity_scale: 0
+              unit_price_php: '50.00'
+              line_total_php: '1500.00'
+            payment:
+              channel: cash
+              amount_php: '1500.00'
+              payment_account_id: null
+              channel_transaction_reference: null
+              payer_name: Cash buyer
+              received_at: '2026-12-05T08:00:00.000000Z'
+              verification_evidence: null
+              verified: true
+              verified_by: 64000000-0000-4000-8000-000000000004
+              verified_at: '2026-12-05T08:00:00.000000Z'
+            original_sold_at: '2026-12-05T08:00:00.000000Z'
+            entered_at: '2026-12-05T08:00:00.000000Z'
+            entry_mode: live
+            recorded_by: 64000000-0000-4000-8000-000000000004
+            receipt_reference: OR-2026-000001
+            electronic_or_issued: true
+            independent_reconciliation_required: true
+            total_php: '1500.00'
+  - name: stage4-03-ADD-AC-07-recovery-by-id
+    operationId: readBoothOperation
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        operation_id: 64000000-0000-4000-8000-000000000201
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000201
+          chapter_id: 64000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000004
+          operation_name: recordBoothLiveSale
+          action_key: 64000000-0000-4000-8000-000000000101
+          resource_kind: booth_sale
+          resource_id: 64000000-0000-4000-8000-000000000011
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000011
+            booth_id: 64000000-0000-4000-8000-000000000002
+            event_id: 64000000-0000-4000-8000-000000000003
+            version: 1
+            material_version: 1
+            manual_or_book_id: null
+            manual_or_number: null
+            evidence: null
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000008
+              quantity: '30'
+              quantity_scale: 0
+              unit_price_php: '50.00'
+              line_total_php: '1500.00'
+            payment:
+              channel: cash
+              amount_php: '1500.00'
+              payment_account_id: null
+              channel_transaction_reference: null
+              payer_name: Cash buyer
+              received_at: '2026-12-05T08:00:00.000000Z'
+              verification_evidence: null
+              verified: true
+              verified_by: 64000000-0000-4000-8000-000000000004
+              verified_at: '2026-12-05T08:00:00.000000Z'
+            original_sold_at: '2026-12-05T08:00:00.000000Z'
+            entered_at: '2026-12-05T08:00:00.000000Z'
+            entry_mode: live
+            recorded_by: 64000000-0000-4000-8000-000000000004
+            receipt_reference: OR-2026-000001
+            electronic_or_issued: true
+            independent_reconciliation_required: true
+            total_php: '1500.00'
+  - name: stage4-03-read-sale
+    operationId: readBoothSale
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+        sale_id: 64000000-0000-4000-8000-000000000011
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000011
+          booth_id: 64000000-0000-4000-8000-000000000002
+          event_id: 64000000-0000-4000-8000-000000000003
+          version: 1
+          material_version: 1
+          manual_or_book_id: null
+          manual_or_number: null
+          evidence: null
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000008
+            quantity: '30'
+            quantity_scale: 0
+            unit_price_php: '50.00'
+            line_total_php: '1500.00'
+          payment:
+            channel: cash
+            amount_php: '1500.00'
+            payment_account_id: null
+            channel_transaction_reference: null
+            payer_name: Cash buyer
+            received_at: '2026-12-05T08:00:00.000000Z'
+            verification_evidence: null
+            verified: true
+            verified_by: 64000000-0000-4000-8000-000000000004
+            verified_at: '2026-12-05T08:00:00.000000Z'
+          original_sold_at: '2026-12-05T08:00:00.000000Z'
+          entered_at: '2026-12-05T08:00:00.000000Z'
+          entry_mode: live
+          recorded_by: 64000000-0000-4000-8000-000000000004
+          receipt_reference: OR-2026-000001
+          electronic_or_issued: true
+          independent_reconciliation_required: true
+          total_php: '1500.00'
+  - name: stage4-03-print-sale
+    operationId: printBoothSale
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+        sale_id: 64000000-0000-4000-8000-000000000011
+    response:
+      status: '200'
+      body: <html><body>Official receipt OR-2026-000001</body></html>
+      media_type: text/html
+      headers:
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri
+          'none'; form-action 'none'
+        X-Content-Type-Options: nosniff
+  - name: stage4-03-allocate-book
+    operationId: allocateBoothManualOrBook
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      body:
+        series_prefix: PAPER
+        start_number: 101
+        end_number: 105
+        issued_to_user_id: 64000000-0000-4000-8000-000000000004
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000103
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000009
+          booth_id: 64000000-0000-4000-8000-000000000002
+          version: 1
+          material_version: 1
+          allocated_by: 64000000-0000-4000-8000-000000000005
+          allocated_at: '2026-12-05T07:00:00.000000Z'
+          used_numbers: []
+          voided_receipts: []
+          reconciliation: null
+          missing_numbers: []
+          resolved_exceptions: []
+          series_prefix: PAPER
+          start_number: 101
+          end_number: 105
+          issued_to_user_id: 64000000-0000-4000-8000-000000000004
+  - name: stage4-03-allocateBoothManualOrBook-recovery
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+      query:
+        operation_name: allocateBoothManualOrBook
+        action_key: 64000000-0000-4000-8000-000000000103
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000203
+          chapter_id: 64000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000005
+          operation_name: allocateBoothManualOrBook
+          action_key: 64000000-0000-4000-8000-000000000103
+          resource_kind: booth_manual_or_book
+          resource_id: 64000000-0000-4000-8000-000000000009
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T07:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000009
+            booth_id: 64000000-0000-4000-8000-000000000002
+            version: 1
+            material_version: 1
+            allocated_by: 64000000-0000-4000-8000-000000000005
+            allocated_at: '2026-12-05T07:00:00.000000Z'
+            used_numbers: []
+            voided_receipts: []
+            reconciliation: null
+            missing_numbers: []
+            resolved_exceptions: []
+            series_prefix: PAPER
+            start_number: 101
+            end_number: 105
+            issued_to_user_id: 64000000-0000-4000-8000-000000000004
+  - name: stage4-03-overlapping-book
+    operationId: allocateBoothManualOrBook
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      body:
+        series_prefix: PAPER
+        start_number: 105
+        end_number: 106
+        issued_to_user_id: 64000000-0000-4000-8000-000000000004
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000104
+    response:
+      status: '409'
+      body:
+        request_id: 64000000-0000-4000-8000-000000000025
+        error:
+          code: manual_or_range_overlap
+          message: Booth operation rejected.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+  - name: stage4-03-AC-18-manual-sale
+    operationId: recordBoothManualSale
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      body:
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          quantity: '5'
+        payment:
+          channel: gcash
+          amount_php: '250.00'
+          payment_account_id: 64000000-0000-4000-8000-000000000010
+          channel_transaction_reference: GCASH-130417
+          payer_name: Outage buyer
+          received_at: '2026-12-05T09:00:00.000000Z'
+          verification_evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000042
+            version_id: 64000000-0000-4000-8000-000000000043
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000044
+              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        manual_or_book_id: 64000000-0000-4000-8000-000000000009
+        manual_or_number: 101
+        original_sold_at: '2026-12-05T09:00:00.000000Z'
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000030
+          version_id: 64000000-0000-4000-8000-000000000031
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000032
+            sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000105
+    before:
+      booth_usable: '70'
+      stockroom_usable: '500'
+    after:
+      booth_usable: '65'
+      stockroom_usable: '500'
+    prior_manual_receipts: []
+    prior_payment_references: []
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000012
+          booth_id: 64000000-0000-4000-8000-000000000002
+          event_id: 64000000-0000-4000-8000-000000000003
+          version: 1
+          material_version: 1
+          manual_or_book_id: 64000000-0000-4000-8000-000000000009
+          manual_or_number: 101
+          evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000030
+            version_id: 64000000-0000-4000-8000-000000000031
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000032
+              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000008
+            quantity: '5'
+            quantity_scale: 0
+            unit_price_php: '50.00'
+            line_total_php: '250.00'
+          payment:
+            channel: gcash
+            amount_php: '250.00'
+            payment_account_id: 64000000-0000-4000-8000-000000000010
+            channel_transaction_reference: GCASH-130417
+            payer_name: Outage buyer
+            received_at: '2026-12-05T09:00:00.000000Z'
+            verification_evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000042
+              version_id: 64000000-0000-4000-8000-000000000043
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000044
+                sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            verified: true
+            verified_by: 64000000-0000-4000-8000-000000000004
+            verified_at: '2026-12-05T12:00:00.000000Z'
+          original_sold_at: '2026-12-05T09:00:00.000000Z'
+          entered_at: '2026-12-05T12:00:00.000000Z'
+          entry_mode: manual_outage
+          recorded_by: 64000000-0000-4000-8000-000000000004
+          receipt_reference: PAPER-101
+          electronic_or_issued: false
+          independent_reconciliation_required: true
+          total_php: '250.00'
+  - name: stage4-03-recordBoothManualSale-recovery
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+      query:
+        operation_name: recordBoothManualSale
+        action_key: 64000000-0000-4000-8000-000000000105
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000205
+          chapter_id: 64000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000004
+          operation_name: recordBoothManualSale
+          action_key: 64000000-0000-4000-8000-000000000105
+          resource_kind: booth_sale
+          resource_id: 64000000-0000-4000-8000-000000000012
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T12:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000012
+            booth_id: 64000000-0000-4000-8000-000000000002
+            event_id: 64000000-0000-4000-8000-000000000003
+            version: 1
+            material_version: 1
+            manual_or_book_id: 64000000-0000-4000-8000-000000000009
+            manual_or_number: 101
+            evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000030
+              version_id: 64000000-0000-4000-8000-000000000031
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000032
+                sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000008
+              quantity: '5'
+              quantity_scale: 0
+              unit_price_php: '50.00'
+              line_total_php: '250.00'
+            payment:
+              channel: gcash
+              amount_php: '250.00'
+              payment_account_id: 64000000-0000-4000-8000-000000000010
+              channel_transaction_reference: GCASH-130417
+              payer_name: Outage buyer
+              received_at: '2026-12-05T09:00:00.000000Z'
+              verification_evidence:
+                evidence_id: 64000000-0000-4000-8000-000000000042
+                version_id: 64000000-0000-4000-8000-000000000043
+                attachments:
+                - attachment_id: 64000000-0000-4000-8000-000000000044
+                  sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+              verified: true
+              verified_by: 64000000-0000-4000-8000-000000000004
+              verified_at: '2026-12-05T12:00:00.000000Z'
+            original_sold_at: '2026-12-05T09:00:00.000000Z'
+            entered_at: '2026-12-05T12:00:00.000000Z'
+            entry_mode: manual_outage
+            recorded_by: 64000000-0000-4000-8000-000000000004
+            receipt_reference: PAPER-101
+            electronic_or_issued: false
+            independent_reconciliation_required: true
+            total_php: '250.00'
+  - name: stage4-03-duplicate-paper
+    operationId: recordBoothManualSale
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      body:
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          quantity: '5'
+        payment:
+          channel: gcash
+          amount_php: '250.00'
+          payment_account_id: 64000000-0000-4000-8000-000000000010
+          channel_transaction_reference: GCASH-130417
+          payer_name: Outage buyer
+          received_at: '2026-12-05T09:00:00.000000Z'
+          verification_evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000042
+            version_id: 64000000-0000-4000-8000-000000000043
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000044
+              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        manual_or_book_id: 64000000-0000-4000-8000-000000000009
+        manual_or_number: 101
+        original_sold_at: '2026-12-05T09:00:00.000000Z'
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000030
+          version_id: 64000000-0000-4000-8000-000000000031
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000032
+            sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000106
+    before:
+      booth_usable: '65'
+      stockroom_usable: '500'
+    after:
+      booth_usable: '65'
+      stockroom_usable: '500'
+    response:
+      status: '409'
+      body:
+        request_id: 64000000-0000-4000-8000-000000000025
+        error:
+          code: duplicate_manual_or_reference
+          message: Booth operation rejected.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+  - name: stage4-03-out-of-range
+    operationId: recordBoothManualSale
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      body:
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          quantity: '5'
+        payment:
+          channel: gcash
+          amount_php: '250.00'
+          payment_account_id: 64000000-0000-4000-8000-000000000010
+          channel_transaction_reference: GCASH-130417
+          payer_name: Outage buyer
+          received_at: '2026-12-05T09:00:00.000000Z'
+          verification_evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000042
+            version_id: 64000000-0000-4000-8000-000000000043
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000044
+              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        manual_or_book_id: 64000000-0000-4000-8000-000000000009
+        manual_or_number: 106
+        original_sold_at: '2026-12-05T09:00:00.000000Z'
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000030
+          version_id: 64000000-0000-4000-8000-000000000031
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000032
+            sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000107
+    before:
+      booth_usable: '65'
+      stockroom_usable: '500'
+    after:
+      booth_usable: '65'
+      stockroom_usable: '500'
+    response:
+      status: '409'
+      body:
+        request_id: 64000000-0000-4000-8000-000000000025
+        error:
+          code: manual_or_out_of_range
+          message: Booth operation rejected.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+  - name: stage4-03-duplicate-gcash
+    operationId: recordBoothManualSale
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      body:
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          quantity: '5'
+        payment:
+          channel: gcash
+          amount_php: '250.00'
+          payment_account_id: 64000000-0000-4000-8000-000000000010
+          channel_transaction_reference: GCASH-130417
+          payer_name: Outage buyer
+          received_at: '2026-12-05T09:00:00.000000Z'
+          verification_evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000042
+            version_id: 64000000-0000-4000-8000-000000000043
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000044
+              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        manual_or_book_id: 64000000-0000-4000-8000-000000000009
+        manual_or_number: 103
+        original_sold_at: '2026-12-05T09:00:00.000000Z'
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000039
+          version_id: 64000000-0000-4000-8000-000000000040
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000041
+            sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000108
+    before:
+      booth_usable: '65'
+      stockroom_usable: '500'
+    after:
+      booth_usable: '65'
+      stockroom_usable: '500'
+    response:
+      status: '409'
+      body:
+        request_id: 64000000-0000-4000-8000-000000000025
+        error:
+          code: duplicate_payment_reference
+          message: Booth operation rejected.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+    prior_payment_references:
+    - chapter_id: 64000000-0000-4000-8000-000000000024
+      payment_account_id: 64000000-0000-4000-8000-000000000010
+      channel_transaction_reference: GCASH-130417
+  - name: stage4-03-unverified-gcash
+    operationId: recordBoothLiveSale
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      body:
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          quantity: '5'
+        payment:
+          channel: gcash
+          amount_php: '250.00'
+          payment_account_id: 64000000-0000-4000-8000-000000000010
+          channel_transaction_reference: GCASH-130417
+          payer_name: Outage buyer
+          received_at: '2026-12-05T09:00:00.000000Z'
+          verification_evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000042
+            version_id: 64000000-0000-4000-8000-000000000043
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000044
+              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000109
+    before:
+      booth_usable: '65'
+      stockroom_usable: '500'
+    after:
+      booth_usable: '65'
+      stockroom_usable: '500'
+    response:
+      status: '409'
+      body:
+        request_id: 64000000-0000-4000-8000-000000000025
+        error:
+          code: booth_payment_unverified
+          message: Booth operation rejected.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+  - name: stage4-03-void-spoiled
+    operationId: voidBoothManualOrReceipt
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+        book_id: 64000000-0000-4000-8000-000000000009
+      body:
+        manual_or_number: 102
+        reason: Spoiled carbon copy
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000033
+          version_id: 64000000-0000-4000-8000-000000000034
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000035
+            sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        expected_version: 2
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000110
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000009
+          booth_id: 64000000-0000-4000-8000-000000000002
+          version: 3
+          material_version: 1
+          allocated_by: 64000000-0000-4000-8000-000000000005
+          allocated_at: '2026-12-05T07:00:00.000000Z'
+          used_numbers:
+          - 101
+          voided_receipts:
+          - manual_or_number: 102
+            reason: Spoiled carbon copy
+            evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000033
+              version_id: 64000000-0000-4000-8000-000000000034
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000035
+                sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            voided_by: 64000000-0000-4000-8000-000000000004
+            voided_at: '2026-12-05T12:00:00.000000Z'
+          reconciliation: null
+          missing_numbers: []
+          resolved_exceptions: []
+          series_prefix: PAPER
+          start_number: 101
+          end_number: 105
+          issued_to_user_id: 64000000-0000-4000-8000-000000000004
+  - name: stage4-03-voidBoothManualOrReceipt-recovery
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+      query:
+        operation_name: voidBoothManualOrReceipt
+        action_key: 64000000-0000-4000-8000-000000000110
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000210
+          chapter_id: 64000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000004
+          operation_name: voidBoothManualOrReceipt
+          action_key: 64000000-0000-4000-8000-000000000110
+          resource_kind: booth_manual_or_book
+          resource_id: 64000000-0000-4000-8000-000000000009
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T12:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000009
+            booth_id: 64000000-0000-4000-8000-000000000002
+            version: 3
+            material_version: 1
+            allocated_by: 64000000-0000-4000-8000-000000000005
+            allocated_at: '2026-12-05T07:00:00.000000Z'
+            used_numbers:
+            - 101
+            voided_receipts:
+            - manual_or_number: 102
+              reason: Spoiled carbon copy
+              evidence:
+                evidence_id: 64000000-0000-4000-8000-000000000033
+                version_id: 64000000-0000-4000-8000-000000000034
+                attachments:
+                - attachment_id: 64000000-0000-4000-8000-000000000035
+                  sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+              voided_by: 64000000-0000-4000-8000-000000000004
+              voided_at: '2026-12-05T12:00:00.000000Z'
+            reconciliation: null
+            missing_numbers: []
+            resolved_exceptions: []
+            series_prefix: PAPER
+            start_number: 101
+            end_number: 105
+            issued_to_user_id: 64000000-0000-4000-8000-000000000004
+  - name: stage4-03-reconcile-missing
+    operationId: reconcileBoothManualOrBook
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+        book_id: 64000000-0000-4000-8000-000000000009
+      body:
+        action: verify_tail
+        expected_version: 3
+        tail:
+          first_unused_number: 104
+          all_used: false
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000111
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000009
+          booth_id: 64000000-0000-4000-8000-000000000002
+          version: 4
+          material_version: 1
+          allocated_by: 64000000-0000-4000-8000-000000000005
+          allocated_at: '2026-12-05T07:00:00.000000Z'
+          used_numbers:
+          - 101
+          voided_receipts:
+          - manual_or_number: 102
+            reason: Spoiled carbon copy
+            evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000033
+              version_id: 64000000-0000-4000-8000-000000000034
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000035
+                sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            voided_by: 64000000-0000-4000-8000-000000000004
+            voided_at: '2026-12-05T12:00:00.000000Z'
+          reconciliation:
+            tail:
+              first_unused_number: 104
+              all_used: false
+            reconciled_by: 64000000-0000-4000-8000-000000000006
+            reconciled_at: '2026-12-05T14:00:00.000000Z'
+          missing_numbers:
+          - 103
+          resolved_exceptions: []
+          series_prefix: PAPER
+          start_number: 101
+          end_number: 105
+          issued_to_user_id: 64000000-0000-4000-8000-000000000004
+  - name: stage4-03-reconcileBoothManualOrBook-recovery
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+      query:
+        operation_name: reconcileBoothManualOrBook
+        action_key: 64000000-0000-4000-8000-000000000111
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000211
+          chapter_id: 64000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000006
+          operation_name: reconcileBoothManualOrBook
+          action_key: 64000000-0000-4000-8000-000000000111
+          resource_kind: booth_manual_or_book
+          resource_id: 64000000-0000-4000-8000-000000000009
+          committed_version: 4
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T14:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000009
+            booth_id: 64000000-0000-4000-8000-000000000002
+            version: 4
+            material_version: 1
+            allocated_by: 64000000-0000-4000-8000-000000000005
+            allocated_at: '2026-12-05T07:00:00.000000Z'
+            used_numbers:
+            - 101
+            voided_receipts:
+            - manual_or_number: 102
+              reason: Spoiled carbon copy
+              evidence:
+                evidence_id: 64000000-0000-4000-8000-000000000033
+                version_id: 64000000-0000-4000-8000-000000000034
+                attachments:
+                - attachment_id: 64000000-0000-4000-8000-000000000035
+                  sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+              voided_by: 64000000-0000-4000-8000-000000000004
+              voided_at: '2026-12-05T12:00:00.000000Z'
+            reconciliation:
+              tail:
+                first_unused_number: 104
+                all_used: false
+              reconciled_by: 64000000-0000-4000-8000-000000000006
+              reconciled_at: '2026-12-05T14:00:00.000000Z'
+            missing_numbers:
+            - 103
+            resolved_exceptions: []
+            series_prefix: PAPER
+            start_number: 101
+            end_number: 105
+            issued_to_user_id: 64000000-0000-4000-8000-000000000004
+  - name: stage4-03-resolve-missing
+    operationId: reconcileBoothManualOrBook
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+        book_id: 64000000-0000-4000-8000-000000000009
+      body:
+        manual_or_number: 103
+        reason: Documented missing slip
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000036
+          version_id: 64000000-0000-4000-8000-000000000037
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000038
+            sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        action: resolve_missing
+        expected_version: 4
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000112
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000009
+          booth_id: 64000000-0000-4000-8000-000000000002
+          version: 5
+          material_version: 1
+          allocated_by: 64000000-0000-4000-8000-000000000005
+          allocated_at: '2026-12-05T07:00:00.000000Z'
+          used_numbers:
+          - 101
+          voided_receipts:
+          - manual_or_number: 102
+            reason: Spoiled carbon copy
+            evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000033
+              version_id: 64000000-0000-4000-8000-000000000034
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000035
+                sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            voided_by: 64000000-0000-4000-8000-000000000004
+            voided_at: '2026-12-05T12:00:00.000000Z'
+          reconciliation:
+            tail:
+              first_unused_number: 104
+              all_used: false
+            reconciled_by: 64000000-0000-4000-8000-000000000006
+            reconciled_at: '2026-12-05T14:00:00.000000Z'
+          missing_numbers: []
+          resolved_exceptions:
+          - manual_or_number: 103
+            reason: Documented missing slip
+            evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000036
+              version_id: 64000000-0000-4000-8000-000000000037
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000038
+                sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            approved_by: 64000000-0000-4000-8000-000000000007
+            approved_at: '2026-12-05T15:00:00.000000Z'
+          series_prefix: PAPER
+          start_number: 101
+          end_number: 105
+          issued_to_user_id: 64000000-0000-4000-8000-000000000004
+  - name: stage4-03-list-booklets
+    operationId: listBoothManualOrBooks
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+    response:
+      status: '200'
+      body:
+        data:
+        - id: 64000000-0000-4000-8000-000000000009
+          booth_id: 64000000-0000-4000-8000-000000000002
+          version: 5
+          material_version: 1
+          allocated_by: 64000000-0000-4000-8000-000000000005
+          allocated_at: '2026-12-05T07:00:00.000000Z'
+          used_numbers:
+          - 101
+          voided_receipts:
+          - manual_or_number: 102
+            reason: Spoiled carbon copy
+            evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000033
+              version_id: 64000000-0000-4000-8000-000000000034
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000035
+                sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            voided_by: 64000000-0000-4000-8000-000000000004
+            voided_at: '2026-12-05T12:00:00.000000Z'
+          reconciliation:
+            tail:
+              first_unused_number: 104
+              all_used: false
+            reconciled_by: 64000000-0000-4000-8000-000000000006
+            reconciled_at: '2026-12-05T14:00:00.000000Z'
+          missing_numbers: []
+          resolved_exceptions:
+          - manual_or_number: 103
+            reason: Documented missing slip
+            evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000036
+              version_id: 64000000-0000-4000-8000-000000000037
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000038
+                sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            approved_by: 64000000-0000-4000-8000-000000000007
+            approved_at: '2026-12-05T15:00:00.000000Z'
+          series_prefix: PAPER
+          start_number: 101
+          end_number: 105
+          issued_to_user_id: 64000000-0000-4000-8000-000000000004
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-03-list-manual-sales
+    operationId: listBoothSales
+    request:
+      path:
+        chapter_id: 64000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000002
+      query:
+        entry_mode: manual_outage
+        channel: gcash
+    response:
+      status: '200'
+      body:
+        data:
+        - id: 64000000-0000-4000-8000-000000000012
+          booth_id: 64000000-0000-4000-8000-000000000002
+          event_id: 64000000-0000-4000-8000-000000000003
+          version: 1
+          material_version: 1
+          manual_or_book_id: 64000000-0000-4000-8000-000000000009
+          manual_or_number: 101
+          evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000030
+            version_id: 64000000-0000-4000-8000-000000000031
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000032
+              sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000008
+            quantity: '5'
+            quantity_scale: 0
+            unit_price_php: '50.00'
+            line_total_php: '250.00'
+          payment:
+            channel: gcash
+            amount_php: '250.00'
+            payment_account_id: 64000000-0000-4000-8000-000000000010
+            channel_transaction_reference: GCASH-130417
+            payer_name: Outage buyer
+            received_at: '2026-12-05T09:00:00.000000Z'
+            verification_evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000042
+              version_id: 64000000-0000-4000-8000-000000000043
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000044
+                sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            verified: true
+            verified_by: 64000000-0000-4000-8000-000000000004
+            verified_at: '2026-12-05T12:00:00.000000Z'
+          original_sold_at: '2026-12-05T09:00:00.000000Z'
+          entered_at: '2026-12-05T12:00:00.000000Z'
+          entry_mode: manual_outage
+          recorded_by: 64000000-0000-4000-8000-000000000004
+          receipt_reference: PAPER-101
+          electronic_or_issued: false
+          independent_reconciliation_required: true
+          total_php: '250.00'
+        page:
+          next_cursor: null
+          snapshot_version: 1
 procedure_cases:
   - name: stage4-01-record-policy-booth-series
     procedureId: recordPolicy
@@ -2813,3 +3881,41 @@ participant_cases:
         material_version: 1
         sha256: 9ed851a81619d530f73cfdaa20a05cf7e84598ecf20fed0c361321aef2433c46
       acknowledgment_id: 63000000-0000-4000-8000-000000000029
+  - name: stage4-03-inventory-live
+    participantId: postBoothSaleInventory
+    input:
+      sale_id: 64000000-0000-4000-8000-000000000011
+      booth_id: 64000000-0000-4000-8000-000000000002
+      event_id: 64000000-0000-4000-8000-000000000003
+      chapter_id: 64000000-0000-4000-8000-000000000001
+      lines:
+      - variant_id: 64000000-0000-4000-8000-000000000008
+        quantity: '30'
+    output:
+      sale_id: 64000000-0000-4000-8000-000000000011
+      booth_id: 64000000-0000-4000-8000-000000000002
+      event_id: 64000000-0000-4000-8000-000000000003
+      outcome: ready
+      booth_debits:
+      - variant_id: 64000000-0000-4000-8000-000000000008
+        quantity: '30'
+      stockroom_debit_count: 0
+  - name: stage4-03-inventory-manual_outage
+    participantId: postBoothSaleInventory
+    input:
+      sale_id: 64000000-0000-4000-8000-000000000012
+      booth_id: 64000000-0000-4000-8000-000000000002
+      event_id: 64000000-0000-4000-8000-000000000003
+      chapter_id: 64000000-0000-4000-8000-000000000001
+      lines:
+      - variant_id: 64000000-0000-4000-8000-000000000008
+        quantity: '5'
+    output:
+      sale_id: 64000000-0000-4000-8000-000000000012
+      booth_id: 64000000-0000-4000-8000-000000000002
+      event_id: 64000000-0000-4000-8000-000000000003
+      outcome: ready
+      booth_debits:
+      - variant_id: 64000000-0000-4000-8000-000000000008
+        quantity: '5'
+      stockroom_debit_count: 0
