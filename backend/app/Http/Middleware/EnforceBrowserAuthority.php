@@ -33,6 +33,9 @@ class EnforceBrowserAuthority
             default => 'chapter-authority',
         };
         $previousIsolation = null;
+        if ($attempts > 1) {
+            $request->attributes->set(self::class, true);
+        }
         try {
             $ipDelay = $budget ? BrowserSessionHttp::attempt(
                 'ip:'.hash('sha256', (string) $request->ip()), 60, namespace: $namespace
@@ -67,8 +70,14 @@ class EnforceBrowserAuthority
         } catch (PDOException|LockTimeoutException) {
             return BrowserSessionHttp::noStore($this->unavailable($budget));
         } finally {
+            $request->attributes->remove(self::class);
             if ($previousIsolation !== null) {
-                DB::statement('SET SESSION transaction_isolation = ?', [$previousIsolation]);
+                try {
+                    DB::statement('SET SESSION transaction_isolation = ?', [$previousIsolation]);
+                } catch (PDOException $failure) {
+                    DB::purge();
+                    report($failure);
+                }
             }
         }
     }

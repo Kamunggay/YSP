@@ -191,9 +191,7 @@ final class Stage3BCustomerReleaseMysqlTest extends TestCase
                 ]), CanonicalJson::encode($notice->payload_json));
             }
         } else {
-            if ($race === 'coverage') {
-                $this->assertSame($outbox, DomainNotificationOutbox::count());
-            }
+            $this->assertSame($outbox + (int) ($race === 'hold'), DomainNotificationOutbox::count());
             $this->assertSame(0, DomainNotificationOutbox::where('event_name', 'stage3.sales-order.changed.v1')->count());
             $this->assertSame(0, DomainNotificationOutbox::where('event_name', 'stage3.customer-release.changed.v1')
                 ->where('resource_version', 3)->count());

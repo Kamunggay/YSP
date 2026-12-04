@@ -47,7 +47,9 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         ['so' => $so, 'line' => $line, 'reservation' => $res] = $this->seedProtectedSo('CEBSO-2026-000201', '5', '100.00');
         $line->update(['demand_state' => 'backorder_replenished_protected']);
         $res->update(['status' => 'backorder_replenished_protected']);
-        $alloc = $this->seedVerifiedAllocation($so->id, $line->id, '500.00');
+        $funding = $this->seedVerifiedAllocation($so->id, $line->id, '150.00');
+        $funding->update(['purpose' => 'procurement_funding', 'allocated_at' => now()->subMinute()]);
+        $alloc = $this->seedVerifiedAllocation($so->id, $line->id, '350.00');
         $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
 
         // Prepare Batch 1 (2 units = PHP 200.00)
@@ -212,6 +214,8 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ->assertJsonPath('data.status', 'posted')
             ->assertJsonPath('data.handover_fence', 'committed')
             ->assertJsonPath('data.total_consumed_coverage_php', '200.00')
+            ->assertJsonPath('data.line_coverages.0.includes_procurement_funding_credit', true)
+            ->assertJsonPath('data.line_coverages.0.source_allocation_ids', [$funding->id, $alloc->id])
             ->assertJsonPath('data.posting.so_status_after', 'partially_fulfilled')
             ->assertJsonPath('data.posting.so_version_after', 2)
             ->assertJsonPath('data.posting.rop_visibility_refreshed', true);
@@ -227,7 +231,9 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $this->assertSame('3.000000', $res->fresh()->quantity_active);
         $this->assertSame('backorder_replenished_protected', $res->fresh()->status);
 
-        $this->assertSame('200.00', (string) $alloc->fresh()->consumed_release_coverage_php);
+        $this->assertSame('150.00', $funding->fresh()->consumed_release_coverage_php);
+        $this->assertSame('0.00', $funding->fresh()->unconsumed_release_coverage_php);
+        $this->assertSame('50.00', (string) $alloc->fresh()->consumed_release_coverage_php);
         $this->assertSame('300.00', (string) $alloc->fresh()->unconsumed_release_coverage_php);
         $this->assertSame('3.000000', (string) InventoryLot::findOrFail($this->lotId)->quantity_on_hand);
         $this->assertSame(1, CustomerReleaseMovement::count());
@@ -326,10 +332,13 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('data.status', 'posted')
-            ->assertJsonPath('data.posting.so_status_after', 'fulfilled');
+            ->assertJsonPath('data.posting.so_status_after', 'fulfilled')
+            ->assertJsonPath('data.line_coverages.0.includes_procurement_funding_credit', false)
+            ->assertJsonPath('data.line_coverages.0.source_allocation_ids', [$alloc->id]);
 
         $this->assertSame('0.000000', (string) InventoryLot::findOrFail($this->lotId)->quantity_on_hand);
-        $this->assertSame('500.00', (string) $alloc->fresh()->consumed_release_coverage_php);
+        $this->assertSame('150.00', $funding->fresh()->consumed_release_coverage_php);
+        $this->assertSame('350.00', (string) $alloc->fresh()->consumed_release_coverage_php);
         $this->assertSame('0.00', (string) $alloc->fresh()->unconsumed_release_coverage_php);
     }
 
