@@ -534,6 +534,7 @@ class Stage2MysqlConcurrencyTest extends TestCase
             'approved_procurement_cost_php' => '100.00',
             'rsv_04_funding_expires_at' => now('UTC')->addHour(),
         ]);
+
         return [$so, $line];
     }
 
