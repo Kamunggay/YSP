@@ -140,6 +140,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -167,13 +174,16 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: null
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '1'
       within_return_window: true
+      source_quantities:
+        d5000000-0000-4000-8000-000000000029:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '1'
   - name: stage4-05-AC-13-track2-even-replace
     operationId: replaceAdj
     request:
@@ -224,6 +234,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -251,13 +268,16 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: stage4-05-AC-13-track2-even-create
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '1'
       within_return_window: true
+      source_quantities:
+        d5000000-0000-4000-8000-000000000029:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '1'
   - name: stage4-05-AC-13-track2-even-submit
     operationId: submitAdj
     request:
@@ -293,6 +313,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -320,13 +347,16 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: stage4-05-AC-13-track2-even-replace
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '1'
       within_return_window: true
+      source_quantities:
+        d5000000-0000-4000-8000-000000000029:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '1'
   - name: stage4-05-AC-13-track2-even-inspect
     operationId: recordAdjInspection
     request:
@@ -346,7 +376,7 @@ cases:
               purpose: adj_inspection_evidence
               record_id: d5000000-0000-4000-8000-000000000015
             material_version: 1
-            sha256: 0000000000000000000000000000000000000000000000000000000000000083
+            sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
           bytes:
             evidence_id: d5000000-0000-4000-8000-000000000083
             version_id: d5000000-0000-4000-8000-000000000084
@@ -380,6 +410,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -413,7 +450,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -429,6 +466,7 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000002
     before: stage4-05-AC-13-track2-even-submit
@@ -469,6 +507,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -478,6 +523,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -509,7 +555,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -525,6 +571,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-000000000029
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000003
     before: stage4-05-AC-13-track2-even-inspect
@@ -563,6 +614,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -572,6 +630,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -604,7 +663,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -620,6 +679,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-000000000029
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000002
     before: stage4-05-AC-13-track2-even-approve-ordinary_claim
@@ -637,10 +701,11 @@ cases:
         expected_version: 6
         recipient_id: d5000000-0000-4000-8000-00000000000f
         lines:
-        - variant_id: d5000000-0000-4000-8000-000000000064
-          stock_lot_id: d5000000-0000-4000-8000-000000000065
+        - stock_lot_id: d5000000-0000-4000-8000-000000000065
           basis_segment_id: d5000000-0000-4000-8000-000000000066
           offset_quantity: '0'
+          source_line_id: d5000000-0000-4000-8000-000000000029
+          variant_id: d5000000-0000-4000-8000-000000000064
           quantity: '1'
           unit_value_php: '50.00'
       headers:
@@ -670,6 +735,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -679,6 +751,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -711,7 +784,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -727,6 +800,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-000000000029
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f1
             status: prepared
@@ -736,10 +814,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-000000000029
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -747,13 +826,15 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f1
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+              sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
             acknowledgment: null
             mode: null
             posted_at: null
             movement_ids: []
     actor_id: d5000000-0000-4000-8000-000000000002
     before: stage4-05-AC-13-track2-even-post
+    facts:
+      authorized_recipient_id: d5000000-0000-4000-8000-00000000000f
   - name: stage4-05-AC-13-track2-even-match
     operationId: matchAdjReplacementAcknowledgment
     request:
@@ -767,7 +848,7 @@ cases:
             purpose: adj_replacement_acknowledgment
             record_id: d5000000-0000-4000-8000-0000000000f1
           material_version: 1
-          sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+          sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
         bytes:
           evidence_id: d5000000-0000-4000-8000-0000000000fb
           version_id: d5000000-0000-4000-8000-0000000000fc
@@ -805,6 +886,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -814,6 +902,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -846,7 +935,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -862,6 +951,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-000000000029
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f1
             status: matched
@@ -871,10 +965,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-000000000029
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -882,14 +977,14 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f1
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+              sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
             acknowledgment:
               snapshot:
                 target:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f1
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+                sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
               bytes:
                 evidence_id: d5000000-0000-4000-8000-0000000000fb
                 version_id: d5000000-0000-4000-8000-0000000000fc
@@ -933,7 +1028,7 @@ cases:
           - source_line_id: d5000000-0000-4000-8000-000000000029
             claimed_quantity: '1'
           reference_number: CEBADJ-2026-000021
-          status: posted
+          status: resolved
           version: 9
           material_version: 1
           prepared_by:
@@ -943,6 +1038,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -952,6 +1054,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -985,7 +1088,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -1001,6 +1104,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-000000000029
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f1
             status: posted
@@ -1010,10 +1118,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-000000000029
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -1021,14 +1130,14 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f1
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+              sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
             acknowledgment:
               snapshot:
                 target:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f1
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+                sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
               bytes:
                 evidence_id: d5000000-0000-4000-8000-0000000000fb
                 version_id: d5000000-0000-4000-8000-0000000000fc
@@ -1101,6 +1210,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -1128,13 +1244,16 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: null
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '1'
       within_return_window: true
+      source_quantities:
+        d5000000-0000-4000-8000-00000000002a:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '1'
   - name: stage4-05-AC-13-track1-defect-submit
     operationId: submitAdj
     request:
@@ -1171,6 +1290,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -1198,13 +1324,16 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: stage4-05-AC-13-track1-defect-create
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '1'
       within_return_window: true
+      source_quantities:
+        d5000000-0000-4000-8000-00000000002a:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '1'
   - name: stage4-05-AC-13-track1-defect-inspect
     operationId: recordAdjInspection
     request:
@@ -1224,7 +1353,7 @@ cases:
               purpose: adj_inspection_evidence
               record_id: d5000000-0000-4000-8000-000000000016
             material_version: 1
-            sha256: 0000000000000000000000000000000000000000000000000000000000000084
+            sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
           bytes:
             evidence_id: d5000000-0000-4000-8000-000000000084
             version_id: d5000000-0000-4000-8000-000000000085
@@ -1259,6 +1388,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -1292,7 +1428,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000084
                 version_id: d5000000-0000-4000-8000-000000000085
@@ -1308,6 +1444,7 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000002
     before: stage4-05-AC-13-track1-defect-submit
@@ -1349,6 +1486,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -1358,6 +1502,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -1389,7 +1534,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000084
                 version_id: d5000000-0000-4000-8000-000000000085
@@ -1405,6 +1550,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-00000000002a
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000003
     before: stage4-05-AC-13-track1-defect-inspect
@@ -1444,6 +1594,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -1453,6 +1610,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -1485,7 +1643,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000084
                 version_id: d5000000-0000-4000-8000-000000000085
@@ -1501,6 +1659,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-00000000002a
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000002
     before: stage4-05-AC-13-track1-defect-approve-ordinary_claim
@@ -1518,10 +1681,11 @@ cases:
         expected_version: 5
         recipient_id: d5000000-0000-4000-8000-00000000000f
         lines:
-        - variant_id: d5000000-0000-4000-8000-000000000064
-          stock_lot_id: d5000000-0000-4000-8000-000000000065
+        - stock_lot_id: d5000000-0000-4000-8000-000000000065
           basis_segment_id: d5000000-0000-4000-8000-000000000066
           offset_quantity: '0'
+          source_line_id: d5000000-0000-4000-8000-00000000002a
+          variant_id: d5000000-0000-4000-8000-000000000064
           quantity: '1'
           unit_value_php: '50.00'
       headers:
@@ -1552,6 +1716,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -1561,6 +1732,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -1593,7 +1765,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000084
                 version_id: d5000000-0000-4000-8000-000000000085
@@ -1609,6 +1781,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-00000000002a
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f2
             status: prepared
@@ -1618,10 +1795,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-00000000002a
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -1629,13 +1807,15 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f2
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+              sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
             acknowledgment: null
             mode: null
             posted_at: null
             movement_ids: []
     actor_id: d5000000-0000-4000-8000-000000000002
     before: stage4-05-AC-13-track1-defect-post
+    facts:
+      authorized_recipient_id: d5000000-0000-4000-8000-00000000000f
   - name: stage4-05-AC-13-track1-defect-match
     operationId: matchAdjReplacementAcknowledgment
     request:
@@ -1649,7 +1829,7 @@ cases:
             purpose: adj_replacement_acknowledgment
             record_id: d5000000-0000-4000-8000-0000000000f2
           material_version: 1
-          sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+          sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
         bytes:
           evidence_id: d5000000-0000-4000-8000-0000000000fc
           version_id: d5000000-0000-4000-8000-0000000000fd
@@ -1688,6 +1868,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -1697,6 +1884,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -1729,7 +1917,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000084
                 version_id: d5000000-0000-4000-8000-000000000085
@@ -1745,6 +1933,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-00000000002a
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f2
             status: matched
@@ -1754,10 +1947,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-00000000002a
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -1765,14 +1959,14 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f2
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+              sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
             acknowledgment:
               snapshot:
                 target:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f2
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+                sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
               bytes:
                 evidence_id: d5000000-0000-4000-8000-0000000000fc
                 version_id: d5000000-0000-4000-8000-0000000000fd
@@ -1827,6 +2021,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -1836,6 +2037,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -1869,7 +2071,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000084
                 version_id: d5000000-0000-4000-8000-000000000085
@@ -1885,6 +2087,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-00000000002a
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f2
             status: posted
@@ -1894,10 +2101,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-00000000002a
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -1905,14 +2113,14 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f2
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+              sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
             acknowledgment:
               snapshot:
                 target:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f2
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+                sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
               bytes:
                 evidence_id: d5000000-0000-4000-8000-0000000000fc
                 version_id: d5000000-0000-4000-8000-0000000000fd
@@ -1953,7 +2161,7 @@ cases:
               purpose: adj_quarantine_disposition
               record_id: d5000000-0000-4000-8000-000000000016
             material_version: 1
-            sha256: '0000000000000000000000000000000000000000000000000000000000000106'
+            sha256: 5e4018734f071c0d0c56c9fcf84e645a8c24dbcd6c7d21e8ef7cb7ddbd572374
           bytes:
             evidence_id: d5000000-0000-4000-8000-000000000106
             version_id: d5000000-0000-4000-8000-000000000107
@@ -1988,6 +2196,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -1997,6 +2212,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -2024,7 +2240,7 @@ cases:
                   purpose: adj_quarantine_disposition
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: '0000000000000000000000000000000000000000000000000000000000000106'
+                sha256: 5e4018734f071c0d0c56c9fcf84e645a8c24dbcd6c7d21e8ef7cb7ddbd572374
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000106
                 version_id: d5000000-0000-4000-8000-000000000107
@@ -2054,7 +2270,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000084
                 version_id: d5000000-0000-4000-8000-000000000085
@@ -2070,6 +2286,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-00000000002a
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f2
             status: posted
@@ -2079,10 +2300,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-00000000002a
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -2090,14 +2312,14 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f2
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+              sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
             acknowledgment:
               snapshot:
                 target:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f2
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+                sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
               bytes:
                 evidence_id: d5000000-0000-4000-8000-0000000000fc
                 version_id: d5000000-0000-4000-8000-0000000000fd
@@ -2168,6 +2390,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - chapter_head
@@ -2229,6 +2460,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - chapter_head
@@ -2267,7 +2507,7 @@ cases:
               purpose: adj_variance_count_sheet
               record_id: d5000000-0000-4000-8000-00000000001f
             material_version: 1
-            sha256: 000000000000000000000000000000000000000000000000000000000000008d
+            sha256: 7a16c6756ef828f1ac7c597b18ed45e5520befa41a2416f99e690d940cc776f8
           bytes:
             evidence_id: d5000000-0000-4000-8000-00000000008d
             version_id: d5000000-0000-4000-8000-00000000008e
@@ -2306,6 +2546,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - chapter_head
@@ -2338,7 +2587,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-00000000001f
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008d
+                sha256: 7a16c6756ef828f1ac7c597b18ed45e5520befa41a2416f99e690d940cc776f8
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008d
                 version_id: d5000000-0000-4000-8000-00000000008e
@@ -2389,6 +2638,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals:
             - slot: chapter_head
               actor:
@@ -2398,6 +2656,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots:
             - finance
             requires_independent_co_approver: false
@@ -2429,7 +2688,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-00000000001f
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008d
+                sha256: 7a16c6756ef828f1ac7c597b18ed45e5520befa41a2416f99e690d940cc776f8
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008d
                 version_id: d5000000-0000-4000-8000-00000000008e
@@ -2480,6 +2739,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals:
             - slot: chapter_head
               actor:
@@ -2489,6 +2757,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             - slot: finance
               actor:
                 user_id: d5000000-0000-4000-8000-000000000005
@@ -2497,6 +2766,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -2526,7 +2796,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-00000000001f
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008d
+                sha256: 7a16c6756ef828f1ac7c597b18ed45e5520befa41a2416f99e690d940cc776f8
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008d
                 version_id: d5000000-0000-4000-8000-00000000008e
@@ -2563,7 +2833,7 @@ cases:
             expected_quantity: '4'
             counted_quantity: '5'
           reference_number: CEBADJ-2026-000031
-          status: posted
+          status: resolved
           version: 6
           material_version: 1
           prepared_by:
@@ -2575,6 +2845,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals:
             - slot: chapter_head
               actor:
@@ -2584,6 +2863,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             - slot: finance
               actor:
                 user_id: d5000000-0000-4000-8000-000000000005
@@ -2592,6 +2872,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -2622,7 +2903,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-00000000001f
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008d
+                sha256: 7a16c6756ef828f1ac7c597b18ed45e5520befa41a2416f99e690d940cc776f8
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008d
                 version_id: d5000000-0000-4000-8000-00000000008e
@@ -2681,6 +2962,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - chapter_head
@@ -2741,6 +3031,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - chapter_head
@@ -2779,7 +3078,7 @@ cases:
               purpose: adj_variance_count_sheet
               record_id: d5000000-0000-4000-8000-000000000020
             material_version: 1
-            sha256: 000000000000000000000000000000000000000000000000000000000000008e
+            sha256: f57337d9ec27b44cf121e5a30851d73ee051c08940c6c89b5574da4e30aa8b67
           bytes:
             evidence_id: d5000000-0000-4000-8000-00000000008e
             version_id: d5000000-0000-4000-8000-00000000008f
@@ -2817,6 +3116,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - chapter_head
@@ -2849,7 +3157,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-000000000020
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008e
+                sha256: f57337d9ec27b44cf121e5a30851d73ee051c08940c6c89b5574da4e30aa8b67
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008e
                 version_id: d5000000-0000-4000-8000-00000000008f
@@ -2899,6 +3207,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals:
             - slot: chapter_head
               actor:
@@ -2908,6 +3225,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots:
             - finance
             requires_independent_co_approver: false
@@ -2939,7 +3257,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-000000000020
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008e
+                sha256: f57337d9ec27b44cf121e5a30851d73ee051c08940c6c89b5574da4e30aa8b67
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008e
                 version_id: d5000000-0000-4000-8000-00000000008f
@@ -2990,6 +3308,20 @@ cases:
             - chapter_head
             - finance
             - independent_co_approver
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
+            - slot: independent_co_approver
+              allowed_duties:
+              - INDEPENDENT_REVIEWER
+              - INVENTORY
+              approved_alternate_permitted: true
             approvals:
             - slot: chapter_head
               actor:
@@ -2999,6 +3331,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             - slot: finance
               actor:
                 user_id: d5000000-0000-4000-8000-000000000004
@@ -3007,6 +3340,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots:
             - independent_co_approver
             requires_independent_co_approver: true
@@ -3038,7 +3372,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-000000000020
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008e
+                sha256: f57337d9ec27b44cf121e5a30851d73ee051c08940c6c89b5574da4e30aa8b67
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008e
                 version_id: d5000000-0000-4000-8000-00000000008f
@@ -3089,6 +3423,20 @@ cases:
             - chapter_head
             - finance
             - independent_co_approver
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
+            - slot: independent_co_approver
+              allowed_duties:
+              - INDEPENDENT_REVIEWER
+              - INVENTORY
+              approved_alternate_permitted: true
             approvals:
             - slot: chapter_head
               actor:
@@ -3098,6 +3446,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             - slot: finance
               actor:
                 user_id: d5000000-0000-4000-8000-000000000004
@@ -3106,6 +3455,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             - slot: independent_co_approver
               actor:
                 user_id: d5000000-0000-4000-8000-000000000006
@@ -3114,6 +3464,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: true
             blockers: []
@@ -3143,7 +3494,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-000000000020
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008e
+                sha256: f57337d9ec27b44cf121e5a30851d73ee051c08940c6c89b5574da4e30aa8b67
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008e
                 version_id: d5000000-0000-4000-8000-00000000008f
@@ -3179,7 +3530,7 @@ cases:
             expected_quantity: '4'
             counted_quantity: '5'
           reference_number: CEBADJ-2026-000032
-          status: posted
+          status: resolved
           version: 7
           material_version: 1
           prepared_by:
@@ -3192,6 +3543,20 @@ cases:
             - chapter_head
             - finance
             - independent_co_approver
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
+            - slot: independent_co_approver
+              allowed_duties:
+              - INDEPENDENT_REVIEWER
+              - INVENTORY
+              approved_alternate_permitted: true
             approvals:
             - slot: chapter_head
               actor:
@@ -3201,6 +3566,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             - slot: finance
               actor:
                 user_id: d5000000-0000-4000-8000-000000000004
@@ -3209,6 +3575,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             - slot: independent_co_approver
               actor:
                 user_id: d5000000-0000-4000-8000-000000000006
@@ -3217,6 +3584,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: true
             blockers: []
@@ -3247,7 +3615,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-000000000020
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008e
+                sha256: f57337d9ec27b44cf121e5a30851d73ee051c08940c6c89b5574da4e30aa8b67
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008e
                 version_id: d5000000-0000-4000-8000-00000000008f
@@ -3309,6 +3677,17 @@ cases:
             required_slots:
             - ordinary_claim
             - claim_finance
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: claim_finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -3337,13 +3716,16 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: null
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '1'
       within_return_window: true
+      source_quantities:
+        d5000000-0000-4000-8000-000000000036:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '1'
   - name: stage4-05-finance-unequal-submit
     operationId: submitAdj
     request:
@@ -3381,6 +3763,17 @@ cases:
             required_slots:
             - ordinary_claim
             - claim_finance
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: claim_finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -3409,13 +3802,16 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: stage4-05-finance-unequal-create
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '1'
       within_return_window: true
+      source_quantities:
+        d5000000-0000-4000-8000-000000000036:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '1'
   - name: stage4-05-finance-unequal-inspect
     operationId: recordAdjInspection
     request:
@@ -3435,7 +3831,7 @@ cases:
               purpose: adj_inspection_evidence
               record_id: d5000000-0000-4000-8000-000000000022
             material_version: 1
-            sha256: 0000000000000000000000000000000000000000000000000000000000000090
+            sha256: 1fb34c75d87b77c28ec9620af568f99ceaceb46e44da163701608b92a196fd2c
           bytes:
             evidence_id: d5000000-0000-4000-8000-000000000090
             version_id: d5000000-0000-4000-8000-000000000091
@@ -3471,6 +3867,17 @@ cases:
             required_slots:
             - ordinary_claim
             - claim_finance
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: claim_finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -3505,7 +3912,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000022
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000090
+                sha256: 1fb34c75d87b77c28ec9620af568f99ceaceb46e44da163701608b92a196fd2c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000090
                 version_id: d5000000-0000-4000-8000-000000000091
@@ -3521,6 +3928,7 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000002
     before: stage4-05-finance-unequal-submit
@@ -3563,6 +3971,17 @@ cases:
             required_slots:
             - ordinary_claim
             - claim_finance
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: claim_finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -3572,6 +3991,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots:
             - claim_finance
             requires_independent_co_approver: false
@@ -3604,7 +4024,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000022
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000090
+                sha256: 1fb34c75d87b77c28ec9620af568f99ceaceb46e44da163701608b92a196fd2c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000090
                 version_id: d5000000-0000-4000-8000-000000000091
@@ -3620,6 +4040,7 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000003
     before: stage4-05-finance-unequal-inspect
@@ -3662,6 +4083,17 @@ cases:
             required_slots:
             - ordinary_claim
             - claim_finance
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: claim_finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -3671,6 +4103,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             - slot: claim_finance
               actor:
                 user_id: d5000000-0000-4000-8000-000000000005
@@ -3679,6 +4112,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -3710,7 +4144,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000022
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000090
+                sha256: 1fb34c75d87b77c28ec9620af568f99ceaceb46e44da163701608b92a196fd2c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000090
                 version_id: d5000000-0000-4000-8000-000000000091
@@ -3726,6 +4160,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-000000000036
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000005
     before: stage4-05-finance-unequal-approve-ordinary_claim
@@ -3755,7 +4194,7 @@ cases:
           - source_line_id: d5000000-0000-4000-8000-000000000029
             claimed_quantity: '1'
           reference_number: CEBADJ-2026-000021
-          status: returned
+          status: returned_for_revision
           version: 5
           material_version: 1
           prepared_by:
@@ -3765,6 +4204,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -3798,7 +4244,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -3814,6 +4260,7 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000003
     before: stage4-05-AC-13-track2-even-inspect
@@ -3853,6 +4300,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -3880,6 +4334,7 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: stage4-05-return
@@ -3918,6 +4373,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -3945,13 +4407,16 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: stage4-05-revise
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '1'
       within_return_window: true
+      source_quantities:
+        d5000000-0000-4000-8000-000000000029:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '1'
   - name: stage4-05-cancel
     operationId: cancelAdj
     request:
@@ -3988,6 +4453,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -4015,6 +4487,7 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000001
     before: stage4-05-revise
@@ -4054,6 +4527,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -4087,7 +4567,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -4103,6 +4583,7 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
     actor_id: d5000000-0000-4000-8000-000000000003
     before: stage4-05-AC-13-track2-even-inspect
@@ -4128,7 +4609,7 @@ cases:
           - source_line_id: d5000000-0000-4000-8000-000000000029
             claimed_quantity: '1'
           reference_number: CEBADJ-2026-000021
-          status: posted
+          status: resolved
           version: 9
           material_version: 1
           prepared_by:
@@ -4138,6 +4619,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -4147,6 +4635,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -4180,7 +4669,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -4196,6 +4685,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-000000000029
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f1
             status: posted
@@ -4205,10 +4699,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-000000000029
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -4216,14 +4711,14 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f1
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+              sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
             acknowledgment:
               snapshot:
                 target:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f1
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+                sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
               bytes:
                 evidence_id: d5000000-0000-4000-8000-0000000000fb
                 version_id: d5000000-0000-4000-8000-0000000000fc
@@ -4261,6 +4756,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -4270,6 +4772,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -4297,7 +4800,7 @@ cases:
                   purpose: adj_quarantine_disposition
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: '0000000000000000000000000000000000000000000000000000000000000106'
+                sha256: 5e4018734f071c0d0c56c9fcf84e645a8c24dbcd6c7d21e8ef7cb7ddbd572374
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000106
                 version_id: d5000000-0000-4000-8000-000000000107
@@ -4327,7 +4830,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000084
                 version_id: d5000000-0000-4000-8000-000000000085
@@ -4343,6 +4846,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-00000000002a
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f2
             status: posted
@@ -4352,10 +4860,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-00000000002a
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -4363,14 +4872,14 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f2
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+              sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
             acknowledgment:
               snapshot:
                 target:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f2
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+                sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
               bytes:
                 evidence_id: d5000000-0000-4000-8000-0000000000fc
                 version_id: d5000000-0000-4000-8000-0000000000fd
@@ -4400,7 +4909,7 @@ cases:
             expected_quantity: '4'
             counted_quantity: '5'
           reference_number: CEBADJ-2026-000031
-          status: posted
+          status: resolved
           version: 6
           material_version: 1
           prepared_by:
@@ -4412,6 +4921,15 @@ cases:
             required_slots:
             - chapter_head
             - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
             approvals:
             - slot: chapter_head
               actor:
@@ -4421,6 +4939,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             - slot: finance
               actor:
                 user_id: d5000000-0000-4000-8000-000000000005
@@ -4429,6 +4948,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -4459,7 +4979,7 @@ cases:
                   purpose: adj_variance_count_sheet
                   record_id: d5000000-0000-4000-8000-00000000001f
                 material_version: 1
-                sha256: 000000000000000000000000000000000000000000000000000000000000008d
+                sha256: 7a16c6756ef828f1ac7c597b18ed45e5520befa41a2416f99e690d940cc776f8
               bytes:
                 evidence_id: d5000000-0000-4000-8000-00000000008d
                 version_id: d5000000-0000-4000-8000-00000000008e
@@ -4501,6 +5021,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals:
             - slot: ordinary_claim
               actor:
@@ -4510,6 +5037,7 @@ cases:
               material_version: 1
               approved_at: '2026-12-05T08:00:00.000000Z'
               reason: Verified current adjustment.
+              alternate_authorization_id: null
             remaining_slots: []
             requires_independent_co_approver: false
             blockers: []
@@ -4537,7 +5065,7 @@ cases:
                   purpose: adj_quarantine_disposition
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: '0000000000000000000000000000000000000000000000000000000000000106'
+                sha256: 5e4018734f071c0d0c56c9fcf84e645a8c24dbcd6c7d21e8ef7cb7ddbd572374
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000106
                 version_id: d5000000-0000-4000-8000-000000000107
@@ -4567,7 +5095,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000016
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000084
                 version_id: d5000000-0000-4000-8000-000000000085
@@ -4583,6 +5111,11 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement:
+          - source_line_id: d5000000-0000-4000-8000-00000000002a
+            variant_id: d5000000-0000-4000-8000-000000000064
+            quantity: '1'
+            unit_value_php: '50.00'
           replacement_handover:
             id: d5000000-0000-4000-8000-0000000000f2
             status: posted
@@ -4592,10 +5125,11 @@ cases:
               recipient_id: d5000000-0000-4000-8000-00000000000f
               adj_material_version: 1
               lines:
-              - variant_id: d5000000-0000-4000-8000-000000000064
-                stock_lot_id: d5000000-0000-4000-8000-000000000065
+              - stock_lot_id: d5000000-0000-4000-8000-000000000065
                 basis_segment_id: d5000000-0000-4000-8000-000000000066
                 offset_quantity: '0'
+                source_line_id: d5000000-0000-4000-8000-00000000002a
+                variant_id: d5000000-0000-4000-8000-000000000064
                 quantity: '1'
                 unit_value_php: '50.00'
             snapshot:
@@ -4603,14 +5137,14 @@ cases:
                 purpose: adj_replacement_acknowledgment
                 record_id: d5000000-0000-4000-8000-0000000000f2
               material_version: 1
-              sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+              sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
             acknowledgment:
               snapshot:
                 target:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f2
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+                sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
               bytes:
                 evidence_id: d5000000-0000-4000-8000-0000000000fc
                 version_id: d5000000-0000-4000-8000-0000000000fd
@@ -4658,6 +5192,13 @@ cases:
           approval_route:
             required_slots:
             - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
             approvals: []
             remaining_slots:
             - ordinary_claim
@@ -4691,7 +5232,7 @@ cases:
                   purpose: adj_inspection_evidence
                   record_id: d5000000-0000-4000-8000-000000000015
                 material_version: 1
-                sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
               bytes:
                 evidence_id: d5000000-0000-4000-8000-000000000083
                 version_id: d5000000-0000-4000-8000-000000000084
@@ -4707,6 +5248,7 @@ cases:
           buyer_balance_due_php: '0.00'
           refundable_php: '0.00'
           financial_resolution_id: null
+          replacement_entitlement: []
           replacement_handover: null
   - name: stage4-05-history
     operationId: listAdjHistory
@@ -4846,9 +5388,11 @@ cases:
     actor_id: d5000000-0000-4000-8000-000000000001
     before: null
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '3'
       within_return_window: true
+      source_quantities:
+        d5000000-0000-4000-8000-000000000029:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '3'
   - name: stage4-05-return_window_expired
     operationId: createAdj
     request:
@@ -4885,9 +5429,11 @@ cases:
     actor_id: d5000000-0000-4000-8000-000000000001
     before: null
     facts:
-      original_actual_quantity: '3'
-      prior_active_claim_quantity: '0'
       within_return_window: false
+      source_quantities:
+        d5000000-0000-4000-8000-000000000029:
+          original_actual_quantity: '3'
+          prior_active_claim_quantity: '0'
   - name: stage4-05-incomplete-overlap-post
     operationId: postAdj
     request:
@@ -4978,6 +5524,17 @@ cases:
         required_slots:
         - ordinary_claim
         - claim_finance
+        slot_authority:
+        - slot: ordinary_claim
+          allowed_duties:
+          - SALES_REVIEWER
+          - INVENTORY
+          - CHAPTER_HEAD
+          approved_alternate_permitted: false
+        - slot: claim_finance
+          allowed_duties:
+          - FINANCE
+          approved_alternate_permitted: false
         approvals:
         - slot: ordinary_claim
           actor:
@@ -4987,6 +5544,7 @@ cases:
           material_version: 1
           approved_at: '2026-12-05T08:00:00.000000Z'
           reason: Verified current adjustment.
+          alternate_authorization_id: null
         - slot: claim_finance
           actor:
             user_id: d5000000-0000-4000-8000-000000000005
@@ -4995,6 +5553,7 @@ cases:
           material_version: 1
           approved_at: '2026-12-05T08:00:00.000000Z'
           reason: Verified current adjustment.
+          alternate_authorization_id: null
         remaining_slots: []
         requires_independent_co_approver: false
         blockers: []
@@ -5026,7 +5585,7 @@ cases:
               purpose: adj_inspection_evidence
               record_id: d5000000-0000-4000-8000-000000000022
             material_version: 1
-            sha256: 0000000000000000000000000000000000000000000000000000000000000090
+            sha256: 1fb34c75d87b77c28ec9620af568f99ceaceb46e44da163701608b92a196fd2c
           bytes:
             evidence_id: d5000000-0000-4000-8000-000000000090
             version_id: d5000000-0000-4000-8000-000000000091
@@ -5042,19 +5601,25 @@ cases:
       buyer_balance_due_php: '10.00'
       refundable_php: '0.00'
       financial_resolution_id: null
+      replacement_entitlement:
+      - source_line_id: d5000000-0000-4000-8000-000000000036
+        variant_id: d5000000-0000-4000-8000-000000000064
+        quantity: '1'
+        unit_value_php: '50.00'
       replacement_handover:
         id: d5000000-0000-4000-8000-0000000000f1
         status: matched
         material:
-          adj_id: d5000000-0000-4000-8000-000000000015
-          adj_reference: CEBADJ-2026-000021
+          adj_id: d5000000-0000-4000-8000-000000000022
+          adj_reference: CEBADJ-2026-000034
           recipient_id: d5000000-0000-4000-8000-00000000000f
           adj_material_version: 1
           lines:
-          - variant_id: d5000000-0000-4000-8000-000000000064
-            stock_lot_id: d5000000-0000-4000-8000-000000000065
+          - stock_lot_id: d5000000-0000-4000-8000-000000000065
             basis_segment_id: d5000000-0000-4000-8000-000000000066
             offset_quantity: '0'
+            source_line_id: d5000000-0000-4000-8000-000000000036
+            variant_id: d5000000-0000-4000-8000-000000000064
             quantity: '1'
             unit_value_php: '50.00'
         snapshot:
@@ -5062,14 +5627,14 @@ cases:
             purpose: adj_replacement_acknowledgment
             record_id: d5000000-0000-4000-8000-0000000000f1
           material_version: 1
-          sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+          sha256: 183ada3de9cf595c470bde495c02159f8f9ef19d5e5f305d2d9db64bb409c499
         acknowledgment:
           snapshot:
             target:
               purpose: adj_replacement_acknowledgment
               record_id: d5000000-0000-4000-8000-0000000000f1
             material_version: 1
-            sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+            sha256: 183ada3de9cf595c470bde495c02159f8f9ef19d5e5f305d2d9db64bb409c499
           bytes:
             evidence_id: d5000000-0000-4000-8000-0000000000fb
             version_id: d5000000-0000-4000-8000-0000000000fc
@@ -5132,6 +5697,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals: []
               remaining_slots:
               - ordinary_claim
@@ -5159,6 +5731,7 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement: []
             replacement_handover: null
     committed_case: stage4-05-AC-13-track2-even-create
   - name: stage4-05-receipt-2-findAdjOperationByKey
@@ -5207,6 +5780,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals: []
               remaining_slots:
               - ordinary_claim
@@ -5234,6 +5814,7 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement: []
             replacement_handover: null
     committed_case: stage4-05-AC-13-track2-even-replace
   - name: stage4-05-receipt-3-findAdjOperationByKey
@@ -5282,6 +5863,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals: []
               remaining_slots:
               - ordinary_claim
@@ -5309,6 +5897,7 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement: []
             replacement_handover: null
     committed_case: stage4-05-AC-13-track2-even-submit
   - name: stage4-05-receipt-4-findAdjOperationByKey
@@ -5357,6 +5946,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals: []
               remaining_slots:
               - ordinary_claim
@@ -5390,7 +5986,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000015
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000083
                   version_id: d5000000-0000-4000-8000-000000000084
@@ -5406,6 +6002,7 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement: []
             replacement_handover: null
     committed_case: stage4-05-AC-13-track2-even-inspect
   - name: stage4-05-receipt-5-findAdjOperationByKey
@@ -5454,6 +6051,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals:
               - slot: ordinary_claim
                 actor:
@@ -5463,6 +6067,7 @@ cases:
                 material_version: 1
                 approved_at: '2026-12-05T08:00:00.000000Z'
                 reason: Verified current adjustment.
+                alternate_authorization_id: null
               remaining_slots: []
               requires_independent_co_approver: false
               blockers: []
@@ -5494,7 +6099,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000015
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000083
                   version_id: d5000000-0000-4000-8000-000000000084
@@ -5510,6 +6115,11 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement:
+            - source_line_id: d5000000-0000-4000-8000-000000000029
+              variant_id: d5000000-0000-4000-8000-000000000064
+              quantity: '1'
+              unit_value_php: '50.00'
             replacement_handover: null
     committed_case: stage4-05-AC-13-track2-even-approve-ordinary_claim
   - name: stage4-05-receipt-5-readAdjOperation
@@ -5556,6 +6166,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals:
               - slot: ordinary_claim
                 actor:
@@ -5565,6 +6182,7 @@ cases:
                 material_version: 1
                 approved_at: '2026-12-05T08:00:00.000000Z'
                 reason: Verified current adjustment.
+                alternate_authorization_id: null
               remaining_slots: []
               requires_independent_co_approver: false
               blockers: []
@@ -5596,7 +6214,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000015
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000083
                   version_id: d5000000-0000-4000-8000-000000000084
@@ -5612,6 +6230,11 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement:
+            - source_line_id: d5000000-0000-4000-8000-000000000029
+              variant_id: d5000000-0000-4000-8000-000000000064
+              quantity: '1'
+              unit_value_php: '50.00'
             replacement_handover: null
     committed_case: stage4-05-AC-13-track2-even-approve-ordinary_claim
   - name: stage4-05-receipt-6-findAdjOperationByKey
@@ -5660,6 +6283,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals:
               - slot: ordinary_claim
                 actor:
@@ -5669,6 +6299,7 @@ cases:
                 material_version: 1
                 approved_at: '2026-12-05T08:00:00.000000Z'
                 reason: Verified current adjustment.
+                alternate_authorization_id: null
               remaining_slots: []
               requires_independent_co_approver: false
               blockers: []
@@ -5701,7 +6332,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000015
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000083
                   version_id: d5000000-0000-4000-8000-000000000084
@@ -5717,6 +6348,11 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement:
+            - source_line_id: d5000000-0000-4000-8000-000000000029
+              variant_id: d5000000-0000-4000-8000-000000000064
+              quantity: '1'
+              unit_value_php: '50.00'
             replacement_handover: null
     committed_case: stage4-05-AC-13-track2-even-post
   - name: stage4-05-receipt-7-findAdjOperationByKey
@@ -5765,6 +6401,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals:
               - slot: ordinary_claim
                 actor:
@@ -5774,6 +6417,7 @@ cases:
                 material_version: 1
                 approved_at: '2026-12-05T08:00:00.000000Z'
                 reason: Verified current adjustment.
+                alternate_authorization_id: null
               remaining_slots: []
               requires_independent_co_approver: false
               blockers: []
@@ -5806,7 +6450,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000015
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000083
                   version_id: d5000000-0000-4000-8000-000000000084
@@ -5822,6 +6466,11 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement:
+            - source_line_id: d5000000-0000-4000-8000-000000000029
+              variant_id: d5000000-0000-4000-8000-000000000064
+              quantity: '1'
+              unit_value_php: '50.00'
             replacement_handover:
               id: d5000000-0000-4000-8000-0000000000f1
               status: prepared
@@ -5831,10 +6480,11 @@ cases:
                 recipient_id: d5000000-0000-4000-8000-00000000000f
                 adj_material_version: 1
                 lines:
-                - variant_id: d5000000-0000-4000-8000-000000000064
-                  stock_lot_id: d5000000-0000-4000-8000-000000000065
+                - stock_lot_id: d5000000-0000-4000-8000-000000000065
                   basis_segment_id: d5000000-0000-4000-8000-000000000066
                   offset_quantity: '0'
+                  source_line_id: d5000000-0000-4000-8000-000000000029
+                  variant_id: d5000000-0000-4000-8000-000000000064
                   quantity: '1'
                   unit_value_php: '50.00'
               snapshot:
@@ -5842,7 +6492,7 @@ cases:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f1
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+                sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
               acknowledgment: null
               mode: null
               posted_at: null
@@ -5894,6 +6544,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals:
               - slot: ordinary_claim
                 actor:
@@ -5903,6 +6560,7 @@ cases:
                 material_version: 1
                 approved_at: '2026-12-05T08:00:00.000000Z'
                 reason: Verified current adjustment.
+                alternate_authorization_id: null
               remaining_slots: []
               requires_independent_co_approver: false
               blockers: []
@@ -5935,7 +6593,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000015
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000083
                   version_id: d5000000-0000-4000-8000-000000000084
@@ -5951,6 +6609,11 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement:
+            - source_line_id: d5000000-0000-4000-8000-000000000029
+              variant_id: d5000000-0000-4000-8000-000000000064
+              quantity: '1'
+              unit_value_php: '50.00'
             replacement_handover:
               id: d5000000-0000-4000-8000-0000000000f1
               status: matched
@@ -5960,10 +6623,11 @@ cases:
                 recipient_id: d5000000-0000-4000-8000-00000000000f
                 adj_material_version: 1
                 lines:
-                - variant_id: d5000000-0000-4000-8000-000000000064
-                  stock_lot_id: d5000000-0000-4000-8000-000000000065
+                - stock_lot_id: d5000000-0000-4000-8000-000000000065
                   basis_segment_id: d5000000-0000-4000-8000-000000000066
                   offset_quantity: '0'
+                  source_line_id: d5000000-0000-4000-8000-000000000029
+                  variant_id: d5000000-0000-4000-8000-000000000064
                   quantity: '1'
                   unit_value_php: '50.00'
               snapshot:
@@ -5971,14 +6635,14 @@ cases:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f1
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+                sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
               acknowledgment:
                 snapshot:
                   target:
                     purpose: adj_replacement_acknowledgment
                     record_id: d5000000-0000-4000-8000-0000000000f1
                   material_version: 1
-                  sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+                  sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-0000000000fb
                   version_id: d5000000-0000-4000-8000-0000000000fc
@@ -6030,7 +6694,7 @@ cases:
             - source_line_id: d5000000-0000-4000-8000-000000000029
               claimed_quantity: '1'
             reference_number: CEBADJ-2026-000021
-            status: posted
+            status: resolved
             version: 9
             material_version: 1
             prepared_by:
@@ -6040,6 +6704,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals:
               - slot: ordinary_claim
                 actor:
@@ -6049,6 +6720,7 @@ cases:
                 material_version: 1
                 approved_at: '2026-12-05T08:00:00.000000Z'
                 reason: Verified current adjustment.
+                alternate_authorization_id: null
               remaining_slots: []
               requires_independent_co_approver: false
               blockers: []
@@ -6082,7 +6754,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000015
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000083
                   version_id: d5000000-0000-4000-8000-000000000084
@@ -6098,6 +6770,11 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement:
+            - source_line_id: d5000000-0000-4000-8000-000000000029
+              variant_id: d5000000-0000-4000-8000-000000000064
+              quantity: '1'
+              unit_value_php: '50.00'
             replacement_handover:
               id: d5000000-0000-4000-8000-0000000000f1
               status: posted
@@ -6107,10 +6784,11 @@ cases:
                 recipient_id: d5000000-0000-4000-8000-00000000000f
                 adj_material_version: 1
                 lines:
-                - variant_id: d5000000-0000-4000-8000-000000000064
-                  stock_lot_id: d5000000-0000-4000-8000-000000000065
+                - stock_lot_id: d5000000-0000-4000-8000-000000000065
                   basis_segment_id: d5000000-0000-4000-8000-000000000066
                   offset_quantity: '0'
+                  source_line_id: d5000000-0000-4000-8000-000000000029
+                  variant_id: d5000000-0000-4000-8000-000000000064
                   quantity: '1'
                   unit_value_php: '50.00'
               snapshot:
@@ -6118,14 +6796,174 @@ cases:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f1
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+                sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
               acknowledgment:
                 snapshot:
                   target:
                     purpose: adj_replacement_acknowledgment
                     record_id: d5000000-0000-4000-8000-0000000000f1
                   material_version: 1
-                  sha256: 00000000000000000000000000000000000000000000000000000000000000fb
+                  sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
+                bytes:
+                  evidence_id: d5000000-0000-4000-8000-0000000000fb
+                  version_id: d5000000-0000-4000-8000-0000000000fc
+                  attachments:
+                  - attachment_id: d5000000-0000-4000-8000-0000000000fd
+                    sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+                recipient_id: d5000000-0000-4000-8000-00000000000f
+                acknowledged_at: '2026-12-05T08:00:00.000000Z'
+                acknowledgment_id: d5000000-0000-4000-8000-0000000000fe
+                matched_by: d5000000-0000-4000-8000-000000000002
+                matched_at: '2026-12-05T08:00:00.000000Z'
+              mode: canvas_signature
+              posted_at: '2026-12-05T08:00:00.000000Z'
+              movement_ids:
+              - d5000000-0000-4000-8000-0000000000ff
+    committed_case: stage4-05-AC-13-track2-even-handover
+  - name: stage4-05-receipt-9-readAdjOperation
+    operationId: readAdjOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d5000000-0000-4000-8000-000000000455
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d5000000-0000-4000-8000-000000000455
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d5000000-0000-4000-8000-000000000002
+          operation_name: postAdjReplacementHandover
+          action_key: d5000000-0000-4000-8000-00000000038c
+          resource_kind: adj
+          resource_id: d5000000-0000-4000-8000-000000000015
+          committed_version: 9
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d5000000-0000-4000-8000-000000000015
+            adj_kind: claim_even_exchange
+            source:
+              source_track: track2
+              booth_id: d5000000-0000-4000-8000-00000000000b
+              booth_sale_id: d5000000-0000-4000-8000-00000000000c
+            reason: Source verified for adjustment.
+            lines:
+            - source_line_id: d5000000-0000-4000-8000-000000000029
+              claimed_quantity: '1'
+            reference_number: CEBADJ-2026-000021
+            status: resolved
+            version: 9
+            material_version: 1
+            prepared_by:
+              user_id: d5000000-0000-4000-8000-000000000001
+              display_name: Preparer
+            affected_custodian_user_ids: []
+            approval_route:
+              required_slots:
+              - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
+              approvals:
+              - slot: ordinary_claim
+                actor:
+                  user_id: d5000000-0000-4000-8000-000000000003
+                  display_name: Sales reviewer
+                duty: SALES_REVIEWER
+                material_version: 1
+                approved_at: '2026-12-05T08:00:00.000000Z'
+                reason: Verified current adjustment.
+                alternate_authorization_id: null
+              remaining_slots: []
+              requires_independent_co_approver: false
+              blockers: []
+              eligible_slots_for_actor: []
+            movement_ids:
+            - d5000000-0000-4000-8000-0000000000dd
+            - d5000000-0000-4000-8000-0000000000ff
+            followups:
+              replacement_pending: false
+              quarantine_pending: false
+              financial_pending: false
+              supplier_pending: false
+            posted_at: '2026-12-05T08:00:00.000000Z'
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            latest_reason: null
+            quarantine_dispositions: []
+            inspection:
+              actor:
+                user_id: d5000000-0000-4000-8000-000000000002
+                display_name: Inventory officer
+              material_version: 1
+              recorded_at: '2026-12-05T08:00:00.000000Z'
+              lines:
+              - source_line_id: d5000000-0000-4000-8000-000000000029
+                resalable_quantity: '1'
+                unsalable_nondefective_quantity: '0'
+                defective_quantity: '0'
+              evidence:
+                snapshot:
+                  target:
+                    purpose: adj_inspection_evidence
+                    record_id: d5000000-0000-4000-8000-000000000015
+                  material_version: 1
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
+                bytes:
+                  evidence_id: d5000000-0000-4000-8000-000000000083
+                  version_id: d5000000-0000-4000-8000-000000000084
+                  attachments:
+                  - attachment_id: d5000000-0000-4000-8000-000000000085
+                    sha256: 0000000000000000000000000000000000000000000000000000000000000084
+            claim_evidence:
+              evidence_id: d5000000-0000-4000-8000-000000000032
+              version_id: d5000000-0000-4000-8000-000000000033
+              attachments:
+              - attachment_id: d5000000-0000-4000-8000-000000000034
+                sha256: '0000000000000000000000000000000000000000000000000000000000000033'
+            buyer_balance_due_php: '0.00'
+            refundable_php: '0.00'
+            financial_resolution_id: null
+            replacement_entitlement:
+            - source_line_id: d5000000-0000-4000-8000-000000000029
+              variant_id: d5000000-0000-4000-8000-000000000064
+              quantity: '1'
+              unit_value_php: '50.00'
+            replacement_handover:
+              id: d5000000-0000-4000-8000-0000000000f1
+              status: posted
+              material:
+                adj_id: d5000000-0000-4000-8000-000000000015
+                adj_reference: CEBADJ-2026-000021
+                recipient_id: d5000000-0000-4000-8000-00000000000f
+                adj_material_version: 1
+                lines:
+                - stock_lot_id: d5000000-0000-4000-8000-000000000065
+                  basis_segment_id: d5000000-0000-4000-8000-000000000066
+                  offset_quantity: '0'
+                  source_line_id: d5000000-0000-4000-8000-000000000029
+                  variant_id: d5000000-0000-4000-8000-000000000064
+                  quantity: '1'
+                  unit_value_php: '50.00'
+              snapshot:
+                target:
+                  purpose: adj_replacement_acknowledgment
+                  record_id: d5000000-0000-4000-8000-0000000000f1
+                material_version: 1
+                sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
+              acknowledgment:
+                snapshot:
+                  target:
+                    purpose: adj_replacement_acknowledgment
+                    record_id: d5000000-0000-4000-8000-0000000000f1
+                  material_version: 1
+                  sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-0000000000fb
                   version_id: d5000000-0000-4000-8000-0000000000fc
@@ -6189,6 +7027,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals:
               - slot: ordinary_claim
                 actor:
@@ -6198,6 +7043,7 @@ cases:
                 material_version: 1
                 approved_at: '2026-12-05T08:00:00.000000Z'
                 reason: Verified current adjustment.
+                alternate_authorization_id: null
               remaining_slots: []
               requires_independent_co_approver: false
               blockers: []
@@ -6225,7 +7071,7 @@ cases:
                     purpose: adj_quarantine_disposition
                     record_id: d5000000-0000-4000-8000-000000000016
                   material_version: 1
-                  sha256: '0000000000000000000000000000000000000000000000000000000000000106'
+                  sha256: 5e4018734f071c0d0c56c9fcf84e645a8c24dbcd6c7d21e8ef7cb7ddbd572374
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000106
                   version_id: d5000000-0000-4000-8000-000000000107
@@ -6255,7 +7101,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000016
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000084
+                  sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000084
                   version_id: d5000000-0000-4000-8000-000000000085
@@ -6271,6 +7117,11 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement:
+            - source_line_id: d5000000-0000-4000-8000-00000000002a
+              variant_id: d5000000-0000-4000-8000-000000000064
+              quantity: '1'
+              unit_value_php: '50.00'
             replacement_handover:
               id: d5000000-0000-4000-8000-0000000000f2
               status: posted
@@ -6280,10 +7131,11 @@ cases:
                 recipient_id: d5000000-0000-4000-8000-00000000000f
                 adj_material_version: 1
                 lines:
-                - variant_id: d5000000-0000-4000-8000-000000000064
-                  stock_lot_id: d5000000-0000-4000-8000-000000000065
+                - stock_lot_id: d5000000-0000-4000-8000-000000000065
                   basis_segment_id: d5000000-0000-4000-8000-000000000066
                   offset_quantity: '0'
+                  source_line_id: d5000000-0000-4000-8000-00000000002a
+                  variant_id: d5000000-0000-4000-8000-000000000064
                   quantity: '1'
                   unit_value_php: '50.00'
               snapshot:
@@ -6291,14 +7143,199 @@ cases:
                   purpose: adj_replacement_acknowledgment
                   record_id: d5000000-0000-4000-8000-0000000000f2
                 material_version: 1
-                sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+                sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
               acknowledgment:
                 snapshot:
                   target:
                     purpose: adj_replacement_acknowledgment
                     record_id: d5000000-0000-4000-8000-0000000000f2
                   material_version: 1
-                  sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+                  sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
+                bytes:
+                  evidence_id: d5000000-0000-4000-8000-0000000000fc
+                  version_id: d5000000-0000-4000-8000-0000000000fd
+                  attachments:
+                  - attachment_id: d5000000-0000-4000-8000-0000000000fe
+                    sha256: 00000000000000000000000000000000000000000000000000000000000000fd
+                recipient_id: d5000000-0000-4000-8000-00000000000f
+                acknowledged_at: '2026-12-05T08:00:00.000000Z'
+                acknowledgment_id: d5000000-0000-4000-8000-0000000000ff
+                matched_by: d5000000-0000-4000-8000-000000000002
+                matched_at: '2026-12-05T08:00:00.000000Z'
+              mode: signed_paper_scan
+              posted_at: '2026-12-05T08:00:00.000000Z'
+              movement_ids:
+              - d5000000-0000-4000-8000-000000000100
+    committed_case: stage4-05-AC-13-track1-defect-quarantine
+  - name: stage4-05-receipt-10-readAdjOperation
+    operationId: readAdjOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d5000000-0000-4000-8000-000000000456
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d5000000-0000-4000-8000-000000000456
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d5000000-0000-4000-8000-000000000005
+          operation_name: recordAdjQuarantineDisposition
+          action_key: d5000000-0000-4000-8000-000000000395
+          resource_kind: adj
+          resource_id: d5000000-0000-4000-8000-000000000016
+          committed_version: 9
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d5000000-0000-4000-8000-000000000016
+            adj_kind: claim_defective_replacement
+            source:
+              source_track: track1
+              official_receipt_id: d5000000-0000-4000-8000-00000000000d
+              customer_dr_id: d5000000-0000-4000-8000-00000000000e
+              signed_customer_dr_evidence_id: d5000000-0000-4000-8000-00000000000f
+            reason: Source verified for adjustment.
+            lines:
+            - source_line_id: d5000000-0000-4000-8000-00000000002a
+              claimed_quantity: '1'
+            reference_number: CEBADJ-2026-000022
+            status: posted_pending_followup
+            version: 9
+            material_version: 1
+            prepared_by:
+              user_id: d5000000-0000-4000-8000-000000000001
+              display_name: Preparer
+            affected_custodian_user_ids: []
+            approval_route:
+              required_slots:
+              - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
+              approvals:
+              - slot: ordinary_claim
+                actor:
+                  user_id: d5000000-0000-4000-8000-000000000003
+                  display_name: Sales reviewer
+                duty: SALES_REVIEWER
+                material_version: 1
+                approved_at: '2026-12-05T08:00:00.000000Z'
+                reason: Verified current adjustment.
+                alternate_authorization_id: null
+              remaining_slots: []
+              requires_independent_co_approver: false
+              blockers: []
+              eligible_slots_for_actor: []
+            movement_ids:
+            - d5000000-0000-4000-8000-0000000000de
+            - d5000000-0000-4000-8000-000000000100
+            - d5000000-0000-4000-8000-000000000109
+            followups:
+              replacement_pending: false
+              quarantine_pending: false
+              financial_pending: false
+              supplier_pending: true
+            posted_at: '2026-12-05T08:00:00.000000Z'
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            latest_reason: null
+            quarantine_dispositions:
+            - stock_lot_id: d5000000-0000-4000-8000-000000000068
+              quantity: '1'
+              disposition: returned_to_supplier
+              reason: Signed supplier return.
+              evidence:
+                snapshot:
+                  target:
+                    purpose: adj_quarantine_disposition
+                    record_id: d5000000-0000-4000-8000-000000000016
+                  material_version: 1
+                  sha256: 5e4018734f071c0d0c56c9fcf84e645a8c24dbcd6c7d21e8ef7cb7ddbd572374
+                bytes:
+                  evidence_id: d5000000-0000-4000-8000-000000000106
+                  version_id: d5000000-0000-4000-8000-000000000107
+                  attachments:
+                  - attachment_id: d5000000-0000-4000-8000-000000000108
+                    sha256: '0000000000000000000000000000000000000000000000000000000000000107'
+              id: d5000000-0000-4000-8000-00000000010a
+              authorized_by:
+                user_id: d5000000-0000-4000-8000-000000000005
+                display_name: Finance officer
+              authorized_at: '2026-12-05T08:00:00.000000Z'
+              movement_id: d5000000-0000-4000-8000-000000000109
+            inspection:
+              actor:
+                user_id: d5000000-0000-4000-8000-000000000002
+                display_name: Inventory officer
+              material_version: 1
+              recorded_at: '2026-12-05T08:00:00.000000Z'
+              lines:
+              - source_line_id: d5000000-0000-4000-8000-00000000002a
+                resalable_quantity: '0'
+                unsalable_nondefective_quantity: '0'
+                defective_quantity: '1'
+              evidence:
+                snapshot:
+                  target:
+                    purpose: adj_inspection_evidence
+                    record_id: d5000000-0000-4000-8000-000000000016
+                  material_version: 1
+                  sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
+                bytes:
+                  evidence_id: d5000000-0000-4000-8000-000000000084
+                  version_id: d5000000-0000-4000-8000-000000000085
+                  attachments:
+                  - attachment_id: d5000000-0000-4000-8000-000000000086
+                    sha256: 0000000000000000000000000000000000000000000000000000000000000085
+            claim_evidence:
+              evidence_id: d5000000-0000-4000-8000-000000000032
+              version_id: d5000000-0000-4000-8000-000000000033
+              attachments:
+              - attachment_id: d5000000-0000-4000-8000-000000000034
+                sha256: '0000000000000000000000000000000000000000000000000000000000000033'
+            buyer_balance_due_php: '0.00'
+            refundable_php: '0.00'
+            financial_resolution_id: null
+            replacement_entitlement:
+            - source_line_id: d5000000-0000-4000-8000-00000000002a
+              variant_id: d5000000-0000-4000-8000-000000000064
+              quantity: '1'
+              unit_value_php: '50.00'
+            replacement_handover:
+              id: d5000000-0000-4000-8000-0000000000f2
+              status: posted
+              material:
+                adj_id: d5000000-0000-4000-8000-000000000016
+                adj_reference: CEBADJ-2026-000022
+                recipient_id: d5000000-0000-4000-8000-00000000000f
+                adj_material_version: 1
+                lines:
+                - stock_lot_id: d5000000-0000-4000-8000-000000000065
+                  basis_segment_id: d5000000-0000-4000-8000-000000000066
+                  offset_quantity: '0'
+                  source_line_id: d5000000-0000-4000-8000-00000000002a
+                  variant_id: d5000000-0000-4000-8000-000000000064
+                  quantity: '1'
+                  unit_value_php: '50.00'
+              snapshot:
+                target:
+                  purpose: adj_replacement_acknowledgment
+                  record_id: d5000000-0000-4000-8000-0000000000f2
+                material_version: 1
+                sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
+              acknowledgment:
+                snapshot:
+                  target:
+                    purpose: adj_replacement_acknowledgment
+                    record_id: d5000000-0000-4000-8000-0000000000f2
+                  material_version: 1
+                  sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-0000000000fc
                   version_id: d5000000-0000-4000-8000-0000000000fd
@@ -6366,6 +7403,15 @@ cases:
               required_slots:
               - chapter_head
               - finance
+              slot_authority:
+              - slot: chapter_head
+                allowed_duties:
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
+              - slot: finance
+                allowed_duties:
+                - FINANCE
+                approved_alternate_permitted: false
               approvals: []
               remaining_slots:
               - chapter_head
@@ -6398,7 +7444,7 @@ cases:
                     purpose: adj_variance_count_sheet
                     record_id: d5000000-0000-4000-8000-00000000001f
                   material_version: 1
-                  sha256: 000000000000000000000000000000000000000000000000000000000000008d
+                  sha256: 7a16c6756ef828f1ac7c597b18ed45e5520befa41a2416f99e690d940cc776f8
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-00000000008d
                   version_id: d5000000-0000-4000-8000-00000000008e
@@ -6442,7 +7488,7 @@ cases:
             - source_line_id: d5000000-0000-4000-8000-000000000029
               claimed_quantity: '1'
             reference_number: CEBADJ-2026-000021
-            status: returned
+            status: returned_for_revision
             version: 5
             material_version: 1
             prepared_by:
@@ -6452,6 +7498,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals: []
               remaining_slots:
               - ordinary_claim
@@ -6485,7 +7538,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000015
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000083
                   version_id: d5000000-0000-4000-8000-000000000084
@@ -6501,6 +7554,7 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement: []
             replacement_handover: null
     committed_case: stage4-05-return
   - name: stage4-05-receipt-13-findAdjOperationByKey
@@ -6549,6 +7603,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals: []
               remaining_slots:
               - ordinary_claim
@@ -6576,6 +7637,7 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement: []
             replacement_handover: null
     committed_case: stage4-05-revise
   - name: stage4-05-receipt-14-findAdjOperationByKey
@@ -6624,6 +7686,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals: []
               remaining_slots:
               - ordinary_claim
@@ -6651,6 +7720,7 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement: []
             replacement_handover: null
     committed_case: stage4-05-cancel
   - name: stage4-05-receipt-15-findAdjOperationByKey
@@ -6699,6 +7769,13 @@ cases:
             approval_route:
               required_slots:
               - ordinary_claim
+              slot_authority:
+              - slot: ordinary_claim
+                allowed_duties:
+                - SALES_REVIEWER
+                - INVENTORY
+                - CHAPTER_HEAD
+                approved_alternate_permitted: false
               approvals: []
               remaining_slots:
               - ordinary_claim
@@ -6732,7 +7809,7 @@ cases:
                     purpose: adj_inspection_evidence
                     record_id: d5000000-0000-4000-8000-000000000015
                   material_version: 1
-                  sha256: 0000000000000000000000000000000000000000000000000000000000000083
+                  sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
                 bytes:
                   evidence_id: d5000000-0000-4000-8000-000000000083
                   version_id: d5000000-0000-4000-8000-000000000084
@@ -6748,6 +7825,7 @@ cases:
             buyer_balance_due_php: '0.00'
             refundable_php: '0.00'
             financial_resolution_id: null
+            replacement_entitlement: []
             replacement_handover: null
     committed_case: stage4-05-reject
   - name: stage4-01-evidence-candidates-dual-mode-booth-checkout
@@ -10307,6 +11385,381 @@ participant_cases:
       - d5000000-0000-4000-8000-000000000109
       rop_refreshed: true
       connector_a_refreshed: true
+  - name: stage4-05-AC-13-track2-even-inspect-binding
+    participantId: checkEvidenceBinding
+    adj_http_case: stage4-05-AC-13-track2-even-inspect
+    adj_material:
+      adj_id: d5000000-0000-4000-8000-000000000015
+      material_version: 1
+      lines:
+      - source_line_id: d5000000-0000-4000-8000-000000000029
+        resalable_quantity: '1'
+        unsalable_nondefective_quantity: '0'
+        defective_quantity: '0'
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d5000000-0000-4000-8000-000000000002
+      snapshot:
+        target:
+          purpose: adj_inspection_evidence
+          record_id: d5000000-0000-4000-8000-000000000015
+        material_version: 1
+        sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
+      required_bytes:
+        evidence_id: d5000000-0000-4000-8000-000000000083
+        version_id: d5000000-0000-4000-8000-000000000084
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000085
+          sha256: 0000000000000000000000000000000000000000000000000000000000000084
+      acknowledgment: null
+    output:
+      outcome: ready
+      snapshot:
+        target:
+          purpose: adj_inspection_evidence
+          record_id: d5000000-0000-4000-8000-000000000015
+        material_version: 1
+        sha256: e7d95708124aeaf854182bb39d161225d1ffbb898642827961ce29d91e975e28
+      binding:
+        evidence_id: d5000000-0000-4000-8000-000000000083
+        version_id: d5000000-0000-4000-8000-000000000084
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000085
+          sha256: 0000000000000000000000000000000000000000000000000000000000000084
+      acknowledgment_id: d5000000-0000-4000-8000-0000000005e3
+  - name: stage4-05-AC-13-track2-even-match-binding
+    participantId: checkEvidenceBinding
+    adj_http_case: stage4-05-AC-13-track2-even-match
+    adj_material:
+      adj_id: d5000000-0000-4000-8000-000000000015
+      adj_reference: CEBADJ-2026-000021
+      recipient_id: d5000000-0000-4000-8000-00000000000f
+      adj_material_version: 1
+      lines:
+      - stock_lot_id: d5000000-0000-4000-8000-000000000065
+        basis_segment_id: d5000000-0000-4000-8000-000000000066
+        offset_quantity: '0'
+        source_line_id: d5000000-0000-4000-8000-000000000029
+        variant_id: d5000000-0000-4000-8000-000000000064
+        quantity: '1'
+        unit_value_php: '50.00'
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d5000000-0000-4000-8000-000000000002
+      snapshot:
+        target:
+          purpose: adj_replacement_acknowledgment
+          record_id: d5000000-0000-4000-8000-0000000000f1
+        material_version: 1
+        sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
+      required_bytes:
+        evidence_id: d5000000-0000-4000-8000-0000000000fb
+        version_id: d5000000-0000-4000-8000-0000000000fc
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-0000000000fd
+          sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+      acknowledgment:
+        snapshot:
+          target:
+            purpose: adj_replacement_acknowledgment
+            record_id: d5000000-0000-4000-8000-0000000000f1
+          material_version: 1
+          sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
+        bytes:
+          evidence_id: d5000000-0000-4000-8000-0000000000fb
+          version_id: d5000000-0000-4000-8000-0000000000fc
+          attachments:
+          - attachment_id: d5000000-0000-4000-8000-0000000000fd
+            sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+        recipient_id: d5000000-0000-4000-8000-00000000000f
+        acknowledged_at: '2026-12-05T08:00:00.000000Z'
+        acknowledgment_id: d5000000-0000-4000-8000-0000000000fe
+        matched_by: d5000000-0000-4000-8000-000000000002
+        matched_at: '2026-12-05T08:00:00.000000Z'
+    output:
+      outcome: ready
+      snapshot:
+        target:
+          purpose: adj_replacement_acknowledgment
+          record_id: d5000000-0000-4000-8000-0000000000f1
+        material_version: 1
+        sha256: 10e1bb4a0f4c65d0f3c74d591db2632ce4df6b06cecbf61b9f25ed2a5fd22ef1
+      binding:
+        evidence_id: d5000000-0000-4000-8000-0000000000fb
+        version_id: d5000000-0000-4000-8000-0000000000fc
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-0000000000fd
+          sha256: 00000000000000000000000000000000000000000000000000000000000000fc
+      acknowledgment_id: d5000000-0000-4000-8000-0000000000fe
+  - name: stage4-05-AC-13-track1-defect-inspect-binding
+    participantId: checkEvidenceBinding
+    adj_http_case: stage4-05-AC-13-track1-defect-inspect
+    adj_material:
+      adj_id: d5000000-0000-4000-8000-000000000016
+      material_version: 1
+      lines:
+      - source_line_id: d5000000-0000-4000-8000-00000000002a
+        resalable_quantity: '0'
+        unsalable_nondefective_quantity: '0'
+        defective_quantity: '1'
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d5000000-0000-4000-8000-000000000002
+      snapshot:
+        target:
+          purpose: adj_inspection_evidence
+          record_id: d5000000-0000-4000-8000-000000000016
+        material_version: 1
+        sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
+      required_bytes:
+        evidence_id: d5000000-0000-4000-8000-000000000084
+        version_id: d5000000-0000-4000-8000-000000000085
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000086
+          sha256: 0000000000000000000000000000000000000000000000000000000000000085
+      acknowledgment: null
+    output:
+      outcome: ready
+      snapshot:
+        target:
+          purpose: adj_inspection_evidence
+          record_id: d5000000-0000-4000-8000-000000000016
+        material_version: 1
+        sha256: ecc5ef966f44ab67a1c014f80a857728944f1237ef7a16a47b93e040bcc51c8c
+      binding:
+        evidence_id: d5000000-0000-4000-8000-000000000084
+        version_id: d5000000-0000-4000-8000-000000000085
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000086
+          sha256: 0000000000000000000000000000000000000000000000000000000000000085
+      acknowledgment_id: d5000000-0000-4000-8000-0000000005e5
+  - name: stage4-05-AC-13-track1-defect-match-binding
+    participantId: checkEvidenceBinding
+    adj_http_case: stage4-05-AC-13-track1-defect-match
+    adj_material:
+      adj_id: d5000000-0000-4000-8000-000000000016
+      adj_reference: CEBADJ-2026-000022
+      recipient_id: d5000000-0000-4000-8000-00000000000f
+      adj_material_version: 1
+      lines:
+      - stock_lot_id: d5000000-0000-4000-8000-000000000065
+        basis_segment_id: d5000000-0000-4000-8000-000000000066
+        offset_quantity: '0'
+        source_line_id: d5000000-0000-4000-8000-00000000002a
+        variant_id: d5000000-0000-4000-8000-000000000064
+        quantity: '1'
+        unit_value_php: '50.00'
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d5000000-0000-4000-8000-000000000002
+      snapshot:
+        target:
+          purpose: adj_replacement_acknowledgment
+          record_id: d5000000-0000-4000-8000-0000000000f2
+        material_version: 1
+        sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
+      required_bytes:
+        evidence_id: d5000000-0000-4000-8000-0000000000fc
+        version_id: d5000000-0000-4000-8000-0000000000fd
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-0000000000fe
+          sha256: 00000000000000000000000000000000000000000000000000000000000000fd
+      acknowledgment:
+        snapshot:
+          target:
+            purpose: adj_replacement_acknowledgment
+            record_id: d5000000-0000-4000-8000-0000000000f2
+          material_version: 1
+          sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
+        bytes:
+          evidence_id: d5000000-0000-4000-8000-0000000000fc
+          version_id: d5000000-0000-4000-8000-0000000000fd
+          attachments:
+          - attachment_id: d5000000-0000-4000-8000-0000000000fe
+            sha256: 00000000000000000000000000000000000000000000000000000000000000fd
+        recipient_id: d5000000-0000-4000-8000-00000000000f
+        acknowledged_at: '2026-12-05T08:00:00.000000Z'
+        acknowledgment_id: d5000000-0000-4000-8000-0000000000ff
+        matched_by: d5000000-0000-4000-8000-000000000002
+        matched_at: '2026-12-05T08:00:00.000000Z'
+    output:
+      outcome: ready
+      snapshot:
+        target:
+          purpose: adj_replacement_acknowledgment
+          record_id: d5000000-0000-4000-8000-0000000000f2
+        material_version: 1
+        sha256: 2b44b21ed922933191f0192a0edd76d003febaa94b259ba8293de4a3887b2331
+      binding:
+        evidence_id: d5000000-0000-4000-8000-0000000000fc
+        version_id: d5000000-0000-4000-8000-0000000000fd
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-0000000000fe
+          sha256: 00000000000000000000000000000000000000000000000000000000000000fd
+      acknowledgment_id: d5000000-0000-4000-8000-0000000000ff
+  - name: stage4-05-AC-13-track1-defect-quarantine-binding
+    participantId: checkEvidenceBinding
+    adj_http_case: stage4-05-AC-13-track1-defect-quarantine
+    adj_material:
+      adj_id: d5000000-0000-4000-8000-000000000016
+      material_version: 1
+      stock_lot_id: d5000000-0000-4000-8000-000000000068
+      quantity: '1'
+      disposition: returned_to_supplier
+      reason: Signed supplier return.
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d5000000-0000-4000-8000-000000000005
+      snapshot:
+        target:
+          purpose: adj_quarantine_disposition
+          record_id: d5000000-0000-4000-8000-000000000016
+        material_version: 1
+        sha256: 5e4018734f071c0d0c56c9fcf84e645a8c24dbcd6c7d21e8ef7cb7ddbd572374
+      required_bytes:
+        evidence_id: d5000000-0000-4000-8000-000000000106
+        version_id: d5000000-0000-4000-8000-000000000107
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000108
+          sha256: '0000000000000000000000000000000000000000000000000000000000000107'
+      acknowledgment: null
+    output:
+      outcome: ready
+      snapshot:
+        target:
+          purpose: adj_quarantine_disposition
+          record_id: d5000000-0000-4000-8000-000000000016
+        material_version: 1
+        sha256: 5e4018734f071c0d0c56c9fcf84e645a8c24dbcd6c7d21e8ef7cb7ddbd572374
+      binding:
+        evidence_id: d5000000-0000-4000-8000-000000000106
+        version_id: d5000000-0000-4000-8000-000000000107
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000108
+          sha256: '0000000000000000000000000000000000000000000000000000000000000107'
+      acknowledgment_id: d5000000-0000-4000-8000-0000000005e7
+  - name: stage4-05-AC-17-stockroom-recount-binding
+    participantId: checkEvidenceBinding
+    adj_http_case: stage4-05-AC-17-stockroom-recount
+    adj_material:
+      adj_id: d5000000-0000-4000-8000-00000000001f
+      material_version: 1
+      lines:
+      - source_line_id: d5000000-0000-4000-8000-000000000033
+        recounted_quantity: '5'
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d5000000-0000-4000-8000-000000000002
+      snapshot:
+        target:
+          purpose: adj_variance_count_sheet
+          record_id: d5000000-0000-4000-8000-00000000001f
+        material_version: 1
+        sha256: 7a16c6756ef828f1ac7c597b18ed45e5520befa41a2416f99e690d940cc776f8
+      required_bytes:
+        evidence_id: d5000000-0000-4000-8000-00000000008d
+        version_id: d5000000-0000-4000-8000-00000000008e
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-00000000008f
+          sha256: 000000000000000000000000000000000000000000000000000000000000008e
+      acknowledgment: null
+    output:
+      outcome: ready
+      snapshot:
+        target:
+          purpose: adj_variance_count_sheet
+          record_id: d5000000-0000-4000-8000-00000000001f
+        material_version: 1
+        sha256: 7a16c6756ef828f1ac7c597b18ed45e5520befa41a2416f99e690d940cc776f8
+      binding:
+        evidence_id: d5000000-0000-4000-8000-00000000008d
+        version_id: d5000000-0000-4000-8000-00000000008e
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-00000000008f
+          sha256: 000000000000000000000000000000000000000000000000000000000000008e
+      acknowledgment_id: d5000000-0000-4000-8000-0000000005e8
+  - name: stage4-05-ADD-AC-08-overlap-recount-binding
+    participantId: checkEvidenceBinding
+    adj_http_case: stage4-05-ADD-AC-08-overlap-recount
+    adj_material:
+      adj_id: d5000000-0000-4000-8000-000000000020
+      material_version: 1
+      lines:
+      - source_line_id: d5000000-0000-4000-8000-000000000034
+        recounted_quantity: '5'
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d5000000-0000-4000-8000-000000000002
+      snapshot:
+        target:
+          purpose: adj_variance_count_sheet
+          record_id: d5000000-0000-4000-8000-000000000020
+        material_version: 1
+        sha256: f57337d9ec27b44cf121e5a30851d73ee051c08940c6c89b5574da4e30aa8b67
+      required_bytes:
+        evidence_id: d5000000-0000-4000-8000-00000000008e
+        version_id: d5000000-0000-4000-8000-00000000008f
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000090
+          sha256: 000000000000000000000000000000000000000000000000000000000000008f
+      acknowledgment: null
+    output:
+      outcome: ready
+      snapshot:
+        target:
+          purpose: adj_variance_count_sheet
+          record_id: d5000000-0000-4000-8000-000000000020
+        material_version: 1
+        sha256: f57337d9ec27b44cf121e5a30851d73ee051c08940c6c89b5574da4e30aa8b67
+      binding:
+        evidence_id: d5000000-0000-4000-8000-00000000008e
+        version_id: d5000000-0000-4000-8000-00000000008f
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000090
+          sha256: 000000000000000000000000000000000000000000000000000000000000008f
+      acknowledgment_id: d5000000-0000-4000-8000-0000000005e9
+  - name: stage4-05-finance-unequal-inspect-binding
+    participantId: checkEvidenceBinding
+    adj_http_case: stage4-05-finance-unequal-inspect
+    adj_material:
+      adj_id: d5000000-0000-4000-8000-000000000022
+      material_version: 1
+      lines:
+      - source_line_id: d5000000-0000-4000-8000-000000000036
+        resalable_quantity: '0'
+        unsalable_nondefective_quantity: '1'
+        defective_quantity: '0'
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d5000000-0000-4000-8000-000000000002
+      snapshot:
+        target:
+          purpose: adj_inspection_evidence
+          record_id: d5000000-0000-4000-8000-000000000022
+        material_version: 1
+        sha256: 1fb34c75d87b77c28ec9620af568f99ceaceb46e44da163701608b92a196fd2c
+      required_bytes:
+        evidence_id: d5000000-0000-4000-8000-000000000090
+        version_id: d5000000-0000-4000-8000-000000000091
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000092
+          sha256: 0000000000000000000000000000000000000000000000000000000000000091
+      acknowledgment: null
+    output:
+      outcome: ready
+      snapshot:
+        target:
+          purpose: adj_inspection_evidence
+          record_id: d5000000-0000-4000-8000-000000000022
+        material_version: 1
+        sha256: 1fb34c75d87b77c28ec9620af568f99ceaceb46e44da163701608b92a196fd2c
+      binding:
+        evidence_id: d5000000-0000-4000-8000-000000000090
+        version_id: d5000000-0000-4000-8000-000000000091
+        attachments:
+        - attachment_id: d5000000-0000-4000-8000-000000000092
+          sha256: 0000000000000000000000000000000000000000000000000000000000000091
+      acknowledgment_id: d5000000-0000-4000-8000-0000000005ea
   - name: stage4-01-check-evidence-binding-booth-checkout-ready
     participantId: checkEvidenceBinding
     input:

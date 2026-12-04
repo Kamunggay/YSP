@@ -116,7 +116,7 @@ Finance verifies positive float issues and returns against outstanding custody, 
 
 Both safe recovery routes expose typed immutable `BoothOperationReceipt` results for live and manual sales and for booklet allocation, void and reconciliation. Receipts retain the committed HTTP status, resource ID and version from the original attempt. Reauthorize the actor before lookup or replay.
 
-## Unified Stock Adjustment / Return Slip (Ticket 05)
+## 10. Unified Stock Adjustment / Return Slip
 
 Efren owns the chapter ADJ register, claim-source picker, typed action recovery and
 the internal `prepareAdjInventory` participant. Glenn owns the officer screens
@@ -129,7 +129,8 @@ and supplier follow-up operations.
   Track 1 OR + signed Customer DR or Track 2 booth OR, including approved outage
   entries. Recheck source/line eligibility, policy return window and cumulative
   non-rejected/non-canceled quantities under write locks against actual handover
-  or sale. Submission allocates one yearly ADJ reference. Claims require explicit
+  or sale. Bind claim intake evidence to the original OR or booth sale before the draft exists.
+  Submission allocates one yearly ADJ reference. Claims require explicit
   Inventory line splits and bound inspection evidence. Variances and booth damage
   require an independent second count with signed evidence. Later-found stock
   uses the locked opening IPC and a linked count, without editing the balance.
@@ -140,7 +141,7 @@ and supplier follow-up operations.
   or policy-duty co-approver must fill the fallback slot. The preparer and affected
   custodians are excluded from every GOV-06 slot. The ADJ exposes recorded approvals
   with actor, duty, material version, reason and time, required and remaining slots,
-  actor eligibility, and blocking reasons. Return, rejection, and cancellation
+  applicable duties, approved alternate authority, actor eligibility, and blocking reasons. Return, rejection, and cancellation
   retain reasons and history. Revision retains the reference and invalidates
   inspection, recount and approval decisions for the previous material version.
 - **ADJ-05–10, Connector A.** Post once for each approved source action. Resalable
@@ -149,7 +150,8 @@ and supplier follow-up operations.
   signed corrections against the affected location and custody. In the same
   transaction, update stock, ROP and availability and commit the action receipt and
   outbox. Prepare and match replacement handover evidence before stock deduction.
-  Eligibility excludes held stock, uninterpreted basis and bounded basis ineligible
+  Bind the buyer or authorized recipient and exact range selections to the approved
+  replacement entitlement. Eligibility excludes held stock, uninterpreted basis and bounded basis ineligible
   for sale under ADR 0004. Verified additional payment is required when the buyer
   owes an unequal-exchange balance. Signed independent disposition moves only the
   authorized quarantine quantity. Pending replacement, quarantine, financial or
