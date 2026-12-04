@@ -289,8 +289,7 @@ final class PaymentWorkflow
                 'state' => (string) ($obl->status ?? 'pending_stage4_resolution'),
             ];
         }
-        $allocationIds = PaymentCreditAllocation::where('chapter_id', $chapterId)
-            ->where('payment_id', $payment->id)
+        $allocationIds = $payment->allocations->where('chapter_id', $chapterId)
             ->pluck('id')
             ->all();
 

@@ -218,6 +218,9 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson($postPath, $postInput)->assertForbidden();
         $foreign = str_replace($this->chapterId, $this->otherChapterId, $picker);
         $this->asBrowserOfficer($this->dispatchId)->get($foreign)->assertNotFound();
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson(str_replace($this->chapterId, $this->otherChapterId, $postPath), $postInput)
+            ->assertNotFound();
 
         $observation = [
             'expected_version' => 2,
@@ -258,7 +261,7 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             ->assertJsonPath('data.resource_id', $relId)
             ->assertJsonPath('data.result.status', 'posted');
         $opId = $byKey->json('data.operation_id');
-        $this->assertEquals($posted->json('data'), $byKey->json('data.result'));
+        $this->assertSame(CanonicalJson::encode($posted->json('data')), CanonicalJson::encode($byKey->json('data.result')));
         $unknownKey = (string) Str::uuid();
         $this->asBrowserOfficer($this->dispatchId)
             ->get("{$base}/customer-release-operations/by-key?operation_name=postCustomerRelease&action_key={$unknownKey}")
@@ -382,6 +385,27 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
             ->assertCreated();
         $rel2Id = $prep2->json('data.id');
         $ack2 = $this->acknowledge($base, $rel2Id, $prep2->json('data.snapshot'));
+        $disputed = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $res->id, '2', '3', 2))
+            ->assertCreated();
+        $disputedId = $disputed->json('data.id');
+        $disputedAck = $this->acknowledge($base, $disputedId, $disputed->json('data.snapshot'));
+        $observation['expected_version'] = 2;
+        $observation['finding'] = 'disputed';
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$disputedId}/reconciliations", $observation)
+            ->assertOk()->assertJsonPath('data.status', 'acknowledged')->assertJsonPath('data.reconciliation.retry_permitted', false);
+        $this->asBrowserOfficer($this->dispatchId)->get($picker)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $rel2Id);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$disputedId}/post", [
+                'expected_version' => 3,
+                'expected_material_version' => 1,
+                'expected_so_version' => 2,
+                'expected_so_material_version' => 1,
+                'acknowledgment_id' => $disputedAck->json('data.acknowledgment.acknowledgment_id'),
+            ])->assertConflict()->assertJsonPath('error.code', 'handover_unresolved');
+
         $prepToCancel = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", $this->preparePayload($line->id, $res->id, '2', '3', 2))
             ->assertCreated();
@@ -398,7 +422,7 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
         $cancelReceipt = $this->asBrowserOfficer($this->dispatchId)
             ->get("{$base}/customer-release-operations/by-key?operation_name=cancelCustomerRelease&action_key={$cancelKey}")
             ->assertOk()->assertJsonPath('data.status_code', 200);
-        $this->assertEquals($canceled->json('data'), $cancelReceipt->json('data.result'));
+        $this->assertSame(CanonicalJson::encode($canceled->json('data')), CanonicalJson::encode($cancelReceipt->json('data.result')));
 
         $reconcileKey = (string) Str::uuid();
         $reconcilePath = "{$base}/customer-releases/{$cancelId}/reconciliations";
@@ -440,7 +464,7 @@ class Stage3BCustomerReleaseRecoveryAndPrintTest extends TestCase
 
         // Confirm zero coverage left for any further batch
         $this->assertSame('0.00', BcMath::format((string) PaymentCreditAllocation::where('so_id', $so->id)->sum('unconsumed_release_coverage_php'), 2));
-        $this->assertSame(0, CustomerRelease::where('so_id', $so->id)->whereNotIn('status', ['posted', 'canceled'])->count());
+        $this->assertSame(2, CustomerRelease::where('so_id', $so->id)->where('status', 'posted')->count());
         $this->assertGreaterThanOrEqual(7, DomainNotificationOutbox::where('event_name', 'stage3.customer-release.changed.v1')->count());
     }
 

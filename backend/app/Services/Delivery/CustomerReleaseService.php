@@ -840,7 +840,6 @@ final class CustomerReleaseService
                         ->where('status', 200)
                         ->where('result->data->outcome', 'committed')
                         ->where('result->data->resource_id', $release->id)
-                        ->sharedLock()
                         ->value('id') : null;
                     if ($acceptedPostOpId === null) {
                         throw $this->conflict('handover_unresolved', 'Customer Release has no committed post receipt.', $current);

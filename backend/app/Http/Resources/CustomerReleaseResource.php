@@ -30,7 +30,7 @@ final class CustomerReleaseResource
             'snapshot' => $release->snapshot_json,
             'handed_over_at' => $release->handed_over_at ? RepfResource::instant($release->handed_over_at) : null,
             'acknowledged_at' => $release->acknowledged_at ? RepfResource::instant($release->acknowledged_at) : null,
-            'acknowledgment' => $release->acknowledgment_json,
+            'acknowledgment' => $release->status === 'canceled' ? null : $release->acknowledgment_json,
             'line_coverages' => $release->line_coverages_json ?? [],
             'total_merchandise_value_php' => BcMath::format((string) $release->total_merchandise_value_php, 2),
             'total_consumed_coverage_php' => BcMath::format((string) $release->total_consumed_coverage_php, 2),
