@@ -12,7 +12,6 @@ use App\Http\Controllers\DonationMutationController;
 use App\Http\Controllers\DonationOperationController;
 use App\Http\Controllers\FinanceOperationController;
 use App\Http\Controllers\FinanceReportController;
-use App\Http\Controllers\HandoverController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\InternalRfController;
 use App\Http\Controllers\NotificationSubscriptionController;
@@ -449,20 +448,4 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
 
     Route::post('/sales-orders/{so_id}/backorder-cost-approvals', [BackorderCostController::class, 'approve'])->name('approveBackorderProcurementCost')->middleware('stage-one.action:sales_orders.approve_backorder_cost');
     Route::post('/sales-orders/{so_id}/backorder-cost-reviews', [BackorderCostController::class, 'resolve'])->name('resolveBackorderCostExceedance')->middleware('stage-one.action:sales_orders.resolve_backorder_cost');
-});
-
-Route::prefix('v1/chapters/{chapter_id}')->middleware('chapter.context')->group(function () {
-    // ================= CHAPTER-SCOPED HANDOVERS =================
-    Route::get('/handovers', [HandoverController::class, 'index']);
-    Route::post('/handovers', [HandoverController::class, 'store'])->middleware(['duty.authority:INVENTORY,DISPATCH,INVENTORY_CUSTODIAN,SALES_OFFICER', 'idempotent']);
-    Route::get('/handovers/{id}', [HandoverController::class, 'show']);
-    Route::get('/operations/by-idempotency-key/{key}', [HandoverController::class, 'showByIdempotencyKey']);
-});
-
-// Global Handover & Operations routes (Stage 3/4 proposal endpoints per DELIVERY-INTEGRATION-CONTRACT.md)
-Route::prefix('v1')->group(function () {
-    Route::post('/handovers', [HandoverController::class, 'store']);
-    Route::get('/handovers', [HandoverController::class, 'index']);
-    Route::get('/handovers/{id}', [HandoverController::class, 'show']);
-    Route::get('/operations/by-idempotency-key/{key}', [HandoverController::class, 'showByIdempotencyKey']);
 });

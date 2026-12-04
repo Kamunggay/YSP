@@ -36,10 +36,6 @@ class CombinedBackendMergeVerificationTest extends TestCase
         'GET /api/v1/chapters/{}/candidates/buyers',
         'GET /api/v1/chapters/{}/allocation-queue',
         'GET /api/v1/chapters/{}/replenishment/needs',
-        'GET /api/v1/chapters/{}/handovers',
-        'POST /api/v1/chapters/{}/handovers',
-        'GET /api/v1/chapters/{}/handovers/{}',
-        'GET /api/v1/chapters/{}/operations/by-idempotency-key/{}',
         'GET /api/v1/chapters/{}/sales-operations/by-key',
         'GET /api/v1/chapters/{}/sales-operations/{}',
         'GET /api/v1/chapters/{}/sales-orders',
@@ -163,10 +159,6 @@ class CombinedBackendMergeVerificationTest extends TestCase
         'GET /api/v1/chapters/{}/finance-operations/{}',
         'GET /api/v1/chapters/{}/reports/finance',
         'GET /api/v1/chapters/{}/reports/finance/print',
-        'GET /api/v1/handovers',
-        'POST /api/v1/handovers',
-        'GET /api/v1/handovers/{}',
-        'GET /api/v1/operations/by-idempotency-key/{}',
     ];
 
     private string $origin = 'https://merge.example.invalid';

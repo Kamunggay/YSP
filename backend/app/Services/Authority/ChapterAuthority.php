@@ -102,6 +102,12 @@ final class ChapterAuthority
         'payments.allocate' => ['FINANCE'],
         'finance_operations.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'reports.finance.read' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'customer_releases.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'customer_releases.prepare' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
+        'customer_releases.acknowledge' => ['DISPATCH', 'CHAPTER_HEAD'],
+        'customer_releases.post' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
+        'customer_releases.reconcile' => ['DISPATCH', 'INVENTORY', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'customer_release_operations.read' => ['DISPATCH', 'INVENTORY', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
     ];
 
@@ -130,13 +136,14 @@ final class ChapterAuthority
         'receiving.post' => self::RM_SERIES + self::VALUATION_POLICY,
         'allocation_queue.read' => ['allocation_priority' => ['CHAPTER_HEAD', 'AllocationPriorityPolicyValue']],
         'payment_accounts.read' => ['payment_accounts' => ['FINANCE', 'PaymentAccountsPolicyValue']],
+        'customer_releases.prepare' => ['reference_series' => ['CHAPTER_HEAD', 'DrReferenceSeriesPolicyValue']],
+        'customer_releases.post' => ['reference_series' => ['CHAPTER_HEAD', 'DrReferenceSeriesPolicyValue']],
     ];
 
     // SO pickers check these duties before the downstream actions are exposed in /access.
     private const SALES_PICKER_ACTION_DUTIES = [
         'sales_invoices.manage' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
         'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
-        'customer_releases.prepare' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
     ];
 
     public static function dutiesForAction(string $action): array
@@ -304,7 +311,7 @@ final class ChapterAuthority
                 'da.acknowledge' => ['quantity_scale', 'reference_series', 'valuation_rounding'],
                 'po.draft', 'da.draft', 'da.submit', 'receiving.draft', 'receiving.inspect', 'receiving.post', 'allocation_queue.read' => ['quantity_scale'],
                 'payment_accounts.read', 'payments.submit' => ['payment_accounts'],
-                'sales_invoices.manage' => ['reference_series'],
+                'sales_invoices.manage', 'customer_releases.prepare', 'customer_releases.post' => ['reference_series'],
                 'payments.verify' => ['reference_series', 'payment_accounts'],
                 'sales_orders.resolve_backorder_cost' => ['price'],
                 default => [],
