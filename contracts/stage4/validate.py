@@ -1,0 +1,843 @@
+"""Validate the canonical Stage 4 OpenAPI 3.1.1 contract and worked examples."""
+
+import argparse
+import json
+import re
+from decimal import Decimal
+from importlib.metadata import version
+from pathlib import Path
+
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker
+from openapi_spec_validator import OpenAPIV31SpecValidator, validate
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
+
+STAGE1_EVIDENCE_PURPOSES = {"opening_receipt", "hold_clearance", "actual_issue"}
+STAGE2_EVIDENCE_PURPOSES = {
+    "quotation_attachment",
+    "po_supplier_dr",
+    "da_acknowledgment",
+    "da_receipt",
+    "donor_restriction_resolution",
+    "receiving_discrepancy",
+    "missing_source_hold",
+}
+STAGE3_EVIDENCE_PURPOSES = {
+    "payment_submission_proof",
+    "payment_verification_proof",
+    "customer_dr_acknowledgment",
+    "so_buyer_acceptance_evidence",
+}
+STAGE4_DUAL_MODE_EVIDENCE_PURPOSES = {
+    "booth_checkout_acknowledgment",
+    "booth_return_acknowledgment",
+    "adj_replacement_acknowledgment",
+}
+STAGE4_STANDARD_EVIDENCE_PURPOSES = {
+    "booth_manual_or",
+    "booth_count_sheet",
+    "booth_remittance_proof",
+    "adj_claim_evidence",
+    "adj_inspection_evidence",
+    "adj_variance_count_sheet",
+    "adj_quarantine_disposition",
+    "refund_execution_proof",
+    "supplier_followup_evidence",
+}
+CANONICAL_14_DUTIES = {
+    "COMMITTEE_REQUESTER",
+    "RF_APPROVER",
+    "SALES_OFFICER",
+    "SALES_REVIEWER",
+    "FINANCE",
+    "INVENTORY",
+    "PURCHASING",
+    "BUDGET_APPROVER",
+    "RECEIVING",
+    "DISPATCH",
+    "BOOTH_CUSTODIAN",
+    "BOOTH_CASHIER",
+    "INDEPENDENT_REVIEWER",
+    "CHAPTER_HEAD",
+}
+REQUIRED_STAGE4_ACTIONS = {
+    "evidence.read",
+    "booth_operations.read",
+    "adj_operations.read",
+    "finance_operations.read",
+    "repf.read",
+}
+INHERITED_STAGE3_EVIDENCE_READ_DUTIES = {
+    "INVENTORY",
+    "RECEIVING",
+    "DISPATCH",
+    "RF_APPROVER",
+    "SALES_OFFICER",
+    "SALES_REVIEWER",
+    "FINANCE",
+    "PURCHASING",
+    "BUDGET_APPROVER",
+    "INDEPENDENT_REVIEWER",
+    "CHAPTER_HEAD",
+}
+INHERITED_STAGE3_FINANCE_OP_DUTIES = {
+    "SALES_OFFICER",
+    "SALES_REVIEWER",
+    "FINANCE",
+    "INDEPENDENT_REVIEWER",
+    "CHAPTER_HEAD",
+}
+INHERITED_STAGE2_REPF_READ_DUTIES = {
+    "INVENTORY",
+    "PURCHASING",
+    "BUDGET_APPROVER",
+    "CHAPTER_HEAD",
+    "FINANCE",
+    "INDEPENDENT_REVIEWER",
+}
+FORBIDDEN_PUBLIC_PATH_SEGMENTS = (
+    "policies",
+    "settings",
+    "recordpolicy",
+    "evidencereadiness",
+    "readinesstoken",
+    "checkevidencebinding",
+    "testclock",
+    "setclock",
+    "advanceclock",
+    "processdeadlines",
+    "export",
+    "pdf",
+    "csv",
+    "stage5",
+    "rehearsal",
+    "dossier",
+    "prepareboothcheckoutinventory",
+    "postboothsaleinventory",
+    "prepareboothreturninventory",
+    "prepareadjinventory",
+    "adjustpaymentcoverageforrefund",
+    "checkandlinksuppliercommitment",
+)
+
+
+class UniqueKeysLoader(yaml.SafeLoader):
+    """Reject duplicate YAML keys so published schemas/examples cannot silently shadow."""
+
+    def construct_mapping(self, node, deep=False):
+        mapping = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in mapping:
+                raise ValueError(f"Duplicate YAML key: {key}")
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
+
+
+def pointer_part(value):
+    return str(value).replace("~", "~0").replace("/", "~1")
+
+
+def read_anchor_free_yaml(path):
+    text = path.read_text(encoding="utf-8")
+    for token in yaml.scan(text, Loader=yaml.SafeLoader):
+        if isinstance(token, (yaml.AnchorToken, yaml.AliasToken)):
+            raise ValueError(f"YAML anchors/aliases are forbidden in {path.name}")
+    return yaml.load(text, Loader=UniqueKeysLoader)
+
+
+def check_forbidden_paths(paths):
+    for path in paths:
+        segments = [seg.lower() for seg in path.strip("/").split("/") if seg]
+        normalized = [re.sub(r"[^a-z0-9]", "", seg) for seg in segments]
+        for seg, norm in zip(segments, normalized):
+            if seg.endswith((".pdf", ".csv")):
+                raise ValueError(f"Forbidden binary export path: {path}")
+            if norm in FORBIDDEN_PUBLIC_PATH_SEGMENTS:
+                raise ValueError(f"Forbidden public policy/participant/export/Stage5 path: {path}")
+        for forbidden in FORBIDDEN_PUBLIC_PATH_SEGMENTS:
+            if forbidden in normalized:
+                raise ValueError(f"Forbidden public policy/participant/export/Stage5 path: {path}")
+
+
+def check_closed_objects(node, location="#/components/schemas"):
+    if isinstance(node, dict):
+        if node.get("type") == "object" and node.get("additionalProperties") is not False:
+            raise ValueError(f"Open object schema missing additionalProperties: false at {location}")
+        for key, value in node.items():
+            check_closed_objects(value, f"{location}/{pointer_part(key)}")
+    elif isinstance(node, list):
+        for idx, value in enumerate(node):
+            check_closed_objects(value, f"{location}/{idx}")
+
+
+def check_policy_value_invariants(policy_name, decoded, label):
+    if policy_name == "payment_accounts":
+        ids = set()
+        codes = set()
+        for entry in decoded["accounts"]:
+            if entry["payment_account_id"] in ids:
+                raise ValueError(f"{label}: duplicate payment_account_id in payment_accounts")
+            if entry["account_code"] in codes:
+                raise ValueError(f"{label}: duplicate account_code in payment_accounts")
+            ids.add(entry["payment_account_id"])
+            codes.add(entry["account_code"])
+    elif policy_name == "booth_policy":
+        if Decimal(decoded["max_float_php"]) < Decimal("0.00"):
+            raise ValueError(f"{label}: negative max_float_php")
+    elif policy_name == "adj_operational_policy":
+        ordinary = decoded["ordinary_claim_approving_duties"]
+        fallback = decoded["variance_fallback_approving_duties"]
+        if len(ordinary) != len(set(ordinary)):
+            raise ValueError(f"{label}: duplicate ordinary_claim_approving_duties")
+        if len(fallback) != len(set(fallback)):
+            raise ValueError(f"{label}: duplicate variance_fallback_approving_duties")
+        if not (set(fallback) - {"CHAPTER_HEAD", "FINANCE"}):
+            raise ValueError(
+                f"{label}: variance_fallback_approving_duties must include at least one duty outside CHAPTER_HEAD/FINANCE"
+            )
+    elif policy_name == "adj_financial_policy":
+        if not decoded["allow_booth_cash_refunds"]:
+            if Decimal(decoded["max_booth_cash_refund_php"]) != Decimal("0.00"):
+                raise ValueError(f"{label}: max_booth_cash_refund_php must be 0.00 when booth cash refunds disabled")
+            if "booth_cash" in decoded["allowed_refund_disbursement_sources"]:
+                raise ValueError(f"{label}: booth_cash disallowed when allow_booth_cash_refunds is false")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--invalid-example", action="store_true")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parent
+    contract_path = root / "openapi.yaml"
+    document = read_anchor_free_yaml(contract_path)
+    examples = read_anchor_free_yaml(root / "examples.yaml")
+    uri = contract_path.as_uri()
+
+    def at(pointer):
+        node = document
+        for part in pointer.removeprefix("#/").split("/"):
+            key = part.replace("~1", "/").replace("~0", "~")
+            node = node[int(key)] if isinstance(node, list) else node[key]
+        return node
+
+    def dereference(pointer):
+        node = at(pointer)
+        seen = set()
+        while isinstance(node, dict) and "$ref" in node:
+            if pointer in seen:
+                raise ValueError(f"Reference cycle outside a schema: {pointer}")
+            seen.add(pointer)
+            pointer = node["$ref"]
+            node = at(pointer)
+        return pointer, node
+
+    def check_references(node):
+        if isinstance(node, dict):
+            if "$ref" in node:
+                reference = node["$ref"]
+                if not reference.startswith("#/"):
+                    raise ValueError(f"Only local contract references are supported: {reference}")
+                at(reference)
+            for value in node.values():
+                check_references(value)
+        elif isinstance(node, list):
+            for value in node:
+                check_references(value)
+
+    check_references(document)
+    check_closed_objects(document["components"]["schemas"])
+    validate(document, base_uri=uri, cls=OpenAPIV31SpecValidator)
+    registry = Registry().with_resource(
+        uri, Resource.from_contents(document, default_specification=DRAFT202012)
+    )
+    checked = 0
+
+    def check_value(pointer, value, label, expected_valid=True):
+        nonlocal checked
+        validator = Draft202012Validator(
+            {"$ref": uri + pointer}, registry=registry, format_checker=FormatChecker()
+        )
+        errors = list(validator.iter_errors(value))
+        if bool(errors) == expected_valid:
+            detail = "expected schema rejection"
+            if errors:
+                error = errors[0]
+                location = "/" + "/".join(map(str, error.absolute_path))
+                detail = f"{location} violates {error.validator}"
+            raise ValueError(f"{label}: {detail}")
+        checked += 1
+
+    def check_inline_examples(pointer):
+        _, node = dereference(pointer)
+        if "schema" not in node:
+            return
+        if "example" in node:
+            check_value(pointer + "/schema", node["example"], pointer + " example")
+        for name in node.get("examples", {}):
+            _, example = dereference(pointer + "/examples/" + pointer_part(name))
+            if "value" not in example:
+                raise ValueError(f"Example {name} must have a local value")
+            check_value(pointer + "/schema", example["value"], pointer + " " + name)
+
+    for param_name in document.get("components", {}).get("parameters", {}):
+        check_inline_examples("#/components/parameters/" + pointer_part(param_name))
+    for header_name in document.get("components", {}).get("headers", {}):
+        check_inline_examples("#/components/headers/" + pointer_part(header_name))
+
+    # Verify exact Stage 1 + Stage 2 + Stage 3 + Stage 4 additive EvidencePurpose coverage
+    purposes = set(document["components"]["schemas"]["EvidencePurpose"]["enum"])
+    expected_purposes = (
+        STAGE1_EVIDENCE_PURPOSES
+        | STAGE2_EVIDENCE_PURPOSES
+        | STAGE3_EVIDENCE_PURPOSES
+        | STAGE4_DUAL_MODE_EVIDENCE_PURPOSES
+        | STAGE4_STANDARD_EVIDENCE_PURPOSES
+    )
+    if purposes != expected_purposes:
+        raise ValueError("EvidencePurpose must equal Stage 1-3 + 12 additive Stage 4 values")
+
+    # Verify explicit Stage 1-3 compatibility & deferred RPT-07 declarations
+    compat = document.get("x-stage1-stage2-stage3-compatibility", {})
+    if compat.get("existing_operations_intact") is not True or not compat.get("additive_extensions_only") or not compat.get("forbidden_scope"):
+        raise ValueError("Missing explicit Stage 1-3 compatibility and forbidden-scope declaration")
+    deferred_rpt = document.get("x-stage4-deferred-reporting", {})
+    if (
+        deferred_rpt.get("binary_pdf_export_permitted") is not False
+        or deferred_rpt.get("csv_export_permitted") is not False
+        or deferred_rpt.get("deferred_requirement") != "RPT-07"
+    ):
+        raise ValueError("RPT-07 binary PDF and CSV exports must remain explicitly disabled")
+
+    # Verify canonical 14-duty vocabulary and x-stage4-action-duties preservation
+    duties_enum = set(document["components"]["schemas"]["Duty"]["enum"])
+    if duties_enum != CANONICAL_14_DUTIES:
+        raise ValueError("Duty enum must match Stage 1 canonical 14-duty vocabulary verbatim")
+    action_duties = document.get("x-stage4-action-duties", {})
+    missing_actions = REQUIRED_STAGE4_ACTIONS - action_duties.keys()
+    if missing_actions:
+        raise ValueError(f"Missing required x-stage4-action-duties entries: {sorted(missing_actions)}")
+    for action, duties in action_duties.items():
+        if not duties or not set(duties) <= duties_enum:
+            raise ValueError(f"Action {action} references invalid or empty duties")
+    if not INHERITED_STAGE3_EVIDENCE_READ_DUTIES <= set(action_duties["evidence.read"]):
+        raise ValueError("evidence.read must preserve all Stage 1-3 duties including RF_APPROVER")
+    if not INHERITED_STAGE3_FINANCE_OP_DUTIES <= set(action_duties["finance_operations.read"]):
+        raise ValueError("finance_operations.read must preserve all Stage 3 duties")
+    if not INHERITED_STAGE2_REPF_READ_DUTIES <= set(action_duties["repf.read"]):
+        raise ValueError("repf.read must preserve all Stage 2 duties")
+
+    # Verify reference_series family identity (Stage 1-3 + Stage 4 BOOTH/ADJ/RFND)
+    ref_families = document.get("x-reference-series-policy-identity", {}).get("families", {})
+    expected_ref_families = {
+        "opening",
+        "internal_rf",
+        "actual_issue",
+        "repf",
+        "purchase_order",
+        "donation_acknowledgment",
+        "sales_order",
+        "customer_dr",
+        "sales_invoice",
+        "official_receipt",
+        "booth",
+        "adj",
+        "refund",
+    }
+    if set(ref_families.keys()) != expected_ref_families:
+        raise ValueError("x-reference-series-policy-identity families mismatch")
+
+    # Verify path safety, static /by-key ordering, security, Cache-Control, and operation registry
+    path_keys = list(document["paths"].keys())
+    check_forbidden_paths(path_keys)
+    for prefix in ("booth-operations", "adj-operations", "finance-operations", "procurement-operations"):
+        by_key = f"/api/v1/chapters/{{chapter_id}}/{prefix}/by-key"
+        by_id = f"/api/v1/chapters/{{chapter_id}}/{prefix}/{{operation_id}}"
+        if path_keys.index(by_key) > path_keys.index(by_id):
+            raise ValueError(f"Static route {by_key} must precede dynamic {by_id}")
+
+    operations = {}
+    for path, path_item in document["paths"].items():
+        for method, operation in path_item.items():
+            if method not in {"get", "post", "put", "patch", "delete", "options", "head", "trace"}:
+                continue
+            operation_id = operation["operationId"]
+            if operation_id in operations:
+                raise ValueError(f"Duplicate operation ID: {operation_id}")
+            required_action = operation.get("x-required-action")
+            if not required_action or required_action not in action_duties:
+                raise ValueError(f"Operation {operation_id} action missing from x-stage4-action-duties")
+            pointer = f"#/paths/{pointer_part(path)}/{method}"
+            operations[operation_id] = (pointer, operation)
+            for index, _ in enumerate(operation.get("parameters", [])):
+                parameter_pointer, _ = dereference(pointer + f"/parameters/{index}")
+                check_inline_examples(parameter_pointer)
+            if "requestBody" in operation:
+                body_pointer, body = dereference(pointer + "/requestBody")
+                for media in body["content"]:
+                    check_inline_examples(body_pointer + "/content/" + pointer_part(media))
+            for status in operation["responses"]:
+                response_pointer, response = dereference(pointer + "/responses/" + status)
+                if "Cache-Control" not in response.get("headers", {}):
+                    raise ValueError(f"Operation {operation_id} status {status} missing Cache-Control header")
+                for media in response.get("content", {}):
+                    check_inline_examples(response_pointer + "/content/" + pointer_part(media))
+                for header in response.get("headers", {}):
+                    header_pointer, _ = dereference(response_pointer + "/headers/" + pointer_part(header))
+                    check_inline_examples(header_pointer)
+            sec_list = operation.get("security", [])
+            if method == "get":
+                if not sec_list or not all("browserSession" in sec for sec in sec_list):
+                    raise ValueError(f"Safe GET operation {operation_id} must require browserSession on every security branch")
+            elif method in {"post", "put", "patch", "delete"}:
+                required_headers = {
+                    param["name"]
+                    for idx in range(len(operation.get("parameters", [])))
+                    for param in [dereference(pointer + f"/parameters/{idx}")[1]]
+                    if param.get("in") == "header" and param.get("required") is True
+                }
+                if not {"Origin", "X-Action-Key"} <= required_headers:
+                    raise ValueError(f"Unsafe operation {operation_id} must require Origin and X-Action-Key headers")
+                if not sec_list or not all("browserSession" in sec and "csrfProof" in sec for sec in sec_list):
+                    raise ValueError(f"Unsafe operation {operation_id} must require browserSession + csrfProof")
+                if "419" not in operation["responses"]:
+                    raise ValueError(f"Unsafe operation {operation_id} missing 419 CsrfMismatch response")
+                if "requestBody" in operation:
+                    _, body = dereference(pointer + "/requestBody")
+                    if "application/json" in body.get("content", {}) and "415" not in operation["responses"]:
+                        raise ValueError(f"Unsafe JSON operation {operation_id} missing 415 UnsupportedMedia response")
+                for status in operation["responses"]:
+                    if status.startswith("2"):
+                        _, resp = dereference(pointer + "/responses/" + status)
+                        if "X-Action-Replayed" not in resp.get("headers", {}):
+                            raise ValueError(f"Unsafe operation {operation_id} {status} missing X-Action-Replayed")
+
+    # Verify required candidate & recovery routes
+    ev_ptr, ev_def = operations["listEvidenceCandidates"]
+    ev_params = {
+        dereference(ev_ptr + f"/parameters/{i}")[1]["name"]
+        for i in range(len(ev_def.get("parameters", [])))
+    }
+    if not {"chapter_id", "purpose", "record_id", "q", "limit", "cursor"} <= ev_params:
+        raise ValueError("listEvidenceCandidates missing required selector parameters")
+    if not {"200", "400", "401", "403", "404", "409", "429", "503"} <= set(ev_def["responses"]):
+        raise ValueError("listEvidenceCandidates missing required response status branches")
+
+    for by_key_op, read_op in (
+        ("findBoothOperationByKey", "readBoothOperation"),
+        ("findAdjOperationByKey", "readAdjOperation"),
+        ("findFinanceOperationByKey", "readFinanceOperation"),
+        ("findProcurementOperationByKey", "readProcurementOperation"),
+    ):
+        for op in (by_key_op, read_op):
+            if not {"200", "400", "401", "403", "404", "429", "503"} <= set(operations[op][1]["responses"]):
+                raise ValueError(f"Recovery operation {op} missing required status branches")
+
+    # Validate standalone schema examples (including SetupBlocked, Stage4Conflict, ValidationError, CanvasStrokeMetadata)
+    names = set()
+    for item in examples.get("schema_examples", []):
+        name = item["name"]
+        if name in names:
+            raise ValueError(f"Duplicate example case: {name}")
+        names.add(name)
+        check_value(item["schema"], item["value"], name)
+
+    # Validate HTTP worked examples
+    covered = set()
+    recovery_by_key_ops = {
+        "findBoothOperationByKey",
+        "findAdjOperationByKey",
+        "findFinanceOperationByKey",
+        "findProcurementOperationByKey",
+    }
+    recovery_read_ops = {
+        "readBoothOperation",
+        "readAdjOperation",
+        "readFinanceOperation",
+        "readProcurementOperation",
+    }
+    for case in examples["cases"]:
+        name = case["name"]
+        if name in names:
+            raise ValueError(f"Duplicate example case: {name}")
+        names.add(name)
+        pointer, operation = operations[case["operationId"]]
+        request = case.get("request", {})
+        request_schema = None
+        if "requestBody" in operation:
+            body_pointer, _ = dereference(pointer + "/requestBody")
+            request_media = request.get("media_type", "application/json")
+            request_schema = body_pointer + "/content/" + pointer_part(request_media) + "/schema"
+            check_value(request_schema, request["body"], name + " request", case.get("request_valid", True))
+        elif "body" in request:
+            raise ValueError(f"{name}: operation has no request body")
+        request_headers = examples["request_defaults"]["headers"] | request.get("headers", {})
+        if pointer.endswith("/get"):
+            if "X-Action-Key" in request.get("headers", {}):
+                raise ValueError(f"{name}: GET must not send X-Action-Key")
+            for header in ("X-Action-Key", "X-XSRF-TOKEN", "Origin", "Content-Type"):
+                request_headers.pop(header, None)
+        request_locations = {
+            "header": request_headers,
+            "path": request.get("path", {}),
+            "query": request.get("query", {}),
+        }
+        for index, _ in enumerate(operation.get("parameters", [])):
+            parameter_pointer, parameter = dereference(pointer + f"/parameters/{index}")
+            values = request_locations[parameter["in"]]
+            if parameter["name"] not in values:
+                if parameter.get("required", False):
+                    raise ValueError(f"{name}: missing {parameter['in']} parameter {parameter['name']}")
+                continue
+            check_value(
+                parameter_pointer + "/schema",
+                values[parameter["name"]],
+                name + " " + parameter["in"],
+                parameter["in"] + "." + parameter["name"] not in case.get("invalid_parameters", []),
+            )
+        response = case["response"]
+        status = response["status"]
+        response_pointer, definition = dereference(pointer + "/responses/" + status)
+        if status.startswith("2"):
+            covered.add(case["operationId"])
+        if "content" in definition:
+            response_media = response.get("media_type", "application/json")
+            check_value(
+                response_pointer + "/content/" + pointer_part(response_media) + "/schema",
+                response["body"],
+                name + " response",
+            )
+            if case["operationId"] in (recovery_by_key_ops | recovery_read_ops) and status == "200":
+                receipt = response["body"]["data"]
+                result = receipt["result"]
+                if (
+                    receipt["resource_id"] != result["resource_id"]
+                    or receipt["committed_version"] != result["version"]
+                    or receipt["committed_material_version"] != result["material_version"]
+                ):
+                    raise ValueError(f"{name}: operation receipt metadata diverges from result")
+                if case["operationId"] in recovery_by_key_ops:
+                    if receipt["operation_name"] != request["query"]["operation_name"] or receipt["action_key"] != request["query"]["action_key"]:
+                        raise ValueError(f"{name}: by-key recovery receipt diverges from query selectors")
+        elif "body" in response:
+            raise ValueError(f"{name}: bodyless status contains a body")
+        response_headers = {
+            hname: value
+            for hname, value in examples["response_defaults"]["headers"].items()
+            if hname in definition.get("headers", {})
+        } | response.get("headers", {})
+        for header_name in definition.get("headers", {}):
+            header_pointer, header = dereference(response_pointer + "/headers/" + pointer_part(header_name))
+            if header_name not in response_headers:
+                if header.get("required", False):
+                    raise ValueError(f"{name}: missing response header {header_name}")
+                continue
+            values = response_headers[header_name]
+            if not isinstance(values, list):
+                values = [values]
+            for value in values:
+                check_value(header_pointer + "/schema", value, name + " response header")
+        if status == "422" and request_schema is not None:
+            _, schema = dereference(request_schema)
+            allowed_props = set(schema.get("properties", {}))
+            for branch_key in ("oneOf", "anyOf", "allOf"):
+                for branch in schema.get(branch_key, []):
+                    resolved = dereference(branch["$ref"])[1] if "$ref" in branch else branch
+                    allowed_props.update(resolved.get("properties", {}))
+            for field in response["body"]["error"]["fields"]:
+                field_pointer = field["pointer"]
+                if field_pointer and field["code"] != "unexpected_field":
+                    key = field_pointer.split("/")[1].replace("~1", "/").replace("~0", "~")
+                    if key not in allowed_props:
+                        raise ValueError(f"{name}: 422 pointer {field_pointer} points outside operation body")
+
+    if covered != operations.keys():
+        raise ValueError(f"Missing worked success: {sorted(operations.keys() - covered)}")
+
+    # Validate controlled CLI-only Stage 4 + reused policy procedures
+    procedures = document.get("x-controlled-procedures", {})
+    stage4_policies = document.get("x-stage4-policy-values", {})
+    reused_policies = document.get("x-stage1-stage3-reused-policy-values", {})
+    policy_lookup = {
+        (entry.get("setting_key", key), entry["schema"]["$ref"]): (key, entry)
+        for key, entry in (stage4_policies | reused_policies).items()
+    }
+    procedure_coverage = set()
+    stage4_policy_coverage = set()
+    reused_policy_coverage = set()
+    for case in examples.get("procedure_cases", []):
+        name = case["name"]
+        if name in names:
+            raise ValueError(f"Duplicate example case: {name}")
+        names.add(name)
+        procedure_id = case["procedureId"]
+        procedure = procedures[procedure_id]
+        input_valid = case.get("input_valid", True)
+        check_value(procedure["input"]["$ref"], case["input"], name + " input", input_valid)
+        if procedure_id == "recordPolicy" and input_valid:
+            policy = case["input"]["input"]
+            match = policy_lookup.get((policy["setting_key"], policy["value_schema_reference"]))
+            if not match:
+                raise ValueError(f"{name}: unrecognized Stage 4 or reused policy setting/schema")
+            policy_name, policy_def = match
+            chapter_policy = policy_def["subject_scope"] == "chapter"
+            if (policy["subject_id"] is None) != chapter_policy or policy["ownership"] != policy_def["ownership"]:
+                raise ValueError(f"{name}: policy subject/ownership mismatch")
+            approver_authorities = {a["authority"] for a in case["input"]["approvals"]}
+            if policy_def["approval_owner"] not in approver_authorities:
+                raise ValueError(f"{name}: missing required approval_owner {policy_def['approval_owner']}")
+            decoded = json.loads(policy["value"])
+            if json.dumps(decoded, sort_keys=True, separators=(",", ":")) != policy["value"]:
+                raise ValueError(f"{name}: policy value is not canonical compact JSON")
+            check_value(
+                policy_def["schema"]["$ref"],
+                decoded,
+                name + " decoded policy value",
+                case.get("policy_value_valid", True),
+            )
+            if case.get("policy_value_valid", True):
+                check_policy_value_invariants(policy_name, decoded, name)
+            if case["output"]["outcome"] == "committed" and case.get("policy_value_valid", True):
+                if policy_name in stage4_policies:
+                    stage4_policy_coverage.add(policy_name)
+                elif policy_name in reused_policies:
+                    reused_policy_coverage.add(policy_name)
+        check_value(procedure["output"]["$ref"], case["output"], name + " output")
+        if case["input"]["procedure_id"] != procedure_id or case["output"]["procedure_id"] != procedure_id:
+            raise ValueError(f"{name}: procedure identity mismatch")
+        if case["output"]["outcome"] == "committed" and input_valid:
+            procedure_coverage.add(procedure_id)
+    if procedure_coverage != procedures.keys():
+        raise ValueError(f"Missing worked controlled success: {sorted(procedures.keys() - procedure_coverage)}")
+    if stage4_policy_coverage != stage4_policies.keys():
+        raise ValueError(f"Missing committed Stage 4 policy example: {sorted(stage4_policies.keys() - stage4_policy_coverage)}")
+    if reused_policy_coverage != reused_policies.keys():
+        raise ValueError(f"Missing committed reused Stage 1-3 policy example: {sorted(reused_policies.keys() - reused_policy_coverage)}")
+
+    # Validate internal synchronous participants & controlled procedures (zero public HTTP routes or readiness tokens)
+    participants = dict(document.get("x-stage4-evidence-participants", {}))
+    if (participants.keys() | procedures.keys()) & operations.keys():
+        raise ValueError("Internal participant or controlled procedure exposed as public HTTP operationId")
+    ceb = participants.get("checkEvidenceBinding", {})
+    if ceb.get("public_http_route_permitted") is not False or ceb.get("public_readiness_token_route_permitted") is not False:
+        raise ValueError("checkEvidenceBinding must explicitly forbid public HTTP and readiness-token routes")
+    participant_coverage = set()
+    for case in examples.get("participant_cases", []):
+        name = case["name"]
+        if name in names:
+            raise ValueError(f"Duplicate example case: {name}")
+        names.add(name)
+        participant_id = case["participantId"]
+        participant = participants[participant_id]
+        check_value(participant["input"]["$ref"], case["input"], name + " input", case.get("input_valid", True))
+        check_value(participant["output"]["$ref"], case["output"], name + " output")
+        if case["output"]["outcome"] == "ready" and case.get("input_valid", True):
+            participant_coverage.add(participant_id)
+    if participant_coverage != participants.keys():
+        raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
+
+    print(
+        "Versions: "
+        + ", ".join(
+            f"{pkg}={version(pkg)}" for pkg in ("openapi-spec-validator", "jsonschema", "PyYAML", "referencing")
+        )
+    )
+    print(
+        f"PASS OpenAPI 3.1.1; local references; {len(operations)} operations; "
+        f"{len(procedures)} controlled procedures; {len(stage4_policies)} Stage 4 policies; "
+        f"{len(reused_policies)} reused policies; {len(participants)} internal participants; "
+        f"{len(names)} worked cases; {checked} schema/example checks"
+    )
+
+    if args.invalid_example:
+        rejections = []
+
+        def run_structural_probe(fn, probe_label):
+            try:
+                fn()
+            except ValueError as err:
+                rejections.append(f"{probe_label}: {err}")
+            else:
+                raise ValueError(f"Invalid-example probe unexpectedly passed: {probe_label}")
+
+        run_structural_probe(
+            lambda: check_forbidden_paths(["/api/v1/chapters/{chapter_id}/policies"]),
+            "public policy-mutation route",
+        )
+        run_structural_probe(
+            lambda: check_forbidden_paths(["/api/v1/chapters/{chapter_id}/reports/booths/export"]),
+            "forbidden RPT-07 export route",
+        )
+        run_structural_probe(
+            lambda: check_forbidden_paths(["/api/v1/chapters/{chapter_id}/prepare-booth-checkout-inventory"]),
+            "kebab-case internal participant route",
+        )
+        run_structural_probe(
+            lambda: check_closed_objects({"Broken": {"type": "object", "properties": {"x": {"type": "string"}}}}),
+            "unclosed object schema missing additionalProperties: false",
+        )
+
+        schema_probes = [
+            (
+                "#/components/schemas/ValidationError",
+                {
+                    "request_id": "55000000-0000-4000-8000-000000000999",
+                    "error": {
+                        "code": "invalid_input",
+                        "message": "Invalid field.",
+                        "fields": [
+                            {
+                                "pointer": "max_float_php",
+                                "code": "bad_value",
+                                "message": "Non-RFC-6901 pointer and bad field code.",
+                            }
+                        ],
+                    },
+                },
+                "invalid 422 ValidationError pointer and code",
+            ),
+            (
+                "#/components/schemas/RecordPolicyProcedure",
+                {
+                    "procedure_id": "recordPolicy",
+                    "action_key": "41000000-0000-4000-8000-000000000991",
+                    "operator_id": "10000000-0000-4000-8000-000000000001",
+                    "chapter_id": "60000000-0000-4000-8000-000000000001",
+                    "target_id": "74000000-0000-4000-8000-000000000991",
+                    "expected_version": 0,
+                    "reason": "Financial booth_policy with only CHAPTER_HEAD approval",
+                    "approvals": [
+                        {
+                            "id": "74100000-0000-4000-8000-000000000991",
+                            "approver_id": "10000000-0000-4000-8000-000000000002",
+                            "authority": "CHAPTER_HEAD",
+                            "approved_at": "2026-12-04T05:00:00.000000Z",
+                            "evidence_reference": "HEAD-MEMO-991",
+                        }
+                    ],
+                    "input": {
+                        "setting_key": "booth_policy",
+                        "subject_id": None,
+                        "ownership": "financial",
+                        "value": "{\"allow_event_price_override\":false,\"allow_manual_or_booklets\":true,\"default_remittance_window_hours\":24,\"max_float_php\":\"2000.00\",\"max_manual_or_booklet_size\":100,\"require_finance_approval_for_price_override\":true,\"require_independent_closeout_review\":true}",
+                        "value_schema_reference": "#/components/schemas/BoothPolicyValue",
+                        "effective_from": "2026-12-04T05:05:00.000000Z",
+                        "effective_until": None,
+                    },
+                },
+                "financial booth_policy lacking FINANCE approval",
+            ),
+            (
+                "#/components/schemas/RecordPolicyProcedure",
+                {
+                    "procedure_id": "recordPolicy",
+                    "action_key": "41000000-0000-4000-8000-000000000992",
+                    "operator_id": "10000000-0000-4000-8000-000000000001",
+                    "chapter_id": "60000000-0000-4000-8000-000000000001",
+                    "target_id": "74000000-0000-4000-8000-000000000992",
+                    "expected_version": 0,
+                    "reason": "Operational adj_operational_policy with only FINANCE approval",
+                    "approvals": [
+                        {
+                            "id": "74100000-0000-4000-8000-000000000992",
+                            "approver_id": "10000000-0000-4000-8000-000000000003",
+                            "authority": "FINANCE",
+                            "approved_at": "2026-12-04T05:00:00.000000Z",
+                            "evidence_reference": "FIN-MEMO-992",
+                        }
+                    ],
+                    "input": {
+                        "setting_key": "adj_operational_policy",
+                        "subject_id": None,
+                        "ownership": "operational",
+                        "value": "{\"ordinary_claim_approving_duties\":[\"SALES_REVIEWER\"],\"require_inspection_before_claim_approval\":true,\"require_recount_before_variance_approval\":true,\"return_window_days\":14,\"variance_fallback_approving_duties\":[\"INDEPENDENT_REVIEWER\"]}",
+                        "value_schema_reference": "#/components/schemas/AdjOperationalPolicyValue",
+                        "effective_from": "2026-12-04T05:05:00.000000Z",
+                        "effective_until": None,
+                    },
+                },
+                "operational adj_operational_policy lacking CHAPTER_HEAD approval",
+            ),
+            (
+                "#/components/schemas/AdjOperationalPolicyValue",
+                {
+                    "return_window_days": 14,
+                    "ordinary_claim_approving_duties": ["SALES_REVIEWER"],
+                    "variance_fallback_approving_duties": ["CHAPTER_HEAD", "FINANCE"],
+                    "require_inspection_before_claim_approval": True,
+                    "require_recount_before_variance_approval": True,
+                },
+                "adj_operational_policy fallback duties lacking duty outside CHAPTER_HEAD/FINANCE",
+            ),
+            (
+                "#/components/schemas/AdjFinancialPolicyValue",
+                {
+                    "allow_booth_cash_refunds": False,
+                    "max_booth_cash_refund_php": "500.00",
+                    "require_separate_refund_execution": True,
+                    "require_refund_execution_proof": True,
+                    "allowed_refund_disbursement_sources": ["chapter_treasury"],
+                },
+                "adj_financial_policy with non-zero booth cash max while booth cash refunds disabled",
+            ),
+            (
+                "#/components/schemas/EvidenceCandidate",
+                {
+                    "evidence_id": "c4000000-0000-4000-8000-000000000999",
+                    "chapter_id": "60000000-0000-4000-8000-000000000001",
+                    "target": {
+                        "purpose": "booth_checkout_acknowledgment",
+                        "record_id": "d1000000-0000-4000-8000-000000000999",
+                    },
+                    "version_id": "c4000000-0000-4000-8000-000000000998",
+                    "version": 1,
+                    "technical_state": "invalid",
+                    "uploaded_by": "10000000-0000-4000-8000-000000000012",
+                    "uploaded_by_name": "Efren Booth Lead",
+                    "uploaded_by_public_id": "efren.booth@ysp.invalid",
+                    "uploaded_at": "2026-12-04T06:15:00.000000Z",
+                    "replacement_reason": None,
+                    "attachments": [
+                        {
+                            "attachment_id": "c4000000-0000-4000-8000-000000000997",
+                            "position": 1,
+                            "media_type": "image/png",
+                            "byte_length": 1024,
+                            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        }
+                    ],
+                },
+                "EvidenceCandidate exposing non-ready manifest",
+            ),
+            (
+                "#/components/schemas/Stage4Conflict",
+                {
+                    "request_id": "55000000-0000-4000-8000-000000000998",
+                    "error": {
+                        "code": "booth_closure_blocked",
+                        "message": "Conflict claiming intent committed.",
+                    },
+                    "failed_intent_committed": True,
+                    "current": None,
+                    "setup_blockers": [],
+                },
+                "Stage4Conflict claiming failed_intent_committed: true",
+            ),
+        ]
+        for schema_ptr, payload, probe_label in schema_probes:
+            try:
+                check_value(schema_ptr, payload, probe_label)
+            except ValueError as err:
+                rejections.append(str(err))
+            else:
+                raise ValueError(f"Invalid-example probe unexpectedly passed: {probe_label}")
+        raise ValueError("; ".join(rejections))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(f"FAIL {type(error).__name__}: {error}" if isinstance(error, ValueError) else f"FAIL {type(error).__name__}")
+        raise SystemExit(1) from None
