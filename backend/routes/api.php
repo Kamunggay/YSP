@@ -456,4 +456,6 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/sales-orders/{so_id}/customer-releases', [CustomerReleaseController::class, 'prepare'])->name('prepareCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');
     Route::put('/customer-releases/{release_id}', [CustomerReleaseController::class, 'revise'])->name('reviseCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');
     Route::post('/customer-releases/{release_id}/cancel', [CustomerReleaseController::class, 'cancel'])->name('cancelCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');
+    Route::post('/customer-releases/{release_id}/acknowledgments', [CustomerReleaseController::class, 'acknowledge'])->name('matchCustomerReleaseAcknowledgment')->middleware('stage-one.action:customer_releases.acknowledge');
+    Route::post('/customer-releases/{release_id}/post', [CustomerReleaseController::class, 'post'])->name('postCustomerRelease')->middleware('stage-one.action:customer_releases.post');
 });

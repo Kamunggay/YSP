@@ -36,4 +36,14 @@ final class CustomerReleaseController extends Controller
     {
         return $this->service->cancel($request, $releaseId, (string) $request->header('X-Action-Key'));
     }
+
+    public function acknowledge(Request $request, string $chapterId, string $releaseId): JsonResponse
+    {
+        return $this->service->matchAcknowledgment($request, $releaseId, (string) $request->header('X-Action-Key'));
+    }
+
+    public function post(Request $request, string $chapterId, string $releaseId): JsonResponse
+    {
+        return $this->service->post($request, $releaseId, (string) $request->header('X-Action-Key'));
+    }
 }

@@ -22,8 +22,10 @@ use App\Models\SoReservationLotInterval;
 use App\Models\SoStockReservation;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
+use App\Services\Inventory\Participants\CustomerReleaseInventoryParticipant;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Sales\Participants\CheckAndConsumeReleaseCoverageParticipantInterface;
+use App\Services\Sales\Participants\ConsumeSoReservationParticipantInterface;
 use App\Services\Shared\BcMath;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
@@ -58,6 +60,8 @@ final class CustomerReleaseService
         private readonly DomainNotificationOutboxService $outbox,
         private readonly CheckAndConsumeReleaseCoverageParticipantInterface $coverage,
         private readonly CheckEvidenceBindingParticipant $evidence,
+        private readonly ConsumeSoReservationParticipantInterface $reservations,
+        private readonly CustomerReleaseInventoryParticipant $inventory,
     ) {}
 
     public function list(Request $request, string $soId): JsonResponse
@@ -475,6 +479,284 @@ final class CustomerReleaseService
         }
     }
 
+    public function matchAcknowledgment(Request $request, string $releaseId, string $actionKey): JsonResponse
+    {
+        $input = CustomerReleaseInput::write($request, 'matchCustomerReleaseAcknowledgment');
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $chapterId = $authority->chapter->id;
+        $actor = $request->user();
+        $releaseUuid = OpeningDraftInput::requireUuid($releaseId, 'customer release identifier');
+
+        $scope = $this->actionScope($chapterId, $actor->id, 'matchCustomerReleaseAcknowledgment', $actionKey);
+        $fingerprint = CanonicalJson::sha256(['matchCustomerReleaseAcknowledgment', $releaseUuid, $input]);
+        $receipts = ActionReceipt::where($scope);
+
+        if ($existing = (clone $receipts)->first()) {
+            return $this->replay($existing, $fingerprint);
+        }
+
+        try {
+            return DB::transaction(function () use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint, $receipts): JsonResponse {
+                if ($existing = (clone $receipts)->sharedLock()->first()) {
+                    return $this->replay($existing, $fingerprint);
+                }
+
+                $now = CarbonImmutable::instance(now('UTC'))->utc();
+                $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
+                if (! $release) {
+                    throw new ContractException(404, 'resource_not_found', 'Customer Release not found.');
+                }
+
+                $current = CustomerReleaseResource::serialize($release);
+                if ($release->status === 'posted' || $release->handover_fence === 'committed') {
+                    throw $this->conflict('already_posted', 'Posted Customer Releases cannot change acknowledgment.', $current);
+                }
+                if ($release->status === 'canceled') {
+                    throw $this->conflict('invalid_transition', 'Canceled Customer Releases cannot be acknowledged.', $current);
+                }
+                if ((int) $release->version !== (int) $input['expected_version']) {
+                    throw $this->conflict('version_conflict', 'Customer Release version conflict.', $current);
+                }
+                if ((int) $release->material_version !== (int) $input['expected_material_version']) {
+                    throw $this->conflict('material_version_conflict', 'Customer Release material version conflict.', $current);
+                }
+                if (CanonicalJson::encode($input['expected_snapshot']) !== CanonicalJson::encode($release->snapshot_json)) {
+                    throw $this->conflict('evidence_mismatch', 'Expected snapshot does not match current Customer Release material.', $current);
+                }
+
+                if ($release->status === 'acknowledged') {
+                    $this->evidence->invalidateActiveForTarget($chapterId, 'customer_dr_acknowledgment', $release->id);
+                }
+
+                $binding = $this->evidence->recordMatch(
+                    $chapterId,
+                    $actor->id,
+                    $release->snapshot_json,
+                    $input['evidence'],
+                    null,
+                    $release->recipient_name,
+                    $input['acknowledged_at'],
+                    $current,
+                );
+
+                $acknowledgment = [
+                    'acknowledgment_id' => $binding->id,
+                    'capture_mode' => $input['capture_mode'],
+                    'attachment_media_type' => $input['attachment_media_type'],
+                    'evidence_binding' => $binding->match_projection,
+                    'canvas_stroke_metadata' => $input['canvas_stroke_metadata'],
+                    'recipient_name' => $release->recipient_name,
+                    'handed_over_at' => $input['handed_over_at'],
+                    'acknowledged_at' => $input['acknowledged_at'],
+                ];
+
+                $fromStatus = (string) $release->status;
+                $newVersion = (int) $release->version + 1;
+                $officer = BuyerResource::actor($actor, $actor->id);
+
+                $release->update([
+                    'version' => $newVersion,
+                    'status' => 'acknowledged',
+                    'handed_over_at' => CarbonImmutable::parse($input['handed_over_at'])->utc(),
+                    'acknowledged_at' => CarbonImmutable::parse($input['acknowledged_at'])->utc(),
+                    'acknowledgment_id' => $binding->id,
+                    'acknowledgment_json' => $acknowledgment,
+                    'updated_at' => $now,
+                ]);
+
+                $this->recordHistory($release, 'acknowledgment_matched', $fromStatus, 'acknowledged', $officer, null, $now);
+
+                $serialized = CustomerReleaseResource::serialize($release->fresh());
+                $this->storeReceipt($scope, $fingerprint, 'matchCustomerReleaseAcknowledgment', $actionKey, $release, $serialized, 200, $now);
+                $this->outbox->recordIntent(
+                    'stage3.customer-release.changed.v1',
+                    $chapterId,
+                    $release->id,
+                    $newVersion,
+                    (int) $release->material_version,
+                    committedAt: $now,
+                );
+
+                return response()
+                    ->json(['data' => $serialized])
+                    ->header('X-Action-Replayed', 'false')
+                    ->header('Cache-Control', 'no-store');
+            });
+        } catch (UniqueConstraintViolationException) {
+            if ($existing = ActionReceipt::where($scope)->first()) {
+                return $this->replay($existing, $fingerprint);
+            }
+            throw $this->conflict('action_key_conflict', 'Action key already used.');
+        }
+    }
+
+    public function post(Request $request, string $releaseId, string $actionKey): JsonResponse
+    {
+        $input = CustomerReleaseInput::write($request, 'postCustomerRelease');
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $chapterId = $authority->chapter->id;
+        $actor = $request->user();
+        $releaseUuid = OpeningDraftInput::requireUuid($releaseId, 'customer release identifier');
+
+        // Step 1: idempotency_action_receipt_and_actor_authority
+        $scope = $this->actionScope($chapterId, $actor->id, 'postCustomerRelease', $actionKey);
+        $fingerprint = CanonicalJson::sha256(['postCustomerRelease', $releaseUuid, $input]);
+        $receipts = ActionReceipt::where($scope);
+
+        if ($existing = (clone $receipts)->first()) {
+            return $this->replay($existing, $fingerprint);
+        }
+
+        try {
+            return DB::transaction(function () use ($releaseUuid, $input, $chapterId, $actor, $actionKey, $scope, $fingerprint, $receipts): JsonResponse {
+                if ($existing = (clone $receipts)->sharedLock()->first()) {
+                    return $this->replay($existing, $fingerprint);
+                }
+
+                $now = CarbonImmutable::instance(now('UTC'))->utc();
+                $nowStr = $now->format('Y-m-d\TH:i:s.u\Z');
+
+                // Step 2: customer_release_for_update
+                $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseUuid)->lockForUpdate()->first();
+                if (! $release) {
+                    throw new ContractException(404, 'resource_not_found', 'Customer Release not found.');
+                }
+
+                $current = CustomerReleaseResource::serialize($release);
+                if ($release->status === 'posted' || $release->handover_fence === 'committed') {
+                    throw $this->conflict('already_posted', 'Customer Release is already posted.', $current);
+                }
+                if (in_array($release->handover_fence, ['disputed', 'unresolved'], true)) {
+                    throw $this->conflict('handover_unresolved', 'Customer Release handover fence blocks posting.', $current);
+                }
+                if ((int) $release->version !== (int) $input['expected_version']) {
+                    throw $this->conflict('version_conflict', 'Customer Release version conflict.', $current);
+                }
+                if ((int) $release->material_version !== (int) $input['expected_material_version']) {
+                    throw $this->conflict('material_version_conflict', 'Customer Release material version conflict.', $current);
+                }
+                if ($release->status !== 'acknowledged' || ! is_array($release->acknowledgment_json)) {
+                    throw $this->conflict('acknowledgment_missing', 'Customer Release requires a matched recipient acknowledgment.', $current);
+                }
+                if ((string) $release->acknowledgment_id !== (string) $input['acknowledgment_id']) {
+                    throw $this->conflict('evidence_mismatch', 'Acknowledgment identifier does not match current release.', $current);
+                }
+
+                // Step 3: dr_reference_series_policy
+                $this->sequences->resolveSeriesPolicy($chapterId, 'DR', required: true);
+
+                // Step 4: check_evidence_binding
+                $ack = $release->acknowledgment_json;
+                $this->evidence->verifyMatch(
+                    $chapterId,
+                    $actor->id,
+                    $release->snapshot_json,
+                    $ack['evidence_binding']['bytes'] ?? null,
+                    $ack['evidence_binding'] ?? null,
+                    $current,
+                );
+
+                // Step 5: sales_order_and_lines_for_update
+                $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($release->so_id)->lockForUpdate()->first();
+                if (! $so) {
+                    throw new ContractException(404, 'resource_not_found', 'Sales Order not found.');
+                }
+                if ((int) $so->version !== (int) $input['expected_so_version']
+                    || (int) ($so->material_version ?? 1) !== (int) $input['expected_so_material_version']) {
+                    throw $this->conflict('so_version_conflict', 'Sales Order version conflict.', $current);
+                }
+                if ($so->status === 'canceled' || ! in_array((string) $so->status, ['approved', 'partially_fulfilled'], true)) {
+                    throw $this->conflict('invalid_transition', 'Sales Order is not eligible for Customer Release posting.', $current);
+                }
+
+                SalesOrderLine::where('so_id', $so->id)->orderBy('id')->lockForUpdate()->get();
+
+                // Step 6: check_and_consume_release_coverage
+                $materialLines = $release->material_json['lines'] ?? [];
+                $coverageItems = array_map(static fn (array $ml): array => [
+                    'so_line_id' => $ml['so_line_id'],
+                    'required_merchandise_value_php' => $ml['batch_line_merchandise_value_php'],
+                ], $materialLines);
+
+                $coverageResult = $this->coverage->checkAndConsumeReleaseCoverage([
+                    'chapter_id' => $chapterId,
+                    'so_id' => $so->id,
+                    'committed_at' => $nowStr,
+                    'items' => $coverageItems,
+                ], true);
+
+                if (($coverageResult['outcome'] ?? null) !== 'ready') {
+                    throw $this->conflict(
+                        'insufficient_release_coverage',
+                        'Release coverage is insufficient, unverified, or isolated to another line.',
+                        $current,
+                    );
+                }
+
+                // Step 7: consume_so_reservation
+                $reservationItems = array_map(static fn (array $ml): array => [
+                    'so_line_id' => $ml['so_line_id'],
+                    'reservation_id' => $ml['reservation_id'],
+                    'consume_quantity' => $ml['release_quantity'],
+                    'intervals' => $ml['intervals'],
+                ], $materialLines);
+
+                $reservationResult = $this->reservations->consumeSoReservation([
+                    'chapter_id' => $chapterId,
+                    'so_id' => $so->id,
+                    'committed_at' => $nowStr,
+                    'items' => $reservationItems,
+                ]);
+
+                if (($reservationResult['outcome'] ?? null) !== 'ready') {
+                    throw $this->conflict('reservation_conflict', 'Protected SO reservation could not be consumed.', $current);
+                }
+
+                // Steps 8-9: prepareCustomerReleaseInventory
+                $operationId = (string) Str::uuid();
+                $inventoryLines = array_map(static fn (array $ml): array => [
+                    'so_line_id' => $ml['so_line_id'],
+                    'reservation_id' => $ml['reservation_id'],
+                    'variant_id' => $ml['variant_id'],
+                    'unit_id' => $ml['unit_id'],
+                    'location_id' => $ml['location_id'],
+                    'quantity' => $ml['release_quantity'],
+                    'intervals' => $ml['intervals'],
+                ], $materialLines);
+
+                $invResult = $this->inventory->prepareCustomerReleaseInventory([
+                    'chapter_id' => $chapterId,
+                    'actor_id' => $actor->id,
+                    'operation_id' => $operationId,
+                    'release' => $current,
+                    'commit_request' => $input + ['committed_at' => $nowStr],
+                    'evidence_check' => ['outcome' => 'ready'],
+                    'coverage_check' => $coverageResult,
+                    'reservation_check' => $reservationResult,
+                    'lines' => $inventoryLines,
+                ]);
+
+                if (($invResult['outcome'] ?? null) !== 'ready') {
+                    throw $this->conflict((string) ($invResult['reason'] ?? 'reservation_conflict'), 'Customer Release inventory deduction failed.', $current);
+                }
+
+                $freshRelease = $release->fresh();
+                $serialized = CustomerReleaseResource::serialize($freshRelease);
+                $this->storeReceipt($scope, $fingerprint, 'postCustomerRelease', $actionKey, $freshRelease, $serialized, 200, $now, $operationId);
+
+                return response()
+                    ->json(['data' => $serialized])
+                    ->header('X-Action-Replayed', 'false')
+                    ->header('Cache-Control', 'no-store');
+            });
+        } catch (UniqueConstraintViolationException) {
+            if ($existing = ActionReceipt::where($scope)->first()) {
+                return $this->replay($existing, $fingerprint);
+            }
+            throw $this->conflict('action_key_conflict', 'Action key already used.');
+        }
+    }
+
     /**
      * Validate reservation protection/intervals and preview line coverage without consuming credit.
      *
@@ -802,8 +1084,9 @@ final class CustomerReleaseService
         array $serialized,
         int $statusCode,
         CarbonImmutable $now,
+        ?string $explicitOperationId = null,
     ): void {
-        $operationId = (string) Str::uuid();
+        $operationId = $explicitOperationId ?? (string) Str::uuid();
         ActionReceipt::create($scope + [
             'id' => $operationId,
             'fingerprint' => $fingerprint,
