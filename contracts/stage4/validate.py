@@ -316,6 +316,253 @@ def check_manual_or_reconciliation(book):
         raise ValueError("manual OR reconciliation must keep an independent, disjoint and complete sequence")
 
 
+def check_closeout_independence(before):
+    if before["actor_id"] in before["custodian_user_ids"] + before["cashier_user_ids"]:
+        raise ValueError("independence_required")
+
+
+def check_cash_reconciliation(summary):
+    amounts = {key.removesuffix("_php"): Decimal(value) for key, value in summary.items()}
+    float_due = amounts["float_issued"] - amounts["prior_verified_float_returns"]
+    sales_due = (
+        amounts["verified_cash_sales"] - amounts["executed_booth_cash_refunds"]
+        - amounts["prior_verified_sales_remittances"]
+    )
+    expected = float_due + sales_due
+    if (
+        amounts["float_still_due"] != float_due
+        or amounts["sales_cash_still_due"] != sales_due
+        or amounts["expected_cash_due"] != expected
+        or amounts["cash_difference"] != amounts["actual_counted_cash"] - expected
+        or amounts["gcash_difference"] != amounts["gcash_verified_total"] - amounts["gcash_expected_total"]
+    ):
+        raise ValueError("Cash must deduct each transfer once and reconcile GCash separately")
+
+
+def check_return_movement(case):
+    before, after = case["before"], case["after"]
+    lines = case["response"]["body"]["data"]["material"]["lines"]
+    returned = sum(Decimal(line["quantity"]) for line in lines)
+    if (
+        Decimal(after["stockroom_usable"]) != Decimal(before["stockroom_usable"]) + returned
+        or Decimal(after["booth_custody"]) != Decimal(before["booth_custody"]) - returned
+        or Decimal(after["stockroom_net"]) != Decimal(after["stockroom_usable"]) - Decimal(before["opening_stockroom_usable"])
+        or Decimal(after["booth_custody"]) < Decimal(before["damaged_quantity"]) + Decimal(before["unexplained_quantity"])
+        or after["booth_status"] != "closing_in_progress"
+    ):
+        raise ValueError("Return must restore usable stock once and preserve other booth custody")
+
+
+def check_booth_closure(case, transitions):
+    before = case["before"]
+    body = case["response"]["body"]
+    booth_id = case["request"]["path"]["booth_id"]
+    cash = before["reconciliation"]
+    check_cash_reconciliation(cash)
+    blockers = set()
+    for entry in before["custody"]:
+        if Decimal(entry["quantity"]) > 0:
+            blockers.add(("remaining_custody", entry["id"]))
+    for book in before["manual_books"]:
+        if book["status"] != "reconciled":
+            blockers.add(("manual_or_unreconciled", book["id"]))
+        if book["missing_numbers"]:
+            blockers.add(("manual_or_missing_numbers", book["id"]))
+    for adj in before["adjs"]:
+        if adj["status"] != "resolved":
+            blockers.add(("unresolved_" + adj["kind"].removeprefix("booth_") + "_adj", adj["id"]))
+    for code, fields in {
+        "float_unreconciled": ("float_still_due_php",),
+        "cash_unreconciled": ("sales_cash_still_due_php", "cash_difference_php", "actual_counted_cash_php"),
+        "gcash_unreconciled": ("gcash_difference_php",),
+    }.items():
+        if any(Decimal(cash[field]) != 0 for field in fields):
+            blockers.add((code, booth_id))
+    review = before["review"]
+    if (
+        not review or review["booth_id"] != booth_id or review["reviewed_booth_version"] != before["booth_version"]
+        or review["reconciliation"] != cash
+    ):
+        blockers.add(("independent_review_missing", booth_id))
+    if blockers:
+        if case["response"]["status"] != "409" or body["error"]["code"] != "booth_closure_blocked":
+            raise ValueError("booth_closure_blocked")
+        reported = [(b["code"], b["resource_id"]) for b in body["closure_blockers"]]
+        if sorted(reported) != sorted(blockers) or body["current"]["status"] != before["booth_status"]:
+            raise ValueError("Closure rejection must itemize every open blocker and preserve booth status")
+    elif case["response"]["status"] != "200" or body["data"]["status"] != transitions[before["booth_status"]]:
+        raise ValueError("A reconciled booth must close from closing_in_progress")
+
+
+def closeout_snapshot(purpose, record, material, *, target_id=None):
+    canonical = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {
+        "target": {"purpose": purpose, "record_id": target_id or record["id"]},
+        "material_version": record["material_version"],
+        "sha256": hashlib.sha256(canonical).hexdigest(),
+    }
+
+
+def check_closeout_examples(examples, rules):
+    cases = [case for case in examples["cases"] if case["name"].startswith("stage4-04-")]
+    results = {
+        case["request"]["headers"]["X-Action-Key"]: case
+        for case in cases
+        if case["response"]["status"].startswith("2") and "X-Action-Key" in case["request"].get("headers", {})
+    }
+    matched_returns = {}
+    reviews = {}
+    bindings = {}
+    counts = {}
+    ack_modes = set()
+    return_states = {}
+    for case in cases:
+        op, before = case["operationId"], case.get("before")
+        request, response = case["request"], case["response"]
+        body = request.get("body", {})
+        if op == "closeBooth":
+            check_booth_closure(case, rules["close_booth_states"])
+            if response["status"] == "200" and reviews.get(request["path"]["booth_id"]) != before["review"]:
+                raise ValueError("Closure must use the issued independent review")
+        if op in {"recordBoothClosingCount", "recordBoothRemittance", "recordBoothCloseoutReview"}:
+            if response["status"] == "403":
+                try:
+                    check_closeout_independence(before)
+                except ValueError as denial:
+                    if response["body"]["error"]["code"] != str(denial):
+                        raise ValueError("Worked independence denial must use independence_required") from denial
+                    continue
+                raise ValueError("Independent actor incorrectly denied")
+            check_closeout_independence(before)
+        if not response["status"].startswith("2"):
+            continue
+        result = response["body"].get("data") if isinstance(response["body"], dict) else None
+        if op == "recordBoothClosingCount":
+            expected = Decimal(before["checked_out_quantity"]) - Decimal(before["sold_quantity"]) - Decimal(before["other_approved_outbound"])
+            for supplied, line in zip(body["lines"], result["lines"], strict=True):
+                usable, damaged, unexplained = (Decimal(line[key]) for key in ("usable_quantity", "damaged_quantity", "unexplained_quantity"))
+                if (
+                    any(line[key] != val for key, val in supplied.items())
+                    or Decimal(line["expected_quantity"]) != expected
+                    or unexplained != abs(expected - usable - damaged)
+                    or bool(line["damage_adj_id"]) != bool(damaged)
+                    or bool(line["variance_adj_id"]) != bool(unexplained)
+                    or Decimal(case["after"]["held_damaged_quantity"]) != damaged
+                    or Decimal(case["after"]["booth_custody_quantity"]) != expected
+                ):
+                    raise ValueError("Closing count must preserve expected custody and retain damage and variance links")
+            if case["after"]["booth_status"] != rules["count_booth_states"][before["booth_status"]]:
+                raise ValueError("Closing count must enter closing_in_progress")
+            counts[result["id"]] = result
+        if op in {"recordBoothClosingCount", "recordBoothRemittance"}:
+            purpose, id_field = (
+                ("booth_count_sheet", "count_id") if op == "recordBoothClosingCount"
+                else ("booth_remittance_proof", "remittance_id")
+            )
+            material = {key: value for key, value in body.items() if key not in {"expected_booth_version", "evidence"}}
+            material.update(request["path"], **{id_field: result["id"]})
+            snapshot = closeout_snapshot(purpose, result, material, target_id=result["booth_id"])
+            if result["snapshot"] != snapshot or result["evidence"] != body["evidence"]:
+                raise ValueError("Close-out paper evidence must bind exact immutable material")
+            bindings[snapshot["sha256"]] = (
+                request["path"]["chapter_id"], before["actor_id"], snapshot, body["evidence"], None,
+                result["evidence_confirmation_id"],
+            )
+        if op in rules["return_states"]:
+            material = result["material"]
+            snapshot = closeout_snapshot("booth_return_acknowledgment", result, material)
+            if (
+                result["status"] != rules["return_states"][op][before["return_status"]]
+                or snapshot != result["snapshot"]
+                or result["id"] != material["return_id"]
+                or result["booth_id"] != material["booth_id"]
+                or request["path"]["booth_id"] != result["booth_id"]
+                or any(
+                    Decimal(line["quantity"]) <= 0
+                    or sum(Decimal(part["quantity"]) for part in line["ranges"]) != Decimal(line["quantity"])
+                    or any(part["stock_lot_id"] != line["lot_id"] for part in line["ranges"])
+                    for line in material["lines"]
+                )
+            ):
+                raise ValueError("Return must preserve exact lot/ranges and signed material")
+            if op == "prepareBoothReturn":
+                count = counts[body["count_id"]]
+                if (
+                    count["booth_id"] != result["booth_id"]
+                    or any(material[key] != body[key] for key in ("count_id", "stockroom_receiver_id", "lines"))
+                    or any(
+                        sum(Decimal(line["quantity"]) for line in material["lines"] if line["variant_id"] == variant)
+                        > sum(Decimal(line["usable_quantity"]) for line in count["lines"] if line["variant_id"] == variant)
+                        for variant in {line["variant_id"] for line in material["lines"]}
+                    )
+                ):
+                    raise ValueError("Return preparation must use verified usable quantities from the bound count")
+            if op == "matchBoothReturnAcknowledgment":
+                ack = result["acknowledgment"]
+                if (
+                    return_states[result["id"]]["material"] != material
+                    or any(ack[key] != body[key] for key in ("snapshot", "recipient_id", "acknowledged_at", "bytes"))
+                    or ack["recipient_id"] != material["stockroom_receiver_id"]
+                ):
+                    raise ValueError("Return acknowledgment must match the prepared material and stockroom receiver")
+                ack_modes.add(body["mode"])
+                bindings[snapshot["sha256"]] = (
+                    material["chapter_id"], ack["matched_by"], snapshot, ack["bytes"], ack, ack["acknowledgment_id"],
+                )
+            if op == "postBoothReturn":
+                matched = return_states[result["id"]]
+                if any(matched[key] != result[key] for key in ("material", "snapshot", "acknowledgment")):
+                    raise ValueError("Return posting must use the committed acknowledgment")
+                check_return_movement(case)
+                matched_returns[result["id"]] = matched
+            return_states[result["id"]] = result
+        if op in {"recordBoothCloseoutReview", "listBoothRemittances"}:
+            summary = result["reconciliation"] if op == "recordBoothCloseoutReview" else response["body"]["reconciliation"]
+            check_cash_reconciliation(summary)
+            if op == "recordBoothCloseoutReview":
+                if (
+                    summary["actual_counted_cash_php"] != body["actual_counted_cash_php"]
+                    or result["reviewed_booth_version"] != body["expected_booth_version"]
+                    or result["reviewed_by"] != before["actor_id"]
+                ):
+                    raise ValueError("Close-out review must retain the count, revision and independent actor")
+                reviews[result["booth_id"]] = result
+        if op in {"findBoothOperationByKey", "readBoothOperation"}:
+            original = results[result["action_key"]]
+            if (
+                original["operationId"] != result["operation_name"]
+                or original["response"]["body"]["data"] != result["result"]
+                or int(original["response"]["status"]) != result["status_code"]
+            ):
+                raise ValueError("Close-out receipt must recover the original committed snapshot")
+    if ack_modes != {"canvas_signature", "signed_paper_scan"}:
+        raise ValueError("Both signed return acknowledgment modes must be worked")
+    inventory_ids = set()
+    for case in examples["participant_cases"]:
+        if not case["name"].startswith("stage4-04-"):
+            continue
+        supplied, output = case["input"], case["output"]
+        if case["participantId"] == "checkEvidenceBinding":
+            chapter, actor, snapshot, evidence, ack, confirmation = bindings.pop(supplied["snapshot"]["sha256"])
+            if supplied != {
+                "chapter_id": chapter, "actor_id": actor, "snapshot": snapshot,
+                "required_bytes": evidence, "acknowledgment": ack,
+            } or output != {"outcome": "ready", "binding": evidence, "snapshot": snapshot, "acknowledgment_id": confirmation}:
+                raise ValueError("Close-out participant evidence differs from the committed binding")
+        elif case["participantId"] == "prepareBoothReturnInventory":
+            matched = matched_returns[output["return_id"]]
+            if (
+                supplied != {"booth_id": matched["booth_id"], "return_record": matched}
+                or output["booth_id"] != matched["booth_id"]
+                or [movement["line"] for movement in output["movements"]] != matched["material"]["lines"]
+                or output["return_id"] in inventory_ids
+            ):
+                raise ValueError("Internal return posting must restore the exact signed ranges once")
+            inventory_ids.add(output["return_id"])
+    if bindings or inventory_ids != matched_returns.keys():
+        raise ValueError("Missing close-out evidence binding or stock movement")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--invalid-example", action="store_true")
@@ -795,6 +1042,9 @@ def main():
                     if key not in allowed_props:
                         raise ValueError(f"{name}: 422 pointer {field_pointer} points outside operation body")
 
+    closeout_rules = booth_transitions | document["x-stage4-booth-closeout"]
+    check_closeout_examples(examples, closeout_rules)
+
     if covered != operations.keys():
         raise ValueError(f"Missing worked success: {sorted(operations.keys() - covered)}")
 
@@ -1063,7 +1313,37 @@ def main():
             "duplicate cross-chapter GCash reference",
         )
 
+        closeout = {case["name"]: case for case in examples["cases"] if case["name"].startswith("stage4-04-")}
+        review = closeout["stage4-04-AC-05-independent-review"]["before"]
+        for assignment in ("custodian", "cashier"):
+            run_structural_probe(
+                lambda: check_closeout_independence(review | {"actor_id": review[assignment + "_user_ids"][0]}),
+                f"{assignment} performing independent close-out review",
+            )
+        blocked = closeout["stage4-04-AC-06-close-blocked"]
+        success = closeout["stage4-04-AC-05-close"]["response"]
+        run_structural_probe(
+            lambda: check_booth_closure(blocked | {"response": success}, closeout_rules["close_booth_states"]),
+            "premature closure with open ADJ, missing manual OR and unremitted cash",
+        )
+        summary = closeout["stage4-04-ADD-AC-10-reconciliation"]["response"]["body"]["reconciliation"]
+        run_structural_probe(
+            lambda: check_cash_reconciliation(summary | {"expected_cash_due_php": "1000.00"}),
+            "double-subtracted float return",
+        )
+        good_return = closeout["stage4-04-AC-05-post-return"]
+        run_structural_probe(
+            lambda: check_return_movement(good_return | {"after": good_return["after"] | {"stockroom_usable": "330"}}),
+            "second stockroom deduction on usable return",
+        )
+
+        unposted = closeout["stage4-04-AC-05-prepare-return"]["response"]["body"]["data"]
         schema_probes = [
+            (
+                "#/components/schemas/BoothReturnInventoryInput",
+                {"booth_id": unposted["booth_id"], "return_record": unposted},
+                "posting an unacknowledged prepared return",
+            ),
             (
                 "#/components/schemas/BoothManualSaleResult",
                 live_case["response"]["body"],

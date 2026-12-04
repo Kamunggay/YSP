@@ -3211,6 +3211,1695 @@ cases:
         page:
           next_cursor: null
           snapshot_version: 1
+  - name: stage4-04-AC-05-independent-count
+    operationId: recordBoothClosingCount
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+      body:
+        expected_booth_version: 10
+        counted_at: '2026-12-05T08:00:00.000000Z'
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000005
+          usable_quantity: '70'
+          damaged_quantity: '0'
+          unexplained_quantity: '0'
+          condition: Counted stock is usable.
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000023
+          version_id: 64000000-0000-4000-8000-000000000024
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000025
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000500
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000021
+          booth_id: 64000000-0000-4000-8000-000000000020
+          version: 1
+          material_version: 1
+          counted_at: '2026-12-05T08:00:00.000000Z'
+          recorded_by: 64000000-0000-4000-8000-000000000001
+          evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000023
+            version_id: 64000000-0000-4000-8000-000000000024
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000025
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          evidence_confirmation_id: 64000000-0000-4000-8000-000000000026
+          snapshot:
+            target:
+              purpose: booth_count_sheet
+              record_id: 64000000-0000-4000-8000-000000000020
+            material_version: 1
+            sha256: ab9dc6c2a5579f13a8acd7e67f8c1b8f3e34b1ebbf936d98033b6ffb66ddf626
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000005
+            usable_quantity: '70'
+            damaged_quantity: '0'
+            unexplained_quantity: '0'
+            condition: Counted stock is usable.
+            expected_quantity: '70'
+            damage_adj_id: null
+            variance_adj_id: null
+    before:
+      actor_id: 64000000-0000-4000-8000-000000000001
+      custodian_user_ids:
+      - 64000000-0000-4000-8000-000000000003
+      cashier_user_ids:
+      - 64000000-0000-4000-8000-000000000004
+      checked_out_quantity: '100'
+      sold_quantity: '30'
+      other_approved_outbound: '0'
+      booth_status: trading
+    after:
+      booth_status: closing_in_progress
+      held_damaged_quantity: '0'
+      booth_custody_quantity: '70'
+  - name: stage4-04-list-counts
+    operationId: listBoothCounts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+    response:
+      status: '200'
+      body:
+        data:
+        - id: 64000000-0000-4000-8000-000000000021
+          booth_id: 64000000-0000-4000-8000-000000000020
+          version: 1
+          material_version: 1
+          counted_at: '2026-12-05T08:00:00.000000Z'
+          recorded_by: 64000000-0000-4000-8000-000000000001
+          evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000023
+            version_id: 64000000-0000-4000-8000-000000000024
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000025
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          evidence_confirmation_id: 64000000-0000-4000-8000-000000000026
+          snapshot:
+            target:
+              purpose: booth_count_sheet
+              record_id: 64000000-0000-4000-8000-000000000020
+            material_version: 1
+            sha256: ab9dc6c2a5579f13a8acd7e67f8c1b8f3e34b1ebbf936d98033b6ffb66ddf626
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000005
+            usable_quantity: '70'
+            damaged_quantity: '0'
+            unexplained_quantity: '0'
+            condition: Counted stock is usable.
+            expected_quantity: '70'
+            damage_adj_id: null
+            variance_adj_id: null
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-04-AC-05-prepare-return
+    operationId: prepareBoothReturn
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+      body:
+        expected_booth_version: 11
+        count_id: 64000000-0000-4000-8000-000000000021
+        stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000005
+          lot_id: 64000000-0000-4000-8000-000000000006
+          quantity: '70'
+          ranges:
+          - stock_lot_id: 64000000-0000-4000-8000-000000000006
+            basis_segment_id: 64000000-0000-4000-8000-000000000007
+            offset_quantity: '30'
+            quantity: '70'
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000502
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000022
+          booth_id: 64000000-0000-4000-8000-000000000020
+          version: 1
+          material_version: 1
+          status: prepared
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: 64000000-0000-4000-8000-000000000020
+            event_id: 61000000-0000-4000-8000-000000000001
+            return_id: 64000000-0000-4000-8000-000000000022
+            count_id: 64000000-0000-4000-8000-000000000021
+            reference: CEB-ISAR-2026-000020
+            stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              lot_id: 64000000-0000-4000-8000-000000000006
+              quantity: '70'
+              ranges:
+              - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                basis_segment_id: 64000000-0000-4000-8000-000000000007
+                offset_quantity: '30'
+                quantity: '70'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000022
+            material_version: 1
+            sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+          acknowledgment: null
+          posted_at: null
+    before:
+      return_status: unprepared
+  - name: stage4-04-AC-05-match-return
+    operationId: matchBoothReturnAcknowledgment
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+        return_id: 64000000-0000-4000-8000-000000000022
+      body:
+        expected_version: 1
+        mode: signed_paper_scan
+        recipient_id: 64000000-0000-4000-8000-000000000002
+        acknowledged_at: '2026-12-05T08:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_return_acknowledgment
+            record_id: 64000000-0000-4000-8000-000000000022
+          material_version: 1
+          sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+        bytes:
+          evidence_id: 64000000-0000-4000-8000-000000000029
+          version_id: 64000000-0000-4000-8000-000000000030
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000031
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000503
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000022
+          booth_id: 64000000-0000-4000-8000-000000000020
+          version: 2
+          material_version: 1
+          status: acknowledgment_matched
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: 64000000-0000-4000-8000-000000000020
+            event_id: 61000000-0000-4000-8000-000000000001
+            return_id: 64000000-0000-4000-8000-000000000022
+            count_id: 64000000-0000-4000-8000-000000000021
+            reference: CEB-ISAR-2026-000020
+            stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              lot_id: 64000000-0000-4000-8000-000000000006
+              quantity: '70'
+              ranges:
+              - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                basis_segment_id: 64000000-0000-4000-8000-000000000007
+                offset_quantity: '30'
+                quantity: '70'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000022
+            material_version: 1
+            sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+          acknowledgment:
+            acknowledgment_id: 64000000-0000-4000-8000-000000000032
+            matched_by: 64000000-0000-4000-8000-000000000001
+            matched_at: '2026-12-05T08:00:00.000000Z'
+            recipient_id: 64000000-0000-4000-8000-000000000002
+            acknowledged_at: '2026-12-05T08:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_return_acknowledgment
+                record_id: 64000000-0000-4000-8000-000000000022
+              material_version: 1
+              sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+            bytes:
+              evidence_id: 64000000-0000-4000-8000-000000000029
+              version_id: 64000000-0000-4000-8000-000000000030
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000031
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          posted_at: null
+    before:
+      return_status: prepared
+  - name: stage4-04-AC-05-post-return
+    operationId: postBoothReturn
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+        return_id: 64000000-0000-4000-8000-000000000022
+      body:
+        expected_version: 2
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000504
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000022
+          booth_id: 64000000-0000-4000-8000-000000000020
+          version: 3
+          material_version: 1
+          status: posted
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: 64000000-0000-4000-8000-000000000020
+            event_id: 61000000-0000-4000-8000-000000000001
+            return_id: 64000000-0000-4000-8000-000000000022
+            count_id: 64000000-0000-4000-8000-000000000021
+            reference: CEB-ISAR-2026-000020
+            stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              lot_id: 64000000-0000-4000-8000-000000000006
+              quantity: '70'
+              ranges:
+              - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                basis_segment_id: 64000000-0000-4000-8000-000000000007
+                offset_quantity: '30'
+                quantity: '70'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000022
+            material_version: 1
+            sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+          acknowledgment:
+            acknowledgment_id: 64000000-0000-4000-8000-000000000032
+            matched_by: 64000000-0000-4000-8000-000000000001
+            matched_at: '2026-12-05T08:00:00.000000Z'
+            recipient_id: 64000000-0000-4000-8000-000000000002
+            acknowledged_at: '2026-12-05T08:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_return_acknowledgment
+                record_id: 64000000-0000-4000-8000-000000000022
+              material_version: 1
+              sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+            bytes:
+              evidence_id: 64000000-0000-4000-8000-000000000029
+              version_id: 64000000-0000-4000-8000-000000000030
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000031
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          posted_at: '2026-12-05T08:00:00.000000Z'
+    before:
+      return_status: acknowledgment_matched
+      stockroom_usable: '400'
+      opening_stockroom_usable: '500'
+      booth_custody: '70'
+      damaged_quantity: '0'
+      unexplained_quantity: '0'
+      sales_cash_still_due_php: '0.00'
+    after:
+      stockroom_usable: '470'
+      booth_custody: '0'
+      stockroom_net: '-30'
+      booth_status: closing_in_progress
+  - name: stage4-04-list-returns
+    operationId: listBoothReturns
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+    response:
+      status: '200'
+      body:
+        data:
+        - id: 64000000-0000-4000-8000-000000000022
+          booth_id: 64000000-0000-4000-8000-000000000020
+          version: 3
+          material_version: 1
+          status: posted
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: 64000000-0000-4000-8000-000000000020
+            event_id: 61000000-0000-4000-8000-000000000001
+            return_id: 64000000-0000-4000-8000-000000000022
+            count_id: 64000000-0000-4000-8000-000000000021
+            reference: CEB-ISAR-2026-000020
+            stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              lot_id: 64000000-0000-4000-8000-000000000006
+              quantity: '70'
+              ranges:
+              - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                basis_segment_id: 64000000-0000-4000-8000-000000000007
+                offset_quantity: '30'
+                quantity: '70'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000022
+            material_version: 1
+            sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+          acknowledgment:
+            acknowledgment_id: 64000000-0000-4000-8000-000000000032
+            matched_by: 64000000-0000-4000-8000-000000000001
+            matched_at: '2026-12-05T08:00:00.000000Z'
+            recipient_id: 64000000-0000-4000-8000-000000000002
+            acknowledged_at: '2026-12-05T08:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_return_acknowledgment
+                record_id: 64000000-0000-4000-8000-000000000022
+              material_version: 1
+              sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+            bytes:
+              evidence_id: 64000000-0000-4000-8000-000000000029
+              version_id: 64000000-0000-4000-8000-000000000030
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000031
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          posted_at: '2026-12-05T08:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-04-print-return
+    operationId: printBoothReturn
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+        return_id: 64000000-0000-4000-8000-000000000022
+    response:
+      status: '200'
+      media_type: text/html
+      body: <!doctype html><title>CEB-ISAR-2026-000020</title><h1>Signed usable return</h1>
+      headers:
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
+        X-Content-Type-Options: nosniff
+  - name: stage4-04-cancel-unposted-return
+    operationId: cancelBoothReturn
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+        return_id: 64000000-0000-4000-8000-000000000090
+      body:
+        expected_version: 1
+        reason: Replaced preparation before matching.
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000507
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000090
+          booth_id: 64000000-0000-4000-8000-000000000020
+          version: 2
+          material_version: 1
+          status: canceled
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: 64000000-0000-4000-8000-000000000020
+            event_id: 61000000-0000-4000-8000-000000000001
+            return_id: 64000000-0000-4000-8000-000000000090
+            count_id: 64000000-0000-4000-8000-000000000021
+            reference: CEB-ISAR-2026-000090
+            stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              lot_id: 64000000-0000-4000-8000-000000000006
+              quantity: '70'
+              ranges:
+              - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                basis_segment_id: 64000000-0000-4000-8000-000000000007
+                offset_quantity: '30'
+                quantity: '70'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000090
+            material_version: 1
+            sha256: 8ece60f0b3d6dff7e51d6ee43bb881c2e946d37c55ce98365666ee19964de801
+          acknowledgment: null
+          posted_at: null
+    before:
+      scenario: Separate seeded preparation before the successful AC-05 return.
+      return_status: prepared
+  - name: stage4-04-AC-06-independent-count
+    operationId: recordBoothClosingCount
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000040
+      body:
+        expected_booth_version: 10
+        counted_at: '2026-12-05T08:00:00.000000Z'
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000005
+          usable_quantity: '60'
+          damaged_quantity: '5'
+          unexplained_quantity: '5'
+          condition: Five damaged units held apart.
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000043
+          version_id: 64000000-0000-4000-8000-000000000044
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000045
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000508
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000041
+          booth_id: 64000000-0000-4000-8000-000000000040
+          version: 1
+          material_version: 1
+          counted_at: '2026-12-05T08:00:00.000000Z'
+          recorded_by: 64000000-0000-4000-8000-000000000001
+          evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000043
+            version_id: 64000000-0000-4000-8000-000000000044
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000045
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          evidence_confirmation_id: 64000000-0000-4000-8000-000000000046
+          snapshot:
+            target:
+              purpose: booth_count_sheet
+              record_id: 64000000-0000-4000-8000-000000000040
+            material_version: 1
+            sha256: 2ee4ed927edc7e624d10d9b5fcab18f8995440f3f5e884a9fb729e3bdb2c3a68
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000005
+            usable_quantity: '60'
+            damaged_quantity: '5'
+            unexplained_quantity: '5'
+            condition: Five damaged units held apart.
+            expected_quantity: '70'
+            damage_adj_id: 64000000-0000-4000-8000-000000000047
+            variance_adj_id: 64000000-0000-4000-8000-000000000048
+    before:
+      actor_id: 64000000-0000-4000-8000-000000000001
+      custodian_user_ids:
+      - 64000000-0000-4000-8000-000000000003
+      cashier_user_ids:
+      - 64000000-0000-4000-8000-000000000004
+      checked_out_quantity: '100'
+      sold_quantity: '30'
+      other_approved_outbound: '0'
+      booth_status: trading
+    after:
+      booth_status: closing_in_progress
+      held_damaged_quantity: '5'
+      booth_custody_quantity: '70'
+  - name: stage4-04-AC-06-prepare-return
+    operationId: prepareBoothReturn
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000040
+      body:
+        expected_booth_version: 11
+        count_id: 64000000-0000-4000-8000-000000000041
+        stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+        lines:
+        - variant_id: 64000000-0000-4000-8000-000000000005
+          lot_id: 64000000-0000-4000-8000-000000000006
+          quantity: '60'
+          ranges:
+          - stock_lot_id: 64000000-0000-4000-8000-000000000006
+            basis_segment_id: 64000000-0000-4000-8000-000000000007
+            offset_quantity: '30'
+            quantity: '60'
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000509
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000042
+          booth_id: 64000000-0000-4000-8000-000000000040
+          version: 1
+          material_version: 1
+          status: prepared
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: 64000000-0000-4000-8000-000000000040
+            event_id: 61000000-0000-4000-8000-000000000001
+            return_id: 64000000-0000-4000-8000-000000000042
+            count_id: 64000000-0000-4000-8000-000000000041
+            reference: CEB-ISAR-2026-000040
+            stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              lot_id: 64000000-0000-4000-8000-000000000006
+              quantity: '60'
+              ranges:
+              - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                basis_segment_id: 64000000-0000-4000-8000-000000000007
+                offset_quantity: '30'
+                quantity: '60'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000042
+            material_version: 1
+            sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+          acknowledgment: null
+          posted_at: null
+    before:
+      return_status: unprepared
+  - name: stage4-04-AC-06-match-return
+    operationId: matchBoothReturnAcknowledgment
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000040
+        return_id: 64000000-0000-4000-8000-000000000042
+      body:
+        expected_version: 1
+        mode: canvas_signature
+        recipient_id: 64000000-0000-4000-8000-000000000002
+        acknowledged_at: '2026-12-05T08:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_return_acknowledgment
+            record_id: 64000000-0000-4000-8000-000000000042
+          material_version: 1
+          sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+        bytes:
+          evidence_id: 64000000-0000-4000-8000-000000000049
+          version_id: 64000000-0000-4000-8000-000000000050
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000051
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000510
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000042
+          booth_id: 64000000-0000-4000-8000-000000000040
+          version: 2
+          material_version: 1
+          status: acknowledgment_matched
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: 64000000-0000-4000-8000-000000000040
+            event_id: 61000000-0000-4000-8000-000000000001
+            return_id: 64000000-0000-4000-8000-000000000042
+            count_id: 64000000-0000-4000-8000-000000000041
+            reference: CEB-ISAR-2026-000040
+            stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              lot_id: 64000000-0000-4000-8000-000000000006
+              quantity: '60'
+              ranges:
+              - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                basis_segment_id: 64000000-0000-4000-8000-000000000007
+                offset_quantity: '30'
+                quantity: '60'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000042
+            material_version: 1
+            sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+          acknowledgment:
+            acknowledgment_id: 64000000-0000-4000-8000-000000000052
+            matched_by: 64000000-0000-4000-8000-000000000001
+            matched_at: '2026-12-05T08:00:00.000000Z'
+            recipient_id: 64000000-0000-4000-8000-000000000002
+            acknowledged_at: '2026-12-05T08:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_return_acknowledgment
+                record_id: 64000000-0000-4000-8000-000000000042
+              material_version: 1
+              sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+            bytes:
+              evidence_id: 64000000-0000-4000-8000-000000000049
+              version_id: 64000000-0000-4000-8000-000000000050
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000051
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          posted_at: null
+    before:
+      return_status: prepared
+  - name: stage4-04-AC-06-post-return
+    operationId: postBoothReturn
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000040
+        return_id: 64000000-0000-4000-8000-000000000042
+      body:
+        expected_version: 2
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000511
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000042
+          booth_id: 64000000-0000-4000-8000-000000000040
+          version: 3
+          material_version: 1
+          status: posted
+          material:
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            booth_id: 64000000-0000-4000-8000-000000000040
+            event_id: 61000000-0000-4000-8000-000000000001
+            return_id: 64000000-0000-4000-8000-000000000042
+            count_id: 64000000-0000-4000-8000-000000000041
+            reference: CEB-ISAR-2026-000040
+            stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              lot_id: 64000000-0000-4000-8000-000000000006
+              quantity: '60'
+              ranges:
+              - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                basis_segment_id: 64000000-0000-4000-8000-000000000007
+                offset_quantity: '30'
+                quantity: '60'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000042
+            material_version: 1
+            sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+          acknowledgment:
+            acknowledgment_id: 64000000-0000-4000-8000-000000000052
+            matched_by: 64000000-0000-4000-8000-000000000001
+            matched_at: '2026-12-05T08:00:00.000000Z'
+            recipient_id: 64000000-0000-4000-8000-000000000002
+            acknowledged_at: '2026-12-05T08:00:00.000000Z'
+            snapshot:
+              target:
+                purpose: booth_return_acknowledgment
+                record_id: 64000000-0000-4000-8000-000000000042
+              material_version: 1
+              sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+            bytes:
+              evidence_id: 64000000-0000-4000-8000-000000000049
+              version_id: 64000000-0000-4000-8000-000000000050
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000051
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          posted_at: '2026-12-05T08:00:00.000000Z'
+    before:
+      return_status: acknowledgment_matched
+      stockroom_usable: '400'
+      opening_stockroom_usable: '500'
+      booth_custody: '70'
+      damaged_quantity: '5'
+      unexplained_quantity: '5'
+      sales_cash_still_due_php: '3000.00'
+    after:
+      stockroom_usable: '460'
+      booth_custody: '10'
+      stockroom_net: '-40'
+      booth_status: closing_in_progress
+  - name: stage4-04-verify-cash
+    operationId: recordBoothRemittance
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000040
+      body:
+        expected_booth_version: 14
+        channel: cash
+        amount_php: '1000.00'
+        transfer_reference: CASH-100
+        verified_at: '2026-12-05T08:00:00.000000Z'
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000101
+          version_id: 64000000-0000-4000-8000-000000000102
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000103
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000512
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000100
+          booth_id: 64000000-0000-4000-8000-000000000040
+          version: 1
+          material_version: 1
+          channel: cash
+          amount_php: '1000.00'
+          transfer_reference: CASH-100
+          verified_at: '2026-12-05T08:00:00.000000Z'
+          evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000101
+            version_id: 64000000-0000-4000-8000-000000000102
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000103
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          verified_by: 64000000-0000-4000-8000-000000000001
+          evidence_confirmation_id: 64000000-0000-4000-8000-000000000104
+          snapshot:
+            target:
+              purpose: booth_remittance_proof
+              record_id: 64000000-0000-4000-8000-000000000040
+            material_version: 1
+            sha256: f83c1ec8bed79daba3c4129ad6fc1bc6f27eea9f80d3246e38b01f5f0b0dad2d
+    before:
+      actor_id: 64000000-0000-4000-8000-000000000001
+      custodian_user_ids:
+      - 64000000-0000-4000-8000-000000000003
+      cashier_user_ids:
+      - 64000000-0000-4000-8000-000000000004
+  - name: stage4-04-verify-gcash
+    operationId: recordBoothRemittance
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000040
+      body:
+        expected_booth_version: 15
+        channel: gcash
+        amount_php: '3000.00'
+        transfer_reference: GCASH-110
+        verified_at: '2026-12-05T08:00:00.000000Z'
+        evidence:
+          evidence_id: 64000000-0000-4000-8000-000000000111
+          version_id: 64000000-0000-4000-8000-000000000112
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000113
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000513
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000110
+          booth_id: 64000000-0000-4000-8000-000000000040
+          version: 1
+          material_version: 1
+          channel: gcash
+          amount_php: '3000.00'
+          transfer_reference: GCASH-110
+          verified_at: '2026-12-05T08:00:00.000000Z'
+          evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000111
+            version_id: 64000000-0000-4000-8000-000000000112
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000113
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          verified_by: 64000000-0000-4000-8000-000000000001
+          evidence_confirmation_id: 64000000-0000-4000-8000-000000000114
+          snapshot:
+            target:
+              purpose: booth_remittance_proof
+              record_id: 64000000-0000-4000-8000-000000000040
+            material_version: 1
+            sha256: e10942100e49c7e9ce66b9a19f08fb7e31a1c2663edde1599208d43f1490091a
+    before:
+      actor_id: 64000000-0000-4000-8000-000000000001
+      custodian_user_ids:
+      - 64000000-0000-4000-8000-000000000003
+      cashier_user_ids:
+      - 64000000-0000-4000-8000-000000000004
+  - name: stage4-04-ADD-AC-10-reconciliation
+    operationId: listBoothRemittances
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000040
+    response:
+      status: '200'
+      body:
+        data:
+        - id: 64000000-0000-4000-8000-000000000100
+          booth_id: 64000000-0000-4000-8000-000000000040
+          version: 1
+          material_version: 1
+          channel: cash
+          amount_php: '1000.00'
+          transfer_reference: CASH-100
+          verified_at: '2026-12-05T08:00:00.000000Z'
+          evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000101
+            version_id: 64000000-0000-4000-8000-000000000102
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000103
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          verified_by: 64000000-0000-4000-8000-000000000001
+          evidence_confirmation_id: 64000000-0000-4000-8000-000000000104
+          snapshot:
+            target:
+              purpose: booth_remittance_proof
+              record_id: 64000000-0000-4000-8000-000000000040
+            material_version: 1
+            sha256: f83c1ec8bed79daba3c4129ad6fc1bc6f27eea9f80d3246e38b01f5f0b0dad2d
+        - id: 64000000-0000-4000-8000-000000000110
+          booth_id: 64000000-0000-4000-8000-000000000040
+          version: 1
+          material_version: 1
+          channel: gcash
+          amount_php: '3000.00'
+          transfer_reference: GCASH-110
+          verified_at: '2026-12-05T08:00:00.000000Z'
+          evidence:
+            evidence_id: 64000000-0000-4000-8000-000000000111
+            version_id: 64000000-0000-4000-8000-000000000112
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000113
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          verified_by: 64000000-0000-4000-8000-000000000001
+          evidence_confirmation_id: 64000000-0000-4000-8000-000000000114
+          snapshot:
+            target:
+              purpose: booth_remittance_proof
+              record_id: 64000000-0000-4000-8000-000000000040
+            material_version: 1
+            sha256: e10942100e49c7e9ce66b9a19f08fb7e31a1c2663edde1599208d43f1490091a
+        page:
+          next_cursor: null
+          snapshot_version: 1
+        reconciliation:
+          float_issued_php: '2000.00'
+          verified_cash_sales_php: '4500.00'
+          executed_booth_cash_refunds_php: '500.00'
+          prior_verified_sales_remittances_php: '1000.00'
+          prior_verified_float_returns_php: '2000.00'
+          float_still_due_php: '0.00'
+          sales_cash_still_due_php: '3000.00'
+          actual_counted_cash_php: '3000.00'
+          gcash_expected_total_php: '3000.00'
+          gcash_verified_total_php: '3000.00'
+          expected_cash_due_php: '3000.00'
+          cash_difference_php: '0.00'
+          gcash_difference_php: '0.00'
+  - name: stage4-04-AC-05-independent-review
+    operationId: recordBoothCloseoutReview
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+      body:
+        expected_booth_version: 15
+        actual_counted_cash_php: '0.00'
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000515
+    response:
+      status: '201'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000121
+          booth_id: 64000000-0000-4000-8000-000000000020
+          version: 1
+          material_version: null
+          reviewed_by: 64000000-0000-4000-8000-000000000001
+          reviewed_at: '2026-12-05T08:00:00.000000Z'
+          reviewed_booth_version: 15
+          reconciliation:
+            float_issued_php: '2000.00'
+            verified_cash_sales_php: '4500.00'
+            executed_booth_cash_refunds_php: '500.00'
+            prior_verified_sales_remittances_php: '4000.00'
+            prior_verified_float_returns_php: '2000.00'
+            float_still_due_php: '0.00'
+            sales_cash_still_due_php: '0.00'
+            actual_counted_cash_php: '0.00'
+            gcash_expected_total_php: '3000.00'
+            gcash_verified_total_php: '3000.00'
+            expected_cash_due_php: '0.00'
+            cash_difference_php: '0.00'
+            gcash_difference_php: '0.00'
+    before:
+      actor_id: 64000000-0000-4000-8000-000000000001
+      custodian_user_ids:
+      - 64000000-0000-4000-8000-000000000003
+      cashier_user_ids:
+      - 64000000-0000-4000-8000-000000000004
+  - name: stage4-04-AC-05-close
+    operationId: closeBooth
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+      body:
+        expected_version: 15
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000516
+    response:
+      status: '200'
+      body:
+        data:
+          id: 64000000-0000-4000-8000-000000000020
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: closed
+          version: 16
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 64000000-0000-4000-8000-000000000003
+            cashier_id: 64000000-0000-4000-8000-000000000004
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval:
+            actor_id: 63000000-0000-4000-8000-000000000007
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+          financial_approval:
+            actor_id: 63000000-0000-4000-8000-000000000008
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+    before:
+      booth_status: closing_in_progress
+      booth_version: 15
+      custody: []
+      manual_books: []
+      adjs: []
+      reconciliation:
+        float_issued_php: '2000.00'
+        verified_cash_sales_php: '4500.00'
+        executed_booth_cash_refunds_php: '500.00'
+        prior_verified_sales_remittances_php: '4000.00'
+        prior_verified_float_returns_php: '2000.00'
+        float_still_due_php: '0.00'
+        sales_cash_still_due_php: '0.00'
+        actual_counted_cash_php: '0.00'
+        gcash_expected_total_php: '3000.00'
+        gcash_verified_total_php: '3000.00'
+        expected_cash_due_php: '0.00'
+        cash_difference_php: '0.00'
+        gcash_difference_php: '0.00'
+      review:
+        id: 64000000-0000-4000-8000-000000000121
+        booth_id: 64000000-0000-4000-8000-000000000020
+        version: 1
+        material_version: null
+        reviewed_by: 64000000-0000-4000-8000-000000000001
+        reviewed_at: '2026-12-05T08:00:00.000000Z'
+        reviewed_booth_version: 15
+        reconciliation:
+          float_issued_php: '2000.00'
+          verified_cash_sales_php: '4500.00'
+          executed_booth_cash_refunds_php: '500.00'
+          prior_verified_sales_remittances_php: '4000.00'
+          prior_verified_float_returns_php: '2000.00'
+          float_still_due_php: '0.00'
+          sales_cash_still_due_php: '0.00'
+          actual_counted_cash_php: '0.00'
+          gcash_expected_total_php: '3000.00'
+          gcash_verified_total_php: '3000.00'
+          expected_cash_due_php: '0.00'
+          cash_difference_php: '0.00'
+          gcash_difference_php: '0.00'
+  - name: stage4-04-AC-06-close-blocked
+    operationId: closeBooth
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000040
+      body:
+        expected_version: 16
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000517
+    response:
+      status: '409'
+      body:
+        request_id: 64000000-0000-4000-8000-000000000129
+        error:
+          code: booth_closure_blocked
+          message: Booth has unresolved closure blockers.
+        failed_intent_committed: false
+        current:
+          id: 64000000-0000-4000-8000-000000000040
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          reference: CEB-BOOTH-2026-000001
+          status: closing_in_progress
+          version: 16
+          material_version: 1
+          prepared_by: 10000000-0000-4000-8000-000000000012
+          setup:
+            event_id: 61000000-0000-4000-8000-000000000001
+            name: December service fair
+            location_id: 63000000-0000-4000-8000-000000000004
+            opens_at: '2026-12-05T02:00:00.000000Z'
+            closes_at: '2026-12-05T09:00:00.000000Z'
+            custodian_id: 64000000-0000-4000-8000-000000000003
+            cashier_id: 64000000-0000-4000-8000-000000000004
+            prices:
+            - variant_id: 63000000-0000-4000-8000-000000000006
+              price_php: '150.00'
+              source: catalogue_price
+              approval_reference: PRICE-001
+            authorized_float_php: '2000.00'
+            remittance_due_at: '2026-12-05T12:00:00.000000Z'
+          operational_approval:
+            actor_id: 63000000-0000-4000-8000-000000000007
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+          financial_approval:
+            actor_id: 63000000-0000-4000-8000-000000000008
+            approved_at: '2026-12-05T02:00:00.000000Z'
+            material_version: 1
+        setup_blockers: []
+        closure_blockers:
+        - code: remaining_custody
+          resource_id: 64000000-0000-4000-8000-000000000005
+          message: Ten units remain in booth custody.
+        - code: manual_or_unreconciled
+          resource_id: 64000000-0000-4000-8000-000000000128
+          message: Manual OR booklet is unreconciled.
+        - code: manual_or_missing_numbers
+          resource_id: 64000000-0000-4000-8000-000000000128
+          message: Manual OR number 42 remains unresolved.
+        - code: unresolved_damage_adj
+          resource_id: 64000000-0000-4000-8000-000000000047
+          message: Booth damage ADJ remains open.
+        - code: unresolved_count_variance_adj
+          resource_id: 64000000-0000-4000-8000-000000000048
+          message: Booth count variance ADJ remains open.
+        - code: cash_unreconciled
+          resource_id: 64000000-0000-4000-8000-000000000040
+          message: PHP 3000.00 in sales cash remains due.
+        - code: independent_review_missing
+          resource_id: 64000000-0000-4000-8000-000000000040
+          message: Independent sign-off is missing.
+    before:
+      booth_status: closing_in_progress
+      booth_version: 16
+      custody:
+      - id: 64000000-0000-4000-8000-000000000005
+        quantity: '10'
+      manual_books:
+      - id: 64000000-0000-4000-8000-000000000128
+        status: missing_slips
+        missing_numbers:
+        - 42
+      adjs:
+      - id: 64000000-0000-4000-8000-000000000047
+        kind: booth_damage
+        status: pending_inspection
+      - id: 64000000-0000-4000-8000-000000000048
+        kind: booth_count_variance
+        status: pending_recount
+      reconciliation:
+        float_issued_php: '2000.00'
+        verified_cash_sales_php: '4500.00'
+        executed_booth_cash_refunds_php: '500.00'
+        prior_verified_sales_remittances_php: '1000.00'
+        prior_verified_float_returns_php: '2000.00'
+        float_still_due_php: '0.00'
+        sales_cash_still_due_php: '3000.00'
+        actual_counted_cash_php: '3000.00'
+        gcash_expected_total_php: '3000.00'
+        gcash_verified_total_php: '3000.00'
+        expected_cash_due_php: '3000.00'
+        cash_difference_php: '0.00'
+        gcash_difference_php: '0.00'
+      review: null
+  - name: stage4-04-self-review-denied-0
+    operationId: recordBoothCloseoutReview
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+      body:
+        expected_booth_version: 15
+        actual_counted_cash_php: '0.00'
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000515
+    response:
+      status: '403'
+      body:
+        request_id: 64000000-0000-4000-8000-000000000130
+        error:
+          code: independence_required
+          message: An independent reviewer is required.
+    before:
+      actor_id: 64000000-0000-4000-8000-000000000003
+      custodian_user_ids:
+      - 64000000-0000-4000-8000-000000000003
+      cashier_user_ids:
+      - 64000000-0000-4000-8000-000000000004
+  - name: stage4-04-self-review-denied-1
+    operationId: recordBoothCloseoutReview
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        booth_id: 64000000-0000-4000-8000-000000000020
+      body:
+        expected_booth_version: 15
+        actual_counted_cash_php: '0.00'
+      headers:
+        X-Action-Key: 64000000-0000-4000-8000-000000000515
+    response:
+      status: '403'
+      body:
+        request_id: 64000000-0000-4000-8000-000000000131
+        error:
+          code: independence_required
+          message: An independent reviewer is required.
+    before:
+      actor_id: 64000000-0000-4000-8000-000000000004
+      custodian_user_ids:
+      - 64000000-0000-4000-8000-000000000003
+      cashier_user_ids:
+      - 64000000-0000-4000-8000-000000000004
+  - name: stage4-04-recover-recordBoothClosingCount
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: recordBoothClosingCount
+        action_key: 64000000-0000-4000-8000-000000000500
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000200
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000001
+          operation_name: recordBoothClosingCount
+          action_key: 64000000-0000-4000-8000-000000000500
+          resource_kind: booth_count
+          resource_id: 64000000-0000-4000-8000-000000000021
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000021
+            booth_id: 64000000-0000-4000-8000-000000000020
+            version: 1
+            material_version: 1
+            counted_at: '2026-12-05T08:00:00.000000Z'
+            recorded_by: 64000000-0000-4000-8000-000000000001
+            evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000023
+              version_id: 64000000-0000-4000-8000-000000000024
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000025
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            evidence_confirmation_id: 64000000-0000-4000-8000-000000000026
+            snapshot:
+              target:
+                purpose: booth_count_sheet
+                record_id: 64000000-0000-4000-8000-000000000020
+              material_version: 1
+              sha256: ab9dc6c2a5579f13a8acd7e67f8c1b8f3e34b1ebbf936d98033b6ffb66ddf626
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              usable_quantity: '70'
+              damaged_quantity: '0'
+              unexplained_quantity: '0'
+              condition: Counted stock is usable.
+              expected_quantity: '70'
+              damage_adj_id: null
+              variance_adj_id: null
+  - name: stage4-04-recover-prepareBoothReturn
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: prepareBoothReturn
+        action_key: 64000000-0000-4000-8000-000000000502
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000201
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000001
+          operation_name: prepareBoothReturn
+          action_key: 64000000-0000-4000-8000-000000000502
+          resource_kind: booth_return
+          resource_id: 64000000-0000-4000-8000-000000000022
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000022
+            booth_id: 64000000-0000-4000-8000-000000000020
+            version: 1
+            material_version: 1
+            status: prepared
+            material:
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              booth_id: 64000000-0000-4000-8000-000000000020
+              event_id: 61000000-0000-4000-8000-000000000001
+              return_id: 64000000-0000-4000-8000-000000000022
+              count_id: 64000000-0000-4000-8000-000000000021
+              reference: CEB-ISAR-2026-000020
+              stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+              lines:
+              - variant_id: 64000000-0000-4000-8000-000000000005
+                lot_id: 64000000-0000-4000-8000-000000000006
+                quantity: '70'
+                ranges:
+                - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                  basis_segment_id: 64000000-0000-4000-8000-000000000007
+                  offset_quantity: '30'
+                  quantity: '70'
+            snapshot:
+              target:
+                purpose: booth_return_acknowledgment
+                record_id: 64000000-0000-4000-8000-000000000022
+              material_version: 1
+              sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+            acknowledgment: null
+            posted_at: null
+  - name: stage4-04-recover-matchBoothReturnAcknowledgment
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: matchBoothReturnAcknowledgment
+        action_key: 64000000-0000-4000-8000-000000000503
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000202
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000001
+          operation_name: matchBoothReturnAcknowledgment
+          action_key: 64000000-0000-4000-8000-000000000503
+          resource_kind: booth_return
+          resource_id: 64000000-0000-4000-8000-000000000022
+          committed_version: 2
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000022
+            booth_id: 64000000-0000-4000-8000-000000000020
+            version: 2
+            material_version: 1
+            status: acknowledgment_matched
+            material:
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              booth_id: 64000000-0000-4000-8000-000000000020
+              event_id: 61000000-0000-4000-8000-000000000001
+              return_id: 64000000-0000-4000-8000-000000000022
+              count_id: 64000000-0000-4000-8000-000000000021
+              reference: CEB-ISAR-2026-000020
+              stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+              lines:
+              - variant_id: 64000000-0000-4000-8000-000000000005
+                lot_id: 64000000-0000-4000-8000-000000000006
+                quantity: '70'
+                ranges:
+                - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                  basis_segment_id: 64000000-0000-4000-8000-000000000007
+                  offset_quantity: '30'
+                  quantity: '70'
+            snapshot:
+              target:
+                purpose: booth_return_acknowledgment
+                record_id: 64000000-0000-4000-8000-000000000022
+              material_version: 1
+              sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+            acknowledgment:
+              acknowledgment_id: 64000000-0000-4000-8000-000000000032
+              matched_by: 64000000-0000-4000-8000-000000000001
+              matched_at: '2026-12-05T08:00:00.000000Z'
+              recipient_id: 64000000-0000-4000-8000-000000000002
+              acknowledged_at: '2026-12-05T08:00:00.000000Z'
+              snapshot:
+                target:
+                  purpose: booth_return_acknowledgment
+                  record_id: 64000000-0000-4000-8000-000000000022
+                material_version: 1
+                sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+              bytes:
+                evidence_id: 64000000-0000-4000-8000-000000000029
+                version_id: 64000000-0000-4000-8000-000000000030
+                attachments:
+                - attachment_id: 64000000-0000-4000-8000-000000000031
+                  sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            posted_at: null
+  - name: stage4-04-recover-postBoothReturn
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: postBoothReturn
+        action_key: 64000000-0000-4000-8000-000000000504
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000203
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000001
+          operation_name: postBoothReturn
+          action_key: 64000000-0000-4000-8000-000000000504
+          resource_kind: booth_return
+          resource_id: 64000000-0000-4000-8000-000000000022
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000022
+            booth_id: 64000000-0000-4000-8000-000000000020
+            version: 3
+            material_version: 1
+            status: posted
+            material:
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              booth_id: 64000000-0000-4000-8000-000000000020
+              event_id: 61000000-0000-4000-8000-000000000001
+              return_id: 64000000-0000-4000-8000-000000000022
+              count_id: 64000000-0000-4000-8000-000000000021
+              reference: CEB-ISAR-2026-000020
+              stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+              lines:
+              - variant_id: 64000000-0000-4000-8000-000000000005
+                lot_id: 64000000-0000-4000-8000-000000000006
+                quantity: '70'
+                ranges:
+                - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                  basis_segment_id: 64000000-0000-4000-8000-000000000007
+                  offset_quantity: '30'
+                  quantity: '70'
+            snapshot:
+              target:
+                purpose: booth_return_acknowledgment
+                record_id: 64000000-0000-4000-8000-000000000022
+              material_version: 1
+              sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+            acknowledgment:
+              acknowledgment_id: 64000000-0000-4000-8000-000000000032
+              matched_by: 64000000-0000-4000-8000-000000000001
+              matched_at: '2026-12-05T08:00:00.000000Z'
+              recipient_id: 64000000-0000-4000-8000-000000000002
+              acknowledged_at: '2026-12-05T08:00:00.000000Z'
+              snapshot:
+                target:
+                  purpose: booth_return_acknowledgment
+                  record_id: 64000000-0000-4000-8000-000000000022
+                material_version: 1
+                sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+              bytes:
+                evidence_id: 64000000-0000-4000-8000-000000000029
+                version_id: 64000000-0000-4000-8000-000000000030
+                attachments:
+                - attachment_id: 64000000-0000-4000-8000-000000000031
+                  sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            posted_at: '2026-12-05T08:00:00.000000Z'
+  - name: stage4-04-recover-cancelBoothReturn
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: cancelBoothReturn
+        action_key: 64000000-0000-4000-8000-000000000507
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000204
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000001
+          operation_name: cancelBoothReturn
+          action_key: 64000000-0000-4000-8000-000000000507
+          resource_kind: booth_return
+          resource_id: 64000000-0000-4000-8000-000000000090
+          committed_version: 2
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000090
+            booth_id: 64000000-0000-4000-8000-000000000020
+            version: 2
+            material_version: 1
+            status: canceled
+            material:
+              chapter_id: 60000000-0000-4000-8000-000000000001
+              booth_id: 64000000-0000-4000-8000-000000000020
+              event_id: 61000000-0000-4000-8000-000000000001
+              return_id: 64000000-0000-4000-8000-000000000090
+              count_id: 64000000-0000-4000-8000-000000000021
+              reference: CEB-ISAR-2026-000090
+              stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+              lines:
+              - variant_id: 64000000-0000-4000-8000-000000000005
+                lot_id: 64000000-0000-4000-8000-000000000006
+                quantity: '70'
+                ranges:
+                - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                  basis_segment_id: 64000000-0000-4000-8000-000000000007
+                  offset_quantity: '30'
+                  quantity: '70'
+            snapshot:
+              target:
+                purpose: booth_return_acknowledgment
+                record_id: 64000000-0000-4000-8000-000000000090
+              material_version: 1
+              sha256: 8ece60f0b3d6dff7e51d6ee43bb881c2e946d37c55ce98365666ee19964de801
+            acknowledgment: null
+            posted_at: null
+  - name: stage4-04-recover-recordBoothRemittance
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: recordBoothRemittance
+        action_key: 64000000-0000-4000-8000-000000000512
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000205
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000001
+          operation_name: recordBoothRemittance
+          action_key: 64000000-0000-4000-8000-000000000512
+          resource_kind: booth_remittance
+          resource_id: 64000000-0000-4000-8000-000000000100
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000100
+            booth_id: 64000000-0000-4000-8000-000000000040
+            version: 1
+            material_version: 1
+            channel: cash
+            amount_php: '1000.00'
+            transfer_reference: CASH-100
+            verified_at: '2026-12-05T08:00:00.000000Z'
+            evidence:
+              evidence_id: 64000000-0000-4000-8000-000000000101
+              version_id: 64000000-0000-4000-8000-000000000102
+              attachments:
+              - attachment_id: 64000000-0000-4000-8000-000000000103
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            verified_by: 64000000-0000-4000-8000-000000000001
+            evidence_confirmation_id: 64000000-0000-4000-8000-000000000104
+            snapshot:
+              target:
+                purpose: booth_remittance_proof
+                record_id: 64000000-0000-4000-8000-000000000040
+              material_version: 1
+              sha256: f83c1ec8bed79daba3c4129ad6fc1bc6f27eea9f80d3246e38b01f5f0b0dad2d
+  - name: stage4-04-recover-recordBoothCloseoutReview
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: recordBoothCloseoutReview
+        action_key: 64000000-0000-4000-8000-000000000515
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000206
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000001
+          operation_name: recordBoothCloseoutReview
+          action_key: 64000000-0000-4000-8000-000000000515
+          resource_kind: booth_closeout_review
+          resource_id: 64000000-0000-4000-8000-000000000121
+          committed_version: 1
+          committed_material_version: null
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000121
+            booth_id: 64000000-0000-4000-8000-000000000020
+            version: 1
+            material_version: null
+            reviewed_by: 64000000-0000-4000-8000-000000000001
+            reviewed_at: '2026-12-05T08:00:00.000000Z'
+            reviewed_booth_version: 15
+            reconciliation:
+              float_issued_php: '2000.00'
+              verified_cash_sales_php: '4500.00'
+              executed_booth_cash_refunds_php: '500.00'
+              prior_verified_sales_remittances_php: '4000.00'
+              prior_verified_float_returns_php: '2000.00'
+              float_still_due_php: '0.00'
+              sales_cash_still_due_php: '0.00'
+              actual_counted_cash_php: '0.00'
+              gcash_expected_total_php: '3000.00'
+              gcash_verified_total_php: '3000.00'
+              expected_cash_due_php: '0.00'
+              cash_difference_php: '0.00'
+              gcash_difference_php: '0.00'
+  - name: stage4-04-recover-closeBooth
+    operationId: findBoothOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: closeBooth
+        action_key: 64000000-0000-4000-8000-000000000516
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000207
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000001
+          operation_name: closeBooth
+          action_key: 64000000-0000-4000-8000-000000000516
+          resource_kind: booth
+          resource_id: 64000000-0000-4000-8000-000000000020
+          committed_version: 16
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000020
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            reference: CEB-BOOTH-2026-000001
+            status: closed
+            version: 16
+            material_version: 1
+            prepared_by: 10000000-0000-4000-8000-000000000012
+            setup:
+              event_id: 61000000-0000-4000-8000-000000000001
+              name: December service fair
+              location_id: 63000000-0000-4000-8000-000000000004
+              opens_at: '2026-12-05T02:00:00.000000Z'
+              closes_at: '2026-12-05T09:00:00.000000Z'
+              custodian_id: 64000000-0000-4000-8000-000000000003
+              cashier_id: 64000000-0000-4000-8000-000000000004
+              prices:
+              - variant_id: 63000000-0000-4000-8000-000000000006
+                price_php: '150.00'
+                source: catalogue_price
+                approval_reference: PRICE-001
+              authorized_float_php: '2000.00'
+              remittance_due_at: '2026-12-05T12:00:00.000000Z'
+            operational_approval:
+              actor_id: 63000000-0000-4000-8000-000000000007
+              approved_at: '2026-12-05T02:00:00.000000Z'
+              material_version: 1
+            financial_approval:
+              actor_id: 63000000-0000-4000-8000-000000000008
+              approved_at: '2026-12-05T02:00:00.000000Z'
+              material_version: 1
+  - name: stage4-04-read-close-receipt
+    operationId: readBoothOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: 64000000-0000-4000-8000-000000000207
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: 64000000-0000-4000-8000-000000000207
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: 64000000-0000-4000-8000-000000000001
+          operation_name: closeBooth
+          action_key: 64000000-0000-4000-8000-000000000516
+          resource_kind: booth
+          resource_id: 64000000-0000-4000-8000-000000000020
+          committed_version: 16
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: 64000000-0000-4000-8000-000000000020
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            reference: CEB-BOOTH-2026-000001
+            status: closed
+            version: 16
+            material_version: 1
+            prepared_by: 10000000-0000-4000-8000-000000000012
+            setup:
+              event_id: 61000000-0000-4000-8000-000000000001
+              name: December service fair
+              location_id: 63000000-0000-4000-8000-000000000004
+              opens_at: '2026-12-05T02:00:00.000000Z'
+              closes_at: '2026-12-05T09:00:00.000000Z'
+              custodian_id: 64000000-0000-4000-8000-000000000003
+              cashier_id: 64000000-0000-4000-8000-000000000004
+              prices:
+              - variant_id: 63000000-0000-4000-8000-000000000006
+                price_php: '150.00'
+                source: catalogue_price
+                approval_reference: PRICE-001
+              authorized_float_php: '2000.00'
+              remittance_due_at: '2026-12-05T12:00:00.000000Z'
+            operational_approval:
+              actor_id: 63000000-0000-4000-8000-000000000007
+              approved_at: '2026-12-05T02:00:00.000000Z'
+              material_version: 1
+            financial_approval:
+              actor_id: 63000000-0000-4000-8000-000000000008
+              approved_at: '2026-12-05T02:00:00.000000Z'
+              material_version: 1
 procedure_cases:
   - name: stage4-01-record-policy-booth-series
     procedureId: recordPolicy
@@ -4015,3 +5704,380 @@ participant_cases:
         material_version: 1
         sha256: 1bf0c0ac5093a9f9413672a9dfcc9fa8bfc610a2cd0ce9feec1c0047da916260
       acknowledgment_id: 64000000-0000-4000-8000-000000000072
+
+  - name: stage4-04-bind-AC-05-count
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 64000000-0000-4000-8000-000000000001
+      snapshot:
+        target:
+          purpose: booth_count_sheet
+          record_id: 64000000-0000-4000-8000-000000000020
+        material_version: 1
+        sha256: ab9dc6c2a5579f13a8acd7e67f8c1b8f3e34b1ebbf936d98033b6ffb66ddf626
+      required_bytes:
+        evidence_id: 64000000-0000-4000-8000-000000000023
+        version_id: 64000000-0000-4000-8000-000000000024
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000025
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 64000000-0000-4000-8000-000000000023
+        version_id: 64000000-0000-4000-8000-000000000024
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000025
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: booth_count_sheet
+          record_id: 64000000-0000-4000-8000-000000000020
+        material_version: 1
+        sha256: ab9dc6c2a5579f13a8acd7e67f8c1b8f3e34b1ebbf936d98033b6ffb66ddf626
+      acknowledgment_id: 64000000-0000-4000-8000-000000000026
+  - name: stage4-04-bind-AC-05-return
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 64000000-0000-4000-8000-000000000001
+      snapshot:
+        target:
+          purpose: booth_return_acknowledgment
+          record_id: 64000000-0000-4000-8000-000000000022
+        material_version: 1
+        sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+      required_bytes:
+        evidence_id: 64000000-0000-4000-8000-000000000029
+        version_id: 64000000-0000-4000-8000-000000000030
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000031
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment:
+        acknowledgment_id: 64000000-0000-4000-8000-000000000032
+        matched_by: 64000000-0000-4000-8000-000000000001
+        matched_at: '2026-12-05T08:00:00.000000Z'
+        recipient_id: 64000000-0000-4000-8000-000000000002
+        acknowledged_at: '2026-12-05T08:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_return_acknowledgment
+            record_id: 64000000-0000-4000-8000-000000000022
+          material_version: 1
+          sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+        bytes:
+          evidence_id: 64000000-0000-4000-8000-000000000029
+          version_id: 64000000-0000-4000-8000-000000000030
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000031
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 64000000-0000-4000-8000-000000000029
+        version_id: 64000000-0000-4000-8000-000000000030
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000031
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: booth_return_acknowledgment
+          record_id: 64000000-0000-4000-8000-000000000022
+        material_version: 1
+        sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+      acknowledgment_id: 64000000-0000-4000-8000-000000000032
+  - name: stage4-04-inventory-AC-05
+    participantId: prepareBoothReturnInventory
+    input:
+      booth_id: 64000000-0000-4000-8000-000000000020
+      return_record:
+        id: 64000000-0000-4000-8000-000000000022
+        booth_id: 64000000-0000-4000-8000-000000000020
+        version: 2
+        material_version: 1
+        status: acknowledgment_matched
+        material:
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          booth_id: 64000000-0000-4000-8000-000000000020
+          event_id: 61000000-0000-4000-8000-000000000001
+          return_id: 64000000-0000-4000-8000-000000000022
+          count_id: 64000000-0000-4000-8000-000000000021
+          reference: CEB-ISAR-2026-000020
+          stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000005
+            lot_id: 64000000-0000-4000-8000-000000000006
+            quantity: '70'
+            ranges:
+            - stock_lot_id: 64000000-0000-4000-8000-000000000006
+              basis_segment_id: 64000000-0000-4000-8000-000000000007
+              offset_quantity: '30'
+              quantity: '70'
+        snapshot:
+          target:
+            purpose: booth_return_acknowledgment
+            record_id: 64000000-0000-4000-8000-000000000022
+          material_version: 1
+          sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+        acknowledgment:
+          acknowledgment_id: 64000000-0000-4000-8000-000000000032
+          matched_by: 64000000-0000-4000-8000-000000000001
+          matched_at: '2026-12-05T08:00:00.000000Z'
+          recipient_id: 64000000-0000-4000-8000-000000000002
+          acknowledged_at: '2026-12-05T08:00:00.000000Z'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000022
+            material_version: 1
+            sha256: d0fefa91dd62e9178ba21af41bb8b761205b1aa8bfed1f512309def26ae22829
+          bytes:
+            evidence_id: 64000000-0000-4000-8000-000000000029
+            version_id: 64000000-0000-4000-8000-000000000030
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000031
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        posted_at: null
+    output:
+      outcome: ready
+      booth_id: 64000000-0000-4000-8000-000000000020
+      return_id: 64000000-0000-4000-8000-000000000022
+      rop_refreshed: true
+      movements:
+      - movement_id: 64000000-0000-4000-8000-000000000033
+        from_location: BOOTH
+        to_location: STOCKROOM
+        disposition: USABLE
+        destination_lot_id: 64000000-0000-4000-8000-000000000034
+        line:
+          variant_id: 64000000-0000-4000-8000-000000000005
+          lot_id: 64000000-0000-4000-8000-000000000006
+          quantity: '70'
+          ranges:
+          - stock_lot_id: 64000000-0000-4000-8000-000000000006
+            basis_segment_id: 64000000-0000-4000-8000-000000000007
+            offset_quantity: '30'
+            quantity: '70'
+  - name: stage4-04-bind-AC-06-count
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 64000000-0000-4000-8000-000000000001
+      snapshot:
+        target:
+          purpose: booth_count_sheet
+          record_id: 64000000-0000-4000-8000-000000000040
+        material_version: 1
+        sha256: 2ee4ed927edc7e624d10d9b5fcab18f8995440f3f5e884a9fb729e3bdb2c3a68
+      required_bytes:
+        evidence_id: 64000000-0000-4000-8000-000000000043
+        version_id: 64000000-0000-4000-8000-000000000044
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000045
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 64000000-0000-4000-8000-000000000043
+        version_id: 64000000-0000-4000-8000-000000000044
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000045
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: booth_count_sheet
+          record_id: 64000000-0000-4000-8000-000000000040
+        material_version: 1
+        sha256: 2ee4ed927edc7e624d10d9b5fcab18f8995440f3f5e884a9fb729e3bdb2c3a68
+      acknowledgment_id: 64000000-0000-4000-8000-000000000046
+  - name: stage4-04-bind-AC-06-return
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 64000000-0000-4000-8000-000000000001
+      snapshot:
+        target:
+          purpose: booth_return_acknowledgment
+          record_id: 64000000-0000-4000-8000-000000000042
+        material_version: 1
+        sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+      required_bytes:
+        evidence_id: 64000000-0000-4000-8000-000000000049
+        version_id: 64000000-0000-4000-8000-000000000050
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000051
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment:
+        acknowledgment_id: 64000000-0000-4000-8000-000000000052
+        matched_by: 64000000-0000-4000-8000-000000000001
+        matched_at: '2026-12-05T08:00:00.000000Z'
+        recipient_id: 64000000-0000-4000-8000-000000000002
+        acknowledged_at: '2026-12-05T08:00:00.000000Z'
+        snapshot:
+          target:
+            purpose: booth_return_acknowledgment
+            record_id: 64000000-0000-4000-8000-000000000042
+          material_version: 1
+          sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+        bytes:
+          evidence_id: 64000000-0000-4000-8000-000000000049
+          version_id: 64000000-0000-4000-8000-000000000050
+          attachments:
+          - attachment_id: 64000000-0000-4000-8000-000000000051
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 64000000-0000-4000-8000-000000000049
+        version_id: 64000000-0000-4000-8000-000000000050
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000051
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: booth_return_acknowledgment
+          record_id: 64000000-0000-4000-8000-000000000042
+        material_version: 1
+        sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+      acknowledgment_id: 64000000-0000-4000-8000-000000000052
+  - name: stage4-04-inventory-AC-06
+    participantId: prepareBoothReturnInventory
+    input:
+      booth_id: 64000000-0000-4000-8000-000000000040
+      return_record:
+        id: 64000000-0000-4000-8000-000000000042
+        booth_id: 64000000-0000-4000-8000-000000000040
+        version: 2
+        material_version: 1
+        status: acknowledgment_matched
+        material:
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          booth_id: 64000000-0000-4000-8000-000000000040
+          event_id: 61000000-0000-4000-8000-000000000001
+          return_id: 64000000-0000-4000-8000-000000000042
+          count_id: 64000000-0000-4000-8000-000000000041
+          reference: CEB-ISAR-2026-000040
+          stockroom_receiver_id: 64000000-0000-4000-8000-000000000002
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000005
+            lot_id: 64000000-0000-4000-8000-000000000006
+            quantity: '60'
+            ranges:
+            - stock_lot_id: 64000000-0000-4000-8000-000000000006
+              basis_segment_id: 64000000-0000-4000-8000-000000000007
+              offset_quantity: '30'
+              quantity: '60'
+        snapshot:
+          target:
+            purpose: booth_return_acknowledgment
+            record_id: 64000000-0000-4000-8000-000000000042
+          material_version: 1
+          sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+        acknowledgment:
+          acknowledgment_id: 64000000-0000-4000-8000-000000000052
+          matched_by: 64000000-0000-4000-8000-000000000001
+          matched_at: '2026-12-05T08:00:00.000000Z'
+          recipient_id: 64000000-0000-4000-8000-000000000002
+          acknowledged_at: '2026-12-05T08:00:00.000000Z'
+          snapshot:
+            target:
+              purpose: booth_return_acknowledgment
+              record_id: 64000000-0000-4000-8000-000000000042
+            material_version: 1
+            sha256: c2a775913da649c935f314aad4bd66475c1dab39e17d18aff64d30252872d36e
+          bytes:
+            evidence_id: 64000000-0000-4000-8000-000000000049
+            version_id: 64000000-0000-4000-8000-000000000050
+            attachments:
+            - attachment_id: 64000000-0000-4000-8000-000000000051
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        posted_at: null
+    output:
+      outcome: ready
+      booth_id: 64000000-0000-4000-8000-000000000040
+      return_id: 64000000-0000-4000-8000-000000000042
+      rop_refreshed: true
+      movements:
+      - movement_id: 64000000-0000-4000-8000-000000000053
+        from_location: BOOTH
+        to_location: STOCKROOM
+        disposition: USABLE
+        destination_lot_id: 64000000-0000-4000-8000-000000000054
+        line:
+          variant_id: 64000000-0000-4000-8000-000000000005
+          lot_id: 64000000-0000-4000-8000-000000000006
+          quantity: '60'
+          ranges:
+          - stock_lot_id: 64000000-0000-4000-8000-000000000006
+            basis_segment_id: 64000000-0000-4000-8000-000000000007
+            offset_quantity: '30'
+            quantity: '60'
+  - name: stage4-04-bind-cash-remittance
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 64000000-0000-4000-8000-000000000001
+      snapshot:
+        target:
+          purpose: booth_remittance_proof
+          record_id: 64000000-0000-4000-8000-000000000040
+        material_version: 1
+        sha256: f83c1ec8bed79daba3c4129ad6fc1bc6f27eea9f80d3246e38b01f5f0b0dad2d
+      required_bytes:
+        evidence_id: 64000000-0000-4000-8000-000000000101
+        version_id: 64000000-0000-4000-8000-000000000102
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000103
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 64000000-0000-4000-8000-000000000101
+        version_id: 64000000-0000-4000-8000-000000000102
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000103
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: booth_remittance_proof
+          record_id: 64000000-0000-4000-8000-000000000040
+        material_version: 1
+        sha256: f83c1ec8bed79daba3c4129ad6fc1bc6f27eea9f80d3246e38b01f5f0b0dad2d
+      acknowledgment_id: 64000000-0000-4000-8000-000000000104
+  - name: stage4-04-bind-gcash-remittance
+    participantId: checkEvidenceBinding
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: 64000000-0000-4000-8000-000000000001
+      snapshot:
+        target:
+          purpose: booth_remittance_proof
+          record_id: 64000000-0000-4000-8000-000000000040
+        material_version: 1
+        sha256: e10942100e49c7e9ce66b9a19f08fb7e31a1c2663edde1599208d43f1490091a
+      required_bytes:
+        evidence_id: 64000000-0000-4000-8000-000000000111
+        version_id: 64000000-0000-4000-8000-000000000112
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000113
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: 64000000-0000-4000-8000-000000000111
+        version_id: 64000000-0000-4000-8000-000000000112
+        attachments:
+        - attachment_id: 64000000-0000-4000-8000-000000000113
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: booth_remittance_proof
+          record_id: 64000000-0000-4000-8000-000000000040
+        material_version: 1
+        sha256: e10942100e49c7e9ce66b9a19f08fb7e31a1c2663edde1599208d43f1490091a
+      acknowledgment_id: 64000000-0000-4000-8000-000000000114
