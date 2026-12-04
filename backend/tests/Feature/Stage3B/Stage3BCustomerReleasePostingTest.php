@@ -123,6 +123,19 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $candidateUrl = "{$base}/candidates/evidence?purpose=customer_dr_acknowledgment&record_id={$rel1Id}";
         $missing = $this->uploadEvidence($rel1Id, 'missing.png', 'image/png', $pngBytes);
         Storage::disk('evidence')->delete(EvidenceBlob::findOrFail($missing['attachments'][0]['attachment_id'])->payload_path);
+        $paper = ['filename' => 'paper.jpg', 'media_type' => 'image/jpeg', 'bytes' => $this->validJpegBytes()];
+        foreach ([
+            [$paper, ['filename' => 'signature.png', 'media_type' => 'image/png', 'bytes' => $pngBytes]],
+            array_fill(0, 21, $paper),
+        ] as $attachments) {
+            $this->sendRawMultipartPaper(
+                "/api/v1/chapters/{$this->chapterId}/evidence",
+                $this->dispatchId,
+                (string) Str::uuid(),
+                ['purpose' => 'customer_dr_acknowledgment', 'record_id' => $rel1Id],
+                $attachments,
+            )->assertCreated();
+        }
         $candidates = $this->asBrowserOfficer($this->dispatchId)->get($candidateUrl)
             ->assertOk()->assertHeader('Cache-Control', 'no-store')->assertJsonCount(3, 'data')->json('data');
         $this->assertEqualsCanonicalizing(

@@ -192,6 +192,10 @@ class CandidateListController extends Controller
             if ($blobs->isEmpty() || $store->checkVersion($blobs)[1] !== null) {
                 continue;
             }
+            if ($purpose === 'customer_dr_acknowledgment'
+                && ($blobs->count() > 20 || $blobs->pluck('mime_type')->unique()->count() !== 1)) {
+                continue;
+            }
             $head = $blobs->first();
             $uploaderIds[$head->created_by] = true;
             $ready[] = [$record, $blobs, $head];
