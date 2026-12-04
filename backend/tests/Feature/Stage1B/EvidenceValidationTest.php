@@ -8,6 +8,8 @@ use App\Models\ChapterMembership;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
+use App\Models\Handover;
+use App\Models\IdempotencyRecord;
 use App\Models\InternalRf;
 use App\Models\User;
 use App\Services\Delivery\HandoverCoordinatorService;
@@ -421,7 +423,7 @@ class EvidenceValidationTest extends TestCase
         $this->assertEquals('mismatched', $resultRecipient['outcome']);
         $this->assertEquals('target_mismatch', $resultRecipient['reason']);
 
-        // Integration with Handover endpoint: commit with mutated quantity returns 422 EVIDENCE_MISMATCH
+        // Integration with HandoverCoordinatorService: strict commit with mutated quantity throws without writing
         $handoverPayload = [
             'source' => [
                 'kind' => 'sales_order',
@@ -440,15 +442,20 @@ class EvidenceValidationTest extends TestCase
             'acknowledgment_binding_id' => $binding->id,
         ];
 
-        $resp = $this->withHeaders([
-            'Idempotency-Key' => 'KEY-MUTATED-001',
-            'X-Chapter-Id' => $this->chapterId,
-            'X-User-Id' => $this->userId,
-        ])->postJson('/api/v1/handovers', $handoverPayload);
+        try {
+            app(HandoverCoordinatorService::class)->coordinateHandover(
+                $handoverPayload,
+                'KEY-MUTATED-001',
+                $this->chapterId,
+                $this->userId,
+            );
+            $this->fail('Expected strict evidence mismatch exception.');
+        } catch (DomainException $e) {
+            $this->assertStringContainsString('fingerprint mismatch', $e->getMessage());
+        }
 
-        $resp->assertStatus(422)
-            ->assertJsonPath('error', 'EVIDENCE_MISMATCH')
-            ->assertJsonPath('code', 'evidence_binding_invalid');
+        $this->assertSame(0, Handover::count());
+        $this->assertSame(0, IdempotencyRecord::count());
     }
 
     /**
