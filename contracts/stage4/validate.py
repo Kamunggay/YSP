@@ -1,5 +1,6 @@
 """Validate the canonical Stage 4 OpenAPI 3.1.1 contract and worked examples."""
 
+from copy import deepcopy
 import argparse
 import hashlib
 import json
@@ -150,6 +151,8 @@ def read_anchor_free_yaml(path):
 
 def check_forbidden_paths(paths):
     for path in paths:
+        if re.search(r"/adjs/(?:post|quarantine-dispositions|replacement-handover)(?:/|$)", path):
+            raise ValueError(f"Source-free public ADJ posting route: {path}")
         segments = [seg.lower() for seg in path.strip("/").split("/") if seg]
         normalized = [re.sub(r"[^a-z0-9]", "", seg) for seg in segments]
         for seg, norm in zip(segments, normalized):
@@ -314,6 +317,221 @@ def check_manual_or_reconciliation(book):
         or sorted(set(range(book["start_number"], first_unused)) - set(used)) != book["missing_numbers"]
     ):
         raise ValueError("manual OR reconciliation must keep an independent, disjoint and complete sequence")
+
+
+
+ADJ_POST_OPERATIONS = {
+    "postAdj": "post_adjustment",
+    "postAdjReplacementHandover": "post_replacement",
+    "recordAdjQuarantineDisposition": "dispose_quarantine",
+}
+
+
+def check_adj_route(adj, rules):
+    route = adj["approval_route"]
+    approvals = {item["slot"]: item for item in route["approvals"]}
+    if len(approvals) != len(route["approvals"]):
+        raise ValueError("Duplicate ADJ approval slot")
+    actors = {slot: item["actor"]["user_id"] for slot, item in approvals.items()}
+    preparer = adj["prepared_by"]["user_id"]
+    variance = adj["adj_kind"] in rules["variance"]["kinds"]
+    blocked = {preparer} | (set(adj["affected_custodian_user_ids"]) if variance else set())
+    if blocked & set(actors.values()):
+        raise ValueError("independence_required")
+
+    if variance:
+        required = set(rules["variance"]["slots"])
+        overlap = required <= actors.keys() and len({actors[slot] for slot in required}) == 1
+        fallback = rules["variance"]["overlap_slot"]
+        if overlap:
+            required.add(fallback)
+            if actors.get(fallback) == actors["chapter_head"]:
+                raise ValueError("GOV-06 fallback must be a distinct person")
+        if any(approvals[slot]["duty"] != slot.upper() for slot in actors.keys() & {"chapter_head", "finance"}):
+            raise ValueError("Incorrect GOV-06 slot duty")
+    else:
+        required = {"ordinary_claim"}
+        if adj["adj_kind"] in rules["ordinary_claim"]["finance_required_for"]:
+            required.add("claim_finance")
+        if "claim_finance" in approvals and (
+            approvals["claim_finance"]["duty"] != "FINANCE"
+            or actors["claim_finance"] == actors.get("ordinary_claim")
+        ):
+            raise ValueError("Finance claim approval requires distinct Finance authority")
+
+    remaining = required - actors.keys()
+    if adj["status"] in {"approved", "posted", "posted_pending_followup"} and remaining:
+        raise ValueError("dual_approval_incomplete" if variance else "Incomplete claim approval")
+    if (
+        actors.keys() - required
+        or set(route["required_slots"]) != required
+        or set(route["remaining_slots"]) != remaining
+        or route["requires_independent_co_approver"] != ("independent_co_approver" in required)
+        or any(item["material_version"] != adj["material_version"] for item in approvals.values())
+    ):
+        raise ValueError("ADJ approval route differs from current material and outstanding slots")
+
+
+def check_adj_claim_limit(lines, facts):
+    if not facts["within_return_window"]:
+        raise ValueError("return_window_expired")
+    if any(
+        Decimal(line["claimed_quantity"]) + Decimal(facts["prior_active_claim_quantity"])
+        > Decimal(facts["original_actual_quantity"])
+        for line in lines
+    ):
+        raise ValueError("claim_quantity_exceeds_original")
+
+
+def check_adj_inspection(adj):
+    inspection = adj["inspection"]
+    expected = {line["source_line_id"]: Decimal(line["claimed_quantity"]) for line in adj["lines"]}
+    actual = {
+        line["source_line_id"]: sum(Decimal(line[field]) for field in (
+            "resalable_quantity", "unsalable_nondefective_quantity", "defective_quantity"
+        ))
+        for line in inspection["lines"]
+    }
+    if len(actual) != len(inspection["lines"]) or actual != expected:
+        raise ValueError("ADJ inspection split must equal each claimed quantity")
+
+
+def check_adj_claim_post(adj, facts):
+    lines = adj["inspection"]["lines"]
+    usable = sum(Decimal(line["resalable_quantity"]) for line in lines)
+    quarantine = sum(Decimal(line[field]) for line in lines for field in (
+        "unsalable_nondefective_quantity", "defective_quantity"
+    ))
+    if (
+        Decimal(facts["stockroom_usable_delta"]) != usable
+        or Decimal(facts["quarantine_delta"]) != quarantine
+        or Decimal(facts["replacement_delta"]) != 0
+        or adj["followups"]["quarantine_pending"] != (quarantine > 0)
+    ):
+        raise ValueError("ADJ claim posting differs from explicit inspection or posts replacement prematurely")
+
+
+def check_adj_replacement_post(adj, facts):
+    if Decimal(adj["buyer_balance_due_php"]) > 0 and not facts["additional_payment_verified"]:
+        raise ValueError("additional_payment_unverified")
+    handover = adj["replacement_handover"]
+    if (
+        facts["active_hold"] or not facts["sale_eligible"]
+        or handover["status"] != "posted" or handover["acknowledgment"] is None
+        or Decimal(facts["replacement_delta"]) != sum(Decimal(line["quantity"]) for line in handover["material"]["lines"])
+        or adj["followups"]["replacement_pending"]
+    ):
+        raise ValueError("Replacement posting requires eligible stock and the exact signed handover")
+
+
+def check_adj_case(case, before, rules):
+    name, operation = case["name"], case["operationId"]
+    request = case["request"]["body"]
+    response = case["response"]
+    facts = case.get("facts", {})
+    if not response["status"].startswith("2"):
+        code = response["body"]["error"]["code"]
+        if code in {"claim_quantity_exceeds_original", "return_window_expired"}:
+            try:
+                check_adj_claim_limit(request["lines"], facts)
+            except ValueError as error:
+                if str(error) == code:
+                    return
+            raise ValueError(f"{name}: claim rejection must match source facts")
+        if code == "dual_approval_incomplete" and not before["approval_route"]["remaining_slots"]:
+            raise ValueError(f"{name}: incomplete approval example has all slots filled")
+        if code == "additional_payment_unverified" and (
+            Decimal(before["buyer_balance_due_php"]) <= 0 or facts["additional_payment_verified"]
+        ):
+            raise ValueError(f"{name}: payment rejection must have an outstanding unverified balance")
+        return
+
+    adj = response["body"]["data"]
+    transition = rules["operations"][operation]
+    if adj["status"] not in transition["to_statuses"]:
+        raise ValueError(f"{name}: ADJ output state diverges from transition table")
+    if before is not None:
+        if (
+            before["status"] not in transition["from_statuses"]
+            or adj["id"] != before["id"]
+            or request["expected_version"] != before["version"]
+            or adj["version"] <= before["version"]
+            or (before["reference_number"] and adj["reference_number"] != before["reference_number"])
+            or (operation not in ADJ_POST_OPERATIONS and adj["movement_ids"] != before["movement_ids"])
+        ):
+            raise ValueError(f"{name}: ADJ transition, reference allocation, version or movement mismatch")
+    if operation == "submitAdj" and (
+        not adj["reference_number"]
+        or adj["status"] != ("pending_inspection" if "inspection" in adj else "pending_recount")
+    ):
+        raise ValueError(f"{name}: submission needs an ADJ number and the branch-specific gate")
+    check_adj_route(adj, rules)
+    if operation in {"createAdj", "replaceAdj", "submitAdj"} and "inspection" in adj:
+        check_adj_claim_limit(adj["lines"], facts)
+    if operation == "recordAdjInspection":
+        check_adj_inspection(adj)
+        if any(request[key] != adj["inspection"][key] for key in ("lines", "evidence")):
+            raise ValueError(f"{name}: inspection differs from recorded evidence or quantities")
+    if operation == "recordAdjRecount":
+        recount = adj["recount"]
+        if (
+            case["actor_id"] in {adj["prepared_by"]["user_id"], *adj["affected_custodian_user_ids"]}
+            or recount["actor"]["user_id"] != case["actor_id"]
+            or any(request[key] != recount[key] for key in ("lines", "evidence"))
+            or sorted(line["source_line_id"] for line in recount["lines"])
+            != sorted(line["source_line_id"] for line in adj["lines"])
+        ):
+            raise ValueError(f"{name}: recount must independently cover the original count and signed evidence")
+    if operation == "approveAdj":
+        review = adj["approval_route"]["approvals"][-1]
+        verified = adj.get("inspection", adj.get("recount"))
+        if (
+            review["slot"] != request["slot"]
+            or review["actor"]["user_id"] != case["actor_id"]
+            or verified is None or verified["material_version"] != adj["material_version"]
+        ):
+            raise ValueError(f"{name}: approval requires current inspection or recount and the requested slot")
+    if operation == "reviseAdj" and (
+        adj["material_version"] <= before["material_version"]
+        or adj.get("inspection", adj.get("recount")) is not None
+        or adj["approval_route"]["approvals"]
+    ):
+        raise ValueError(f"{name}: revised material requires fresh verification and approval")
+    if operation == "postAdj" and "inspection" in adj:
+        check_adj_claim_post(adj, facts)
+    if operation == "postAdj" and "recount" in adj:
+        recounted = {line["source_line_id"]: Decimal(line["recounted_quantity"]) for line in adj["recount"]["lines"]}
+        if Decimal(facts["approved_variance_delta"]) != sum(
+            recounted[line["source_line_id"]] - Decimal(line["expected_quantity"]) for line in adj["lines"]
+        ):
+            raise ValueError(f"{name}: signed variance correction differs from recount")
+    if operation == "matchAdjReplacementAcknowledgment":
+        handover = adj["replacement_handover"]
+        if (
+            handover["id"] != request["handover_id"] or handover["mode"] != request["mode"]
+            or handover["snapshot"] != request["snapshot"]
+            or any(handover["acknowledgment"][key] != request[key] for key in (
+                "recipient_id", "snapshot", "bytes", "acknowledged_at"
+            ))
+        ):
+            raise ValueError(f"{name}: replacement evidence does not bind the prepared material")
+    if operation == "postAdjReplacementHandover":
+        check_adj_replacement_post(adj, facts)
+    if operation == "recordAdjQuarantineDisposition":
+        disposition = adj["quarantine_dispositions"][-1]
+        if (
+            disposition["authorized_by"]["user_id"] != case["actor_id"]
+            or case["actor_id"] in {adj["prepared_by"]["user_id"], *adj["affected_custodian_user_ids"]}
+            or any(disposition[key] != request[key] for key in ("stock_lot_id", "quantity", "disposition", "reason", "evidence"))
+            or Decimal(facts["quarantine_before"]) - Decimal(facts["quarantine_after"]) != Decimal(disposition["quantity"])
+            or adj["followups"]["quarantine_pending"] != (Decimal(facts["quarantine_after"]) > 0)
+        ):
+            raise ValueError(f"{name}: quarantine disposition is not independently bound to the signed quantity")
+    if adj["posted_at"] is not None and (
+        (adj["status"] == "posted_pending_followup") != any(adj["followups"].values())
+    ):
+        raise ValueError(f"{name}: ADJ cannot close with open follow-ups")
+
 
 
 def main():
@@ -599,6 +817,16 @@ def main():
         "readFinanceOperation",
         "readProcurementOperation",
     }
+    adj_transitions = document["x-stage4-adj-transitions"]
+    adj_actions = set(adj_transitions["operations"])
+    adj_names = set(document["components"]["schemas"]["AdjOperationName"]["enum"])
+    adj_http_writes = {name for name, (_, op) in operations.items()
+                       if op["x-required-action"].startswith("adjs.") and "requestBody" in op}
+    if adj_actions != adj_names or adj_actions != adj_http_writes:
+        raise ValueError("ADJ HTTP mutation, transition and receipt coverage differ")
+    http_cases = {case["name"]: case for case in examples["cases"]}
+    adj_receipts = set()
+    adj_modes = set()
     trading_transitions = document["x-stage4-booth-trading-transitions"]
     booth_sales = {}
     manual_evidence = {}
@@ -645,6 +873,14 @@ def main():
         response = case["response"]
         status = response["status"]
         response_pointer, definition = dereference(pointer + "/responses/" + status)
+        if case["operationId"] in adj_actions:
+            before = case.get("before")
+            if isinstance(before, str):
+                before = http_cases[before]["response"]["body"]["data"]
+            check_adj_case(case, before, adj_transitions)
+            if case["operationId"] == "matchAdjReplacementAcknowledgment" and status == "200":
+                adj_modes.add(request["body"]["mode"])
+
         if status.startswith("2"):
             covered.add(case["operationId"])
         if status.startswith("2") and case["operationId"] in (booth_transitions["setup"] | booth_transitions["checkout"]):
@@ -746,6 +982,20 @@ def main():
                     or receipt["committed_material_version"] != result["material_version"]
                 ):
                     raise ValueError(f"{name}: operation receipt metadata diverges from result")
+                if case["operationId"] in {"findAdjOperationByKey", "readAdjOperation"}:
+                    committed = http_cases[case["committed_case"]]
+                    if (
+                        committed["operationId"] != receipt["operation_name"]
+                        or committed["actor_id"] != receipt["actor_id"]
+                        or committed["request"]["path"]["chapter_id"] != receipt["chapter_id"]
+                        or committed["request"]["headers"]["X-Action-Key"] != receipt["action_key"]
+                        or committed["response"]["body"]["data"] != result
+                        or int(committed["response"]["status"]) != receipt["status_code"]
+                        or (case["operationId"] == "readAdjOperation"
+                            and request["path"]["operation_id"] != receipt["operation_id"])
+                    ):
+                        raise ValueError(f"{name}: ADJ receipt diverges from committed snapshot")
+                    adj_receipts.add(receipt["operation_name"])
                 if receipt["operation_name"] in ("approveBoothOperational", "approveBoothFinancial"):
                     approval_slot = "operational_approval" if receipt["operation_name"] == "approveBoothOperational" else "financial_approval"
                     if receipt["actor_id"] != result[approval_slot]["actor_id"]:
@@ -794,6 +1044,9 @@ def main():
                     key = field_pointer.split("/")[1].replace("~1", "/").replace("~0", "~")
                     if key not in allowed_props:
                         raise ValueError(f"{name}: 422 pointer {field_pointer} points outside operation body")
+
+    if adj_receipts != adj_actions or adj_modes != {"canvas_signature", "signed_paper_scan"}:
+        raise ValueError("ADJ receipt or replacement acknowledgment mode coverage incomplete")
 
     if covered != operations.keys():
         raise ValueError(f"Missing worked success: {sorted(operations.keys() - covered)}")
@@ -875,6 +1128,14 @@ def main():
         or set(sale_inventory["callers"]) != BOOTH_SALE_OPERATIONS
     ):
         raise ValueError("Booth sale inventory must be internal and source-bound")
+    adj_inventory = participants["prepareAdjInventory"]
+    if (
+        adj_inventory["public_http_route_permitted"] is not False
+        or adj_inventory["source_free_posting_permitted"] is not False
+        or set(adj_inventory["callers"]) != ADJ_POST_OPERATIONS.keys()
+    ):
+        raise ValueError("ADJ inventory must be internal and source-bound")
+    adj_inventory_cases = set()
     participant_coverage = set()
     checkout_evidence_bindings = {}
     manual_bound_versions = set()
@@ -888,6 +1149,27 @@ def main():
         participant = participants[participant_id]
         check_value(participant["input"]["$ref"], case["input"], name + " input", case.get("input_valid", True))
         check_value(participant["output"]["$ref"], case["output"], name + " output")
+        if participant_id == "prepareAdjInventory":
+            http = http_cases[case["http_case"]]
+            operation = http["operationId"]
+            prior = http["before"]
+            if isinstance(prior, str):
+                prior = http_cases[prior]["response"]["body"]["data"]
+            adj = http["response"]["body"]["data"]
+            intent = case["input"]
+            movements = [movement for movement in adj["movement_ids"] if movement not in prior["movement_ids"]]
+            source = (adj["replacement_handover"]["id"] if operation == "postAdjReplacementHandover"
+                      else adj["quarantine_dispositions"][-1]["id"] if operation == "recordAdjQuarantineDisposition"
+                      else adj["id"])
+            if (
+                http["name"] in adj_inventory_cases or not movements or len(set(movements)) != len(movements)
+                or not set(prior["movement_ids"]) <= set(adj["movement_ids"])
+                or intent["adj_id"] != adj["id"] or intent["material_version"] != adj["material_version"]
+                or intent["source_id"] != source or intent["participant_action"] != ADJ_POST_OPERATIONS[operation]
+                or case["output"]["movement_ids"] != movements
+            ):
+                raise ValueError(f"{name}: ADJ inventory posting must commit one source-bound movement set")
+            adj_inventory_cases.add(http["name"])
         if participant_id == "postBoothSaleInventory":
             intent, output = case["input"], case["output"]
             posted = booth_sales[intent["sale_id"]]
@@ -982,6 +1264,9 @@ def main():
         raise ValueError("Both checkout signature modes require distinct, worked evidence bindings")
     if expected_manual_bindings:
         raise ValueError("Missing worked paper binding for a manual OR action")
+    if adj_inventory_cases != {case["name"] for case in examples["cases"]
+                                if case["operationId"] in ADJ_POST_OPERATIONS and case["response"]["status"] == "200"}:
+        raise ValueError("A committed ADJ stock action lacks its inventory participant result")
     if participant_coverage != participants.keys():
         raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
 
@@ -1061,6 +1346,43 @@ def main():
                 "prior_payment_references": cross_chapter["prior_payment_references"]
             }),
             "duplicate cross-chapter GCash reference",
+        )
+
+        overlap = http_cases["stage4-05-ADD-AC-08-overlap-approve-independent_co_approver"]["response"]["body"]["data"]
+        for index, slot in enumerate(overlap["approval_route"]["required_slots"]):
+            for role, actor_id in (
+                ("preparer", overlap["prepared_by"]["user_id"]),
+                ("affected custodian", overlap["affected_custodian_user_ids"][0]),
+            ):
+                invalid = deepcopy(overlap)
+                invalid["approval_route"]["approvals"][index]["actor"]["user_id"] = actor_id
+                run_structural_probe(lambda: check_adj_route(invalid, adj_transitions), f"{role} in {slot}")
+        incomplete = deepcopy(overlap)
+        incomplete["approval_route"]["approvals"].pop()
+        run_structural_probe(lambda: check_adj_route(incomplete, adj_transitions), "posting before overlap fallback")
+        unsalable = http_cases["stage4-05-AC-13-track1-defect-post"]["response"]["body"]["data"]
+        unsalable = deepcopy(unsalable)
+        unsalable["inspection"]["lines"][0]["defective_quantity"] = "0"
+        unsalable["inspection"]["lines"][0]["unsalable_nondefective_quantity"] = "1"
+        run_structural_probe(
+            lambda: check_adj_claim_post(unsalable, {"stockroom_usable_delta": "1", "quarantine_delta": "0", "replacement_delta": "0"}),
+            "auto-resalable nondefective bypass",
+        )
+        create = http_cases["stage4-05-AC-13-track1-defect-create"]["request"]["body"]
+        missing_dr = deepcopy(create)
+        del missing_dr["source"]["signed_customer_dr_evidence_id"]
+        run_structural_probe(
+            lambda: check_value("#/components/schemas/AdjDraftInput", missing_dr, "Track 1 missing signed DR"),
+            "Track 1 without signed Customer DR",
+        )
+        run_structural_probe(
+            lambda: check_adj_claim_limit(create["lines"], {"original_actual_quantity": "3",
+                                           "prior_active_claim_quantity": "3", "within_return_window": True}),
+            "duplicate claim exceeds original sale",
+        )
+        run_structural_probe(
+            lambda: check_forbidden_paths(["/api/v1/chapters/{chapter_id}/adjs/post"]),
+            "source-free public ADJ posting route",
         )
 
         schema_probes = [

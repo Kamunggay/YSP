@@ -115,3 +115,49 @@ Finance verifies positive float issues and returns against outstanding custody, 
 **BTH-11 to BTH-12 and AC-18.** Finance allocates non-overlapping paper ranges for a series prefix within the chapter and under the effective booklet policy. After service returns, the separate manual-entry screen uses the original paper OR and actual `original_sold_at` and records a server `entered_at`. Require ready `booth_manual_or` evidence bound to the booklet and exact slip number, plus the same payment verification and stock controls as live sales. For every slip binding, the server hashes compact, sorted-key UTF-8 JSON from immutable chapter, booth, book, prefix and slip identity at the booklet material version. The officer verifies the slip number and the exact evidence version is bound once to that snapshot. `checkEvidenceBinding` compares the target, version, digest and attachment bytes inside the book transaction and returns an immutable paper confirmation UUID. Issue zero electronic ORs for manual entry. Reject reused manual slips with `409 duplicate_manual_or_reference` and out-of-range slips with `409 manual_or_out_of_range`. Spoiled slips require the original number, a reason and bound evidence. Independent Finance or Independent Reviewer verifies the returned unused tail (`first_unused_number` or `all_used`), including absence of any used or voided slips in it. Missing numbers below the tail block booth closure until documented and independently resolved with Finance approval and evidence. The worked case records 101, voids 102, shows 103 missing with 104 and 105 returned unused, then resolves 103 with Finance approval.
 
 Both safe recovery routes expose typed immutable `BoothOperationReceipt` results for live and manual sales and for booklet allocation, void and reconciliation. Receipts retain the committed HTTP status, resource ID and version from the original attempt. Reauthorize the actor before lookup or replay.
+
+## Unified Stock Adjustment / Return Slip (Ticket 05)
+
+Efren owns the chapter ADJ register, claim-source picker, typed action recovery and
+the internal `prepareAdjInventory` participant. Glenn owns the officer screens
+and consumes the fresh Stockroom, ROP and Connector A views. Leader owns the
+existing evidence binding and CLI policy contracts, coordinates the canonical
+contract, and owns the supplier follow-up seam. Ticket 06 defines the financial
+and supplier follow-up operations.
+
+- **ADJ-01–03, INV-13–14, Connectors F and G.** Use the picker for genuine
+  Track 1 OR + signed Customer DR or Track 2 booth OR, including approved outage
+  entries. Recheck source/line eligibility, policy return window and cumulative
+  non-rejected/non-canceled quantities under write locks against actual handover
+  or sale. Submission allocates one yearly ADJ reference. Claims require explicit
+  Inventory line splits and bound inspection evidence. Variances and booth damage
+  require an independent second count with signed evidence. Later-found stock
+  uses the locked opening IPC and a linked count, without editing the balance.
+- **ADJ-04, ADJ-07, GOV-05–06, ADD-06.** Ordinary claims need an independent
+  policy-duty approval. Refunds and unequal exchanges add a separate Finance
+  approval. For variances and booth damage, Chapter Head and Finance are required
+  slots. If the same eligible person fills both, a distinct authorized alternate
+  or policy-duty co-approver must fill the fallback slot. The preparer and affected
+  custodians are excluded from every GOV-06 slot. The ADJ exposes recorded approvals
+  with actor, duty, material version, reason and time, required and remaining slots,
+  actor eligibility, and blocking reasons. Return, rejection, and cancellation
+  retain reasons and history. Revision retains the reference and invalidates
+  inspection, recount and approval decisions for the previous material version.
+- **ADJ-05–10, Connector A.** Post once for each approved source action. Resalable
+  quantities retain original provenance as Stockroom usable stock. Unsalable
+  nondefective and defective quantities enter quarantine. Variances append approved
+  signed corrections against the affected location and custody. In the same
+  transaction, update stock, ROP and availability and commit the action receipt and
+  outbox. Prepare and match replacement handover evidence before stock deduction.
+  Eligibility excludes held stock, uninterpreted basis and bounded basis ineligible
+  for sale under ADR 0004. Verified additional payment is required when the buyer
+  owes an unequal-exchange balance. Signed independent disposition moves only the
+  authorized quarantine quantity. Pending replacement, quarantine, financial or
+  supplier work keeps the ADJ in `posted_pending_followup`.
+- **AC-13, AC-17, ADD-AC-08.** Worked examples exercise a booth OR even exchange,
+  a Track 1 OR + signed Customer DR defect journey with quarantine and supplier
+  follow-up, the later-found stock correction, and the Chapter Head/Finance
+  overlap and fallback. Recovery returns the exact committed snapshot. Negative
+  probes cover independence in every variance slot, incomplete overlap, nondefective
+  inspection bypass, Track 1 without signed DR, cumulative overclaim, and a
+  source-free posting route.

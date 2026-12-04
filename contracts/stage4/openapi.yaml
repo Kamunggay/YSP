@@ -16,6 +16,7 @@ servers:
     description: Same-origin Laravel API gateway served behind browser session and CSRF protection.
 security: []
 tags:
+  - name: ADJ
   - name: Candidates
     description: Searchable server-restricted candidate pickers for authorized chapter officers.
   - name: Booths
@@ -63,6 +64,48 @@ x-controlled-procedures:
       $ref: '#/components/schemas/ControlledSetupResult'
     transport: controlled-command-only; no HTTP route; executable command syntax belongs to later runtime implementation
 x-stage4-action-duties:
+  adjs.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - INVENTORY
+  - DISPATCH
+  - FINANCE
+  - CHAPTER_HEAD
+  - BOOTH_CUSTODIAN
+  - INDEPENDENT_REVIEWER
+  adjs.manage:
+  - SALES_OFFICER
+  - INVENTORY
+  - BOOTH_CUSTODIAN
+  adjs.inspect:
+  - INVENTORY
+  adjs.recount:
+  - INVENTORY
+  - INDEPENDENT_REVIEWER
+  adjs.approve:
+  - INVENTORY
+  - RECEIVING
+  - DISPATCH
+  - RF_APPROVER
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - PURCHASING
+  - BUDGET_APPROVER
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  adjs.post:
+  - INVENTORY
+  - DISPATCH
+  adjs.handover:
+  - INVENTORY
+  - DISPATCH
+  adjs.dispose_quarantine:
+  - INVENTORY
+  - CHAPTER_HEAD
+  - FINANCE
   evidence.read:
     - INVENTORY
     - RECEIVING
@@ -524,6 +567,21 @@ x-stage4-manual-or-evidence:
     with acknowledgment null. A ready binding returns the immutable paper confirmation UUID in acknowledgment_id,
     the current snapshot and exact required bytes. Paper confirmation needs no handover signature.
 x-stage4-inventory-participants:
+  prepareAdjInventory:
+    owner: Efren
+    public_http_route_permitted: false
+    source_free_posting_permitted: false
+    callers:
+    - postAdj
+    - postAdjReplacementHandover
+    - recordAdjQuarantineDisposition
+    input:
+      $ref: '#/components/schemas/AdjInventoryInput'
+    output:
+      $ref: '#/components/schemas/AdjInventoryResult'
+    description: Lock ADJ, then affected STOCKROOM, BOOTH and QUARANTINE lots FOR UPDATE in deterministic order.
+      Commit source-bound exact ranges and once-only movements with the ADJ, receipt and outbox. Refresh ROP and
+      Connector A in the same transaction without reposting.
   prepareBoothCheckoutInventory:
     owner: Efren
     reviewers:
@@ -567,6 +625,122 @@ x-stage4-inventory-participants:
     description: Within the caller transaction lock booth then eligible lots in stable order, recheck holds, damage,
       donor and permitted-use restrictions, and available quantity, and apply only the sale lines once as BOOTH
       custody debits. A shortage rejects the whole sale. Stockroom has zero debits.
+x-stage4-adj-transitions:
+  operations:
+    createAdj:
+      from_statuses: []
+      to_statuses:
+      - draft
+    replaceAdj:
+      from_statuses:
+      - draft
+      - returned
+      to_statuses:
+      - draft
+      - returned
+    submitAdj:
+      from_statuses:
+      - draft
+      to_statuses:
+      - pending_inspection
+      - pending_recount
+    recordAdjInspection:
+      from_statuses:
+      - pending_inspection
+      to_statuses:
+      - pending_approval
+    recordAdjRecount:
+      from_statuses:
+      - pending_recount
+      to_statuses:
+      - pending_approval
+    approveAdj:
+      from_statuses:
+      - pending_approval
+      - pending_second_approval
+      to_statuses:
+      - approved
+      - pending_second_approval
+    returnAdjForRevision:
+      from_statuses:
+      - pending_approval
+      - pending_second_approval
+      to_statuses:
+      - returned
+    rejectAdj:
+      from_statuses:
+      - pending_approval
+      - pending_second_approval
+      to_statuses:
+      - rejected
+    reviseAdj:
+      from_statuses:
+      - returned
+      to_statuses:
+      - draft
+    cancelAdj:
+      from_statuses:
+      - draft
+      - returned
+      - pending_inspection
+      - pending_recount
+      - pending_approval
+      - pending_second_approval
+      - approved
+      to_statuses:
+      - canceled
+    postAdj:
+      from_statuses:
+      - approved
+      to_statuses:
+      - posted
+      - posted_pending_followup
+    prepareAdjReplacementHandover:
+      from_statuses:
+      - posted_pending_followup
+      to_statuses:
+      - posted_pending_followup
+    matchAdjReplacementAcknowledgment:
+      from_statuses:
+      - posted_pending_followup
+      to_statuses:
+      - posted_pending_followup
+    postAdjReplacementHandover:
+      from_statuses:
+      - posted_pending_followup
+      to_statuses:
+      - posted_pending_followup
+      - posted
+    recordAdjQuarantineDisposition:
+      from_statuses:
+      - posted_pending_followup
+      to_statuses:
+      - posted_pending_followup
+      - posted
+  ordinary_claim:
+    policy: adj_operational_policy.ordinary_claim_approving_duties
+    excluded_actors:
+    - prepared_by
+    finance_required_for:
+    - claim_return_refund
+    - claim_unequal_exchange
+  variance:
+    kinds:
+    - booth_count_variance
+    - booth_damage
+    - stockroom_count_variance
+    slots:
+    - chapter_head
+    - finance
+    overlap_slot: independent_co_approver
+    excluded_actors:
+    - prepared_by
+    - affected_custodians
+    minimum_distinct_people: 2
+    overlap_policy: adj_operational_policy.variance_fallback_approving_duties
+    independence_denial: independence_required
+    incomplete_conflict: dual_approval_incomplete
+
 paths:
   /api/v1/chapters/{chapter_id}/candidates/evidence:
     get:
@@ -3139,6 +3313,1479 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ReplaceInternalRfDraft'
+  /api/v1/chapters/{chapter_id}/adjs:
+    get:
+      operationId: listAdjs
+      tags:
+      - ADJ
+      summary: List visible adjustments by updated time descending, then ID
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. List visible adjustments by
+        updated time descending, then ID. Search reference or source and filter by current eligibility. The five-minute
+        cursor binds chapter, actor, filters, stable ordering and snapshot; mismatch returns 409 snapshot_stale.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/CandidateSearchQuery'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      - $ref: '#/components/parameters/AdjKindFilter'
+      - $ref: '#/components/parameters/AdjStatusFilter'
+      - $ref: '#/components/parameters/AdjSourceTrackFilter'
+      - $ref: '#/components/parameters/AdjBoothFilter'
+      - $ref: '#/components/parameters/AdjEligibleForFilter'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.read
+    post:
+      operationId: createAdj
+      tags:
+      - ADJ
+      summary: Create a source-linked draft without stock effects
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Create a source-linked draft
+        without stock effects. Revalidate same-chapter source and selected lines under transaction locks, including
+        prior active claims and concurrent attempts. Track 1 requires genuine OR plus signed Customer DR and uses
+        actual handover quantities; Track 2 requires the original booth OR and uses actual sold quantities, including
+        approved manual entries. Enforce adj_operational_policy.return_window_days from actual handover or sale;
+        count all non-rejected/non-canceled ADJs, excluding the current ADJ before summing its proposed quantities.
+        Validate exact variant scale, verify claim evidence as adj_claim_evidence, and keep pre-post goods unavailable.
+        Counts require a genuine count or closing record; later-found stock links the locked opening IPC and never
+        overwrites balances. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical
+        body and target under chapter, actor, operation and action key. Exact replay returns the immutable committed
+        snapshot before version/state checks; changed intent returns action_key_conflict. Rejections consume no
+        key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '201':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjDraftInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - return_window_expired
+      - claim_quantity_exceeds_original
+      - evidence_invalid
+      - evidence_mismatch
+  /api/v1/chapters/{chapter_id}/candidates/claim-sources:
+    get:
+      operationId: listClaimSourceCandidates
+      tags:
+      - ADJ
+      summary: Search genuine Track 1 OR and signed Customer DR pairs or Track 2 booth ORs by receipt, buyer or
+        variant
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Search genuine Track 1 OR and
+        signed Customer DR pairs or Track 2 booth ORs by receipt, buyer or variant. Return only in-window eligible
+        lines with positive remaining quantity. Order by sale or handover time descending, then stable source
+        ID. The five-minute cursor binds chapter, actor, filters, stable ordering and snapshot; mismatch returns
+        409 snapshot_stale.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/CandidateSearchQuery'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      - $ref: '#/components/parameters/AdjSourceTrackFilter'
+      - $ref: '#/components/parameters/AdjBoothFilter'
+      - $ref: '#/components/parameters/AdjBuyerFilter'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjClaimSourceList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.read
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}:
+    get:
+      operationId: readAdj
+      tags:
+      - ADJ
+      summary: Read current adjustment and remaining approval slots, blocking reasons and eligible slots for the
+        actor
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Read current adjustment and
+        remaining approval slots, blocking reasons and eligible slots for the actor.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.read
+    put:
+      operationId: replaceAdj
+      tags:
+      - ADJ
+      summary: Replace draft or returned material without posting stock
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Replace draft or returned material
+        without posting stock. A returned record must be revised before submission. Revalidate same-chapter source
+        and selected lines under transaction locks, including prior active claims and concurrent attempts. Track
+        1 requires genuine OR plus signed Customer DR and uses actual handover quantities; Track 2 requires the
+        original booth OR and uses actual sold quantities, including approved manual entries. Enforce adj_operational_policy.return_window_days
+        from actual handover or sale; count all non-rejected/non-canceled ADJs, excluding the current ADJ before
+        summing its proposed quantities. Validate exact variant scale, verify claim evidence as adj_claim_evidence,
+        and keep pre-post goods unavailable. Counts require a genuine count or closing record; later-found stock
+        links the locked opening IPC and never overwrites balances. Require exact Origin and CSRF. Authorize before
+        replay. Fingerprint the canonical body and target under chapter, actor, operation and action key. Exact
+        replay returns the immutable committed snapshot before version/state checks; changed intent returns action_key_conflict.
+        Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjReplaceInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+      - return_window_expired
+      - claim_quantity_exceeds_original
+      - evidence_invalid
+      - evidence_mismatch
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/history:
+    get:
+      operationId: listAdjHistory
+      tags:
+      - ADJ
+      summary: List immutable actor, time, action, reason and version entries newest first, then by version
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. List immutable actor, time,
+        action, reason and version entries newest first, then by version. The five-minute cursor binds chapter,
+        actor, filters, stable ordering and snapshot; mismatch returns 409 snapshot_stale.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjHistoryList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.read
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/versions/{version}:
+    get:
+      operationId: readAdjVersion
+      tags:
+      - ADJ
+      summary: Read an immutable historical adjustment version
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Read an immutable historical
+        adjustment version.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/AdjVersion'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.read
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/related:
+    get:
+      operationId: listAdjRelatedRecords
+      tags:
+      - ADJ
+      summary: List independently authorized source, evidence, movement and follow-up records in kind and ID order
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. List independently authorized
+        source, evidence, movement and follow-up records in kind and ID order. The five-minute cursor binds chapter,
+        actor, filters, stable ordering and snapshot; mismatch returns 409 snapshot_stale.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjRelatedList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.read
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/print:
+    get:
+      operationId: printAdj
+      tags:
+      - ADJ
+      summary: Render protected printable ADJ HTML with current reference, source, line quantities, approval trail
+        and linked disposition
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Render protected printable ADJ
+        HTML with current reference, source, line quantities, approval trail and linked disposition.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/PrintCsp'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.read
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/submit:
+    post:
+      operationId: submitAdj
+      tags:
+      - ADJ
+      summary: Submit an adjustment and allocate the yearly ADJ reference once under reference_series
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Submit an adjustment and allocate
+        the yearly ADJ reference once under reference_series. Route buyer claims to inspection and variance/damage
+        to recount. Revalidate source and eligibility. Revalidate same-chapter source and selected lines under
+        transaction locks, including prior active claims and concurrent attempts. Track 1 requires genuine OR
+        plus signed Customer DR and uses actual handover quantities; Track 2 requires the original booth OR and
+        uses actual sold quantities, including approved manual entries. Enforce adj_operational_policy.return_window_days
+        from actual handover or sale; count all non-rejected/non-canceled ADJs, excluding the current ADJ before
+        summing its proposed quantities. Validate exact variant scale, verify claim evidence as adj_claim_evidence,
+        and keep pre-post goods unavailable. Counts require a genuine count or closing record; later-found stock
+        links the locked opening IPC and never overwrites balances. Require exact Origin and CSRF. Authorize before
+        replay. Fingerprint the canonical body and target under chapter, actor, operation and action key. Exact
+        replay returns the immutable committed snapshot before version/state checks; changed intent returns action_key_conflict.
+        Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjVersionInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+      - return_window_expired
+      - claim_quantity_exceeds_original
+      - evidence_invalid
+      - evidence_mismatch
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/inspection:
+    post:
+      operationId: recordAdjInspection
+      tags:
+      - ADJ
+      summary: Inventory inspects every claim line and matches adj_inspection_evidence to its current material
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Inventory inspects every claim
+        line and matches adj_inspection_evidence to its current material. Each resalable, unsalable nondefective
+        and defective split must sum exactly to claimed_quantity. Explicit inspection is required for resalable
+        units. Unusable and defective quantities remain unavailable. Require exact Origin and CSRF. Authorize
+        before replay. Fingerprint the canonical body and target under chapter, actor, operation and action key.
+        Exact replay returns the immutable committed snapshot before version/state checks; changed intent returns
+        action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.inspect
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjInspectionInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+      - evidence_missing
+      - evidence_invalid
+      - evidence_mismatch
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/recount:
+    post:
+      operationId: recordAdjRecount
+      tags:
+      - ADJ
+      summary: A second independent officer other than the preparer or affected custodian recounts every line
+        and matches signed adj_variance_count_sheet evidence to current material
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. A second independent officer
+        other than the preparer or affected custodian recounts every line and matches signed adj_variance_count_sheet
+        evidence to current material. Preserve original count; unresolved contradictory quantities stay pending
+        correction. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and
+        target under chapter, actor, operation and action key. Exact replay returns the immutable committed snapshot
+        before version/state checks; changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.recount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjRecountInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+      - evidence_missing
+      - evidence_invalid
+      - evidence_mismatch
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/approvals:
+    post:
+      operationId: approveAdj
+      tags:
+      - ADJ
+      summary: Record one approval for the current material version
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Record one approval for the
+        current material version. Ordinary claims need an independent eligible policy-duty approver. Refund and
+        unequal exchange also require a distinct FINANCE approval. Variance and booth damage require chapter_head
+        and finance; when one actor fills both, require a distinct eligible independent_co_approver. Block preparer
+        and affected custodian in every variance slot. Apply the branch-specific authority and independence rules
+        for the applicable slot; forbidden actors receive 403 independence_required. Require exact Origin and
+        CSRF. Authorize before replay. Fingerprint the canonical body and target under chapter, actor, operation
+        and action key. Exact replay returns the immutable committed snapshot before version/state checks; changed
+        intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.approve
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjApprovalInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/return:
+    post:
+      operationId: returnAdjForRevision
+      tags:
+      - ADJ
+      summary: Record a reason and keep prior approval, evidence and state history
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Record a reason and keep prior
+        approval, evidence and state history. Commit zero stock effects. Apply the branch-specific authority and
+        independence rules for the applicable slot; forbidden actors receive 403 independence_required. Require
+        exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target under chapter,
+        actor, operation and action key. Exact replay returns the immutable committed snapshot before version/state
+        checks; changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.approve
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjReasonInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/reject:
+    post:
+      operationId: rejectAdj
+      tags:
+      - ADJ
+      summary: Record a reason and keep prior approval, evidence and state history
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Record a reason and keep prior
+        approval, evidence and state history. Commit zero stock effects. Apply the branch-specific authority and
+        independence rules for the applicable slot; forbidden actors receive 403 independence_required. Require
+        exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target under chapter,
+        actor, operation and action key. Exact replay returns the immutable committed snapshot before version/state
+        checks; changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.approve
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjReasonInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/revise:
+    post:
+      operationId: reviseAdj
+      tags:
+      - ADJ
+      summary: Start a new material version, retaining the original reference and audit history
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Start a new material version,
+        retaining the original reference and audit history. Invalidate current inspection, recount and approvals
+        and require resubmission. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical
+        body and target under chapter, actor, operation and action key. Exact replay returns the immutable committed
+        snapshot before version/state checks; changed intent returns action_key_conflict. Rejections consume no
+        key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjReasonInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/cancel:
+    post:
+      operationId: cancelAdj
+      tags:
+      - ADJ
+      summary: Cancel only before physical posting
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Cancel only before physical
+        posting. Record reason and release the cumulative source claim allowance without stock effects. Require
+        exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target under chapter,
+        actor, operation and action key. Exact replay returns the immutable committed snapshot before version/state
+        checks; changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjReasonInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/post:
+    post:
+      operationId: postAdj
+      tags:
+      - ADJ
+      summary: Post approved ADJ material once atomically through prepareAdjInventory
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Post approved ADJ material once
+        atomically through prepareAdjInventory. Incomplete GOV-06 route returns 409 dual_approval_incomplete.
+        Return resalable stock with original provenance to STOCKROOM USABLE; route unusable and defective units
+        to QUARANTINE and apply approved signed variance deltas to the affected location/custody. Refresh ROP
+        and Connector A without reposting. Stay posted_pending_followup until replacement, quarantine, financial
+        and supplier obligations resolve. Require exact Origin and CSRF. Authorize before replay. Fingerprint
+        the canonical body and target under chapter, actor, operation and action key. Exact replay returns the
+        immutable committed snapshot before version/state checks; changed intent returns action_key_conflict.
+        Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjVersionInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+      - dual_approval_incomplete
+      - already_posted
+      - stock_held
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/replacement-handover/prepare:
+    post:
+      operationId: prepareAdjReplacementHandover
+      tags:
+      - ADJ
+      summary: Prepare immutable exact replacement range and recipient material with an adj_replacement_acknowledgment
+        snapshot
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Prepare immutable exact replacement
+        range and recipient material with an adj_replacement_acknowledgment snapshot. Preparation posts zero movements.
+        Require eligible STOCKROOM USABLE ranges. Exclude active holds, uninterpreted lots and bounded lots without
+        sale eligibility under ADR 0004. Recheck verified additional payment linked to this ADJ when buyer balance
+        is due; otherwise return 409 additional_payment_unverified. Require exact Origin and CSRF. Authorize before
+        replay. Fingerprint the canonical body and target under chapter, actor, operation and action key. Exact
+        replay returns the immutable committed snapshot before version/state checks; changed intent returns action_key_conflict.
+        Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.handover
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjReplacementPrepareInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+      - additional_payment_unverified
+      - stock_held
+      - handover_unresolved
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/replacement-handover/acknowledgments:
+    post:
+      operationId: matchAdjReplacementAcknowledgment
+      tags:
+      - ADJ
+      summary: Match prepared material, recipient, EvidenceSnapshot and exact ready evidence bytes through checkEvidenceBinding
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Match prepared material, recipient,
+        EvidenceSnapshot and exact ready evidence bytes through checkEvidenceBinding. Allow canvas_signature PNG
+        with nonempty stroke metadata or signed_paper_scan. Matching posts zero movements. Require exact Origin
+        and CSRF. Authorize before replay. Fingerprint the canonical body and target under chapter, actor, operation
+        and action key. Exact replay returns the immutable committed snapshot before version/state checks; changed
+        intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.handover
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjReplacementMatchInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+      - evidence_missing
+      - evidence_invalid
+      - evidence_mismatch
+      - handover_unresolved
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/replacement-handover/post:
+    post:
+      operationId: postAdjReplacementHandover
+      tags:
+      - ADJ
+      summary: Post only the prepared and currently matched signed handover, rechecking exact signed ranges and
+        deducting once through prepareAdjInventory in the same transaction
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Post only the prepared and currently
+        matched signed handover, rechecking exact signed ranges and deducting once through prepareAdjInventory
+        in the same transaction. Require eligible STOCKROOM USABLE ranges. Exclude active holds, uninterpreted
+        lots and bounded lots without sale eligibility under ADR 0004. Recheck verified additional payment linked
+        to this ADJ when buyer balance is due; otherwise return 409 additional_payment_unverified. Require exact
+        Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target under chapter, actor,
+        operation and action key. Exact replay returns the immutable committed snapshot before version/state checks;
+        changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.handover
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjReplacementPostInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+      - additional_payment_unverified
+      - acknowledgment_missing
+      - evidence_mismatch
+      - stock_held
+      - already_posted
+      - handover_unresolved
+  /api/v1/chapters/{chapter_id}/adjs/{adj_id}/quarantine-dispositions:
+    post:
+      operationId: recordAdjQuarantineDisposition
+      tags:
+      - ADJ
+      summary: Require independent authorization distinct from preparer and affected custodians, with signed adj_quarantine_disposition
+        evidence tied to the exact lot, quantity and disposition for current material
+      description: Reauthorize the individual session, chapter membership, current duty and record assignment.
+        Return uniform 404 for hidden or foreign records after chapter admission. Require independent authorization
+        distinct from preparer and affected custodians, with signed adj_quarantine_disposition evidence tied to
+        the exact lot, quantity and disposition for current material. Post clearance to usable, return to supplier
+        or disposal once through prepareAdjInventory; partial dispositions retain remaining quarantine pending.
+        Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target under
+        chapter, actor, operation and action key. Exact replay returns the immutable committed snapshot before
+        version/state checks; changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/AdjId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/AdjMutationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: adjs.dispose_quarantine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjQuarantineDispositionInput'
+      x-conflict-codes:
+      - action_key_conflict
+      - setup_blocked
+      - version_conflict
+      - invalid_transition
+      - evidence_missing
+      - evidence_invalid
+      - evidence_mismatch
+      - quarantine_disposition_pending
+      - already_posted
+
 components:
   securitySchemes:
     browserSession:
@@ -3211,6 +4858,63 @@ components:
         - 'false'
       example: 'false'
   parameters:
+    AdjId:
+      name: adj_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    AdjVersion:
+      name: version
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+    AdjKindFilter:
+      name: adj_kind
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/AdjKind'
+    AdjStatusFilter:
+      name: status
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/AdjStatus'
+    AdjSourceTrackFilter:
+      name: source_track
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/AdjSourceTrack'
+    AdjBoothFilter:
+      name: booth_id
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    AdjBuyerFilter:
+      name: buyer_id
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    AdjEligibleForFilter:
+      name: eligible_for
+      in: query
+      required: false
+      schema:
+        type: string
+        enum:
+        - inspection
+        - recount
+        - approval
+        - posting
+        - replacement_handover
+        - quarantine_disposition
     BoothSaleId:
       name: sale_id
       in: path
@@ -3518,6 +5222,17 @@ components:
       schema:
         $ref: '#/components/schemas/InternalRfPurpose'
   responses:
+    AdjMutationConflict:
+      description: Current authorized state conflict. For setup_blocked, return SetupBlocked.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/SetupBlocked'
+            - $ref: '#/components/schemas/Stage4Conflict'
     InvalidSelector:
       description: Unknown, repeated, or malformed query selector, malformed path UUID after admission, or foreign/malformed cursor.
       headers:
@@ -4014,6 +5729,1745 @@ components:
                 message: Request must be a JSON object.
             request_id: 50000000-0000-4000-8000-000000000001
   schemas:
+    AdjKind:
+      type: string
+      enum:
+      - claim_return_refund
+      - claim_even_exchange
+      - claim_defective_replacement
+      - claim_unequal_exchange
+      - booth_count_variance
+      - booth_damage
+      - stockroom_count_variance
+    AdjStatus:
+      type: string
+      enum:
+      - draft
+      - returned
+      - pending_inspection
+      - pending_recount
+      - pending_approval
+      - pending_second_approval
+      - approved
+      - rejected
+      - canceled
+      - posted_pending_followup
+      - posted
+    AdjSourceTrack:
+      type: string
+      enum:
+      - track1
+      - track2
+    AdjApprovalSlot:
+      type: string
+      enum:
+      - ordinary_claim
+      - claim_finance
+      - chapter_head
+      - finance
+      - independent_co_approver
+    AdjClaimLineInput:
+      type: object
+      additionalProperties: false
+      required:
+      - source_line_id
+      - claimed_quantity
+      properties:
+        source_line_id:
+          $ref: '#/components/schemas/Uuid'
+        claimed_quantity:
+          allOf:
+          - $ref: '#/components/schemas/StockQuantity'
+          - properties: {}
+          - not:
+              pattern: ^0(?:\.0+)?$
+    AdjVarianceLineInput:
+      type: object
+      additionalProperties: false
+      required:
+      - source_line_id
+      - variant_id
+      - stock_lot_id
+      - expected_quantity
+      - counted_quantity
+      properties:
+        source_line_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        stock_lot_id:
+          oneOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        expected_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        counted_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+    AdjDraftInput:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - adj_kind
+        - source
+        - reason
+        - lines
+        - claim_evidence
+        properties:
+          adj_kind:
+            type: string
+            enum:
+            - claim_return_refund
+            - claim_even_exchange
+            - claim_defective_replacement
+            - claim_unequal_exchange
+          source:
+            oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+              - source_track
+              - official_receipt_id
+              - customer_dr_id
+              - signed_customer_dr_evidence_id
+              properties:
+                source_track:
+                  const: track1
+                official_receipt_id:
+                  $ref: '#/components/schemas/Uuid'
+                customer_dr_id:
+                  $ref: '#/components/schemas/Uuid'
+                signed_customer_dr_evidence_id:
+                  $ref: '#/components/schemas/Uuid'
+            - type: object
+              additionalProperties: false
+              required:
+              - source_track
+              - booth_id
+              - booth_sale_id
+              properties:
+                source_track:
+                  const: track2
+                booth_id:
+                  $ref: '#/components/schemas/Uuid'
+                booth_sale_id:
+                  $ref: '#/components/schemas/Uuid'
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          lines:
+            type: array
+            minItems: 1
+            items:
+              $ref: '#/components/schemas/AdjClaimLineInput'
+          claim_evidence:
+            $ref: '#/components/schemas/EvidenceByteBinding'
+      - type: object
+        additionalProperties: false
+        required:
+        - adj_kind
+        - source
+        - reason
+        - lines
+        properties:
+          adj_kind:
+            type: string
+            enum:
+            - booth_count_variance
+            - booth_damage
+          source:
+            type: object
+            additionalProperties: false
+            required:
+            - booth_id
+            - booth_closing_count_id
+            properties:
+              booth_id:
+                $ref: '#/components/schemas/Uuid'
+              booth_closing_count_id:
+                $ref: '#/components/schemas/Uuid'
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          lines:
+            type: array
+            minItems: 1
+            items:
+              $ref: '#/components/schemas/AdjVarianceLineInput'
+      - type: object
+        additionalProperties: false
+        required:
+        - adj_kind
+        - source
+        - reason
+        - lines
+        properties:
+          adj_kind:
+            type: string
+            enum:
+            - stockroom_count_variance
+          source:
+            type: object
+            additionalProperties: false
+            required:
+            - count_kind
+            - count_record_id
+            - opening_ipc_id
+            properties:
+              count_kind:
+                type: string
+                enum:
+                - routine_count
+                - later_found_after_opening_ipc
+              count_record_id:
+                $ref: '#/components/schemas/Uuid'
+              opening_ipc_id:
+                oneOf:
+                - $ref: '#/components/schemas/Uuid'
+                - type: 'null'
+            if:
+              properties:
+                count_kind:
+                  const: later_found_after_opening_ipc
+            then:
+              properties:
+                opening_ipc_id:
+                  $ref: '#/components/schemas/Uuid'
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          lines:
+            type: array
+            minItems: 1
+            items:
+              $ref: '#/components/schemas/AdjVarianceLineInput'
+    AdjReplaceInput:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - expected_version
+        - adj_kind
+        - source
+        - reason
+        - lines
+        - claim_evidence
+        properties:
+          expected_version:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          adj_kind:
+            type: string
+            enum:
+            - claim_return_refund
+            - claim_even_exchange
+            - claim_defective_replacement
+            - claim_unequal_exchange
+          source:
+            oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+              - source_track
+              - official_receipt_id
+              - customer_dr_id
+              - signed_customer_dr_evidence_id
+              properties:
+                source_track:
+                  const: track1
+                official_receipt_id:
+                  $ref: '#/components/schemas/Uuid'
+                customer_dr_id:
+                  $ref: '#/components/schemas/Uuid'
+                signed_customer_dr_evidence_id:
+                  $ref: '#/components/schemas/Uuid'
+            - type: object
+              additionalProperties: false
+              required:
+              - source_track
+              - booth_id
+              - booth_sale_id
+              properties:
+                source_track:
+                  const: track2
+                booth_id:
+                  $ref: '#/components/schemas/Uuid'
+                booth_sale_id:
+                  $ref: '#/components/schemas/Uuid'
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          lines:
+            type: array
+            minItems: 1
+            items:
+              $ref: '#/components/schemas/AdjClaimLineInput'
+          claim_evidence:
+            $ref: '#/components/schemas/EvidenceByteBinding'
+      - type: object
+        additionalProperties: false
+        required:
+        - expected_version
+        - adj_kind
+        - source
+        - reason
+        - lines
+        properties:
+          expected_version:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          adj_kind:
+            type: string
+            enum:
+            - booth_count_variance
+            - booth_damage
+          source:
+            type: object
+            additionalProperties: false
+            required:
+            - booth_id
+            - booth_closing_count_id
+            properties:
+              booth_id:
+                $ref: '#/components/schemas/Uuid'
+              booth_closing_count_id:
+                $ref: '#/components/schemas/Uuid'
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          lines:
+            type: array
+            minItems: 1
+            items:
+              $ref: '#/components/schemas/AdjVarianceLineInput'
+      - type: object
+        additionalProperties: false
+        required:
+        - expected_version
+        - adj_kind
+        - source
+        - reason
+        - lines
+        properties:
+          expected_version:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          adj_kind:
+            type: string
+            enum:
+            - stockroom_count_variance
+          source:
+            type: object
+            additionalProperties: false
+            required:
+            - count_kind
+            - count_record_id
+            - opening_ipc_id
+            properties:
+              count_kind:
+                type: string
+                enum:
+                - routine_count
+                - later_found_after_opening_ipc
+              count_record_id:
+                $ref: '#/components/schemas/Uuid'
+              opening_ipc_id:
+                oneOf:
+                - $ref: '#/components/schemas/Uuid'
+                - type: 'null'
+            if:
+              properties:
+                count_kind:
+                  const: later_found_after_opening_ipc
+            then:
+              properties:
+                opening_ipc_id:
+                  $ref: '#/components/schemas/Uuid'
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          lines:
+            type: array
+            minItems: 1
+            items:
+              $ref: '#/components/schemas/AdjVarianceLineInput'
+    AdjVersionInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+    AdjReasonInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - reason
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    AdjInspectionLine:
+      type: object
+      additionalProperties: false
+      required:
+      - source_line_id
+      - resalable_quantity
+      - unsalable_nondefective_quantity
+      - defective_quantity
+      properties:
+        source_line_id:
+          $ref: '#/components/schemas/Uuid'
+        resalable_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        unsalable_nondefective_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        defective_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+    AdjRecountLine:
+      type: object
+      additionalProperties: false
+      required:
+      - source_line_id
+      - recounted_quantity
+      properties:
+        source_line_id:
+          $ref: '#/components/schemas/Uuid'
+        recounted_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+    AdjInspectionInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - lines
+      - evidence
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdjInspectionLine'
+        evidence:
+          type: object
+          additionalProperties: false
+          required:
+          - snapshot
+          - bytes
+          properties:
+            snapshot:
+              allOf:
+              - $ref: '#/components/schemas/EvidenceSnapshot'
+              - properties:
+                  target:
+                    properties:
+                      purpose:
+                        const: adj_inspection_evidence
+            bytes:
+              $ref: '#/components/schemas/EvidenceByteBinding'
+    AdjRecountInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - lines
+      - evidence
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdjRecountLine'
+        evidence:
+          type: object
+          additionalProperties: false
+          required:
+          - snapshot
+          - bytes
+          properties:
+            snapshot:
+              allOf:
+              - $ref: '#/components/schemas/EvidenceSnapshot'
+              - properties:
+                  target:
+                    properties:
+                      purpose:
+                        const: adj_variance_count_sheet
+            bytes:
+              $ref: '#/components/schemas/EvidenceByteBinding'
+    AdjApprovalInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - slot
+      - reason
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        slot:
+          $ref: '#/components/schemas/AdjApprovalSlot'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    AdjApproval:
+      type: object
+      additionalProperties: false
+      required:
+      - slot
+      - actor
+      - duty
+      - material_version
+      - approved_at
+      - reason
+      properties:
+        slot:
+          $ref: '#/components/schemas/AdjApprovalSlot'
+        actor:
+          $ref: '#/components/schemas/ActorSummary'
+        duty:
+          $ref: '#/components/schemas/Duty'
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        approved_at:
+          $ref: '#/components/schemas/UtcInstant'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    AdjApprovalRoute:
+      type: object
+      additionalProperties: false
+      required:
+      - required_slots
+      - approvals
+      - remaining_slots
+      - requires_independent_co_approver
+      - blockers
+      - eligible_slots_for_actor
+      properties:
+        required_slots:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/AdjApprovalSlot'
+        approvals:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/AdjApproval'
+        remaining_slots:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/AdjApprovalSlot'
+        requires_independent_co_approver:
+          type: boolean
+        blockers:
+          type: array
+          minItems: 0
+          items:
+            type: string
+            enum:
+            - inspection_required
+            - recount_required
+            - independence_required
+            - dual_approval_incomplete
+            - finance_approval_required
+        eligible_slots_for_actor:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/AdjApprovalSlot'
+    AdjReplacementLine:
+      type: object
+      additionalProperties: false
+      required:
+      - variant_id
+      - stock_lot_id
+      - basis_segment_id
+      - offset_quantity
+      - quantity
+      - unit_value_php
+      properties:
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        stock_lot_id:
+          $ref: '#/components/schemas/Uuid'
+        basis_segment_id:
+          $ref: '#/components/schemas/Uuid'
+        offset_quantity:
+          $ref: '#/components/schemas/StockQuantity'
+        quantity:
+          allOf:
+          - $ref: '#/components/schemas/StockQuantity'
+          - properties: {}
+          - not:
+              pattern: ^0(?:\.0+)?$
+        unit_value_php:
+          $ref: '#/components/schemas/PhpAmount'
+    AdjReplacementPrepareInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - recipient_id
+      - lines
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        recipient_id:
+          $ref: '#/components/schemas/Uuid'
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdjReplacementLine'
+    AdjReplacementMatchInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - mode
+      - recipient_id
+      - acknowledged_at
+      - snapshot
+      - bytes
+      - handover_id
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        mode:
+          $ref: '#/components/schemas/HandoverAcknowledgmentMode'
+        recipient_id:
+          $ref: '#/components/schemas/Uuid'
+        acknowledged_at:
+          $ref: '#/components/schemas/UtcInstant'
+        snapshot:
+          allOf:
+          - $ref: '#/components/schemas/EvidenceSnapshot'
+          - properties:
+              target:
+                properties:
+                  purpose:
+                    const: adj_replacement_acknowledgment
+        bytes:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+        handover_id:
+          $ref: '#/components/schemas/Uuid'
+    AdjReplacementPostInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - handover_id
+      - acknowledgment_id
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        handover_id:
+          $ref: '#/components/schemas/Uuid'
+        acknowledgment_id:
+          $ref: '#/components/schemas/Uuid'
+    AdjReplacementMaterial:
+      type: object
+      additionalProperties: false
+      required:
+      - adj_id
+      - adj_reference
+      - recipient_id
+      - adj_material_version
+      - lines
+      properties:
+        adj_id:
+          $ref: '#/components/schemas/Uuid'
+        adj_reference:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        recipient_id:
+          $ref: '#/components/schemas/Uuid'
+        adj_material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdjReplacementLine'
+    AdjReplacementHandover:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - status
+      - material
+      - snapshot
+      - acknowledgment
+      - mode
+      - posted_at
+      - movement_ids
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          type: string
+          enum:
+          - prepared
+          - matched
+          - posted
+        material:
+          $ref: '#/components/schemas/AdjReplacementMaterial'
+        snapshot:
+          allOf:
+          - $ref: '#/components/schemas/EvidenceSnapshot'
+          - properties:
+              target:
+                properties:
+                  purpose:
+                    const: adj_replacement_acknowledgment
+        acknowledgment:
+          oneOf:
+          - $ref: '#/components/schemas/EvidenceMatchAcknowledgment'
+          - type: 'null'
+        mode:
+          oneOf:
+          - $ref: '#/components/schemas/HandoverAcknowledgmentMode'
+          - type: 'null'
+        posted_at:
+          oneOf:
+          - $ref: '#/components/schemas/UtcInstant'
+          - type: 'null'
+        movement_ids:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/Uuid'
+    AdjQuarantineDispositionInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - stock_lot_id
+      - quantity
+      - disposition
+      - reason
+      - evidence
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        stock_lot_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity:
+          allOf:
+          - $ref: '#/components/schemas/StockQuantity'
+          - properties: {}
+          - not:
+              pattern: ^0(?:\.0+)?$
+        disposition:
+          type: string
+          enum:
+          - cleared_to_usable
+          - returned_to_supplier
+          - disposed
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        evidence:
+          type: object
+          additionalProperties: false
+          required:
+          - snapshot
+          - bytes
+          properties:
+            snapshot:
+              allOf:
+              - $ref: '#/components/schemas/EvidenceSnapshot'
+              - properties:
+                  target:
+                    properties:
+                      purpose:
+                        const: adj_quarantine_disposition
+            bytes:
+              $ref: '#/components/schemas/EvidenceByteBinding'
+    AdjQuarantineDisposition:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - stock_lot_id
+      - quantity
+      - disposition
+      - reason
+      - evidence
+      - authorized_by
+      - authorized_at
+      - movement_id
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        stock_lot_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity:
+          allOf:
+          - $ref: '#/components/schemas/StockQuantity'
+          - properties: {}
+          - not:
+              pattern: ^0(?:\.0+)?$
+        disposition:
+          type: string
+          enum:
+          - cleared_to_usable
+          - returned_to_supplier
+          - disposed
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        evidence:
+          type: object
+          additionalProperties: false
+          required:
+          - snapshot
+          - bytes
+          properties:
+            snapshot:
+              allOf:
+              - $ref: '#/components/schemas/EvidenceSnapshot'
+              - properties:
+                  target:
+                    properties:
+                      purpose:
+                        const: adj_quarantine_disposition
+            bytes:
+              $ref: '#/components/schemas/EvidenceByteBinding'
+        authorized_by:
+          $ref: '#/components/schemas/ActorSummary'
+        authorized_at:
+          $ref: '#/components/schemas/UtcInstant'
+        movement_id:
+          $ref: '#/components/schemas/Uuid'
+    AdjFollowups:
+      type: object
+      additionalProperties: false
+      required:
+      - replacement_pending
+      - quarantine_pending
+      - financial_pending
+      - supplier_pending
+      properties:
+        replacement_pending:
+          type: boolean
+        quarantine_pending:
+          type: boolean
+        financial_pending:
+          type: boolean
+        supplier_pending:
+          type: boolean
+    Adj:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - adj_kind
+        - source
+        - reason
+        - lines
+        - claim_evidence
+        - id
+        - reference_number
+        - status
+        - version
+        - material_version
+        - prepared_by
+        - affected_custodian_user_ids
+        - approval_route
+        - movement_ids
+        - followups
+        - posted_at
+        - updated_at
+        - latest_reason
+        - inspection
+        - buyer_balance_due_php
+        - refundable_php
+        - financial_resolution_id
+        - replacement_handover
+        - quarantine_dispositions
+        properties:
+          adj_kind:
+            type: string
+            enum:
+            - claim_return_refund
+            - claim_even_exchange
+            - claim_defective_replacement
+            - claim_unequal_exchange
+          source:
+            oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+              - source_track
+              - official_receipt_id
+              - customer_dr_id
+              - signed_customer_dr_evidence_id
+              properties:
+                source_track:
+                  const: track1
+                official_receipt_id:
+                  $ref: '#/components/schemas/Uuid'
+                customer_dr_id:
+                  $ref: '#/components/schemas/Uuid'
+                signed_customer_dr_evidence_id:
+                  $ref: '#/components/schemas/Uuid'
+            - type: object
+              additionalProperties: false
+              required:
+              - source_track
+              - booth_id
+              - booth_sale_id
+              properties:
+                source_track:
+                  const: track2
+                booth_id:
+                  $ref: '#/components/schemas/Uuid'
+                booth_sale_id:
+                  $ref: '#/components/schemas/Uuid'
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          lines:
+            type: array
+            minItems: 1
+            items:
+              $ref: '#/components/schemas/AdjClaimLineInput'
+          claim_evidence:
+            $ref: '#/components/schemas/EvidenceByteBinding'
+          id:
+            $ref: '#/components/schemas/Uuid'
+          reference_number:
+            oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+          status:
+            $ref: '#/components/schemas/AdjStatus'
+          version:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          material_version:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          prepared_by:
+            $ref: '#/components/schemas/ActorSummary'
+          affected_custodian_user_ids:
+            type: array
+            minItems: 0
+            items:
+              $ref: '#/components/schemas/Uuid'
+          approval_route:
+            $ref: '#/components/schemas/AdjApprovalRoute'
+          movement_ids:
+            type: array
+            minItems: 0
+            items:
+              $ref: '#/components/schemas/Uuid'
+          followups:
+            $ref: '#/components/schemas/AdjFollowups'
+          posted_at:
+            oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+          updated_at:
+            $ref: '#/components/schemas/UtcInstant'
+          latest_reason:
+            oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+          inspection:
+            oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+              - actor
+              - material_version
+              - recorded_at
+              - lines
+              - evidence
+              properties:
+                actor:
+                  $ref: '#/components/schemas/ActorSummary'
+                material_version:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                recorded_at:
+                  $ref: '#/components/schemas/UtcInstant'
+                lines:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/AdjInspectionLine'
+                evidence:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - snapshot
+                  - bytes
+                  properties:
+                    snapshot:
+                      allOf:
+                      - $ref: '#/components/schemas/EvidenceSnapshot'
+                      - properties:
+                          target:
+                            properties:
+                              purpose:
+                                const: adj_inspection_evidence
+                    bytes:
+                      $ref: '#/components/schemas/EvidenceByteBinding'
+            - type: 'null'
+          buyer_balance_due_php:
+            $ref: '#/components/schemas/PhpAmount'
+          refundable_php:
+            $ref: '#/components/schemas/PhpAmount'
+          financial_resolution_id:
+            oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+          replacement_handover:
+            oneOf:
+            - $ref: '#/components/schemas/AdjReplacementHandover'
+            - type: 'null'
+          quarantine_dispositions:
+            type: array
+            minItems: 0
+            items:
+              $ref: '#/components/schemas/AdjQuarantineDisposition'
+      - type: object
+        additionalProperties: false
+        required:
+        - adj_kind
+        - source
+        - reason
+        - lines
+        - id
+        - reference_number
+        - status
+        - version
+        - material_version
+        - prepared_by
+        - affected_custodian_user_ids
+        - approval_route
+        - movement_ids
+        - followups
+        - posted_at
+        - updated_at
+        - latest_reason
+        - recount
+        - quarantine_dispositions
+        properties:
+          adj_kind:
+            type: string
+            enum:
+            - booth_count_variance
+            - booth_damage
+          source:
+            type: object
+            additionalProperties: false
+            required:
+            - booth_id
+            - booth_closing_count_id
+            properties:
+              booth_id:
+                $ref: '#/components/schemas/Uuid'
+              booth_closing_count_id:
+                $ref: '#/components/schemas/Uuid'
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          lines:
+            type: array
+            minItems: 1
+            items:
+              $ref: '#/components/schemas/AdjVarianceLineInput'
+          id:
+            $ref: '#/components/schemas/Uuid'
+          reference_number:
+            oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+          status:
+            $ref: '#/components/schemas/AdjStatus'
+          version:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          material_version:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          prepared_by:
+            $ref: '#/components/schemas/ActorSummary'
+          affected_custodian_user_ids:
+            type: array
+            minItems: 0
+            items:
+              $ref: '#/components/schemas/Uuid'
+          approval_route:
+            $ref: '#/components/schemas/AdjApprovalRoute'
+          movement_ids:
+            type: array
+            minItems: 0
+            items:
+              $ref: '#/components/schemas/Uuid'
+          followups:
+            $ref: '#/components/schemas/AdjFollowups'
+          posted_at:
+            oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+          updated_at:
+            $ref: '#/components/schemas/UtcInstant'
+          latest_reason:
+            oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+          recount:
+            oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+              - actor
+              - material_version
+              - recorded_at
+              - lines
+              - evidence
+              properties:
+                actor:
+                  $ref: '#/components/schemas/ActorSummary'
+                material_version:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                recorded_at:
+                  $ref: '#/components/schemas/UtcInstant'
+                lines:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/AdjRecountLine'
+                evidence:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - snapshot
+                  - bytes
+                  properties:
+                    snapshot:
+                      allOf:
+                      - $ref: '#/components/schemas/EvidenceSnapshot'
+                      - properties:
+                          target:
+                            properties:
+                              purpose:
+                                const: adj_variance_count_sheet
+                    bytes:
+                      $ref: '#/components/schemas/EvidenceByteBinding'
+            - type: 'null'
+          quarantine_dispositions:
+            type: array
+            minItems: 0
+            items:
+              $ref: '#/components/schemas/AdjQuarantineDisposition'
+      - type: object
+        additionalProperties: false
+        required:
+        - adj_kind
+        - source
+        - reason
+        - lines
+        - id
+        - reference_number
+        - status
+        - version
+        - material_version
+        - prepared_by
+        - affected_custodian_user_ids
+        - approval_route
+        - movement_ids
+        - followups
+        - posted_at
+        - updated_at
+        - latest_reason
+        - recount
+        - quarantine_dispositions
+        properties:
+          adj_kind:
+            type: string
+            enum:
+            - stockroom_count_variance
+          source:
+            type: object
+            additionalProperties: false
+            required:
+            - count_kind
+            - count_record_id
+            - opening_ipc_id
+            properties:
+              count_kind:
+                type: string
+                enum:
+                - routine_count
+                - later_found_after_opening_ipc
+              count_record_id:
+                $ref: '#/components/schemas/Uuid'
+              opening_ipc_id:
+                oneOf:
+                - $ref: '#/components/schemas/Uuid'
+                - type: 'null'
+            if:
+              properties:
+                count_kind:
+                  const: later_found_after_opening_ipc
+            then:
+              properties:
+                opening_ipc_id:
+                  $ref: '#/components/schemas/Uuid'
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          lines:
+            type: array
+            minItems: 1
+            items:
+              $ref: '#/components/schemas/AdjVarianceLineInput'
+          id:
+            $ref: '#/components/schemas/Uuid'
+          reference_number:
+            oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+          status:
+            $ref: '#/components/schemas/AdjStatus'
+          version:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          material_version:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+          prepared_by:
+            $ref: '#/components/schemas/ActorSummary'
+          affected_custodian_user_ids:
+            type: array
+            minItems: 0
+            items:
+              $ref: '#/components/schemas/Uuid'
+          approval_route:
+            $ref: '#/components/schemas/AdjApprovalRoute'
+          movement_ids:
+            type: array
+            minItems: 0
+            items:
+              $ref: '#/components/schemas/Uuid'
+          followups:
+            $ref: '#/components/schemas/AdjFollowups'
+          posted_at:
+            oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+          updated_at:
+            $ref: '#/components/schemas/UtcInstant'
+          latest_reason:
+            oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            - type: 'null'
+          recount:
+            oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+              - actor
+              - material_version
+              - recorded_at
+              - lines
+              - evidence
+              properties:
+                actor:
+                  $ref: '#/components/schemas/ActorSummary'
+                material_version:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                recorded_at:
+                  $ref: '#/components/schemas/UtcInstant'
+                lines:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/AdjRecountLine'
+                evidence:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - snapshot
+                  - bytes
+                  properties:
+                    snapshot:
+                      allOf:
+                      - $ref: '#/components/schemas/EvidenceSnapshot'
+                      - properties:
+                          target:
+                            properties:
+                              purpose:
+                                const: adj_variance_count_sheet
+                    bytes:
+                      $ref: '#/components/schemas/EvidenceByteBinding'
+            - type: 'null'
+          quarantine_dispositions:
+            type: array
+            minItems: 0
+            items:
+              $ref: '#/components/schemas/AdjQuarantineDisposition'
+    AdjResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/Adj'
+    AdjList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/Adj'
+        page:
+          $ref: '#/components/schemas/Page'
+    AdjHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_name
+      - actor
+      - occurred_at
+      - reason
+      - version
+      - material_version
+      - status
+      properties:
+        operation_name:
+          $ref: '#/components/schemas/AdjOperationName'
+        actor:
+          $ref: '#/components/schemas/ActorSummary'
+        occurred_at:
+          $ref: '#/components/schemas/UtcInstant'
+        reason:
+          oneOf:
+          - type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          - type: 'null'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status:
+          $ref: '#/components/schemas/AdjStatus'
+    AdjHistoryList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/AdjHistoryEntry'
+        page:
+          $ref: '#/components/schemas/Page'
+    AdjRelatedRecord:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - id
+      - reference_number
+      - label
+      properties:
+        kind:
+          type: string
+          enum:
+          - official_receipt
+          - customer_dr
+          - booth_sale
+          - booth_closing_count
+          - stockroom_count
+          - opening_ipc
+          - evidence
+          - movement
+          - financial_resolution
+          - supplier_followup
+          - replacement_handover
+        id:
+          $ref: '#/components/schemas/Uuid'
+        reference_number:
+          oneOf:
+          - type: string
+            minLength: 1
+            maxLength: 120
+            pattern: \S
+          - type: 'null'
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+    AdjRelatedList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/AdjRelatedRecord'
+        page:
+          $ref: '#/components/schemas/Page'
+    AdjClaimSourceCandidate:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - source_track
+        - official_receipt_id
+        - customer_dr_id
+        - signed_customer_dr_evidence_id
+        - receipt_reference
+        - customer_dr_reference
+        - buyer_id
+        - buyer_label
+        - sold_or_handed_over_at
+        - claim_deadline_at
+        - lines
+        properties:
+          source_track:
+            const: track1
+          official_receipt_id:
+            $ref: '#/components/schemas/Uuid'
+          customer_dr_id:
+            $ref: '#/components/schemas/Uuid'
+          signed_customer_dr_evidence_id:
+            $ref: '#/components/schemas/Uuid'
+          receipt_reference:
+            type: string
+            minLength: 1
+            maxLength: 120
+            pattern: \S
+          customer_dr_reference:
+            type: string
+            minLength: 1
+            maxLength: 120
+            pattern: \S
+          buyer_id:
+            oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+          buyer_label:
+            oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+          sold_or_handed_over_at:
+            $ref: '#/components/schemas/UtcInstant'
+          claim_deadline_at:
+            $ref: '#/components/schemas/UtcInstant'
+          lines:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              required:
+              - source_line_id
+              - variant_id
+              - variant_code
+              - variant_label
+              - quantity_scale
+              - original_actual_quantity
+              - remaining_claimable_quantity
+              properties:
+                source_line_id:
+                  $ref: '#/components/schemas/Uuid'
+                variant_id:
+                  $ref: '#/components/schemas/Uuid'
+                variant_code:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                  pattern: \S
+                variant_label:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                  pattern: \S
+                quantity_scale:
+                  type: integer
+                  minimum: 0
+                  maximum: 6
+                original_actual_quantity:
+                  allOf:
+                  - $ref: '#/components/schemas/StockQuantity'
+                  - properties: {}
+                  - not:
+                      pattern: ^0(?:\.0+)?$
+                remaining_claimable_quantity:
+                  allOf:
+                  - $ref: '#/components/schemas/StockQuantity'
+                  - properties: {}
+                  - not:
+                      pattern: ^0(?:\.0+)?$
+      - type: object
+        additionalProperties: false
+        required:
+        - source_track
+        - booth_id
+        - booth_sale_id
+        - receipt_reference
+        - customer_dr_reference
+        - buyer_id
+        - buyer_label
+        - sold_or_handed_over_at
+        - claim_deadline_at
+        - lines
+        properties:
+          source_track:
+            const: track2
+          booth_id:
+            $ref: '#/components/schemas/Uuid'
+          booth_sale_id:
+            $ref: '#/components/schemas/Uuid'
+          receipt_reference:
+            type: string
+            minLength: 1
+            maxLength: 120
+            pattern: \S
+          customer_dr_reference:
+            const: null
+          buyer_id:
+            oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+          buyer_label:
+            oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: 'null'
+          sold_or_handed_over_at:
+            $ref: '#/components/schemas/UtcInstant'
+          claim_deadline_at:
+            $ref: '#/components/schemas/UtcInstant'
+          lines:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              required:
+              - source_line_id
+              - variant_id
+              - variant_code
+              - variant_label
+              - quantity_scale
+              - original_actual_quantity
+              - remaining_claimable_quantity
+              properties:
+                source_line_id:
+                  $ref: '#/components/schemas/Uuid'
+                variant_id:
+                  $ref: '#/components/schemas/Uuid'
+                variant_code:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                  pattern: \S
+                variant_label:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                  pattern: \S
+                quantity_scale:
+                  type: integer
+                  minimum: 0
+                  maximum: 6
+                original_actual_quantity:
+                  allOf:
+                  - $ref: '#/components/schemas/StockQuantity'
+                  - properties: {}
+                  - not:
+                      pattern: ^0(?:\.0+)?$
+                remaining_claimable_quantity:
+                  allOf:
+                  - $ref: '#/components/schemas/StockQuantity'
+                  - properties: {}
+                  - not:
+                      pattern: ^0(?:\.0+)?$
+    AdjClaimSourceList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/AdjClaimSourceCandidate'
+        page:
+          $ref: '#/components/schemas/Page'
+    AdjInventoryInput:
+      type: object
+      additionalProperties: false
+      required:
+      - adj_id
+      - material_version
+      - participant_action
+      - source_id
+      properties:
+        adj_id:
+          $ref: '#/components/schemas/Uuid'
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        participant_action:
+          type: string
+          enum:
+          - post_adjustment
+          - post_replacement
+          - dispose_quarantine
+        source_id:
+          $ref: '#/components/schemas/Uuid'
+    AdjInventoryResult:
+      type: object
+      additionalProperties: false
+      required:
+      - outcome
+      - movement_ids
+      - rop_refreshed
+      - connector_a_refreshed
+      properties:
+        outcome:
+          const: ready
+        movement_ids:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/Uuid'
+        rop_refreshed:
+          const: true
+        connector_a_refreshed:
+          const: true
     Uuid:
       type: string
       format: uuid
@@ -6904,7 +10358,209 @@ components:
         outcome:
           const: committed
         result:
-          $ref: '#/components/schemas/RecoveryResourceSummary'
+          $ref: '#/components/schemas/Adj'
+      oneOf:
+      - properties:
+          operation_name:
+            const: createAdj
+          status_code:
+            const: 201
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - draft
+      - properties:
+          operation_name:
+            const: replaceAdj
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - draft
+                  - returned
+      - properties:
+          operation_name:
+            const: submitAdj
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - pending_inspection
+                  - pending_recount
+      - properties:
+          operation_name:
+            const: recordAdjInspection
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - pending_approval
+      - properties:
+          operation_name:
+            const: recordAdjRecount
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - pending_approval
+      - properties:
+          operation_name:
+            const: approveAdj
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - approved
+                  - pending_second_approval
+      - properties:
+          operation_name:
+            const: returnAdjForRevision
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - returned
+      - properties:
+          operation_name:
+            const: rejectAdj
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - rejected
+      - properties:
+          operation_name:
+            const: reviseAdj
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - draft
+      - properties:
+          operation_name:
+            const: cancelAdj
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - canceled
+      - properties:
+          operation_name:
+            const: postAdj
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - posted
+                  - posted_pending_followup
+      - properties:
+          operation_name:
+            const: prepareAdjReplacementHandover
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - posted_pending_followup
+      - properties:
+          operation_name:
+            const: matchAdjReplacementAcknowledgment
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - posted_pending_followup
+      - properties:
+          operation_name:
+            const: postAdjReplacementHandover
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - posted_pending_followup
+                  - posted
+      - properties:
+          operation_name:
+            const: recordAdjQuarantineDisposition
+          status_code:
+            const: 200
+          result:
+            allOf:
+            - $ref: '#/components/schemas/Adj'
+            - properties:
+                status:
+                  type: string
+                  enum:
+                  - posted_pending_followup
+                  - posted
     AdjOperationResult:
       type: object
       additionalProperties: false
