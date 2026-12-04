@@ -221,7 +221,7 @@ class Stage2NotificationDeliveryTest extends TestCase
         $chapter = Chapter::create(['id' => (string) Str::uuid(), 'code' => 'SYN-S3WS', 'name' => 'Stage 3 Reverb Chapter', 'status' => 'live']);
         $writer = $this->officer($chapter, ['SALES_OFFICER']);
         $reader = $this->officer($chapter, ['SALES_OFFICER']);
-        $denied = $this->officer($chapter, ['INVENTORY']);
+        $denied = $this->officer($chapter, ['COMMITTEE_REQUESTER']);
         $buyer = Buyer::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $chapter->id, 'buyer_type' => 'external', 'status' => 'active',
             'display_name' => 'Buyer', 'name' => 'Buyer', 'created_by' => $writer->id,
@@ -244,6 +244,8 @@ class Stage2NotificationDeliveryTest extends TestCase
         $writerCookies = $this->signIn($writer);
         $readerCookies = $this->signIn($reader);
         $deniedCookies = $this->signIn($denied);
+        $this->assertSame(200, $this->http($readerCookies)->get("{$base}/sales-orders/{$so->id}")->status());
+        $this->assertSame(403, $this->http($deniedCookies)->get("{$base}/sales-orders/{$so->id}")->status());
         [$readerSocket, $readerId] = $this->connect($readerCookies);
         [$deniedSocket, $deniedId] = $this->connect($deniedCookies);
         $readerChannel = "private-stage1.chapter.{$chapter->id}.user.{$reader->id}";
