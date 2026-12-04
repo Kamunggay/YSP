@@ -103,7 +103,7 @@ final class PaperEvidenceStore
      * @param  iterable<EvidenceBlob>  $blobs
      * @return array{?string, ?string}
      */
-    public function checkVersion(iterable $blobs, ?string $attachmentId = null): array
+    public function checkVersion(iterable $blobs, ?string $attachmentId = null, ?callable $accept = null): array
     {
         $selected = null;
         foreach ($blobs as $blob) {
@@ -113,6 +113,9 @@ final class PaperEvidenceStore
             [$bytes, $reason] = $this->check($blob);
             if ($reason !== null) {
                 return [null, $reason];
+            }
+            if ($accept !== null && ! $accept($blob, $bytes)) {
+                return [null, 'unsafe_content'];
             }
             if ($blob->id === $attachmentId) {
                 $selected = $bytes;

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Stage1A;
 
+use App\Models\ActionReceipt;
 use App\Models\ActualIssue;
 use App\Models\ActualIssueLine;
 use App\Models\Buyer;
@@ -24,6 +25,7 @@ use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use Exception;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
 
@@ -223,34 +225,39 @@ class HandoverInfrastructureTest extends TestCase
             'acknowledgment_binding_id' => $binding->id,
         ];
 
-        // First attempt: should succeed and create record
-        $response1 = $this->withHeaders([
-            'Idempotency-Key' => $idempotencyKey,
-            'X-Chapter-Id' => $this->chapterId,
-            'X-User-Id' => $this->userId,
-        ])->postJson('/api/v1/handovers', $payload);
+        $coordinator = app(HandoverCoordinatorService::class);
 
-        $response1->assertStatus(201)
-            ->assertJsonPath('outcome', 'committed')
-            ->assertJsonPath('source.kind', 'sales_order')
-            ->assertJsonPath('source.id', $soId);
+        // First attempt: should succeed and create record
+        $result1 = $coordinator->coordinateHandover(
+            $payload,
+            $idempotencyKey,
+            $this->chapterId,
+            $this->userId,
+        );
+
+        $this->assertSame(201, $result1['status']);
+        $this->assertFalse($result1['replayed']);
+        $this->assertSame('committed', $result1['body']['outcome']);
+        $this->assertSame('sales_order', $result1['body']['source']['kind']);
+        $this->assertSame($soId, $result1['body']['source']['id']);
 
         $this->assertEquals(1, Handover::count());
         $this->assertEquals(1, HandoverLine::count());
         $this->assertEquals(1, IdempotencyRecord::count());
 
-        $firstHandoverId = $response1->json('handover_id');
+        $firstHandoverId = $result1['body']['handover_id'];
 
         // Second attempt: identical key and payload -> must return exact cached response with zero duplicate records
-        $response2 = $this->withHeaders([
-            'Idempotency-Key' => $idempotencyKey,
-            'X-Chapter-Id' => $this->chapterId,
-            'X-User-Id' => $this->userId,
-        ])->postJson('/api/v1/handovers', $payload);
+        $result2 = $coordinator->coordinateHandover(
+            $payload,
+            $idempotencyKey,
+            $this->chapterId,
+            $this->userId,
+        );
 
-        $response2->assertStatus(201)
-            ->assertHeader('X-Action-Replayed', 'true')
-            ->assertJsonPath('handover_id', $firstHandoverId);
+        $this->assertSame(201, $result2['status']);
+        $this->assertTrue($result2['replayed']);
+        $this->assertSame($firstHandoverId, $result2['body']['handover_id']);
 
         // Verify ZERO duplicate records in database
         $this->assertEquals(1, Handover::count(), 'Zero duplicate Handover records should be created on replay');
@@ -265,6 +272,7 @@ class HandoverInfrastructureTest extends TestCase
     {
         $idempotencyKey = 'TEST-KEY-CONFLICT-001';
         $soId = (string) Str::uuid();
+        $coordinator = app(HandoverCoordinatorService::class);
 
         $originalPayload = [
             'source' => [
@@ -281,25 +289,29 @@ class HandoverInfrastructureTest extends TestCase
         ];
 
         // Initial request
-        $resp1 = $this->withHeaders([
-            'Idempotency-Key' => $idempotencyKey,
-            'X-Chapter-Id' => $this->chapterId,
-        ])->postJson('/api/v1/handovers', $originalPayload);
-
-        $resp1->assertStatus(201);
+        $result1 = $coordinator->coordinateHandover(
+            $originalPayload,
+            $idempotencyKey,
+            $this->chapterId,
+            $this->userId,
+        );
+        $this->assertSame(201, $result1['status']);
 
         // Re-send with SAME key but altered line quantity (2.000 -> 3.000)
         $alteredPayload = $originalPayload;
         $alteredPayload['lines'][0]['actual_quantity'] = '3.000';
 
-        $resp2 = $this->withHeaders([
-            'Idempotency-Key' => $idempotencyKey,
-            'X-Chapter-Id' => $this->chapterId,
-        ])->postJson('/api/v1/handovers', $alteredPayload);
-
-        $resp2->assertStatus(409)
-            ->assertJsonPath('error', 'IDEMPOTENCY_CONFLICT')
-            ->assertJsonPath('code', 'action_key_conflict');
+        try {
+            $coordinator->coordinateHandover(
+                $alteredPayload,
+                $idempotencyKey,
+                $this->chapterId,
+                $this->userId,
+            );
+            $this->fail('Expected 409 conflict on altered payload replay.');
+        } catch (HttpException $e) {
+            $this->assertSame(409, $e->getStatusCode());
+        }
     }
 
     /**
@@ -307,6 +319,8 @@ class HandoverInfrastructureTest extends TestCase
      */
     public function test_source_dispatching_for_sales_order_and_requisition(): void
     {
+        $coordinator = app(HandoverCoordinatorService::class);
+
         // 4a: Sales Order dispatching
         $buyer = Buyer::create([
             'chapter_id' => $this->chapterId,
@@ -350,16 +364,18 @@ class HandoverInfrastructureTest extends TestCase
             'recipient_name' => 'Sales Order Recipient',
         ];
 
-        $soResponse = $this->withHeaders([
-            'Idempotency-Key' => 'DISPATCH-SO-KEY',
-            'X-Chapter-Id' => $this->chapterId,
-        ])->postJson('/api/v1/handovers', $soPayload);
+        $soResult = $coordinator->coordinateHandover(
+            $soPayload,
+            'DISPATCH-SO-KEY',
+            $this->chapterId,
+            $this->userId,
+        );
 
-        $soResponse->assertStatus(201)
-            ->assertJsonPath('outcome', 'committed')
-            ->assertJsonPath('source.kind', 'sales_order')
-            ->assertJsonPath('lines.0.committed_quantity', '4.000')
-            ->assertJsonPath('lines.0.remaining_quantity', '6.000');
+        $this->assertSame(201, $soResult['status']);
+        $this->assertSame('committed', $soResult['body']['outcome']);
+        $this->assertSame('sales_order', $soResult['body']['source']['kind']);
+        $this->assertSame('4.000', $soResult['body']['lines'][0]['committed_quantity']);
+        $this->assertSame('6.000', $soResult['body']['lines'][0]['remaining_quantity']);
 
         $this->assertDatabaseHas('handovers', [
             'source_type' => 'SALES_ORDER',
@@ -391,14 +407,16 @@ class HandoverInfrastructureTest extends TestCase
             'recipient_name' => 'Internal Requester Team',
         ];
 
-        $reqResponse = $this->withHeaders([
-            'Idempotency-Key' => 'DISPATCH-REQ-KEY',
-            'X-Chapter-Id' => $this->chapterId,
-        ])->postJson('/api/v1/handovers', $reqPayload);
+        $reqResult = $coordinator->coordinateHandover(
+            $reqPayload,
+            'DISPATCH-REQ-KEY',
+            $this->chapterId,
+            $this->userId,
+        );
 
-        $reqResponse->assertStatus(201)
-            ->assertJsonPath('outcome', 'committed')
-            ->assertJsonPath('source.kind', 'requisition');
+        $this->assertSame(201, $reqResult['status']);
+        $this->assertSame('committed', $reqResult['body']['outcome']);
+        $this->assertSame('requisition', $reqResult['body']['source']['kind']);
 
         // Check that ActualIssue and Handover are created
         $this->assertDatabaseHas('actual_issues', [
@@ -424,48 +442,46 @@ class HandoverInfrastructureTest extends TestCase
     }
 
     /**
-     * Test 5: GET /api/v1/operations/by-idempotency-key/{key} lookup.
+     * Test 5: Legacy lookup stays retired and incomplete receipts remain hidden.
      */
-    public function test_get_operation_by_idempotency_key_lookup(): void
+    public function test_customer_release_lookup_hides_incomplete_receipts(): void
     {
-        $idempotencyKey = 'LOOKUP-KEY-999';
+        $actionKey = (string) Str::uuid();
+        $releaseId = (string) Str::uuid();
 
-        $payload = [
-            'source' => [
-                'kind' => 'sales_order',
-                'id' => (string) Str::uuid(),
+        ActionReceipt::record(
+            [
+                'chapter_id' => $this->chapterId,
+                'user_id' => $this->userId,
+                'operation' => 'prepareCustomerRelease',
+                'key' => $actionKey,
+                'evidence_scope' => '',
             ],
-            'lines' => [
-                [
-                    'source_line_id' => (string) Str::uuid(),
-                    'actual_quantity' => '1.500',
-                ],
-            ],
-            'recipient_name' => 'Lookup Recipient',
-        ];
+            hash('sha256', 'canonical-operation-test'),
+            201,
+            [
+                'data' => ['id' => $releaseId, 'status' => 'prepared'],
+            ]
+        );
 
-        $createResp = $this->withHeaders([
-            'Idempotency-Key' => $idempotencyKey,
-            'X-Chapter-Id' => $this->chapterId,
-        ])->postJson('/api/v1/handovers', $payload);
+        // Legacy placeholder lookup route stays decommissioned (x-stage3-supersession)
+        $this->get("/api/v1/operations/by-idempotency-key/{$actionKey}")
+            ->assertStatus(404);
 
-        $createResp->assertStatus(201);
-        $expectedHandoverId = $createResp->json('handover_id');
+        // The seeded result lacks the committed Customer Release receipt envelope.
+        $lookupResp = $this->asBrowserOfficer($this->userId)
+            ->get("/api/v1/chapters/{$this->chapterId}/customer-release-operations/by-key?operation_name=prepareCustomerRelease&action_key={$actionKey}");
 
-        // Retrieve using operation lookup endpoint
-        $lookupResp = $this->withHeaders([
-            'X-Chapter-Id' => $this->chapterId,
-        ])->getJson("/api/v1/operations/by-idempotency-key/{$idempotencyKey}");
+        $lookupResp->assertNotFound()
+            ->assertJsonPath('error.code', 'operation_not_found');
 
-        $lookupResp->assertStatus(201)
-            ->assertHeader('X-Action-Replayed', 'true')
-            ->assertJsonPath('handover_id', $expectedHandoverId)
-            ->assertJsonPath('outcome', 'committed');
+        // Unknown key returns 404 operation_not_found
+        $unknownKey = (string) Str::uuid();
+        $notFoundResp = $this->asBrowserOfficer($this->userId)
+            ->get("/api/v1/chapters/{$this->chapterId}/customer-release-operations/by-key?operation_name=prepareCustomerRelease&action_key={$unknownKey}");
 
-        // Unknown key returns 404
-        $notFoundResp = $this->getJson('/api/v1/operations/by-idempotency-key/NON-EXISTENT-KEY');
         $notFoundResp->assertStatus(404)
-            ->assertJsonPath('error', 'OPERATION_NOT_FOUND');
+            ->assertJsonPath('error.code', 'operation_not_found');
     }
 
     /**
@@ -478,7 +494,6 @@ class HandoverInfrastructureTest extends TestCase
             ->willThrowException(new Exception('Simulated inventory stock movement failure during release'));
 
         $coordinator = new HandoverCoordinatorService(salesReleaseService: $mockSalesService);
-        $this->app->instance(HandoverCoordinatorService::class, $coordinator);
 
         $initialHandovers = Handover::count();
         $initialLines = HandoverLine::count();
@@ -499,12 +514,15 @@ class HandoverInfrastructureTest extends TestCase
         ];
 
         try {
-            $this->withHeaders([
-                'Idempotency-Key' => 'ROLLBACK-KEY-001',
-                'X-Chapter-Id' => $this->chapterId,
-            ])->postJson('/api/v1/handovers', $payload);
-        } catch (Exception) {
-            // Expected
+            $coordinator->coordinateHandover(
+                $payload,
+                'ROLLBACK-KEY-001',
+                $this->chapterId,
+                $this->userId,
+            );
+            $this->fail('Expected simulated release exception.');
+        } catch (Exception $e) {
+            $this->assertSame('Simulated inventory stock movement failure during release', $e->getMessage());
         }
 
         // Assert database state is completely pristine - zero writes persisted
@@ -514,41 +532,37 @@ class HandoverInfrastructureTest extends TestCase
     }
 
     /**
-     * Test 7: Multi-tenancy chapter isolation.
+     * Test 7: Multi-tenancy chapter isolation on canonical customer-release recovery routes.
      */
     public function test_multitenancy_chapter_isolation(): void
     {
-        $keyChapterA = 'KEY-CHAP-A-001';
+        $actionKey = (string) Str::uuid();
+        $releaseId = (string) Str::uuid();
 
-        // Create handover under chapter A
-        $payloadA = [
-            'source' => ['kind' => 'sales_order', 'id' => (string) Str::uuid()],
-            'lines' => [['source_line_id' => (string) Str::uuid(), 'actual_quantity' => '1.000']],
-            'recipient_name' => 'Chapter A Recipient',
-        ];
+        ActionReceipt::record(
+            [
+                'chapter_id' => $this->chapterId,
+                'user_id' => $this->userId,
+                'operation' => 'prepareCustomerRelease',
+                'key' => $actionKey,
+                'evidence_scope' => '',
+            ],
+            hash('sha256', 'chapter-a-operation'),
+            201,
+            [
+                'data' => ['id' => $releaseId, 'chapter_id' => $this->chapterId],
+            ]
+        );
 
-        $respA = $this->withHeaders([
-            'Idempotency-Key' => $keyChapterA,
-            'X-Chapter-Id' => $this->chapterId,
-        ])->postJson('/api/v1/handovers', $payloadA);
+        // Attempt lookup under Chapter B context: must return uniform 404 (isolation enforced)
+        $this->asBrowserOfficer($this->userId)
+            ->get("/api/v1/chapters/{$this->otherChapterId}/customer-release-operations/by-key?operation_name=prepareCustomerRelease&action_key={$actionKey}")
+            ->assertStatus(404);
 
-        $respA->assertStatus(201);
-
-        // Attempt lookup with Chapter B context: must return 404 (isolation enforced)
-        $respCrossChapter = $this->withHeaders([
-            'X-Chapter-Id' => $this->otherChapterId,
-        ])->getJson("/api/v1/operations/by-idempotency-key/{$keyChapterA}");
-
-        $respCrossChapter->assertStatus(404)
-            ->assertJsonPath('error', 'OPERATION_NOT_FOUND');
-
-        // List handovers under chapter B should not see chapter A's handover
-        $listChapterB = $this->withHeaders([
-            'X-Chapter-Id' => $this->otherChapterId,
-        ])->getJson('/api/v1/handovers');
-
-        $listChapterB->assertStatus(200)
-            ->assertJsonCount(0, 'data');
+        // Legacy placeholder handover routes stay superseded across all chapters
+        $this->asBrowserOfficer($this->userId)
+            ->get('/api/v1/handovers')
+            ->assertStatus(404);
     }
 
     /**

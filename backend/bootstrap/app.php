@@ -41,6 +41,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 return BrowserSessionHttp::noStore(EnforceBrowserAuthority::error(PaperEvidenceUpload::tooLarge()));
             }
         });
+        $exceptions->render(function (PDOException $exception, Request $request) {
+            // Let the outer HTTP transaction roll back and retry before rendering a response.
+            if ($request->attributes->get(EnforceBrowserAuthority::class)) {
+                throw $exception;
+            }
+        });
         $exceptions->render(function (ContractException $exception, Request $request) {
             if ($request->user() instanceof User) {
                 return BrowserSessionHttp::noStore(EnforceBrowserAuthority::error($exception));
