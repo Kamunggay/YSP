@@ -7,6 +7,7 @@ use App\Http\Controllers\BuyerController;
 use App\Http\Controllers\CandidateListController;
 use App\Http\Controllers\CatalogueController;
 use App\Http\Controllers\ChapterAccessController;
+use App\Http\Controllers\CustomerReleaseController;
 use App\Http\Controllers\DonationController;
 use App\Http\Controllers\DonationMutationController;
 use App\Http\Controllers\DonationOperationController;
@@ -429,6 +430,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
 
     Route::get('/finance-operations/by-key', [FinanceOperationController::class, 'byKey'])->middleware('stage-one.action:finance_operations.read');
     Route::get('/finance-operations/{operation_id}', [FinanceOperationController::class, 'show'])->middleware('stage-one.action:finance_operations.read');
+
+    Route::get('/sales-orders/{so_id}/customer-releases', [CustomerReleaseController::class, 'index'])->middleware('stage-one.action:customer_releases.read');
+    Route::get('/customer-releases/{release_id}', [CustomerReleaseController::class, 'show'])->middleware('stage-one.action:customer_releases.read');
 });
 
 // The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
@@ -448,4 +452,8 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
 
     Route::post('/sales-orders/{so_id}/backorder-cost-approvals', [BackorderCostController::class, 'approve'])->name('approveBackorderProcurementCost')->middleware('stage-one.action:sales_orders.approve_backorder_cost');
     Route::post('/sales-orders/{so_id}/backorder-cost-reviews', [BackorderCostController::class, 'resolve'])->name('resolveBackorderCostExceedance')->middleware('stage-one.action:sales_orders.resolve_backorder_cost');
+
+    Route::post('/sales-orders/{so_id}/customer-releases', [CustomerReleaseController::class, 'prepare'])->name('prepareCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');
+    Route::put('/customer-releases/{release_id}', [CustomerReleaseController::class, 'revise'])->name('reviseCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');
+    Route::post('/customer-releases/{release_id}/cancel', [CustomerReleaseController::class, 'cancel'])->name('cancelCustomerRelease')->middleware('stage-one.action:customer_releases.prepare');
 });
