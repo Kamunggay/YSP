@@ -160,6 +160,7 @@ class Stage3BSalesCrossSeamTest extends TestCase
         ['so' => $so, 'line' => $line, 'reservation' => $res] = $this->seedProtectedSo('CEBSO-2026-000401', '5', '200.00', '1000.00');
         $pay1 = $this->seedVerifiedPayment($so->id, $line->id, '400.00', 'CEBOR-2026-000401', 'procurement_funding');
         $pay2 = $this->seedVerifiedPayment($so->id, $line->id, '600.00', 'CEBOR-2026-000402', 'release_coverage');
+        $pay1->allocations()->update(['allocated_at' => now('UTC')->subMinute()]);
 
         SalesInvoice::create([
             'id' => (string) Str::uuid(),
@@ -218,11 +219,13 @@ class Stage3BSalesCrossSeamTest extends TestCase
         $this->assertStringContainsString($r1['dr_reference'], $printHtml);
         $this->assertStringContainsString($r2['dr_reference'], $printHtml);
 
-        $related = $this->asBrowserOfficer($this->financeId)
-            ->get("{$base}/payments/{$pay1->id}/related")
-            ->assertOk();
-        $relKinds = collect($related->json('data'))->where('kind', 'customer_release')->pluck('id')->all();
-        $this->assertSame([$r1['id'], $r2['id']], $relKinds);
+        foreach ([[$pay1, $r1], [$pay2, $r2]] as [$payment, $release]) {
+            $related = $this->asBrowserOfficer($this->financeId)
+                ->get("{$base}/payments/{$payment->id}/related")
+                ->assertOk();
+            $releaseIds = collect($related->json('data'))->where('kind', 'customer_release')->pluck('id')->all();
+            $this->assertSame([$release['id']], $releaseIds);
+        }
 
         // Post-time insufficient coverage test: prepare Batch 3 (1 unit = PHP 200.00), then simulate credit consumed -> post fails with 409 insufficient_release_coverage
         $prep3 = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
