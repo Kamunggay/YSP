@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Stage2;
 
+use App\Models\Buyer;
 use App\Models\CatalogueItem;
 use App\Models\CatalogueLocation;
 use App\Models\CatalogueUnit;
@@ -15,6 +16,8 @@ use App\Models\ReceivingHold;
 use App\Models\ReceivingReport;
 use App\Models\ReceivingReportLine;
 use App\Models\Repf;
+use App\Models\SalesOrder;
+use App\Models\SalesOrderLine;
 use App\Models\User;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Notifications\NotificationSubjectRead;
@@ -211,6 +214,70 @@ class Stage2NotificationDeliveryTest extends TestCase
         fclose($deniedSocket);
         fclose($memberSocket);
         fclose($accountSocket);
+    }
+
+    public function test_sales_order_commit_reaches_an_independent_authorized_session(): void
+    {
+        $chapter = Chapter::create(['code' => 'SYN-S3WS', 'name' => 'Stage 3 Reverb Chapter', 'status' => 'live']);
+        $writer = $this->officer($chapter, ['SALES_OFFICER']);
+        $reader = $this->officer($chapter, ['SALES_OFFICER']);
+        $denied = $this->officer($chapter, ['INVENTORY']);
+        $buyer = Buyer::create([
+            'chapter_id' => $chapter->id, 'buyer_type' => 'external', 'status' => 'active',
+            'display_name' => 'Buyer', 'name' => 'Buyer', 'created_by' => $writer->id,
+        ]);
+        $so = SalesOrder::create([
+            'chapter_id' => $chapter->id, 'buyer_id' => $buyer->id, 'status' => 'approved',
+            'so_number' => 'SO-SOCKET', 'so_reference' => 'SO-SOCKET', 'created_by' => $writer->id,
+            'version' => 1, 'material_version' => 1,
+        ]);
+        $line = SalesOrderLine::create([
+            'so_id' => $so->id, 'variant_id' => (string) Str::uuid(), 'unit_id' => (string) Str::uuid(),
+            'line_number' => 1, 'ordered_quantity' => '2', 'shortage_quantity' => '2',
+            'unit_price' => '10.00', 'line_total' => '20.00',
+            'demand_state' => 'backorder_awaiting_deposit',
+        ]);
+
+        $base = "/api/v1/chapters/{$chapter->id}";
+        $authPath = "{$base}/notification-subscriptions/authorize";
+        $writerCookies = $this->signIn($writer);
+        $readerCookies = $this->signIn($reader);
+        $deniedCookies = $this->signIn($denied);
+        [$readerSocket, $readerId] = $this->connect($readerCookies);
+        [$deniedSocket, $deniedId] = $this->connect($deniedCookies);
+        $readerChannel = "private-stage1.chapter.{$chapter->id}.user.{$reader->id}";
+        $this->subscribe($readerSocket, $authPath, ['socket_id' => $readerId, 'channel_name' => $readerChannel], $readerCookies);
+        $this->subscribe($deniedSocket, $authPath, [
+            'socket_id' => $deniedId,
+            'channel_name' => "private-stage1.chapter.{$chapter->id}.user.{$denied->id}",
+        ], $deniedCookies);
+
+        $payload = [
+            'expected_version' => 1, 'expected_material_version' => 1,
+            'reason' => 'Buyer canceled the backorder.', 'cancel_line_ids' => [$line->id],
+        ];
+        $cancel = fn (array $cookies, array $body) => $this->http($cookies, ['X-Action-Key' => (string) Str::uuid()])
+            ->post("{$base}/sales-orders/{$so->id}/cancel", $body);
+        $this->assertSame(403, $cancel($deniedCookies, $payload)->status());
+        $this->assertSame(409, $cancel($writerCookies, array_replace($payload, ['expected_version' => 2]))->status());
+
+        DB::beginTransaction();
+        app(DomainNotificationOutboxService::class)->recordIntent('stage3.sales-order.changed.v1', $chapter->id, $so->id, 2, 1);
+        DB::rollBack();
+        $this->assertDatabaseCount('domain_notification_outbox', 0);
+
+        $response = $cancel($writerCookies, $payload);
+        $this->assertSame(200, $response->status(), $response->body());
+        $this->assertDatabaseCount('domain_notification_outbox', 1);
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+        $wire = $this->receive($readerSocket);
+        $this->assertNotNull($wire);
+        $this->assertSame($readerChannel, $wire['channel']);
+        $this->assertSame('stage3.sales-order.changed.v1', $wire['event']);
+        $this->assertSame($so->id, json_decode($wire['data'], true, flags: JSON_THROW_ON_ERROR)['resource_id']);
+        $this->assertQuiet($deniedSocket);
+        fclose($readerSocket);
+        fclose($deniedSocket);
     }
 
     private function signIn(User $user): array

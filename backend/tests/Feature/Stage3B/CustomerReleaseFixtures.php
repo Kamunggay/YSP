@@ -148,11 +148,11 @@ trait CustomerReleaseFixtures
         $this->seedDrSeriesPolicy();
     }
 
-    protected function signedRelease(string $soId, string $lineId, string $reservationId, string $quantity = '2', string $offset = '0'): array
+    protected function signedRelease(string $soId, string $lineId, string $reservationId, string $quantity = '2', string $offset = '0', int $soVersion = 1): array
     {
         $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
         $prepared = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
-            ->postJson("{$base}/sales-orders/{$soId}/customer-releases", $this->preparePayload($lineId, $reservationId, $offset, $quantity))
+            ->postJson("{$base}/sales-orders/{$soId}/customer-releases", $this->preparePayload($lineId, $reservationId, $offset, $quantity, $soVersion))
             ->assertCreated();
         $releaseId = $prepared->json('data.id');
         $evidence = $this->uploadEvidence($releaseId, 'sig.png', 'image/png', $this->validPngBytes());
@@ -173,7 +173,7 @@ trait CustomerReleaseFixtures
         return [$releaseId, [
             'expected_version' => 2,
             'expected_material_version' => 1,
-            'expected_so_version' => 1,
+            'expected_so_version' => $soVersion,
             'expected_so_material_version' => 1,
             'acknowledgment_id' => $ack->json('data.acknowledgment.acknowledgment_id'),
         ]];
@@ -282,7 +282,7 @@ trait CustomerReleaseFixtures
             'details' => [
                 'version' => 1,
                 'value_sha256' => CanonicalJson::sha256($rules),
-                'ownership' => 'operational',
+                'ownership' => $finance ? 'financial' : 'operational',
                 'subject_id' => $subject,
                 'value_schema_reference' => '#/components/schemas/'.$schema,
                 'approvals' => [['authority' => $finance ? 'FINANCE' : 'CHAPTER_HEAD', 'user_id' => $officer]],

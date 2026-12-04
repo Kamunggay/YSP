@@ -35,16 +35,18 @@ use App\Services\Shared\CanonicalJson;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use LogicException;
 use PDO;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
+use Tests\Feature\Stage3B\CustomerReleaseFixtures;
 use Tests\TestCase;
 
 class Stage2MysqlConcurrencyTest extends TestCase
 {
-    use AuthenticatesBrowserOfficer, DatabaseTruncation;
+    use AuthenticatesBrowserOfficer, CustomerReleaseFixtures, DatabaseTruncation;
 
     private string $origin = 'https://stage2-concurrency.example.invalid';
 
@@ -411,7 +413,106 @@ class Stage2MysqlConcurrencyTest extends TestCase
         }
     }
 
-    private function fundedRepfSource(array $ctx): array
+    public function test_verified_or_funds_mixed_procurement_and_two_signed_customer_release_batches(): void
+    {
+        $ctx = $this->seedChapterContext();
+        $this->chapterId = $ctx['chapter']->id;
+        $this->headId = $ctx['head']->id;
+        $this->financeId = $ctx['finance']->id;
+        $this->dispatchId = $this->officer($ctx['chapter'], ['DISPATCH'])->id;
+        $this->seedDrSeriesPolicy();
+        $this->seedApprovedPolicy('reference_series', 'OrReferenceSeriesPolicyValue', [
+            'document_kind' => 'OR', 'prefix' => 'OR', 'sequence_width' => 6, 'year_basis' => 'Asia/Manila',
+        ], finance: true);
+        $account = (string) Str::uuid();
+        $this->seedApprovedPolicy('payment_accounts', 'PaymentAccountsPolicyValue', [
+            'accounts' => [[
+                'payment_account_id' => $account, 'channel' => 'cash', 'account_code' => 'CASH',
+                'label' => 'Cash desk', 'treasury_or_account_holder' => 'Treasury',
+                'masked_account_number' => null, 'active' => true,
+            ]],
+        ], finance: true);
+        [$so, $line] = $this->seedAcceptedBackorder($ctx);
+        $base = "{$this->origin}/api/v1/chapters/{$this->chapterId}";
+        $finance = fn () => $this->asBrowserOfficer($this->financeId, (string) Str::uuid());
+        $payment = $finance()->postJson("{$base}/payments", [
+            'so_id' => $so->id, 'payment_account_id' => $account, 'channel' => 'cash',
+            'amount_php' => '100.00', 'channel_transaction_reference' => null,
+            'buyer_paid_at' => now('UTC')->subMinute()->toISOString(),
+            'direct_finance_cash_collection' => true,
+            'evidence_id' => null, 'evidence_version_id' => null, 'evidence_sha256' => null, 'notes' => null,
+        ])->assertCreated()->json('data');
+        $verified = $finance()->postJson("{$base}/payments/{$payment['id']}/verify", [
+            'expected_version' => 1, 'expected_material_version' => 1,
+            'payment_account_id' => $account, 'channel' => 'cash',
+            'verified_amount_php' => '100.00', 'channel_transaction_reference' => null,
+            'actual_received_at' => now('UTC')->toISOString(),
+            'direct_finance_cash_self_verification' => true,
+            'evidence_id' => null, 'evidence_version_id' => null, 'evidence_sha256' => null,
+            'verification_notes' => 'Direct cash received.',
+        ])->assertOk()->assertJsonPath('data.status', 'verified')->json('data');
+        $this->assertNotEmpty($verified['or_reference']);
+        $finance()->postJson("{$base}/payments/{$payment['id']}/allocations", [
+            'expected_version' => 2, 'expected_material_version' => 2, 'so_id' => $so->id,
+            'allocations' => [[
+                'so_line_id' => $line->id, 'purpose' => 'procurement_funding', 'amount_php' => '100.00', 'notes' => null,
+            ]],
+        ])->assertOk()->assertJsonPath('data.so_line_effects.0.to_demand_state', 'backorder_funded');
+        $designation = PaymentCreditAllocation::where('payment_id', $payment['id'])->sole();
+        $this->assertSame($verified['or_reference'], $designation->or_reference);
+
+        [$po, $poLine] = $this->issuePoViaHttp($ctx, '8', '10.00', [
+            'so_id' => $so->id, 'so_line_id' => $line->id, 'funding_designation_ids' => [$designation->id],
+        ]);
+        foreach ([1, 2] as $batch) {
+            [$rmId, $ackId] = $this->prepareMatchedPoRm($ctx, $po, $poLine, '4', "DR-OR-{$batch}");
+            $this->asBrowserOfficer($ctx['receiving']->id, (string) Str::uuid())
+                ->postJson("{$base}/receiving-reports/{$rmId}/post", [
+                    'expected_version' => 3, 'expected_material_version' => 1,
+                    'source_material_version' => 1, 'acknowledgment_id' => $ackId,
+                ])->assertOk();
+
+            $lot = InventoryLot::where('source_id', $rmId)->sole();
+            $this->lotId = $lot->id;
+            $this->basisSegmentId = $lot->basis_segment_id;
+            $interval = SoReservationLotInterval::where('lot_id', $lot->id)->where('so_line_id', $line->id)->sole();
+            $this->assertSame(4, (int) $interval->quantity);
+            [$release, $payload] = $this->signedRelease(
+                $so->id, $line->id, $interval->so_reservation_id, '4', '0', $so->fresh()->version,
+            );
+            $key = (string) Str::uuid();
+            $post = fn () => $this->asBrowserOfficer($this->dispatchId, $key)
+                ->postJson("{$base}/customer-releases/{$release}/post", $payload);
+            $post()->assertOk()->assertJsonPath('data.total_consumed_coverage_php', '40.00');
+            $post()->assertOk()->assertHeader('X-Action-Replayed', 'true')->assertJsonPath('data.total_consumed_coverage_php', '40.00');
+            $this->assertSame(sprintf('%d.00', $batch * 40), $designation->fresh()->consumed_release_coverage_php);
+            $this->assertSame(0, (int) $lot->fresh()->quantity_on_hand);
+        }
+        $this->assertSame(8, (int) $line->fresh()->fulfilled_quantity);
+        $this->assertSame(0, (int) PurchaseOrderLine::findOrFail($poLine['id'])->outstanding_quantity);
+    }
+
+    public function test_funding_attribution_migrates_populated_stage_two_and_stage_three_a_data(): void
+    {
+        $ctx = $this->seedChapterContext();
+        [$so, $soLine] = $this->seedAcceptedBackorder($ctx);
+        [, $poLine] = $this->issuePoViaHttp($ctx, '8', '10.00');
+        $repfLine = RepfLine::findOrFail($poLine['repf_line_id']);
+        $migration = require database_path('migrations/2026_12_03_000001_add_so_funding_attribution_to_repf_lines.php');
+
+        $migration->down();
+        $this->assertFalse(Schema::hasColumn('repf_lines', 'so_funding_attribution'));
+        $historicalRepf = $repfLine->fresh()->getAttributes();
+        $historicalOrder = $so->fresh()->getAttributes();
+        $historicalOrderLine = $soLine->fresh()->getAttributes();
+        $migration->up();
+
+        $this->assertSame($historicalRepf + ['so_funding_attribution' => null], $repfLine->fresh()->getAttributes());
+        $this->assertSame($historicalOrder, $so->fresh()->getAttributes());
+        $this->assertSame($historicalOrderLine, $soLine->fresh()->getAttributes());
+    }
+
+    private function seedAcceptedBackorder(array $ctx): array
     {
         $chapter = $ctx['chapter']->id;
         $finance = $ctx['finance']->id;
@@ -421,17 +522,32 @@ class Stage2MysqlConcurrencyTest extends TestCase
         ]);
         $so = SalesOrder::create([
             'chapter_id' => $chapter, 'so_number' => 'SO-REPF', 'so_reference' => 'SO-REPF',
-            'buyer_id' => $buyer->id, 'order_kind' => 'standard', 'status' => 'approved',
+            'buyer_id' => $buyer->id, 'order_kind' => 'normal', 'status' => 'approved',
+            'buyer_snapshot' => BuyerResource::snapshot($buyer), 'currency' => 'PHP', 'net_total_php' => '120.00',
             'prepared_by' => $finance, 'created_by' => $finance,
         ]);
         $line = SalesOrderLine::create([
             'so_id' => $so->id, 'line_number' => 1, 'variant_id' => $ctx['variant']->id, 'unit_id' => $ctx['unit']->id,
             'quantity_scale' => 0, 'ordered_quantity' => 12, 'unit_price' => 10, 'line_total' => 120,
             'effective_unit_price_php' => '10.00', 'line_net_php' => '120.00',
-            'demand_state' => 'backorder_replenished_protected', 'accepted_backorder_quantity' => 10,
-            'approved_procurement_cost_php' => '100.00', 'verified_designated_funding_php' => '100.00',
+            'demand_state' => 'backorder_awaiting_deposit', 'shortage_quantity' => 10, 'accepted_backorder_quantity' => 10,
+            'approved_procurement_cost_php' => '100.00',
+            'rsv_04_funding_expires_at' => now('UTC')->addHour(),
+        ]);
+        return [$so, $line];
+    }
+
+    private function fundedRepfSource(array $ctx): array
+    {
+        [$so, $line] = $this->seedAcceptedBackorder($ctx);
+        $chapter = $ctx['chapter']->id;
+        $finance = $ctx['finance']->id;
+        $line->update([
+            'demand_state' => 'backorder_replenished_protected',
+            'verified_designated_funding_php' => '100.00',
             'rsv_04_funding_expires_at' => now('UTC')->subHour(),
         ]);
+
         $payment = Payment::create([
             'chapter_id' => $chapter, 'so_id' => $so->id, 'so_reference' => $so->so_reference,
             'buyer_snapshot' => ['display_name' => 'Buyer'], 'status' => 'verified', 'version' => 2, 'material_version' => 2,
