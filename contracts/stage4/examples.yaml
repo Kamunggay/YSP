@@ -3654,6 +3654,7 @@ cases:
           acknowledgment: null
           posted_at: null
     before:
+      scenario: Separate seeded preparation before the successful AC-05 return.
       return_status: prepared
   - name: stage4-04-AC-06-independent-count
     operationId: recordBoothClosingCount

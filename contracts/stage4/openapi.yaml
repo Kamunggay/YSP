@@ -23,7 +23,7 @@ tags:
   - name: Booth Checkouts
     description: Signed RF stockroom-to-booth custody checkout.
   - name: Booth Close-Out
-    description: Finance-verified booth float movements.
+    description: Booth float, count, signed usable returns, remittance and independent close-out review.
   - name: Internal RFs
     description: Additive Stage 1 RF purpose and booth linkage.
   - name: Booth Operations
@@ -209,6 +209,8 @@ x-stage4-action-duties:
   booth_returns.post:
   - INVENTORY
   - DISPATCH
+  booth_remittances.independent_verify:
+  - INDEPENDENT_REVIEWER
   booth_remittances.review:
   - FINANCE
   - INDEPENDENT_REVIEWER
@@ -514,6 +516,12 @@ x-stage4-booth-transitions:
   checkout_requires_approved_prices: true
   checkout_requires_approved_float: true
   post_checkout_booth_status: checked_out
+  count_booth_states:
+    checked_out: closing_in_progress
+    trading: closing_in_progress
+    closing_in_progress: closing_in_progress
+  close_booth_states:
+    closing_in_progress: closed
 x-stage4-booth-trading-transitions:
   sale_booth_states:
     recordBoothLiveSale:
@@ -557,10 +565,6 @@ x-stage4-manual-or-evidence:
     with acknowledgment null. A ready binding returns the immutable paper confirmation UUID in acknowledgment_id,
     the current snapshot and exact required bytes. Paper confirmation needs no handover signature.
 x-stage4-booth-closeout:
-  count_booth_states:
-    checked_out: closing_in_progress
-    trading: closing_in_progress
-    closing_in_progress: closing_in_progress
   return_states:
     prepareBoothReturn:
       unprepared: prepared
@@ -571,8 +575,6 @@ x-stage4-booth-closeout:
     cancelBoothReturn:
       prepared: canceled
       acknowledgment_matched: canceled
-  close_booth_states:
-    closing_in_progress: closed
   independence:
     excluded_user_history:
     - custodian
@@ -2896,7 +2898,8 @@ paths:
       summary: recordBoothRemittance
       description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
         return uniform 404 after chapter admission. Require independent verification by immutable user ID and exact
-        booth_remittance_proof binding through checkEvidenceBinding. Record a cash sales deposit once or independently
+        booth_remittance_proof targeted to the booth ID and bound to the remittance snapshot through checkEvidenceBinding.
+        Record a cash sales deposit once or independently
         verify official-account GCash already collected by reference, without receiving it again. Float returns belong
         only to float movements. Reject duplicate proof or transfer and any cash movement beyond the verified sales
         amount due. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target
@@ -2949,6 +2952,7 @@ paths:
       - Leader
       x-existence: new
       x-required-action: booth_remittances.manage
+      x-alternative-required-action: booth_remittances.independent_verify
       requestBody:
         required: true
         content:
@@ -3025,7 +3029,7 @@ paths:
     post:
       operationId: closeBooth
       tags:
-      - Booth Close-Out
+      - Booths
       summary: closeBooth
       description: Reauthorize the current session, chapter, duty and record assignment. Foreign or hidden records
         return uniform 404 after chapter admission. Lock and recheck current custody, booklet reconciliation and missing
@@ -3062,6 +3066,7 @@ paths:
               schema:
                 oneOf:
                 - $ref: '#/components/schemas/BoothClosureConflict'
+                - $ref: '#/components/schemas/SetupBlocked'
                 - allOf:
                   - $ref: '#/components/schemas/BoothStateConflict'
                   - properties:
@@ -8823,6 +8828,14 @@ components:
           properties:
             posted_at:
               const: null
+      - if:
+          properties:
+            status:
+              const: prepared
+        then:
+          properties:
+            acknowledgment:
+              const: null
     BoothReturnInventoryInput:
       type: object
       additionalProperties: false
@@ -8833,7 +8846,11 @@ components:
         booth_id:
           $ref: '#/components/schemas/Uuid'
         return_record:
-          $ref: '#/components/schemas/BoothReturn'
+          allOf:
+          - $ref: '#/components/schemas/BoothReturn'
+          - properties:
+              status:
+                const: acknowledgment_matched
     BoothReturnCustodyMovement:
       type: object
       additionalProperties: false
@@ -8915,7 +8932,7 @@ components:
         float_still_due_php:
           $ref: '#/components/schemas/PhpAmount'
         sales_cash_still_due_php:
-          $ref: '#/components/schemas/PhpAmount'
+          $ref: '#/components/schemas/BoothCashDifference'
         actual_counted_cash_php:
           $ref: '#/components/schemas/PhpAmount'
         gcash_expected_total_php:

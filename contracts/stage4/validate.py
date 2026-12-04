@@ -405,12 +405,13 @@ def closeout_snapshot(purpose, record, material, *, target_id=None):
 
 def check_closeout_examples(examples, rules):
     cases = [case for case in examples["cases"] if case["name"].startswith("stage4-04-")]
-    successes = [case for case in cases if case["response"]["status"].startswith("2")]
     results = {
         case["request"]["headers"]["X-Action-Key"]: case
-        for case in successes if "X-Action-Key" in case["request"].get("headers", {})
+        for case in cases
+        if case["response"]["status"].startswith("2") and "X-Action-Key" in case["request"].get("headers", {})
     }
-    by_operation = {}
+    matched_returns = {}
+    reviews = {}
     bindings = {}
     counts = {}
     ack_modes = set()
@@ -421,6 +422,8 @@ def check_closeout_examples(examples, rules):
         body = request.get("body", {})
         if op == "closeBooth":
             check_booth_closure(case, rules["close_booth_states"])
+            if response["status"] == "200" and reviews.get(request["path"]["booth_id"]) != before["review"]:
+                raise ValueError("Closure must use the issued independent review")
         if op in {"recordBoothClosingCount", "recordBoothRemittance", "recordBoothCloseoutReview"}:
             if response["status"] == "403":
                 try:
@@ -431,7 +434,7 @@ def check_closeout_examples(examples, rules):
                     continue
                 raise ValueError("Independent actor incorrectly denied")
             check_closeout_independence(before)
-        if case not in successes:
+        if not response["status"].startswith("2"):
             continue
         result = response["body"].get("data") if isinstance(response["body"], dict) else None
         if op == "recordBoothClosingCount":
@@ -511,17 +514,19 @@ def check_closeout_examples(examples, rules):
                 if any(matched[key] != result[key] for key in ("material", "snapshot", "acknowledgment")):
                     raise ValueError("Return posting must use the committed acknowledgment")
                 check_return_movement(case)
-                by_operation[result["id"]] = matched
+                matched_returns[result["id"]] = matched
             return_states[result["id"]] = result
         if op in {"recordBoothCloseoutReview", "listBoothRemittances"}:
             summary = result["reconciliation"] if op == "recordBoothCloseoutReview" else response["body"]["reconciliation"]
             check_cash_reconciliation(summary)
-            if op == "recordBoothCloseoutReview" and (
-                summary["actual_counted_cash_php"] != body["actual_counted_cash_php"]
-                or result["reviewed_booth_version"] != body["expected_booth_version"]
-                or result["reviewed_by"] != before["actor_id"]
-            ):
-                raise ValueError("Close-out review must retain the count, revision and independent actor")
+            if op == "recordBoothCloseoutReview":
+                if (
+                    summary["actual_counted_cash_php"] != body["actual_counted_cash_php"]
+                    or result["reviewed_booth_version"] != body["expected_booth_version"]
+                    or result["reviewed_by"] != before["actor_id"]
+                ):
+                    raise ValueError("Close-out review must retain the count, revision and independent actor")
+                reviews[result["booth_id"]] = result
         if op in {"findBoothOperationByKey", "readBoothOperation"}:
             original = results[result["action_key"]]
             if (
@@ -545,7 +550,7 @@ def check_closeout_examples(examples, rules):
             } or output != {"outcome": "ready", "binding": evidence, "snapshot": snapshot, "acknowledgment_id": confirmation}:
                 raise ValueError("Close-out participant evidence differs from the committed binding")
         elif case["participantId"] == "prepareBoothReturnInventory":
-            matched = by_operation[output["return_id"]]
+            matched = matched_returns[output["return_id"]]
             if (
                 supplied != {"booth_id": matched["booth_id"], "return_record": matched}
                 or output["booth_id"] != matched["booth_id"]
@@ -554,7 +559,7 @@ def check_closeout_examples(examples, rules):
             ):
                 raise ValueError("Internal return posting must restore the exact signed ranges once")
             inventory_ids.add(output["return_id"])
-    if bindings or inventory_ids != by_operation.keys():
+    if bindings or inventory_ids != matched_returns.keys():
         raise ValueError("Missing close-out evidence binding or stock movement")
 
 
@@ -1037,7 +1042,7 @@ def main():
                     if key not in allowed_props:
                         raise ValueError(f"{name}: 422 pointer {field_pointer} points outside operation body")
 
-    closeout_rules = document["x-stage4-booth-closeout"]
+    closeout_rules = booth_transitions | document["x-stage4-booth-closeout"]
     check_closeout_examples(examples, closeout_rules)
 
     if covered != operations.keys():
@@ -1332,7 +1337,13 @@ def main():
             "second stockroom deduction on usable return",
         )
 
+        unposted = closeout["stage4-04-AC-05-prepare-return"]["response"]["body"]["data"]
         schema_probes = [
+            (
+                "#/components/schemas/BoothReturnInventoryInput",
+                {"booth_id": unposted["booth_id"], "return_record": unposted},
+                "posting an unacknowledged prepared return",
+            ),
             (
                 "#/components/schemas/BoothManualSaleResult",
                 live_case["response"]["body"],
