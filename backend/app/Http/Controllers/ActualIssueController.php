@@ -75,6 +75,13 @@ class ActualIssueController extends Controller
                 $recipientName = $request->input('recipient_name') ?? $recipientId ?? 'Internal Recipient';
 
                 if ($rf) {
+                    if (strtolower((string) ($rf->purpose ?: 'internal_use')) === 'booth_checkout') {
+                        throw new ContractException(409, 'state_conflict', 'Booth checkout RFs must be fulfilled through signed booth checkout instead of ordinary actual issue.', [
+                            'failed_intent_committed' => false,
+                            'current' => null,
+                            'setup_blockers' => [],
+                        ]);
+                    }
                     if ($rf->status !== 'approved') {
                         throw new ContractException(409, 'approval_invalid', 'RF must be approved before preparing an actual issue.', [
                             'failed_intent_committed' => false,
@@ -337,6 +344,13 @@ class ActualIssueController extends Controller
                 $recipientId = $request->input('recipient_id', $issue->recipient_user_id);
 
                 if ($rf) {
+                    if (strtolower((string) ($rf->purpose ?: 'internal_use')) === 'booth_checkout') {
+                        throw new ContractException(409, 'state_conflict', 'Booth checkout RFs must be fulfilled through signed booth checkout instead of ordinary actual issue.', [
+                            'failed_intent_committed' => false,
+                            'current' => null,
+                            'setup_blockers' => [],
+                        ]);
+                    }
                     if ($rf->status !== 'approved') {
                         throw new ContractException(409, 'approval_invalid', 'RF must be approved before revising an actual issue.', [
                             'failed_intent_committed' => false,
