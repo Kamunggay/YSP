@@ -12554,6 +12554,7 @@ cases:
       body:
         expected_version: 2
         disbursement_source: chapter_treasury
+        disbursement_channel: gcash
         booth_id: null
         disbursed_at: '2026-12-05T08:00:00.000000Z'
         refund_execution_proof:
@@ -12593,6 +12594,7 @@ cases:
               resolution_id: d6000000-0000-4000-8000-000000000014
               amount_php: '750.00'
               disbursement_source: chapter_treasury
+              disbursement_channel: gcash
               booth_id: null
               disbursed_at: '2026-12-05T08:00:00.000000Z'
             refund_reference: CEBRFND-2026-000200
@@ -12705,6 +12707,7 @@ cases:
       body:
         expected_version: 2
         disbursement_source: booth_cash
+        disbursement_channel: cash
         booth_id: 64000000-0000-4000-8000-000000000040
         disbursed_at: '2026-12-05T08:00:00.000000Z'
         refund_execution_proof:
@@ -12744,6 +12747,7 @@ cases:
               resolution_id: d6000000-0000-4000-8000-000000000015
               amount_php: '500.00'
               disbursement_source: booth_cash
+              disbursement_channel: cash
               booth_id: 64000000-0000-4000-8000-000000000040
               disbursed_at: '2026-12-05T08:00:00.000000Z'
             refund_reference: CEBRFND-2026-000210
@@ -13441,6 +13445,7 @@ cases:
               resolution_id: d6000000-0000-4000-8000-000000000014
               amount_php: '750.00'
               disbursement_source: chapter_treasury
+              disbursement_channel: gcash
               booth_id: null
               disbursed_at: '2026-12-05T08:00:00.000000Z'
             refund_reference: CEBRFND-2026-000200
@@ -13491,6 +13496,7 @@ cases:
               resolution_id: d6000000-0000-4000-8000-000000000014
               amount_php: '750.00'
               disbursement_source: chapter_treasury
+              disbursement_channel: gcash
               booth_id: null
               disbursed_at: '2026-12-05T08:00:00.000000Z'
             refund_reference: CEBRFND-2026-000200
@@ -13768,6 +13774,7 @@ cases:
                 resolution_id: d6000000-0000-4000-8000-000000000014
                 amount_php: '750.00'
                 disbursement_source: chapter_treasury
+                disbursement_channel: gcash
                 booth_id: null
                 disbursed_at: '2026-12-05T08:00:00.000000Z'
               refund_reference: CEBRFND-2026-000200
@@ -13828,6 +13835,7 @@ cases:
                 resolution_id: d6000000-0000-4000-8000-000000000014
                 amount_php: '750.00'
                 disbursement_source: chapter_treasury
+                disbursement_channel: gcash
                 booth_id: null
                 disbursed_at: '2026-12-05T08:00:00.000000Z'
               refund_reference: CEBRFND-2026-000200
@@ -14514,6 +14522,32 @@ cases:
             last_contact: Supplier confirmed the next step.
             resolution: null
     committed_case: stage4-06-AC-20-supplier-contact
+  - name: stage4-06-refund-proof-missing
+    operationId: executeFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000014
+      body:
+        expected_version: 2
+        disbursement_source: chapter_treasury
+        disbursement_channel: gcash
+        booth_id: null
+        disbursed_at: '2026-12-05T08:00:00.000000Z'
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-00000000a001
+    response:
+      status: '409'
+      body:
+        request_id: d6000000-0000-4000-8000-00000000a002
+        error:
+          code: evidence_missing
+          message: Signed refund execution proof is required.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+    before: stage4-06-AC-20-approve
+    actor_id: d6000000-0000-4000-8000-000000000002
 procedure_cases:
   - name: stage4-01-record-policy-booth-series
     procedureId: recordPolicy
@@ -16189,7 +16223,7 @@ participant_cases:
           purpose: refund_execution_proof
           record_id: d6000000-0000-4000-8000-000000000014
         material_version: 1
-        sha256: a36e6d18d2da1d53a406c755f623952d0f04c6dc3a87183918551069b2158943
+        sha256: 8596e2034ee5ee635844f4e64f2c82c5d5ad4ed421ab2fdf6d4ad67bdefed1ab
       required_bytes:
         evidence_id: d6000000-0000-4000-8000-0000000000c8
         version_id: d6000000-0000-4000-8000-0000000000c9
@@ -16210,7 +16244,7 @@ participant_cases:
           purpose: refund_execution_proof
           record_id: d6000000-0000-4000-8000-000000000014
         material_version: 1
-        sha256: a36e6d18d2da1d53a406c755f623952d0f04c6dc3a87183918551069b2158943
+        sha256: 8596e2034ee5ee635844f4e64f2c82c5d5ad4ed421ab2fdf6d4ad67bdefed1ab
       acknowledgment_id: d6000000-0000-4000-8000-0000000000cb
   - name: stage4-06-booth-execute-coverage
     participantId: adjustPaymentCoverageForRefund
@@ -16233,7 +16267,7 @@ participant_cases:
           purpose: refund_execution_proof
           record_id: d6000000-0000-4000-8000-000000000015
         material_version: 1
-        sha256: 6cec12c612a471ac6bdcb5e9a2bda3841bc29006d8740f60fc52beac209451d2
+        sha256: aa02a0f633c5f47f1a5843d9800860999c45dd06968964e4cdb9cfe859f9ddcc
       required_bytes:
         evidence_id: d6000000-0000-4000-8000-0000000000d2
         version_id: d6000000-0000-4000-8000-0000000000d3
@@ -16254,7 +16288,7 @@ participant_cases:
           purpose: refund_execution_proof
           record_id: d6000000-0000-4000-8000-000000000015
         material_version: 1
-        sha256: 6cec12c612a471ac6bdcb5e9a2bda3841bc29006d8740f60fc52beac209451d2
+        sha256: aa02a0f633c5f47f1a5843d9800860999c45dd06968964e4cdb9cfe859f9ddcc
       acknowledgment_id: d6000000-0000-4000-8000-0000000000d5
   - name: stage4-06-AC-20-supplier-resolved-commitment
     participantId: checkAndLinkSupplierCommitment
@@ -16365,7 +16399,7 @@ financial_settlement_cases:
   financial_case: stage4-06-AC-20-approve
   supplier_cases:
   - stage4-06-AC-20-supplier-open
-  untracked_open_commitment: false
+  obligation_candidate_case: stage4-06-obligation-candidates
   result:
     obligation_id: d6000000-0000-4000-8000-000000000005
     status: pending_stage4_resolution
@@ -16374,7 +16408,7 @@ financial_settlement_cases:
   financial_case: stage4-06-AC-20-execute
   supplier_cases:
   - stage4-06-AC-20-supplier-contact
-  untracked_open_commitment: false
+  obligation_candidate_case: stage4-06-obligation-candidates
   result:
     obligation_id: d6000000-0000-4000-8000-000000000005
     status: pending_stage4_resolution
@@ -16383,7 +16417,7 @@ financial_settlement_cases:
   financial_case: stage4-06-AC-20-approve
   supplier_cases:
   - stage4-06-AC-20-supplier-resolved
-  untracked_open_commitment: false
+  obligation_candidate_case: stage4-06-obligation-candidates
   result:
     obligation_id: d6000000-0000-4000-8000-000000000005
     status: pending_stage4_resolution
@@ -16391,7 +16425,7 @@ financial_settlement_cases:
 - name: stage4-06-untracked-open-po
   financial_case: stage4-06-AC-20-execute
   supplier_cases: []
-  untracked_open_commitment: true
+  obligation_candidate_case: stage4-06-obligation-candidates
   result:
     obligation_id: d6000000-0000-4000-8000-000000000005
     status: pending_stage4_resolution
@@ -16400,7 +16434,7 @@ financial_settlement_cases:
   financial_case: stage4-06-AC-20-execute
   supplier_cases:
   - stage4-06-AC-20-supplier-resolved
-  untracked_open_commitment: false
+  obligation_candidate_case: stage4-06-obligation-candidates
   result:
     obligation_id: d6000000-0000-4000-8000-000000000005
     status: resolved

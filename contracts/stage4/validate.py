@@ -871,18 +871,25 @@ def check_financial_action(case, prior, transitions, policy, http_cases):
     rule = transitions[operation]
     if (prior and prior["status"]) not in rule["from"] or result["status"] not in rule["to"]:
         raise ValueError("invalid_transition")
+    financial = "resolution_mode" in result
+    immutable = ("source_kind", "resolution_mode", "amount_php", "so_id", "booth_id") if financial else (
+        "kind", "quarantine_lot_id", "repf_id", "po_id",
+    )
     if prior:
         resource_id = case["request"]["path"].get("resolution_id", case["request"]["path"].get("followup_id"))
         if (
             prior["id"] != result["id"] or result["id"] != resource_id
             or body["expected_version"] != prior["version"] or result["version"] != prior["version"] + 1
             or any(result[key] != prior[key] for key in (
-                "chapter_id", "material_version", "prepared_by", "adj_id", "obligation_id",
+                "chapter_id", "material_version", "prepared_by", "adj_id", "obligation_id", "reason", *immutable,
             ))
         ):
             raise ValueError("Action must update the expected record version once")
-    elif result["version"] != 1 or result["prepared_by"] != case["actor_id"]:
-        raise ValueError("Creation must identify its preparer and initial version")
+    elif (
+        result["version"] != 1 or result["prepared_by"] != case["actor_id"]
+        or any(result[key] != value for key, value in body.items())
+    ):
+        raise ValueError("Creation must preserve the requested material and identify its preparer")
     if operation in {"approveFinancialResolution", "rejectFinancialResolution"}:
         if prior["prepared_by"] == case["actor_id"]:
             raise ValueError("independence_required")
@@ -902,7 +909,7 @@ def check_financial_action(case, prior, transitions, policy, http_cases):
         if (
             refund["refund_execution_proof"] != body.get("refund_execution_proof")
             or material != {"resolution_id": result["id"], "amount_php": result["amount_php"],
-                            **{key: body[key] for key in ("disbursement_source", "booth_id", "disbursed_at")}}
+                            **{key: body[key] for key in ("disbursement_source", "disbursement_channel", "booth_id", "disbursed_at")}}
         ):
             raise ValueError("Refund execution requires proof of the actual disbursement")
         if Decimal(material["amount_php"]) > Decimal(facts["unconsumed_credit_php"]):
@@ -916,6 +923,7 @@ def check_financial_action(case, prior, transitions, policy, http_cases):
             summary = reconciliation["response"]["body"]["reconciliation"]
             if (
                 not policy["allow_booth_cash_refunds"]
+                or material["disbursement_channel"] != "cash"
                 or material["booth_id"] != result["booth_id"]
                 or facts["booth_status"] not in {"trading", "closing_in_progress"}
                 or Decimal(material["amount_php"]) > min(
@@ -981,16 +989,26 @@ def check_financial_settlement(case, http_cases):
     settlement = case["result"]
     obligation_id = settlement["obligation_id"]
     financial = record(case["financial_case"])
+    candidate = next(item for item in record(case["obligation_candidate_case"]) if item["obligation_id"] == obligation_id)
+    commitment_required = candidate["kind"] == "funded_so_cancellation" and bool(candidate["repf_id"] or candidate["po_id"])
     suppliers = [record(name) for name in case["supplier_cases"]]
-    if financial["obligation_id"] != obligation_id or any(
-        followup["obligation_id"] != obligation_id or followup["chapter_id"] != financial["chapter_id"]
-        for followup in suppliers
+    if (
+        financial["obligation_id"] != obligation_id
+        or financial["chapter_id"] != candidate["chapter_id"]
+        or financial["so_id"] != candidate["so_id"]
+        or financial["amount_php"] != candidate["amount_php"]
+        or any(
+            followup["obligation_id"] != obligation_id or followup["chapter_id"] != financial["chapter_id"]
+            or followup["kind"] != "funded_cancellation_commitment"
+            or any(followup[key] != candidate[key] for key in ("repf_id", "po_id") if candidate[key] is not None)
+            for followup in suppliers
+        )
     ):
         raise ValueError("Settlement actions must all link to the same obligation")
     cleared = (
         financial["status"] == "executed"
         and all(followup["status"] == "resolved" for followup in suppliers)
-        and not case["untracked_open_commitment"]
+        and (not commitment_required or bool(suppliers))
     )
     expected = ("resolved", False) if cleared else ("pending_stage4_resolution", True)
     if (settlement["status"], settlement["blocks_so_closure"]) != expected:
@@ -1403,6 +1421,15 @@ def main():
             if case["operationId"] == "matchAdjReplacementAcknowledgment" and status == "200":
                 adj_modes.add(request["body"]["mode"])
 
+        if case["operationId"] == "executeFinancialResolution" and status == "409":
+            if response["body"]["error"]["code"] == "evidence_missing":
+                prior = http_cases[case["before"]]["response"]["body"]["data"]
+                if (
+                    prior["status"] != "approved_pending_execution" or prior["resolution_mode"] != "refund_disbursement"
+                    or request["body"]["expected_version"] != prior["version"]
+                    or "refund_execution_proof" in request["body"]
+                ):
+                    raise ValueError("Missing-proof example must reach refund execution with a valid approval")
         if status.startswith("2") and case["operationId"] in financial_transitions:
             prior = http_cases[case["before"]]["response"]["body"]["data"] if "before" in case else None
             check_financial_action(case, prior, financial_transitions, financial_policy, http_cases)
@@ -1935,6 +1962,11 @@ def main():
         run_structural_probe(
             lambda: check_financial_settlement(premature, http_cases),
             "closure with supplier follow-up open",
+        )
+        complete = next(case for case in settlements if case["result"]["status"] == "resolved")
+        run_structural_probe(
+            lambda: check_financial_settlement(complete | {"supplier_cases": []}, http_cases),
+            "closure with a required supplier commitment missing",
         )
         unpaid_handover = next(case for case in handover_cases if not case["prepare_allowed"])
         run_structural_probe(

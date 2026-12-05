@@ -35,6 +35,10 @@ tags:
     description: Safe GET action-receipt recovery extending Stage 3 Finance operations with Stage 4 Financial Resolutions.
   - name: Procurement Operations
     description: Safe GET action-receipt recovery extending Stage 2 Procurement operations with Stage 4 Supplier Follow-Ups.
+  - name: Financial Resolutions
+    description: Finance approval, refund execution and unequal-exchange payment.
+  - name: Supplier Follow-Ups
+    description: Defective return claims and funded cancellation commitments.
   - name: Booth Sales
     description: Verified immediate Track 2 sales and their ORs.
   - name: Booth Manual Outage
@@ -1236,7 +1240,7 @@ paths:
     get:
       operationId: listSupplierFollowups
       tags:
-      - Supplier Follow-ups
+      - Supplier Follow-Ups
       summary: List visible records by updated time descending then ID
       description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
         records after chapter admission. List visible records by updated time descending then ID. Search reference
@@ -1288,7 +1292,7 @@ paths:
     post:
       operationId: createSupplierFollowup
       tags:
-      - Supplier Follow-ups
+      - Supplier Follow-Ups
       summary: Open a follow-up linked to defective ADJ quarantine or a funded SO cancellation obligation
       description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
         records after chapter admission. Open a follow-up linked to defective ADJ quarantine or a funded SO cancellation
@@ -1353,7 +1357,7 @@ paths:
     get:
       operationId: readSupplierFollowup
       tags:
-      - Supplier Follow-ups
+      - Supplier Follow-Ups
       summary: Read current status, source and committed outcome
       description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
         records after chapter admission. Read current status, source and committed outcome.
@@ -1395,7 +1399,7 @@ paths:
     get:
       operationId: listSupplierFollowupHistory
       tags:
-      - Supplier Follow-ups
+      - Supplier Follow-Ups
       summary: List immutable actor, action, reason and version entries newest first then by version
       description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
         records after chapter admission. List immutable actor, action, reason and version entries newest first then
@@ -1806,7 +1810,7 @@ paths:
     get:
       operationId: listFinancialObligationCandidates
       tags:
-      - Financial Resolutions
+      - Candidates
       summary: Search visible pending obligations by sales order reference or buyer label, sorted by created time
         descending then ID
       description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
@@ -1858,7 +1862,7 @@ paths:
     post:
       operationId: recordSupplierFollowupContact
       tags:
-      - Supplier Follow-ups
+      - Supplier Follow-Ups
       summary: Record supplier contact or review notes for an unresolved follow-up, preserving immutable history
       description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
         records after chapter admission. Record supplier contact or review notes for an unresolved follow-up, preserving
@@ -1922,7 +1926,7 @@ paths:
     post:
       operationId: resolveSupplierFollowup
       tags:
-      - Supplier Follow-ups
+      - Supplier Follow-Ups
       summary: Resolve after contact or review
       description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
         records after chapter admission. Resolve after contact or review. With checkAndLinkSupplierCommitment lock
@@ -8373,6 +8377,7 @@ components:
       - resolution_id
       - amount_php
       - disbursement_source
+      - disbursement_channel
       - booth_id
       - disbursed_at
       properties:
@@ -8388,6 +8393,11 @@ components:
           enum:
           - chapter_treasury
           - booth_cash
+        disbursement_channel:
+          type: string
+          enum:
+          - cash
+          - gcash
         booth_id:
           anyOf:
           - $ref: '#/components/schemas/Uuid'
@@ -8403,6 +8413,8 @@ components:
       - properties:
           disbursement_source:
             const: booth_cash
+        disbursement_channel:
+          const: cash
           booth_id:
             $ref: '#/components/schemas/Uuid'
     RefundExecutionInput:
@@ -8411,9 +8423,9 @@ components:
       required:
       - expected_version
       - disbursement_source
+      - disbursement_channel
       - booth_id
       - disbursed_at
-      - refund_execution_proof
       properties:
         expected_version:
           type: integer
@@ -8424,6 +8436,11 @@ components:
           enum:
           - chapter_treasury
           - booth_cash
+        disbursement_channel:
+          type: string
+          enum:
+          - cash
+          - gcash
         booth_id:
           anyOf:
           - $ref: '#/components/schemas/Uuid'
@@ -8441,6 +8458,8 @@ components:
       - properties:
           disbursement_source:
             const: booth_cash
+        disbursement_channel:
+          const: cash
           booth_id:
             $ref: '#/components/schemas/Uuid'
     CreditReapplicationInput:
