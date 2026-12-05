@@ -22,7 +22,7 @@ All Stage 4 routes live under `/api/v1/chapters/{chapter_id}/...` and reuse Stag
 
 - **Stage 1, Stage 2 & Stage 3 preservation (`x-stage1-stage2-stage3-compatibility`):** All existing Stage 1, Stage 2, and Stage 3 operations remain intact unless extended strictly additively:
   - Ticket 01 extends Stage 1 `/evidence*` and Stage 2/3 `GET /candidates/evidence` additively with 12 Stage 4 `EvidencePurpose` values (`listEvidenceCandidates`), extends Stage 3 `/finance-operations/*` additively with Stage 4 `FinancialResolution` operations, and extends Stage 2 `/procurement-operations/*` additively with Stage 4 `SupplierFollowup` operations.
-  - Ticket 02 extends Stage 1 `/internal-rfs*` (`purpose: booth_checkout`, `booth_id`) additively. Subsequent tickets extend Stage 2/3 `GET /alerts`, Stage 3 `GET /reports/finance[/print]`, and Stage 2 `GET /reports/control[/print]` additively.
+  - Ticket 02 extends Stage 1 `/internal-rfs*` (`purpose: booth_checkout`, `booth_id`) additively. Ticket 07 extends Stage 2/3 `GET /alerts`, Stage 3 `GET /reports/finance[/print]`, and Stage 2 `GET /reports/control[/print]` additively.
 - **Forbidden scope (`x-stage4-deferred-reporting` and non-Stage-4 exclusions):** Stage 5 full regression, multi-laptop presentation rehearsal, acceptance dossier assembly, and host/tunnel/restart procedures are excluded. Binary PDF generation and CSV export streaming (`RPT-07`) remain deferred (`binary_pdf_export_permitted: false`, `csv_export_permitted: false`). Public HTTP policy-mutation routes, public readiness-token routes, source-free public inventory/finance/ADJ posting routes, and public HTTP test-clock bypasses are strictly forbidden.
 
 ## 3. Team ownership boundaries and non-negotiable Stage 4 rules
@@ -188,3 +188,41 @@ and supplier follow-up operations.
 - **ADJ-08 to ADJ-10, PAY-11 and AC-20.** Leader owns supplier follow-ups, procurement recovery and the private `checkAndLinkSupplierCommitment` participant. Link a defective claim to its quarantine lot or a funded cancellation to its obligation and open RepF or PO. At resolution, verify live Stage 2 RepF, PO and RM records for the disposition and bind signed `supplier_followup_evidence` to the immutable material. Open procurement commitments remain visible after money executes.
 - **PAY-12 and AC-20.** Under the source lock, both the money and supplier operations recompute closure. The Stage 3 obligation retains its provenance and blocks the SO until settlement is executed and all required supplier follow-ups are resolved. Any untracked open commitment also blocks closure. An ADJ retains its pending follow-up status while applicable money or supplier work remains, alongside its replacement and quarantine gates. The funded cancellation example retains its blocker in either one-sided completion order and clears it after both legs complete.
 - Glenn owns the officer UI for the pickers, approval versus execution display, refund and collection actions, and supplier follow-up. Render closure blockers from current server state. For uncertain mutation responses, recover through the appropriate finance or procurement action receipt. Both selectors return the originating actor's immutable typed mutation snapshot, including its original status, after checking current chapter and duty.
+
+## Derived officer alerts and Stage 4 reporting (Ticket 07)
+
+- **Leader, RPT-01.** Extend GET /alerts with the nine committed-state rules in
+  x-stage4-officer-alerts. Recheck the current full session, chapter and subject
+  read scope, active matching duty, and any pending slot independence. Return at
+  most one row per stable alert key using the first matching duty in the rule
+  order after selectors. The caller_matched_duties list reflects active alert
+  duties. A resolution clears the row on the next live read. No acknowledgment
+  or dismissal record, write API, or alert-only event is produced.
+- **Efren, RPT-05.** Own the Finance and Booths JSON and print pairs.
+  Preserve the Track 1 report cohort, verified OR collection clocks and account
+  and channel totals. Extend with committed refunds, exchange settlements,
+  Stage 3 obligations, and chapter-wide Track 2 totals. Keep pending approval
+  and execution states distinct, and only clear an obligation under Ticket 06
+  settlement rules. Booths reconcile posted checkouts and signed usable
+  returns, live and manual sales, voided and missing manual OR numbers,
+  unresolved damage and count variances, cash float issue and return, verified
+  cash and GCash remittances, and current closure blockers. Count verified sale
+  gross by original_sold_at in Asia/Manila and label entered_at separately as
+  server entry/posting time. Float, custody movements and remittances contribute
+  zero sales revenue. Refunds are reported separately from gross.
+- **Leader, RPT-06.** Extend Control while retaining inherited donation,
+  restriction, procurement and receiving data and existing selectors. Include
+  the ADJ claim and variance register, booth and stockroom IPC count history, quarantine dispositions
+  and supplier follow-ups. Show the GOV-06 approval slot, independent actor,
+  approval time and material version for each historical decision, including
+  authorized fallback. Inventory and Procurement keep their existing contracts.
+- **Glenn, reports and alerts UI.** Consume the existing safe GET transports and
+  render only server-authorized alerts. Use the same business filters for JSON
+  and print, preserving Control cursor/navigation behavior. All report pairs use
+  inclusive required dates covering at most 366 Asia/Manila calendar days.
+  Invalid selectors return 400 invalid_selector; inaccessible and unknown
+  chapter-owned selector IDs return uniform 404 resource_not_found. Label stock
+  units, PHP amounts, date basis and server generated_at. All responses send
+  Cache-Control no-store. Printable HTML is escaped, carries PrintCsp and
+  NoSniff, and omits raw evidence URLs and signature images. RPT-07 binary PDF
+  and CSV exports remain deferred.
