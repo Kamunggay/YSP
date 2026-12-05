@@ -2645,8 +2645,6 @@ human_review:
 requirement_trace:
 - requirements:
   - BTH-01
-  - S2-10
-  - Connector E
   contracts:
   - createBooth
   - approveBoothOperational
@@ -2655,11 +2653,11 @@ requirement_trace:
   coverage: Approved event terms and independent approvals before chapter-funded booth RF checkout.
 - requirements:
   - BTH-02
+  - S2-10
   - S2-11
   - S2-12
-  - S2-13
   - S2-18
-  - S2-19
+  - Connector E
   - A-05
   - A-11
   contracts:
@@ -2674,6 +2672,7 @@ requirement_trace:
   - ADD-05
   - ADD-AC-07
   - A-04
+  - S2-13
   contracts:
   - listBoothEligibleStock
   - recordBoothLiveSale
@@ -2731,6 +2730,7 @@ requirement_trace:
     and reject duplicate receipts or payments.
 - requirements:
   - BTH-13
+  - S2-19
   - S2-20
   - S2-21
   - S2-22
@@ -2764,7 +2764,6 @@ requirement_trace:
   coverage: Track 1 requires OR and signed Customer DR. Track 2 uses booth OR. Preserve count and claim sources.
 - requirements:
   - ADJ-02
-  - ADD-06
   contracts:
   - listClaimSourceCandidates
   - submitAdj
@@ -2784,15 +2783,16 @@ requirement_trace:
     defective quantities.
 - requirements:
   - ADJ-04
+  - ADD-06
   - GOV-05
   - GOV-06
   - AC-17
   - ADD-AC-08
   - S4-05
   - S4-06
-  - S4-07
+  - S4-11
   - S4-12
-  - S4-13
+  - S4-14
   - A-20
   contracts:
   - approveAdj
@@ -2800,15 +2800,16 @@ requirement_trace:
   - rejectAdj
   - reviseAdj
   coverage: Configured ordinary authority and dual independent variance authority with eligible overlap fallback.
-    Block preparer and custodian in every variance slot.
+    Block preparer and custodian in every variance slot. Expose required people and duties, fallback and blocking
+    reasons. Preserve declined claims and unresolved variance investigations without changing the ledger.
 - requirements:
   - ADJ-05
   - ADJ-06
   - AC-13
+  - S4-07
   - S4-08
   - S4-09
   - S4-10
-  - S4-11
   contracts:
   - postAdj
   - prepareAdjInventory
@@ -2829,7 +2830,7 @@ requirement_trace:
 - requirements:
   - ADJ-08
   - INV-13
-  - S4-14
+  - S4-13
   - A-15
   - A-18
   contracts:
@@ -2933,7 +2934,6 @@ requirement_trace:
     reads, writes, attachments and refresh.
 - requirements:
   - RPT-01
-  - RPT-03
   - RPT-05
   - RPT-06
   contracts:
@@ -2945,6 +2945,14 @@ requirement_trace:
   - readControlReport
   - printControlReport
   coverage: Use current authorized alerts and source-linked, filtered query and print snapshots.
+- requirements:
+  - RPT-03
+  contracts:
+  - x-stage1-stage2-stage3-compatibility
+  - prepareAdjInventory
+  - prepareBoothReturnInventory
+  coverage: Carry Inventory reports forward unchanged and refresh category-correct custody and availability after
+    committed movement.
 downstream_scenarios:
   booth-custody:
     requirements:
@@ -2955,8 +2963,10 @@ downstream_scenarios:
     - stage4-03-AC-05-live-sale
     - stage4-04-AC-05-post-return
     - stage4-03-ADD-AC-07-oversale
-    verification: Check out 100, sell 30 and return 70 so booth custody is zero and stockroom is down 30. Exercise
-      RF and stock pickers and hand oversale to Track 1.
+    - stage4-04-AC-05-close
+    verification: Check out 100, sell 30 and return 70 so booth custody is zero and stockroom is down 30. Close
+      after independent reconciliation. Race two buyers for the last eligible stock, reset the losing cart for explicit
+      Track 1 handoff, and retry by key without a second receipt.
   open-closeout:
     requirements:
     - AC-06
@@ -2965,8 +2975,9 @@ downstream_scenarios:
     - stage4-04-AC-06-post-return
     - stage4-04-AC-06-close-blocked
     - stage4-04-ADD-AC-10-reconciliation
-    verification: Post good returns while damage, variance or unremitted cash blocks closure. Reconcile float and
-      sales cash separately from GCash and link each blocker.
+    verification: Post good returns while damage, variance or unremitted cash blocks closure. Link each blocker.
+      Verify PHP 2,000 float + PHP 4,500 cash sales - PHP 500 refund - PHP 1,000 prior remittance - PHP 2,000 float
+      return leaves PHP 3,000 cash due, with PHP 3,000 GCash separate.
   manual-outage:
     requirements:
     - AC-18
@@ -2974,8 +2985,10 @@ downstream_scenarios:
     - stage4-03-AC-18-manual-sale
     - stage4-03-duplicate-paper
     - stage4-03-duplicate-gcash
+    - stage4-03-reconcile-missing
     verification: Use separate paper receipt entry, retain original and entry times, reject duplicate receipts and
-      cross-chapter payment reuse, and reconcile void, missing and unused numbers.
+      cross-chapter payment reuse, and reconcile void, missing and unused numbers. Missing receipts block closure
+      and replay creates no second OR.
   ordinary-and-defective-claims:
     requirements:
     - AC-13
@@ -3016,5 +3029,6 @@ downstream_scenarios:
     - stage4-07-alerts-all
     - stage4-07-booths-json
     - booth-committed
-    verification: On authorized laptops compare filtered reports and print, refresh on reconnect, recover writes
-      as original actor and verify revoked access and searchable inputs.
+    verification: On authorized laptops compare filtered reports and print, refresh on reconnect without losing
+      drafts, recover writes as original actor and verify revoked access and searchable inputs. Exercise canvas
+      and signed-paper evidence on checkout, usable return and replacement.

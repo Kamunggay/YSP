@@ -1,8 +1,8 @@
 # Stage 4 canonical operation agreement
 
-Specification: [#51](https://github.com/Kamunggay/YSP/issues/51), Tickets 01 to 04 (baseline, booth setup and checkout, booth sales and manual outage, and booth close-out). Candidate for Efren's consequential-boundary review, Glenn's UI/query consumer review, and Leader's coordination review; automated contract validation does not constitute human sign-off. Source PRD, TRD (including Appendices C and D), `APP-FLOW.md`, `MVP-DELIVERY-SCOPE.md`, `MVP-IMPLEMENTATION-PLAN.md`, ADR 0001, ADR 0002, ADR 0004, ADR 0005, `CONTEXT.md`, and `GLOSSARY.md` retain governing authority.
+Specification: [#51](https://github.com/Kamunggay/YSP/issues/51), Tickets 01 to 09. Candidate for Efren's consequential-boundary review, Glenn's UI/query consumer review, and Leader's coordination review; automated contract validation does not constitute human sign-off. Source PRD, TRD (including Appendices C and D), `APP-FLOW.md`, `MVP-DELIVERY-SCOPE.md`, `MVP-IMPLEMENTATION-PLAN.md`, ADR 0001, ADR 0002, ADR 0004, ADR 0005, `CONTEXT.md`, and `GLOSSARY.md` retain governing authority.
 
-The contract slices deliver the canonical Stage 4 OpenAPI 3.1.1 specification (`openapi.yaml`), worked examples (`examples.yaml`), standards-aware validator (`validate.py`), pinned dependency list (`validation-requirements.txt`), and this normative operation agreement. Zero Laravel runtime code, database migrations, React UI components, or CI workflow changes are included.
+See the [notification agreement](notifications.md) for committed delivery and the [combined handoff](handoff.md) for the validation commands and reviewer checklist. The contract slices deliver the canonical Stage 4 OpenAPI 3.1.1 specification (`openapi.yaml`), worked examples (`examples.yaml`), standards-aware validator (`validate.py`), pinned dependency list (`validation-requirements.txt`), and this normative operation agreement. Zero Laravel runtime code, database migrations, React UI components, or CI workflow changes are included.
 
 ## 1. Shared Stage 1, Stage 2 & Stage 3 conventions inherited verbatim
 
@@ -88,7 +88,7 @@ Unknown, in-flight, foreign-chapter, or other-actor requests return uniform `404
 | Requirement | Baseline contract coverage and downstream acceptance obligation |
 | --- | --- |
 | `DOC-01`–`DOC-11`, `SEC-01`–`SEC-03` | `browserSession` + `csrfProof`, `Cache-Control: no-store`, `X-Action-Key` + strict `/booth-operations/*`, `/adj-operations/*`, `/finance-operations/*`, `/procurement-operations/*` recovery (zero `action_key` logging), additive `EvidencePurpose` + `checkEvidenceBinding`, closed Draft 2020-12 schemas, and uniform `404` anti-enumeration. |
-| `GOV-05`–`GOV-07` | Canonical 14-duty `x-stage4-action-duties`, CLI-only `recordPolicy` (`BOOTH`/`ADJ`/`RFND`/`booth_policy`/`adj_operational_policy`/`adj_financial_policy`), `409 setup_blocked`, and `Stage4Conflict` (`failed_intent_committed: false`). |
+| `GOV-05`–`GOV-07` | Canonical action-to-duty mapping `x-stage4-action-duties`, CLI-only `recordPolicy` (`BOOTH`/`ADJ`/`RFND`/`booth_policy`/`adj_operational_policy`/`adj_financial_policy`), `409 setup_blocked`, and `Stage4Conflict` (`failed_intent_committed: false`). |
 | `BTH-01`–`BTH-14`, `ADJ-01`–`ADJ-10`, `PAY-09`–`PAY-12`, `RPT-01`/`03`/`05`/`06` | Governed by Ticket 01 baseline policies, evidence/acknowledgment primitives, and recovery endpoints; downstream HTTP/MySQL acceptance tests (`AC-05`, `AC-06`, `AC-13`, `AC-17`, `AC-18`, `AC-20`, `ADD-AC-07`, `ADD-AC-08`, `ADD-AC-10`) must provision setup solely via CLI `recordPolicy` and multi-laptop HTTPS/WSS UI verification must exercise zero raw UUID/version/hash copying. |
 
 ## 8. Booth setup, signed checkout and float
@@ -226,3 +226,36 @@ and supplier follow-up operations.
   Cache-Control no-store. Printable HTML is escaped, carries PrintCsp and
   NoSniff, and omits raw evidence URLs and signature images. RPT-07 binary PDF
   and CSV exports remain deferred.
+
+## Combined requirement trace
+
+| Requirements | Contracts | Coverage |
+| --- | --- | --- |
+| BTH-01 | createBooth, approveBoothOperational, approveBoothFinancial, createInternalRf | Approved event terms and independent approvals before chapter-funded booth RF checkout. |
+| BTH-02, S2-10, S2-11, S2-12, S2-18, Connector E, A-05, A-11 | postBoothCheckout, prepareBoothCheckoutInventory | Signed actual issue immediately shifts exact reserved ranges into booth custody. Normal RF issue remains inherited. |
+| BTH-03, BTH-04, BTH-05, ADD-05, ADD-AC-07, A-04, S2-13 | listBoothEligibleStock, recordBoothLiveSale, postBoothSaleInventory | Verify eligible approved-price sales and issue an OR, debit booth custody once and route uncovered demand to inherited Track 1 SO. |
+| BTH-06, PAY-09, ADD-AC-10 | recordBoothFloatMovement, recordBoothRemittance, readFinanceReport | Reconcile float, sales, refunds, remittance and official GCash once and separately. |
+| BTH-07, S2-14, S2-15 | recordBoothClosingCount | Independently verify expected, usable, damaged and unexplained quantities against signed evidence. |
+| BTH-08, S2-16, AC-05 | postBoothReturn, prepareBoothReturnInventory | Signed usable returns restore stockroom custody once. Checkout 100, sell 30, return 70 leaves booth zero and stockroom down 30. |
+| BTH-09, BTH-10, AC-06, S2-17, S4-02, Connector G, A-19 | recordBoothClosingCount, postBoothReturn, closeBooth | Hold damage unavailable and link variance and damage ADJs while verified usable returns can post. |
+| BTH-11, BTH-12, AC-18 | allocateBoothManualOrBook, recordBoothManualSale, voidBoothManualOrReceipt, reconcileBoothManualOrBook | Retain original receipt and sale time plus entry time. Reconcile spoiled, unused and missing numbers and reject duplicate receipts or payments. |
+| BTH-13, S2-19, S2-20, S2-21, S2-22, Connector C | prepareBoothReturnInventory, prepareAdjInventory, readControlReport | Refresh balances and ROP after actual movement. Inherited procurement receives only uncovered net need under chapter budget rules. |
+| BTH-14, S2-23, GOV-07, A-21 | recordBoothCloseoutReview, closeBooth, listBoothRelatedRecords | Independent review and reconciled custody, damage and collections gate closure with linked history. |
+| ADJ-01, S2-08, S2-09, S4-01, Connector F, A-09 | listClaimSourceCandidates, createAdj | Track 1 requires OR and signed Customer DR. Track 2 uses booth OR. Preserve count and claim sources. |
+| ADJ-02 | listClaimSourceCandidates, submitAdj, adj_operational_policy | Apply approved return windows and cumulative limits against genuine source lines. |
+| ADJ-03, INV-14, S4-03, S4-04, A-16, A-17 | recordAdjInspection, recordAdjRecount | Inspect before approval, recount independently, and distinguish resalable, unsalable nondefective and defective quantities. |
+| ADJ-04, ADD-06, GOV-05, GOV-06, AC-17, ADD-AC-08, S4-05, S4-06, S4-11, S4-12, S4-14, A-20 | approveAdj, returnAdjForRevision, rejectAdj, reviseAdj | Configured ordinary authority and dual independent variance authority with eligible overlap fallback. Block preparer and custodian in every variance slot. Expose required people and duties, fallback and blocking reasons. Preserve declined claims and unresolved variance investigations without changing the ledger. |
+| ADJ-05, ADJ-06, AC-13, S4-07, S4-08, S4-09, S4-10 | postAdj, prepareAdjInventory, postAdjReplacementHandover | Restore inspected usable returns or quarantine defective goods. Deduct only eligible replacements at signed handover. |
+| ADJ-07, PAY-10, A-14 | approveFinancialResolution, executeFinancialResolution, adjustPaymentCoverageForRefund, collectUnequalExchangePayment | Separate refund authorization from actual execution, preserve OR history and verify extra payment before release. |
+| ADJ-08, INV-13, S4-13, A-15, A-18 | createAdj, recordAdjRecount, postAdj, prepareAdjInventory | Post approved source-linked variances once at the affected location, including later findings against a locked opening baseline. |
+| ADJ-09 | recordAdjQuarantineDisposition, supplier_followup_evidence | Require signed disposition for quarantine clearance, supplier return or disposal. |
+| ADJ-10, S4-15, S4-16, Connector A | prepareAdjInventory, readControlReport, resolveSupplierFollowup | Refresh ROP, reports and eligible allocation after one movement. Preserve pending stock, money and supplier work. |
+| PAY-11, PAY-12, AC-20 | listFinancialObligationCandidates, executeFinancialResolution, checkAndLinkSupplierCommitment, resolveSupplierFollowup | Settle funded cancellation by refund or credit reapplication and clear the obligation only after authoritative supplier disposition. |
+| DOC-01, DOC-02 | recordPolicy, listBoothRelatedRecords, listAdjRelatedRecords, listFinancialResolutionRelatedRecords | Controlled references and related-record drill-down retain originals and source links. |
+| DOC-03, DOC-04, DOC-05 | createBooth, submitBooth, reviseBooth, readAdjVersion | Validate fields and pointer errors, retain draft/history and obtain fresh approval for material revisions. |
+| DOC-06, DOC-07, DOC-08, TR-15 | printBoothCheckout, printBoothSale, recordBoothManualSale, matchBoothCheckoutAcknowledgment, checkEvidenceBinding | Use protected print, preserve original external receipts and bind canvas or paper signatures to immutable exact material. |
+| DOC-09, DOC-10 | listBoothHistory, listAdjHistory, listFinancialResolutionHistory | Retain actors, reasons, archived versions and evidence under current authority. |
+| DOC-11, TR-10, TR-11, TR-12 | findBoothOperationByKey, findAdjOperationByKey, findFinanceOperationByKey, postBoothSaleInventory | Recheck eligibility and authority under source locks, commit atomically and replay only the authorized receipt. |
+| SEC-01, SEC-02, SEC-03, TR-17 | listEvidenceCandidates, readAdj, readControlReport, stage4.adj.changed.v1 | Inherit Stage 1 individual session, MFA and revocation controls and apply current chapter and duty to reads, writes, attachments and refresh. |
+| RPT-01, RPT-05, RPT-06 | listOfficerAlerts, readFinanceReport, printFinanceReport, readBoothsReport, printBoothsReport, readControlReport, printControlReport | Use current authorized alerts and source-linked, filtered query and print snapshots. |
+| RPT-03 | x-stage1-stage2-stage3-compatibility, prepareAdjInventory, prepareBoothReturnInventory | Carry Inventory reports forward unchanged and refresh category-correct custody and availability after committed movement. |

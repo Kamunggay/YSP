@@ -155,10 +155,18 @@ def check_forbidden_paths(paths):
     for path in paths:
         if re.search(r"/alerts/.+", path) or (path.endswith("/alerts") and isinstance(paths, dict) and set(paths[path]) != {"get"}):
             raise ValueError(f"Persisted alert acknowledgment/dismissal route: {path}")
-        if re.search(r"/adjs/(?:post|quarantine-dispositions|replacement-handover)(?:/|$)", path):
-            raise ValueError(f"Source-free public ADJ posting route: {path}")
         segments = [seg.lower() for seg in path.strip("/").split("/") if seg]
         normalized = [re.sub(r"[^a-z0-9]", "", seg) for seg in segments]
+        source_free = (
+            ("adjs", {"post", "quarantinedispositions", "replacementhandover"}),
+            ("financialresolutions", {"execute", "collectadditionalpayment"}),
+            ("booths", {"post", "checkouts", "sales", "manualsales", "returns", "close"}),
+            ("inventory", {"post", "adjust", "adjustments", "movements"}),
+            ("finance", {"post", "refund", "refunds", "execute"}),
+        )
+        if any(parent == resource and child in actions
+               for parent, child in zip(normalized, normalized[1:]) for resource, actions in source_free):
+            raise ValueError(f"Source-free public posting route: {path}")
         for seg, norm in zip(segments, normalized):
             if seg.endswith((".pdf", ".csv")):
                 raise ValueError(f"Forbidden binary export path: {path}")
@@ -1228,8 +1236,7 @@ def check_reporting_examples(document, http_cases):
         raise ValueError("Every added officer alert requires a worked example")
 
 
-def validate_notifications(root, document, operations, http_cases, dereference, invalid_example):
-    agreement = read_anchor_free_yaml(root / "events.yaml")
+def validate_notifications(root, agreement, document, operations, http_cases, dereference, invalid_example):
     schema = read_anchor_free_yaml(root / "events.schema.yaml")
     fields = {
         "event_name", "event_id", "committed_at", "chapter_id",
@@ -1509,15 +1516,28 @@ def handoff_tables(manifest):
     ]
 
 
+def agreement_requirement_trace(agreement):
+    heading = "## Combined requirement trace\n"
+    if heading not in agreement:
+        raise ValueError("Missing combined requirement trace in the operation agreement")
+    table = agreement.split(heading, 1)[1].split("\n## ", 1)[0]
+    return [
+        {"requirements": requirements.split(", "), "contracts": contracts.split(", "), "coverage": coverage}
+        for line in table.splitlines()
+        if line.startswith("|") and not line.startswith(("| Requirements |", "| --- |"))
+        for requirements, contracts, coverage in [[cell.strip() for cell in line.split("|")[1:-1]]]
+    ]
+
+
 def check_handoff(manifest, summary, expected, case_names):
-    if manifest.keys() != expected.keys() | {"requirement_trace", "downstream_scenarios"}:
+    if manifest.keys() != expected.keys() | {"downstream_scenarios"}:
         raise ValueError("Handoff sections differ from the combined inventory")
     for section, value in expected.items():
         if manifest[section] != value:
             raise ValueError(f"Handoff parity drift in {section}")
     targets = set().union(*(expected[key].keys() for key in (
         "http_operations", "internal_participants", "controlled_procedures", "stage4_policies",
-        "reused_policies", "committed_events", "inherited_events", "derived_alerts",
+        "reused_policies", "committed_events", "inherited_events", "derived_alerts", "compatibility",
     ))) | set(expected["additive_evidence_purposes"])
     traced = set()
     for row in manifest["requirement_trace"]:
@@ -1540,14 +1560,9 @@ def check_handoff(manifest, summary, expected, case_names):
         raise ValueError("Handoff Markdown scenarios or review status drift")
 
 
-def check_handoff_scope(document):
-    for path, item in document["paths"].items():
-        for operation in item.values():
-            for response in operation.get("responses", {}).values():
-                if "$ref" in response:
-                    response = document["components"]["responses"][response["$ref"].rsplit("/", 1)[1]]
-                if response.get("content", {}).keys() & {"application/pdf", "text/csv", "application/csv"}:
-                    raise ValueError(f"Binary export response outside Stage 4 scope: {path}")
+def check_response_media(response, operation_id):
+    if response.get("content", {}).keys() & {"application/pdf", "text/csv", "application/csv"}:
+        raise ValueError(f"Binary export response outside Stage 4 scope: {operation_id}")
 
 
 def main():
@@ -1727,6 +1742,7 @@ def main():
                     check_inline_examples(body_pointer + "/content/" + pointer_part(media))
             for status in operation["responses"]:
                 response_pointer, response = dereference(pointer + "/responses/" + status)
+                check_response_media(response, operation_id)
                 if "Cache-Control" not in response.get("headers", {}):
                     raise ValueError(f"Operation {operation_id} status {status} missing Cache-Control header")
                 for media in response.get("content", {}):
@@ -2418,16 +2434,17 @@ def main():
     if participant_coverage != participants.keys():
         raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
 
+    events = read_anchor_free_yaml(root / "events.yaml")
     notification_examples, notification_rejections = validate_notifications(
-        root, document, operations, http_cases, dereference, args.invalid_example
+        root, events, document, operations, http_cases, dereference, args.invalid_example
     )
     checked += notification_examples
-    events = read_anchor_free_yaml(root / "events.yaml")
     manifest = read_anchor_free_yaml(root / "handoff.yaml")
     summary = (root / "handoff.md").read_text(encoding="utf-8")
     inventory = handoff_inventory(document, events, operations, participants)
+    agreement = (root / "agreement.md").read_text(encoding="utf-8")
+    inventory["requirement_trace"] = agreement_requirement_trace(agreement)
     case_names = names | {case["name"] for case in events["examples"]}
-    check_handoff_scope(document)
     check_handoff(manifest, summary, inventory, case_names)
     print(
         "Versions: "
@@ -2463,6 +2480,21 @@ def main():
             lambda: check_handoff(manifest, summary.replace("Pending actual combined review", "Approved"),
                                   inventory, case_names),
             "unverified human sign-off",
+        )
+        mismapped_trace = deepcopy(manifest)
+        mismapped_trace["requirement_trace"][0]["contracts"] = ["readBooth"]
+        run_structural_probe(
+            lambda: check_handoff(mismapped_trace, summary, inventory, case_names),
+            "requirement linked to an unrelated operation",
+        )
+        for path in ("inventory/post", "financial-resolutions/execute", "adjs/post"):
+            run_structural_probe(
+                lambda: check_forbidden_paths([f"/api/v1/chapters/{{chapter_id}}/{path}"]),
+                f"source-free {path}",
+            )
+        run_structural_probe(
+            lambda: check_response_media({"content": {"text/csv": {}}}, "readFinanceReport"),
+            "CSV response on a canonical report path",
         )
 
         booth_report = deepcopy(http_cases["stage4-07-booths-json"]["response"]["body"])
