@@ -1,0 +1,3020 @@
+# Stage 4 combined handoff inventory for specification #51.
+http_operations:
+  listOfficerAlerts:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/alerts
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: alerts.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readFinanceReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/finance
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.finance.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printFinanceReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/finance/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.finance.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readControlReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/control
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: reports.control.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printControlReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/control/print
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: reports.control.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readBoothsReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/booths
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printBoothsReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/booths/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listFinancialResolutions:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createFinancialResolution:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.manage
+    notification:
+      events:
+      - stage4.financial-resolution.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  readFinancialResolution:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listFinancialResolutionHistory:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/history
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listSupplierFollowups:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/supplier-followups
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: supplier_followups.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createSupplierFollowup:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/supplier-followups
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: supplier_followups.manage
+    notification:
+      events:
+      - stage4.supplier-followup.changed.v1
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage4.adj.changed.v1: The linked ADJ if creating the follow-up changes its pending work.
+  readSupplierFollowup:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/supplier-followups/{followup_id}
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: supplier_followups.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listSupplierFollowupHistory:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/supplier-followups/{followup_id}/history
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: supplier_followups.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  approveFinancialResolution:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/approve
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.approve
+    notification:
+      events:
+      - stage4.financial-resolution.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  rejectFinancialResolution:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/reject
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.approve
+    notification:
+      events:
+      - stage4.financial-resolution.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  executeFinancialResolution:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/execute
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.execute
+    notification:
+      events:
+      - stage4.financial-resolution.changed.v1
+      - stage3.payment.changed.v1
+      - stage3.sales-order.changed.v1
+      - stage4.adj.changed.v1
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage3.payment.changed.v1: Each payment whose persisted coverage changes through adjustment.
+        stage3.sales-order.changed.v1: The linked SO if its obligation or closure projection changes.
+        stage4.adj.changed.v1: The linked ADJ if its financial follow-up projection changes.
+        stage4.booth.changed.v1: The linked booth if its refund or remittance projection changes.
+  collectUnequalExchangePayment:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/collect-additional-payment
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.execute
+    notification:
+      events:
+      - stage4.financial-resolution.changed.v1
+      - stage3.payment.changed.v1
+      - stage3.sales-order.changed.v1
+      - stage4.adj.changed.v1
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage3.payment.changed.v1: The verified payment created by collection when represented by Stage 3 Payment.
+        stage3.sales-order.changed.v1: The linked SO if its obligation or closure projection changes.
+        stage4.adj.changed.v1: The linked ADJ whose verified payment clears the additional-payment gate.
+        stage4.booth.changed.v1: The linked booth if its authorized reconciliation projection changes.
+  listFinancialResolutionRelatedRecords:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/related
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printFinancialResolution:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listFinancialObligationCandidates:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/candidates/financial-obligations
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: financial_resolutions.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordSupplierFollowupContact:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/supplier-followups/{followup_id}/contact
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: supplier_followups.manage
+    notification:
+      events:
+      - stage4.supplier-followup.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  resolveSupplierFollowup:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/supplier-followups/{followup_id}/resolve
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: supplier_followups.resolve
+    notification:
+      events:
+      - stage4.supplier-followup.changed.v1
+      - stage2.purchase-order.changed.v1
+      - stage3.sales-order.changed.v1
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage2.purchase-order.changed.v1: The linked PO if the committed resolution changes its supplier commitment
+          projection using the verified Stage 2 disposition.
+        stage3.sales-order.changed.v1: The linked SO if its obligation or closure projection changes.
+        stage4.adj.changed.v1: The linked ADJ if its supplier follow-up projection changes.
+  listEvidenceCandidates:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/candidates/evidence
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: evidence.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findBoothOperationByKey:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booth-operations/by-key
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_operations.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readBoothOperation:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booth-operations/{operation_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_operations.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findAdjOperationByKey:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/adj-operations/by-key
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adj_operations.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readAdjOperation:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/adj-operations/{operation_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adj_operations.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findFinanceOperationByKey:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/finance-operations/by-key
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: finance_operations.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readFinanceOperation:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/finance-operations/{operation_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: finance_operations.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findProcurementOperationByKey:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/procurement-operations/by-key
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: repf.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readProcurementOperation:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/procurement-operations/{operation_id}
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: repf.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBooths:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createBooth:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.manage
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  readBooth:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  replaceBooth:
+    method: PUT
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.manage
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  submitBooth:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/submit
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.manage
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  approveBoothOperational:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/approve-operational
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.approve_operational
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  approveBoothFinancial:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/approve-financial
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.approve_financial
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  returnBoothForRevision:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/return
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.approve_operational
+    alternative_required_action: booths.approve_financial
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  reviseBooth:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/revise
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.manage
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  cancelBooth:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/cancel
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.manage
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  listBoothHistory:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/history
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothRelatedRecords:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/related
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printBooth:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothCheckouts:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_checkouts.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  prepareBoothCheckout:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_checkouts.prepare
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  readBoothCheckout:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts/{checkout_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_checkouts.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  matchBoothCheckoutAcknowledgment:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts/{checkout_id}/acknowledgments
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_checkouts.acknowledge
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  postBoothCheckout:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts/{checkout_id}/post
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_checkouts.post
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      - stage1.stock-lot.changed.v1
+      - stage1.internal-rf.changed.v1
+      - stage1.rf-reservation.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage1.stock-lot.changed.v1: Each source or destination lot changed by custody transfer.
+        stage1.internal-rf.changed.v1: The linked RF whose reserved quantities and fulfillment change.
+        stage1.rf-reservation.changed.v1: Each persisted RF reservation consumed by the checkout.
+  cancelBoothCheckout:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts/{checkout_id}/cancel
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_checkouts.prepare
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  printBoothCheckout:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/checkouts/{checkout_id}/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_checkouts.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothFloatMovements:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/float-movements
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_remittances.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordBoothFloatMovement:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/float-movements
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_remittances.manage
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  listBoothCounts:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/counts
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_counts.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordBoothClosingCount:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/counts
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_counts.record
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      - stage4.adj.changed.v1
+      - stage1.stock-lot.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage4.adj.changed.v1: Each linked damage or variance ADJ created by this count.
+        stage1.stock-lot.changed.v1: Each lot whose sale or issue availability changes through a damage hold.
+  listBoothReturns:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_returns.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  prepareBoothReturn:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_returns.prepare
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  matchBoothReturnAcknowledgment:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns/{return_id}/acknowledgments
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_returns.acknowledge
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  postBoothReturn:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns/{return_id}/post
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_returns.post
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      - stage1.stock-lot.changed.v1
+      - stage1.internal-rf.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage1.stock-lot.changed.v1: Each BOOTH and STOCKROOM lot changed by the verified transfer.
+        stage1.internal-rf.changed.v1: The linked RF only if the return commits a change to its fulfillment projection.
+          RF-08 closure emits separately at closeBooth.
+  cancelBoothReturn:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns/{return_id}/cancel
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_returns.prepare
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  printBoothReturn:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/returns/{return_id}/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_returns.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothRemittances:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/remittances
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_remittances.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordBoothRemittance:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/remittances
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_remittances.manage
+    alternative_required_action: booth_remittances.independent_verify
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  recordBoothCloseoutReview:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/closeout-review
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_remittances.review
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  closeBooth:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/close
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.close
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      - stage1.internal-rf.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage1.internal-rf.changed.v1: The linked RF only if RF-08 closure changes it.
+  listBoothEligibleStock:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/eligible-stock
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: booth_sales.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothSales:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/sales
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_sales.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordBoothLiveSale:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/sales
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_sales.record
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      - stage4.booth-sale.changed.v1
+      - stage1.stock-lot.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage4.booth-sale.changed.v1: The new live sale.
+        stage1.stock-lot.changed.v1: Each BOOTH lot debited by this sale.
+  readBoothSale:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/sales/{sale_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_sales.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printBoothSale:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/sales/{sale_id}/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_sales.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothManualOrBooks:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/manual-or-books
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_manual_or.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  allocateBoothManualOrBook:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/manual-or-books
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_manual_or.allocate
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  voidBoothManualOrReceipt:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/manual-or-books/{book_id}/void-receipt
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_manual_or.manage
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  reconcileBoothManualOrBook:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/manual-or-books/{book_id}/reconcile
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_manual_or.reconcile
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  recordBoothManualSale:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/booths/{booth_id}/manual-sales
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booth_manual_or.record_sale
+    notification:
+      events:
+      - stage4.booth.changed.v1
+      - stage4.booth-sale.changed.v1
+      - stage1.stock-lot.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage4.booth-sale.changed.v1: The new manual sale.
+        stage1.stock-lot.changed.v1: Each BOOTH lot debited by this sale.
+  listBoothCandidates:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/candidates/booths
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listInternalRfs:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/internal-rfs
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: rf.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createInternalRf:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/internal-rfs
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: rf.draft
+    notification:
+      events:
+      - stage1.internal-rf.changed.v1
+      when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+        no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+        queries for local pending intents.
+  replaceInternalRfDraft:
+    method: PUT
+    path: /api/v1/chapters/{chapter_id}/internal-rfs/{rf_id}
+    owner: Glenn
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Leader
+    required_action: rf.draft
+    notification:
+      events:
+      - stage1.internal-rf.changed.v1
+      when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+        no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+        queries for local pending intents.
+  listAdjs:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/adjs
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createAdj:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.manage
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  listClaimSourceCandidates:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/candidates/claim-sources
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readAdj:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  replaceAdj:
+    method: PUT
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.manage
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  listAdjHistory:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/history
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readAdjVersion:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/versions/{version}
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listAdjRelatedRecords:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/related
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printAdj:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  submitAdj:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/submit
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.manage
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  recordAdjInspection:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/inspection
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.inspect
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  recordAdjRecount:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/recount
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.recount
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  approveAdj:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/approvals
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.approve
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  returnAdjForRevision:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/return
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.approve
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  rejectAdj:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/reject
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.approve
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  reviseAdj:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/revise
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.manage
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  cancelAdj:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/cancel
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.manage
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  postAdj:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/post
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.post
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      - stage1.stock-lot.changed.v1
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage1.stock-lot.changed.v1: Each lot changed by resalable return, quarantine placement or approved variance
+          posting.
+        stage4.booth.changed.v1: The linked booth if its custody, variance or closure projection changes.
+  prepareAdjReplacementHandover:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/replacement-handover/prepare
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.handover
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  matchAdjReplacementAcknowledgment:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/replacement-handover/acknowledgments
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.handover
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  postAdjReplacementHandover:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/replacement-handover/post
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.handover
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      - stage1.stock-lot.changed.v1
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage1.stock-lot.changed.v1: Each eligible lot changed by the signed replacement deduction.
+        stage4.booth.changed.v1: The linked booth if its custody or close-out projection changes.
+  recordAdjQuarantineDisposition:
+    method: POST
+    path: /api/v1/chapters/{chapter_id}/adjs/{adj_id}/quarantine-dispositions
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: adjs.dispose_quarantine
+    notification:
+      events:
+      - stage4.adj.changed.v1
+      - stage1.stock-lot.changed.v1
+      - stage4.booth.changed.v1
+      when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+      co_emissions:
+        stage1.stock-lot.changed.v1: Each lot changed by quarantine clearance or disposal.
+        stage4.booth.changed.v1: The linked booth if its custody or close-out projection changes.
+action_duties:
+  alerts.read:
+  - INVENTORY
+  - DISPATCH
+  - PURCHASING
+  - BUDGET_APPROVER
+  - RECEIVING
+  - RF_APPROVER
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - BOOTH_CUSTODIAN
+  reports.finance.read:
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  reports.control.read:
+  - INVENTORY
+  - RECEIVING
+  - BUDGET_APPROVER
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  reports.booths.read:
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  financial_resolutions.read:
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  financial_resolutions.manage:
+  - FINANCE
+  financial_resolutions.approve:
+  - FINANCE
+  financial_resolutions.execute:
+  - FINANCE
+  supplier_followups.read:
+  - PURCHASING
+  - BUDGET_APPROVER
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  supplier_followups.manage:
+  - PURCHASING
+  - BUDGET_APPROVER
+  - CHAPTER_HEAD
+  supplier_followups.resolve:
+  - PURCHASING
+  - BUDGET_APPROVER
+  - CHAPTER_HEAD
+  adjs.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - INVENTORY
+  - DISPATCH
+  - FINANCE
+  - CHAPTER_HEAD
+  - BOOTH_CUSTODIAN
+  - INDEPENDENT_REVIEWER
+  adjs.manage:
+  - SALES_OFFICER
+  - INVENTORY
+  - BOOTH_CUSTODIAN
+  adjs.inspect:
+  - INVENTORY
+  adjs.recount:
+  - INVENTORY
+  - INDEPENDENT_REVIEWER
+  adjs.approve:
+  - COMMITTEE_REQUESTER
+  - RF_APPROVER
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - INVENTORY
+  - PURCHASING
+  - BUDGET_APPROVER
+  - RECEIVING
+  - DISPATCH
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  adjs.post:
+  - INVENTORY
+  - DISPATCH
+  adjs.handover:
+  - INVENTORY
+  - DISPATCH
+  adjs.dispose_quarantine:
+  - INVENTORY
+  - CHAPTER_HEAD
+  - FINANCE
+  evidence.read:
+  - INVENTORY
+  - RECEIVING
+  - DISPATCH
+  - RF_APPROVER
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - PURCHASING
+  - BUDGET_APPROVER
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  booth_operations.read:
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - INVENTORY
+  - DISPATCH
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  adj_operations.read:
+  - COMMITTEE_REQUESTER
+  - RF_APPROVER
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - INVENTORY
+  - PURCHASING
+  - BUDGET_APPROVER
+  - RECEIVING
+  - DISPATCH
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  finance_operations.read:
+  - SALES_OFFICER
+  - SALES_REVIEWER
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  repf.read:
+  - INVENTORY
+  - PURCHASING
+  - BUDGET_APPROVER
+  - CHAPTER_HEAD
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  booths.read:
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - INVENTORY
+  - DISPATCH
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  booths.manage:
+  - BOOTH_CUSTODIAN
+  booths.approve_operational:
+  - CHAPTER_HEAD
+  booths.approve_financial:
+  - FINANCE
+  booth_checkouts.read:
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - INVENTORY
+  - DISPATCH
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  booth_remittances.read:
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - INVENTORY
+  - DISPATCH
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  booth_checkouts.prepare:
+  - INVENTORY
+  - DISPATCH
+  booth_checkouts.acknowledge:
+  - BOOTH_CUSTODIAN
+  booth_checkouts.post:
+  - INVENTORY
+  - DISPATCH
+  booth_remittances.manage:
+  - FINANCE
+  rf.read:
+  - COMMITTEE_REQUESTER
+  - RF_APPROVER
+  - INVENTORY
+  - DISPATCH
+  rf.draft:
+  - COMMITTEE_REQUESTER
+  booth_sales.read:
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  booth_sales.record:
+  - BOOTH_CASHIER
+  - FINANCE
+  booth_manual_or.read:
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  booth_manual_or.allocate:
+  - FINANCE
+  booth_manual_or.manage:
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - FINANCE
+  booth_manual_or.reconcile:
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  booth_manual_or.record_sale:
+  - BOOTH_CUSTODIAN
+  - BOOTH_CASHIER
+  - FINANCE
+  booth_counts.read:
+  - INVENTORY
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  - FINANCE
+  booth_counts.record:
+  - INVENTORY
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  booth_returns.read:
+  - INVENTORY
+  - DISPATCH
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  - FINANCE
+  - BOOTH_CUSTODIAN
+  booth_returns.prepare:
+  - INVENTORY
+  - DISPATCH
+  booth_returns.acknowledge:
+  - INVENTORY
+  - DISPATCH
+  booth_returns.post:
+  - INVENTORY
+  - DISPATCH
+  booth_remittances.independent_verify:
+  - INDEPENDENT_REVIEWER
+  booth_remittances.review:
+  - FINANCE
+  - INDEPENDENT_REVIEWER
+  - CHAPTER_HEAD
+  booths.close:
+  - CHAPTER_HEAD
+  - FINANCE
+controlled_procedures:
+  recordPolicy:
+    input:
+      $ref: '#/components/schemas/RecordPolicyProcedure'
+    output:
+      $ref: '#/components/schemas/ControlledSetupResult'
+    transport: controlled-command-only; no HTTP route; executable command syntax belongs to later runtime implementation
+stage4_policies:
+  reference_series_booth:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/BoothReferenceSeriesPolicyValue'
+  reference_series_adj:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/AdjReferenceSeriesPolicyValue'
+  reference_series_rfnd:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/RfndReferenceSeriesPolicyValue'
+  booth_policy:
+    setting_key: booth_policy
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/BoothPolicyValue'
+  adj_operational_policy:
+    setting_key: adj_operational_policy
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/AdjOperationalPolicyValue'
+  adj_financial_policy:
+    setting_key: adj_financial_policy
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/AdjFinancialPolicyValue'
+reused_policies:
+  reference_series_is_ar:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/IssueReferenceSeriesPolicyValue'
+  reference_series_or:
+    setting_key: reference_series
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/OrReferenceSeriesPolicyValue'
+  payment_accounts:
+    setting_key: payment_accounts
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/PaymentAccountsPolicyValue'
+  price:
+    setting_key: price
+    subject_scope: variant
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/CataloguePricePolicyValue'
+  quantity_scale:
+    setting_key: quantity_scale
+    subject_scope: variant
+    ownership: operational
+    approval_owner: CHAPTER_HEAD
+    schema:
+      $ref: '#/components/schemas/CatalogueQuantityPolicyValue'
+  valuation_rounding:
+    setting_key: valuation_rounding
+    subject_scope: chapter
+    ownership: financial
+    approval_owner: FINANCE
+    schema:
+      $ref: '#/components/schemas/OpeningValuationPolicyValue'
+reference_series_policy_identity:
+  setting_key: reference_series
+  discriminator: value_schema_reference
+  subject_id: null
+  applicability_key:
+  - chapter_id
+  - setting_key
+  - subject_id
+  - value_schema_reference
+  families:
+    opening:
+      schema:
+        $ref: '#/components/schemas/OpeningReferencePolicyValue'
+      consumers:
+      - submitIpc
+      - postOpeningRm
+      - postReceivingReport
+      counter_scopes:
+      - IPC
+      - RM
+    internal_rf:
+      schema:
+        $ref: '#/components/schemas/RfReferenceSeriesPolicyValue'
+      consumers:
+      - submitInternalRf
+      counter_scopes:
+      - RF
+    actual_issue:
+      schema:
+        $ref: '#/components/schemas/IssueReferenceSeriesPolicyValue'
+      consumers:
+      - prepareActualIssue
+      - prepareBoothCheckout
+      - prepareBoothReturn
+      counter_scopes:
+      - IS_AR
+    repf:
+      schema:
+        $ref: '#/components/schemas/RepfReferenceSeriesPolicyValue'
+      consumers:
+      - submitRepf
+      counter_scopes:
+      - REPF
+    purchase_order:
+      schema:
+        $ref: '#/components/schemas/PoReferenceSeriesPolicyValue'
+      consumers:
+      - approvePurchaseOrder
+      counter_scopes:
+      - PO
+    donation_acknowledgment:
+      schema:
+        $ref: '#/components/schemas/DaReferenceSeriesPolicyValue'
+      consumers:
+      - acknowledgeDonation
+      counter_scopes:
+      - DA
+    sales_order:
+      schema:
+        $ref: '#/components/schemas/SoReferenceSeriesPolicyValue'
+      consumers:
+      - submitSalesOrder
+      counter_scopes:
+      - SO
+    customer_dr:
+      schema:
+        $ref: '#/components/schemas/DrReferenceSeriesPolicyValue'
+      consumers:
+      - prepareCustomerRelease
+      counter_scopes:
+      - DR
+    sales_invoice:
+      schema:
+        $ref: '#/components/schemas/SiReferenceSeriesPolicyValue'
+      consumers:
+      - issueSalesInvoice
+      counter_scopes:
+      - SI
+    official_receipt:
+      schema:
+        $ref: '#/components/schemas/OrReferenceSeriesPolicyValue'
+      consumers:
+      - verifyPaymentAndIssueOr
+      - recordBoothLiveSale
+      - collectUnequalExchangePayment
+      counter_scopes:
+      - OR
+    booth:
+      schema:
+        $ref: '#/components/schemas/BoothReferenceSeriesPolicyValue'
+      consumers:
+      - submitBooth
+      counter_scopes:
+      - BOOTH
+    adj:
+      schema:
+        $ref: '#/components/schemas/AdjReferenceSeriesPolicyValue'
+      consumers:
+      - submitAdj
+      counter_scopes:
+      - ADJ
+    refund:
+      schema:
+        $ref: '#/components/schemas/RfndReferenceSeriesPolicyValue'
+      consumers:
+      - executeFinancialResolution
+      counter_scopes:
+      - RFND
+  description: Extends Stage 1, Stage 2, and Stage 3 reference_series family identity additively with BOOTH, ADJ
+    (operational / CHAPTER_HEAD), and RFND (financial / FINANCE) while reusing IS_AR and OR.
+additive_evidence_purposes:
+- adj_claim_evidence
+- adj_inspection_evidence
+- adj_quarantine_disposition
+- adj_replacement_acknowledgment
+- adj_variance_count_sheet
+- booth_checkout_acknowledgment
+- booth_count_sheet
+- booth_manual_or
+- booth_remittance_proof
+- booth_return_acknowledgment
+- refund_execution_proof
+- supplier_followup_evidence
+internal_participants:
+  checkEvidenceBinding:
+    owner: Leader
+    public_http_route_permitted: false
+    public_readiness_token_route_permitted: false
+    dual_mode_purposes:
+    - booth_checkout_acknowledgment
+    - booth_return_acknowledgment
+    - adj_replacement_acknowledgment
+    standard_purposes:
+    - booth_manual_or
+    - booth_count_sheet
+    - booth_remittance_proof
+    - adj_claim_evidence
+    - adj_inspection_evidence
+    - adj_variance_count_sheet
+    - adj_quarantine_disposition
+    - refund_execution_proof
+    - supplier_followup_evidence
+    consumers:
+    - Efren booth checkout/return, manual outage, closing count, and remittance flows
+    - Efren ADJ claim, inspection, recount, replacement handover, and quarantine disposition flows
+    - Efren FinancialResolution refund execution proof
+    - Leader SupplierFollowup resolution proof
+    input:
+      $ref: '#/components/schemas/CheckEvidenceBindingInput'
+    output:
+      $ref: '#/components/schemas/CheckEvidenceBindingResult'
+    description: Reused verbatim from Stages 1-3. Internal synchronous participant with zero public HTTP readiness-token
+      or evidence-binding routes.
+  prepareAdjInventory:
+    owner: Efren
+    public_http_route_permitted: false
+    source_free_posting_permitted: false
+    callers:
+    - postAdj
+    - postAdjReplacementHandover
+    - recordAdjQuarantineDisposition
+    input:
+      $ref: '#/components/schemas/AdjInventoryInput'
+    output:
+      $ref: '#/components/schemas/AdjInventoryResult'
+    description: Lock ADJ, then affected STOCKROOM, BOOTH and QUARANTINE lots FOR UPDATE in deterministic order.
+      Commit source-bound exact ranges and once-only movements with the ADJ, receipt and outbox. Refresh ROP and
+      Connector A in the same transaction without reposting.
+  prepareBoothCheckoutInventory:
+    owner: Efren
+    reviewers:
+    - Glenn
+    - Leader
+    public_http_route_permitted: false
+    source_free_posting_permitted: false
+    caller: postBoothCheckout
+    input:
+      $ref: '#/components/schemas/BoothCheckoutInventoryInput'
+    output:
+      $ref: '#/components/schemas/BoothCheckoutInventoryResult'
+    lock_order:
+    - Booth
+    - BoothCheckout
+    - checkEvidenceBinding
+    - RF reservation consumption
+    - STOCKROOM USABLE lots FOR UPDATE
+    description: Recheck current approval, event, bound evidence and exact eligible RF reservations in the caller
+      transaction. Transfer the exact units once to the event BOOTH USABLE lots and commit immutable custody movements,
+      booth and RF history, the operation receipt and outbox atomically. The later notification slice defines the
+      committed event envelope and refresh operations.
+  postBoothSaleInventory:
+    owner: Efren
+    reviewers:
+    - Glenn
+    - Leader
+    public_http_route_permitted: false
+    source_free_posting_permitted: false
+    callers:
+    - recordBoothLiveSale
+    - recordBoothManualSale
+    lock_order:
+    - Booth
+    - BOOTH USABLE lots FOR UPDATE
+    input:
+      $ref: '#/components/schemas/BoothSaleInventoryInput'
+    output:
+      $ref: '#/components/schemas/BoothSaleInventoryResult'
+    description: Within the caller transaction lock booth then eligible lots in stable order, recheck holds, damage,
+      donor and permitted-use restrictions, and available quantity, and apply only the sale lines once as BOOTH
+      custody debits. A shortage rejects the whole sale. Stockroom has zero debits.
+  prepareBoothReturnInventory:
+    owner: Efren
+    reviewers:
+    - Glenn
+    - Leader
+    public_http_route_permitted: false
+    source_free_posting_permitted: false
+    caller: postBoothReturn
+    input:
+      $ref: '#/components/schemas/BoothReturnInventoryInput'
+    output:
+      $ref: '#/components/schemas/BoothReturnInventoryResult'
+    lock_order:
+    - Booth
+    - BoothReturn
+    - checkEvidenceBinding
+    - BOOTH USABLE lots FOR UPDATE
+    - STOCKROOM USABLE lots FOR UPDATE
+    description: Inside the caller transaction, recheck the current signed snapshot, count, exact ranges and remaining
+      usable custody. Transfer once from BOOTH to STOCKROOM USABLE, refresh ROP visibility, and commit immutable
+      movement, receipt and outbox atomically. Create no PO, DA or IPC receipt.
+  adjustPaymentCoverageForRefund:
+    owner: Efren
+    public_http_route_permitted: false
+    called_by:
+    - executeFinancialResolution
+    input:
+      $ref: '#/components/schemas/RefundCoverageInput'
+    output:
+      $ref: '#/components/schemas/RefundCoverageResult'
+    locks:
+    - FinancialResolution
+    - Payment
+    - PaymentCreditAllocation
+    - FinancialResolutionObligation
+    conflict: refund_exceeds_unconsumed_credit
+    original_or_history_immutable: true
+    description: Recompute all still-unconsumed coverage from the linked receipts and allocations under lock. Decrease
+      it once and persist an adjustment linked to the refund.
+  checkAndLinkSupplierCommitment:
+    owner: Leader
+    public_http_route_permitted: false
+    called_by:
+    - createSupplierFollowup
+    - resolveSupplierFollowup
+    input:
+      $ref: '#/components/schemas/SupplierCommitmentInput'
+    output:
+      $ref: '#/components/schemas/SupplierCommitmentResult'
+    locks:
+    - SupplierFollowup
+    - Repf
+    - PurchaseOrder
+    - ReceivingReport
+    description: Creation read-checks existing source commitments. Resolution locks and checks the live linked disposition
+      against authoritative Stage 2 records, verifies signed evidence, and links the result atomically. A claim
+      or note alone cannot satisfy the commitment.
+compatibility:
+  x-stage1-stage2-stage3-compatibility:
+    existing_operations_intact: true
+    additive_extensions_only:
+    - Stage 1 /evidence* and Stage 2/3 GET /candidates/evidence extended additively with 12 Stage 4 EvidencePurpose
+      values.
+    - Stage 3 /finance-operations/by-key and /finance-operations/{operation_id} extended additively with Stage 4
+      FinancialResolution operation names.
+    - Stage 2 /procurement-operations/by-key and /procurement-operations/{operation_id} extended additively with
+      Stage 4 SupplierFollowup operation names.
+    - Ticket 02 extends Stage 1 /internal-rfs* with purpose booth_checkout and its conditional booth link.
+    - Stage 4 extends GET /alerts, GET /reports/finance[/print], and GET /reports/control[/print] additively. Inventory
+      and Procurement reports carry forward unchanged.
+    forbidden_scope:
+    - Stage 5 full regression, multi-laptop presentation rehearsal, acceptance dossier assembly, and host/tunnel/restart
+      procedures.
+    - RPT-07 binary PDF generation and CSV export streaming routes.
+    - Public HTTP policy-mutation routes, public readiness-token routes, source-free public posting routes, and
+      public HTTP test-clock bypasses.
+  x-stage1-compatibility:
+    boothRfExtension:
+      owner: Glenn
+      operations:
+      - listInternalRfs
+      - createInternalRf
+      - replaceInternalRfDraft
+      resource:
+        $ref: '#/components/schemas/InternalRf'
+      same_chapter_approved_booth_required: true
+      event_must_match: true
+      allocation_queue: INV-09
+      reservation_basis: exact eligible lot intervals
+      signed_fulfillment: postBoothCheckout
+      ordinary_actual_issue_permitted: false
+      ordinary_actual_issue_blocked_operations:
+      - prepareActualIssue
+      - postActualIssue
+      shortage:
+        repf_kind: rf_shortage
+        funding: chapter_funded
+        buyer_deposit_permitted: false
+  x-stage3-compatibility:
+    financialObligationResolution:
+      owner: Efren
+      supplier_owner: Leader
+      stage3_view_preserved: true
+      trigger_operations:
+      - executeFinancialResolution
+      - collectUnequalExchangePayment
+      - resolveSupplierFollowup
+      from: pending_stage4_resolution
+      to: resolved
+      blocks_so_closure_when_pending: true
+      blocks_so_closure_when_resolved: false
+      settlement:
+        $ref: '#/components/schemas/FinancialObligationSettlement'
+      requires_all:
+        financial_resolution_status: executed
+        all_linked_supplier_followups_status: resolved
+        no_untracked_open_supplier_commitment: true
+      applies_to_closure:
+      - sales_order
+      - adj
+      transaction: Recheck both legs and all required links under the common source lock after either leg commits.
+        Preserve historical OR and Stage 3 obligation provenance.
+channel_conventions:
+  logical_chapter_channel: private-stage1.chapter.{chapter_id}
+  delivery_chapter_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+  delivery_session_channel: private-stage1.user.{user_id}
+  authorization_operations:
+  - authorizeSessionNotifications
+  - authorizeChapterNotifications
+  synthetic_alert_events_allowed: false
+committed_events:
+  stage4.booth.changed.v1:
+    schema: '#/$defs/booth'
+    subject_schema: Booth
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    read_operation: readBooth
+    read_action: booths.read
+    refresh_operations:
+    - readBooth
+    - listBooths
+    - listBoothCandidates
+    - listBoothHistory
+    - listBoothRelatedRecords
+    - printBooth
+    - listBoothCheckouts
+    - readBoothCheckout
+    - printBoothCheckout
+    - listBoothFloatMovements
+    - listBoothCounts
+    - listBoothReturns
+    - printBoothReturn
+    - listBoothRemittances
+    - listBoothEligibleStock
+    - listBoothSales
+    - listBoothManualOrBooks
+    - listInternalRfs
+    - readInternalRf
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+    - readBoothsReport
+    - printBoothsReport
+  stage4.booth-sale.changed.v1:
+    schema: '#/$defs/booth-sale'
+    subject_schema: BoothSale
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    read_operation: readBoothSale
+    read_action: booth_sales.read
+    refresh_operations:
+    - readBoothSale
+    - listBoothSales
+    - printBoothSale
+    - listBoothEligibleStock
+    - listBoothManualOrBooks
+    - listClaimSourceCandidates
+    - listBoothRelatedRecords
+    - listBoothRemittances
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+    - readBoothsReport
+    - printBoothsReport
+  stage4.adj.changed.v1:
+    schema: '#/$defs/adj'
+    subject_schema: Adj
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    read_operation: readAdj
+    read_action: adjs.read
+    refresh_operations:
+    - readAdj
+    - listAdjs
+    - listAdjHistory
+    - listAdjRelatedRecords
+    - printAdj
+    - listClaimSourceCandidates
+    - listBoothRelatedRecords
+    - listFinancialResolutionRelatedRecords
+    - listSupplierFollowups
+    - listBoothEligibleStock
+    - readBooth
+    - listBooths
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+    - readBoothsReport
+    - printBoothsReport
+  stage4.financial-resolution.changed.v1:
+    schema: '#/$defs/financial-resolution'
+    subject_schema: FinancialResolution
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    read_operation: readFinancialResolution
+    read_action: financial_resolutions.read
+    refresh_operations:
+    - readFinancialResolution
+    - listFinancialResolutions
+    - listFinancialResolutionHistory
+    - listFinancialResolutionRelatedRecords
+    - printFinancialResolution
+    - listFinancialObligationCandidates
+    - readAdj
+    - listAdjRelatedRecords
+    - readBooth
+    - listBoothRemittances
+    - readSalesOrder
+    - readSalesOrderFinancialSummary
+    - readPayment
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+    - readBoothsReport
+    - printBoothsReport
+  stage4.supplier-followup.changed.v1:
+    schema: '#/$defs/supplier-followup'
+    subject_schema: SupplierFollowup
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Leader
+    channel: chapter
+    read_operation: readSupplierFollowup
+    read_action: supplier_followups.read
+    refresh_operations:
+    - readSupplierFollowup
+    - listSupplierFollowups
+    - listSupplierFollowupHistory
+    - listAdjRelatedRecords
+    - readAdj
+    - listFinancialResolutionRelatedRecords
+    - listFinancialObligationCandidates
+    - readPurchaseOrder
+    - readSalesOrder
+    - readSalesOrderFinancialSummary
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+inherited_events:
+  stage1.actual-issue.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations: []
+  stage1.authority.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations: []
+  stage1.chapter-setup.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations:
+    - listOfficerAlerts
+  stage1.internal-rf.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations:
+    - listBoothCheckouts
+    - listBoothRelatedRecords
+    - listRfReservations
+    - readRfReservation
+    - listRfReservationHistory
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+  stage1.paper-evidence.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations:
+    - listEvidenceCandidates
+  stage1.reservation-preparation.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations: []
+  stage1.rf-reservation.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations: []
+  stage1.stock-lot.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations:
+    - listBoothEligibleStock
+    - readBoothsReport
+    - printBoothsReport
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+  stage2.purchase-order.changed.v1:
+    registry: ../stage2/events.yaml
+    refresh_operations:
+    - readSupplierFollowup
+    - listSupplierFollowups
+    - listFinancialObligationCandidates
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+  stage3.payment.changed.v1:
+    registry: ../stage3/events.yaml
+    refresh_operations:
+    - listClaimSourceCandidates
+    - listFinancialObligationCandidates
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+  stage3.sales-order.changed.v1:
+    registry: ../stage3/events.yaml
+    refresh_operations:
+    - listClaimSourceCandidates
+    - listFinancialObligationCandidates
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+compatibility_disposition:
+  uploadPaperEvidence:
+    events:
+    - stage1.paper-evidence.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readPaperEvidence:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  listPaperEvidenceVersions:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  replacePaperEvidence:
+    events:
+    - stage1.paper-evidence.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readPaperEvidenceVersion:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  retrievePaperEvidenceAttachment:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  listInternalRfs:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readInternalRf:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  replaceInternalRfDraft:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  submitInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  approveInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  returnInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  reviseInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  cancelInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    - stage1.rf-reservation.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  listInternalRfHistory:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  readInternalRfVersion:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  listInternalRfRelatedRecords:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  readInternalRfOperationResult:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  findInternalRfOperationResult:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  prepareRfReservation:
+    events:
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readRfReservationPreparation:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  commitRfReservation:
+    events:
+    - stage1.reservation-preparation.changed.v1
+    - stage1.rf-reservation.changed.v1
+    - stage1.internal-rf.changed.v1
+    - stage1.stock-lot.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  listRfReservations:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  readRfReservation:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  listRfReservationHistory:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  releaseRfReservation:
+    events:
+    - stage1.rf-reservation.changed.v1
+    - stage1.internal-rf.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.actual-issue.changed.v1
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  reallocateRfReservation:
+    events:
+    - stage1.rf-reservation.changed.v1
+    - stage1.internal-rf.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.actual-issue.changed.v1
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readRfAllocationReview:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  prepareActualIssue:
+    events:
+    - stage1.actual-issue.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents. Reject booth RFs with zero intent. Ordinary RFs retain Stage 1 behavior.
+  listActualIssues:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  postActualIssue:
+    events:
+    - stage1.actual-issue.changed.v1
+    - stage1.internal-rf.changed.v1
+    - stage1.rf-reservation.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents. Reject booth RFs with zero intent. Ordinary RFs retain Stage 1 behavior.
+  findProcurementOperationByKey:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readProcurementOperation:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listOfficerAlerts:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readControlReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printControlReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listEvidenceCandidates:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readSalesOrderFinancialSummary:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findFinanceOperationByKey:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readFinanceOperation:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readFinanceReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printFinanceReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+procedure_disposition:
+  recordPolicy:
+    events:
+    - stage1.chapter-setup.changed.v1
+    - stage1.authority.changed.v1
+    when: On a committed policy change, emit chapter setup for affected chapters. Retain private authority notices
+      only for users whose effective authority policies or limits change. Rejection, rollback and no-op emit nothing.
+derived_alerts:
+  booth_pending_approval:
+    record_kind: booth
+    read_operation: readBooth
+    responsible_duties:
+    - CHAPTER_HEAD
+    - FINANCE
+    trigger: pending_approval, operational_approved or financial_approved; only the officer duty of the remaining
+      eligible approval slot
+  booth_manual_or_reconciliation_pending:
+    record_kind: booth
+    read_operation: readBooth
+    responsible_duties:
+    - FINANCE
+    - INDEPENDENT_REVIEWER
+    trigger: Allocated manual OR book with unresolved missing numbers or without independent reconciliation, including
+      the unused tail
+  booth_open_variance_or_damage:
+    record_kind: booth
+    read_operation: readBooth
+    responsible_duties:
+    - INVENTORY
+    - CHAPTER_HEAD
+    - FINANCE
+    trigger: A current closure blocker is unresolved_damage_adj or unresolved_count_variance_adj
+  booth_remittance_discrepancy:
+    record_kind: booth
+    read_operation: readBooth
+    responsible_duties:
+    - FINANCE
+    trigger: A committed closing reconciliation has an unresolved nonzero cash_difference_php or gcash_difference_php,
+      independently; an approved resolution clears the alert
+  adj_pending_inspection_or_recount:
+    record_kind: adj
+    read_operation: readAdj
+    responsible_duties:
+    - INVENTORY
+    - INDEPENDENT_REVIEWER
+    trigger: Current material awaits claim inspection (INVENTORY) or variance recount (INVENTORY or INDEPENDENT_REVIEWER)
+  adj_pending_approval:
+    record_kind: adj
+    read_operation: readAdj
+    responsible_duties:
+    - INVENTORY
+    - FINANCE
+    - CHAPTER_HEAD
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - DISPATCH
+    - BOOTH_CUSTODIAN
+    - INDEPENDENT_REVIEWER
+    trigger: Current material is pending_approval; intersect the still-eligible approval slots with the recorded
+      branch route and actor independence
+  adj_variance_pending_second_approval:
+    record_kind: adj
+    read_operation: readAdj
+    responsible_duties:
+    - CHAPTER_HEAD
+    - FINANCE
+    - INDEPENDENT_REVIEWER
+    - SALES_OFFICER
+    - SALES_REVIEWER
+    - INVENTORY
+    - DISPATCH
+    - BOOTH_CUSTODIAN
+    trigger: A GOV-06 variance or damage ADJ is pending_second_approval; match only a remaining eligible slot, including
+      authorized independent fallback
+  refund_approved_pending_execution:
+    record_kind: financial_resolution
+    read_operation: readFinancialResolution
+    responsible_duties:
+    - FINANCE
+    trigger: Refund disbursement is approved_pending_execution and caller is currently eligible to execute independently
+  supplier_followup_pending:
+    record_kind: supplier_followup
+    read_operation: readSupplierFollowup
+    responsible_duties:
+    - PURCHASING
+    - BUDGET_APPROVER
+    - CHAPTER_HEAD
+    trigger: Supplier follow-up is open, including after contact, until resolved
+reports:
+  readFinanceReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/finance
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.finance.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printFinanceReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/finance/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.finance.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readControlReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/control
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: reports.control.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printControlReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/control/print
+    owner: Leader
+    ui_consumer: Glenn
+    reviewers:
+    - Efren
+    - Glenn
+    required_action: reports.control.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readBoothsReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/booths
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printBoothsReport:
+    method: GET
+    path: /api/v1/chapters/{chapter_id}/reports/booths/print
+    owner: Efren
+    ui_consumer: Glenn
+    reviewers:
+    - Glenn
+    - Leader
+    required_action: reports.booths.read
+    notification:
+      events: []
+      reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+reporting_boundaries:
+  binary_pdf_export_permitted: false
+  csv_export_permitted: false
+  deferred_requirement: RPT-07
+  description: Printable HTML /print views are covered in Tickets 02-07; binary PDF and CSV exports remain deferred
+    under RPT-07.
+human_review:
+  Efren: Pending actual combined review
+  Glenn: Pending actual combined review
+  Leader: Pending actual combined review
+requirement_trace:
+- requirements:
+  - BTH-01
+  - S2-10
+  - Connector E
+  contracts:
+  - createBooth
+  - approveBoothOperational
+  - approveBoothFinancial
+  - createInternalRf
+  coverage: Approved event terms and independent approvals before chapter-funded booth RF checkout.
+- requirements:
+  - BTH-02
+  - S2-11
+  - S2-12
+  - S2-13
+  - S2-18
+  - S2-19
+  - A-05
+  - A-11
+  contracts:
+  - postBoothCheckout
+  - prepareBoothCheckoutInventory
+  coverage: Signed actual issue immediately shifts exact reserved ranges into booth custody. Normal RF issue remains
+    inherited.
+- requirements:
+  - BTH-03
+  - BTH-04
+  - BTH-05
+  - ADD-05
+  - ADD-AC-07
+  - A-04
+  contracts:
+  - listBoothEligibleStock
+  - recordBoothLiveSale
+  - postBoothSaleInventory
+  coverage: Verify eligible approved-price sales and issue an OR, debit booth custody once and route uncovered demand
+    to inherited Track 1 SO.
+- requirements:
+  - BTH-06
+  - PAY-09
+  - ADD-AC-10
+  contracts:
+  - recordBoothFloatMovement
+  - recordBoothRemittance
+  - readFinanceReport
+  coverage: Reconcile float, sales, refunds, remittance and official GCash once and separately.
+- requirements:
+  - BTH-07
+  - S2-14
+  - S2-15
+  contracts:
+  - recordBoothClosingCount
+  coverage: Independently verify expected, usable, damaged and unexplained quantities against signed evidence.
+- requirements:
+  - BTH-08
+  - S2-16
+  - AC-05
+  contracts:
+  - postBoothReturn
+  - prepareBoothReturnInventory
+  coverage: Signed usable returns restore stockroom custody once. Checkout 100, sell 30, return 70 leaves booth
+    zero and stockroom down 30.
+- requirements:
+  - BTH-09
+  - BTH-10
+  - AC-06
+  - S2-17
+  - S4-02
+  - Connector G
+  - A-19
+  contracts:
+  - recordBoothClosingCount
+  - postBoothReturn
+  - closeBooth
+  coverage: Hold damage unavailable and link variance and damage ADJs while verified usable returns can post.
+- requirements:
+  - BTH-11
+  - BTH-12
+  - AC-18
+  contracts:
+  - allocateBoothManualOrBook
+  - recordBoothManualSale
+  - voidBoothManualOrReceipt
+  - reconcileBoothManualOrBook
+  coverage: Retain original receipt and sale time plus entry time. Reconcile spoiled, unused and missing numbers
+    and reject duplicate receipts or payments.
+- requirements:
+  - BTH-13
+  - S2-20
+  - S2-21
+  - S2-22
+  - Connector C
+  contracts:
+  - prepareBoothReturnInventory
+  - prepareAdjInventory
+  - readControlReport
+  coverage: Refresh balances and ROP after actual movement. Inherited procurement receives only uncovered net need
+    under chapter budget rules.
+- requirements:
+  - BTH-14
+  - S2-23
+  - GOV-07
+  - A-21
+  contracts:
+  - recordBoothCloseoutReview
+  - closeBooth
+  - listBoothRelatedRecords
+  coverage: Independent review and reconciled custody, damage and collections gate closure with linked history.
+- requirements:
+  - ADJ-01
+  - S2-08
+  - S2-09
+  - S4-01
+  - Connector F
+  - A-09
+  contracts:
+  - listClaimSourceCandidates
+  - createAdj
+  coverage: Track 1 requires OR and signed Customer DR. Track 2 uses booth OR. Preserve count and claim sources.
+- requirements:
+  - ADJ-02
+  - ADD-06
+  contracts:
+  - listClaimSourceCandidates
+  - submitAdj
+  - adj_operational_policy
+  coverage: Apply approved return windows and cumulative limits against genuine source lines.
+- requirements:
+  - ADJ-03
+  - INV-14
+  - S4-03
+  - S4-04
+  - A-16
+  - A-17
+  contracts:
+  - recordAdjInspection
+  - recordAdjRecount
+  coverage: Inspect before approval, recount independently, and distinguish resalable, unsalable nondefective and
+    defective quantities.
+- requirements:
+  - ADJ-04
+  - GOV-05
+  - GOV-06
+  - AC-17
+  - ADD-AC-08
+  - S4-05
+  - S4-06
+  - S4-07
+  - S4-12
+  - S4-13
+  - A-20
+  contracts:
+  - approveAdj
+  - returnAdjForRevision
+  - rejectAdj
+  - reviseAdj
+  coverage: Configured ordinary authority and dual independent variance authority with eligible overlap fallback.
+    Block preparer and custodian in every variance slot.
+- requirements:
+  - ADJ-05
+  - ADJ-06
+  - AC-13
+  - S4-08
+  - S4-09
+  - S4-10
+  - S4-11
+  contracts:
+  - postAdj
+  - prepareAdjInventory
+  - postAdjReplacementHandover
+  coverage: Restore inspected usable returns or quarantine defective goods. Deduct only eligible replacements at
+    signed handover.
+- requirements:
+  - ADJ-07
+  - PAY-10
+  - A-14
+  contracts:
+  - approveFinancialResolution
+  - executeFinancialResolution
+  - adjustPaymentCoverageForRefund
+  - collectUnequalExchangePayment
+  coverage: Separate refund authorization from actual execution, preserve OR history and verify extra payment before
+    release.
+- requirements:
+  - ADJ-08
+  - INV-13
+  - S4-14
+  - A-15
+  - A-18
+  contracts:
+  - createAdj
+  - recordAdjRecount
+  - postAdj
+  - prepareAdjInventory
+  coverage: Post approved source-linked variances once at the affected location, including later findings against
+    a locked opening baseline.
+- requirements:
+  - ADJ-09
+  contracts:
+  - recordAdjQuarantineDisposition
+  - supplier_followup_evidence
+  coverage: Require signed disposition for quarantine clearance, supplier return or disposal.
+- requirements:
+  - ADJ-10
+  - S4-15
+  - S4-16
+  - Connector A
+  contracts:
+  - prepareAdjInventory
+  - readControlReport
+  - resolveSupplierFollowup
+  coverage: Refresh ROP, reports and eligible allocation after one movement. Preserve pending stock, money and supplier
+    work.
+- requirements:
+  - PAY-11
+  - PAY-12
+  - AC-20
+  contracts:
+  - listFinancialObligationCandidates
+  - executeFinancialResolution
+  - checkAndLinkSupplierCommitment
+  - resolveSupplierFollowup
+  coverage: Settle funded cancellation by refund or credit reapplication and clear the obligation only after authoritative
+    supplier disposition.
+- requirements:
+  - DOC-01
+  - DOC-02
+  contracts:
+  - recordPolicy
+  - listBoothRelatedRecords
+  - listAdjRelatedRecords
+  - listFinancialResolutionRelatedRecords
+  coverage: Controlled references and related-record drill-down retain originals and source links.
+- requirements:
+  - DOC-03
+  - DOC-04
+  - DOC-05
+  contracts:
+  - createBooth
+  - submitBooth
+  - reviseBooth
+  - readAdjVersion
+  coverage: Validate fields and pointer errors, retain draft/history and obtain fresh approval for material revisions.
+- requirements:
+  - DOC-06
+  - DOC-07
+  - DOC-08
+  - TR-15
+  contracts:
+  - printBoothCheckout
+  - printBoothSale
+  - recordBoothManualSale
+  - matchBoothCheckoutAcknowledgment
+  - checkEvidenceBinding
+  coverage: Use protected print, preserve original external receipts and bind canvas or paper signatures to immutable
+    exact material.
+- requirements:
+  - DOC-09
+  - DOC-10
+  contracts:
+  - listBoothHistory
+  - listAdjHistory
+  - listFinancialResolutionHistory
+  coverage: Retain actors, reasons, archived versions and evidence under current authority.
+- requirements:
+  - DOC-11
+  - TR-10
+  - TR-11
+  - TR-12
+  contracts:
+  - findBoothOperationByKey
+  - findAdjOperationByKey
+  - findFinanceOperationByKey
+  - postBoothSaleInventory
+  coverage: Recheck eligibility and authority under source locks, commit atomically and replay only the authorized
+    receipt.
+- requirements:
+  - SEC-01
+  - SEC-02
+  - SEC-03
+  - TR-17
+  contracts:
+  - listEvidenceCandidates
+  - readAdj
+  - readControlReport
+  - stage4.adj.changed.v1
+  coverage: Inherit Stage 1 individual session, MFA and revocation controls and apply current chapter and duty to
+    reads, writes, attachments and refresh.
+- requirements:
+  - RPT-01
+  - RPT-03
+  - RPT-05
+  - RPT-06
+  contracts:
+  - listOfficerAlerts
+  - readFinanceReport
+  - printFinanceReport
+  - readBoothsReport
+  - printBoothsReport
+  - readControlReport
+  - printControlReport
+  coverage: Use current authorized alerts and source-linked, filtered query and print snapshots.
+downstream_scenarios:
+  booth-custody:
+    requirements:
+    - AC-05
+    - ADD-AC-07
+    worked_cases:
+    - stage4-02-postBoothCheckout
+    - stage4-03-AC-05-live-sale
+    - stage4-04-AC-05-post-return
+    - stage4-03-ADD-AC-07-oversale
+    verification: Check out 100, sell 30 and return 70 so booth custody is zero and stockroom is down 30. Exercise
+      RF and stock pickers and hand oversale to Track 1.
+  open-closeout:
+    requirements:
+    - AC-06
+    - ADD-AC-10
+    worked_cases:
+    - stage4-04-AC-06-post-return
+    - stage4-04-AC-06-close-blocked
+    - stage4-04-ADD-AC-10-reconciliation
+    verification: Post good returns while damage, variance or unremitted cash blocks closure. Reconcile float and
+      sales cash separately from GCash and link each blocker.
+  manual-outage:
+    requirements:
+    - AC-18
+    worked_cases:
+    - stage4-03-AC-18-manual-sale
+    - stage4-03-duplicate-paper
+    - stage4-03-duplicate-gcash
+    verification: Use separate paper receipt entry, retain original and entry times, reject duplicate receipts and
+      cross-chapter payment reuse, and reconcile void, missing and unused numbers.
+  ordinary-and-defective-claims:
+    requirements:
+    - AC-13
+    worked_cases:
+    - stage4-05-AC-13-track2-even-handover
+    - stage4-05-AC-13-track1-defect-quarantine
+    verification: Exercise both source types and reject duplicate or excess claims. Inspect before approval, quarantine
+      unsalable units and post signed replacements using both evidence modes.
+  variance-independence:
+    requirements:
+    - AC-17
+    - ADD-AC-08
+    worked_cases:
+    - stage4-05-AC-17-stockroom-post
+    - stage4-05-ADD-AC-08-overlap-approve-independent_co_approver
+    verification: Recount and post once. Reject preparer and custodian in every slot and require a second eligible
+      actor under duty overlap.
+  financial-settlement:
+    requirements:
+    - AC-20
+    - ADJ-07
+    worked_cases:
+    - stage4-06-AC-20-approve
+    - stage4-06-AC-20-execute
+    - stage4-06-AC-20-supplier-resolved
+    - stage4-06-unequal-collected
+    verification: Verify separate refund approval/execution, extra payment before replacement, and funded cancellation
+      staying open until money and linked supplier disposition settle.
+  authorized-queries-and-refresh:
+    requirements:
+    - RPT-01
+    - RPT-03
+    - RPT-05
+    - RPT-06
+    - SEC-03
+    - DOC-11
+    worked_cases:
+    - stage4-07-alerts-all
+    - stage4-07-booths-json
+    - booth-committed
+    verification: On authorized laptops compare filtered reports and print, refresh on reconnect, recover writes
+      as original actor and verify revoked access and searchable inputs.

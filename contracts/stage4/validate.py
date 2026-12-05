@@ -1432,6 +1432,124 @@ def validate_notifications(root, document, operations, http_cases, dereference, 
     return len(agreement["examples"]), rejections
 
 
+HANDOFF_REQUIREMENTS = {
+    f"{prefix}-{number:02}"
+    for prefix, numbers in {
+        "BTH": range(1, 15), "ADJ": range(1, 11), "PAY": range(9, 13),
+        "GOV": range(5, 8), "INV": (13, 14), "DOC": range(1, 12), "SEC": (1, 2, 3),
+        "RPT": (1, 3, 5, 6), "ADD": (5, 6), "TR": (10, 11, 12, 15, 17),
+        "AC": (5, 6, 13, 17, 18, 20), "ADD-AC": (7, 8, 10),
+        "S2": range(8, 24), "S4": range(1, 17), "A": (4, 5, 9, 11, *range(14, 22)),
+    }.items()
+    for number in numbers
+} | {f"Connector {letter}" for letter in "EFGAC"}
+
+HANDOFF_SCENARIOS = {
+    "booth-custody", "open-closeout", "manual-outage", "ordinary-and-defective-claims",
+    "variance-independence", "financial-settlement", "authorized-queries-and-refresh",
+}
+
+
+def handoff_inventory(document, events, operations, participants):
+    people = ("Efren", "Glenn", "Leader")
+    public = {}
+    for operation_id, (pointer, operation) in operations.items():
+        encoded_path, method = pointer.removeprefix("#/paths/").rsplit("/", 1)
+        path = encoded_path.replace("~1", "/").replace("~0", "~")
+        resource = path.split("/{chapter_id}/", 1)[1]
+        if resource.startswith("internal-rfs") or operation_id == "listBoothEligibleStock":
+            owner = "Glenn"
+        elif resource.startswith(("supplier-followups", "procurement-operations", "reports/control")) or resource in {
+            "alerts", "candidates/evidence",
+        }:
+            owner = "Leader"
+        else:
+            owner = "Efren"
+        public[operation_id] = {
+            "method": method.upper(),
+            "path": path,
+            "owner": owner,
+            "ui_consumer": "Glenn",
+            "reviewers": [person for person in people if person != owner],
+            "required_action": operation["x-required-action"],
+            **{key.removeprefix("x-").replace("-", "_"): operation[key]
+               for key in ("x-alternative-required-action",) if key in operation},
+            "notification": events["operation_disposition"][operation_id],
+        }
+    return {
+        "http_operations": public,
+        "action_duties": document["x-stage4-action-duties"],
+        "controlled_procedures": document["x-controlled-procedures"],
+        "stage4_policies": document["x-stage4-policy-values"],
+        "reused_policies": document["x-stage1-stage3-reused-policy-values"],
+        "reference_series_policy_identity": document["x-reference-series-policy-identity"],
+        "additive_evidence_purposes": sorted(STAGE4_DUAL_MODE_EVIDENCE_PURPOSES | STAGE4_STANDARD_EVIDENCE_PURPOSES),
+        "internal_participants": participants,
+        "compatibility": {key: value for key, value in document.items() if key.endswith("-compatibility")},
+        "channel_conventions": events["channel_conventions"],
+        "committed_events": events["definitions"],
+        "inherited_events": events["inherited_events"],
+        "compatibility_disposition": events["compatibility_disposition"],
+        "procedure_disposition": events["procedure_disposition"],
+        "derived_alerts": document["x-stage4-officer-alerts"],
+        "reports": {key: value for key, value in public.items() if "/reports/" in value["path"]},
+        "reporting_boundaries": document["x-stage4-deferred-reporting"],
+        "human_review": dict.fromkeys(people, "Pending actual combined review"),
+    }
+
+
+def handoff_tables(manifest):
+    return [
+        "| Downstream scenario | Required runtime and browser evidence |",
+        "| --- | --- |",
+        *(f"| {name} | {entry['verification']} |" for name, entry in manifest["downstream_scenarios"].items()),
+        "| Reviewer | Status |",
+        "| --- | --- |",
+        *(f"| {person} | {status} |" for person, status in manifest["human_review"].items()),
+    ]
+
+
+def check_handoff(manifest, summary, expected, case_names):
+    if manifest.keys() != expected.keys() | {"requirement_trace", "downstream_scenarios"}:
+        raise ValueError("Handoff sections differ from the combined inventory")
+    for section, value in expected.items():
+        if manifest[section] != value:
+            raise ValueError(f"Handoff parity drift in {section}")
+    targets = set().union(*(expected[key].keys() for key in (
+        "http_operations", "internal_participants", "controlled_procedures", "stage4_policies",
+        "reused_policies", "committed_events", "inherited_events", "derived_alerts",
+    ))) | set(expected["additive_evidence_purposes"])
+    traced = set()
+    for row in manifest["requirement_trace"]:
+        requirements = row["requirements"]
+        if (not requirements or len(set(requirements)) != len(requirements) or traced.intersection(requirements)
+                or not row["coverage"].strip() or not row["contracts"] or set(row["contracts"]) - targets):
+            raise ValueError(f"Invalid requirement trace for {requirements}")
+        traced.update(requirements)
+    if traced != HANDOFF_REQUIREMENTS:
+        raise ValueError(f"Handoff requirement coverage drift: {sorted(traced ^ HANDOFF_REQUIREMENTS)}")
+    scenarios = manifest["downstream_scenarios"]
+    if scenarios.keys() != HANDOFF_SCENARIOS:
+        raise ValueError("Handoff downstream scenario coverage drift")
+    for name, scenario in scenarios.items():
+        if (not scenario["verification"].strip()
+                or not scenario["requirements"] or set(scenario["requirements"]) - traced
+                or not scenario["worked_cases"] or set(scenario["worked_cases"]) - case_names):
+            raise ValueError(f"Unresolved downstream trace for {name}")
+    if [line for line in summary.splitlines() if line.startswith("|")] != handoff_tables(manifest):
+        raise ValueError("Handoff Markdown scenarios or review status drift")
+
+
+def check_handoff_scope(document):
+    for path, item in document["paths"].items():
+        for operation in item.values():
+            for response in operation.get("responses", {}).values():
+                if "$ref" in response:
+                    response = document["components"]["responses"][response["$ref"].rsplit("/", 1)[1]]
+                if response.get("content", {}).keys() & {"application/pdf", "text/csv", "application/csv"}:
+                    raise ValueError(f"Binary export response outside Stage 4 scope: {path}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--invalid-example", action="store_true")
@@ -2304,6 +2422,13 @@ def main():
         root, document, operations, http_cases, dereference, args.invalid_example
     )
     checked += notification_examples
+    events = read_anchor_free_yaml(root / "events.yaml")
+    manifest = read_anchor_free_yaml(root / "handoff.yaml")
+    summary = (root / "handoff.md").read_text(encoding="utf-8")
+    inventory = handoff_inventory(document, events, operations, participants)
+    case_names = names | {case["name"] for case in events["examples"]}
+    check_handoff_scope(document)
+    check_handoff(manifest, summary, inventory, case_names)
     print(
         "Versions: "
         + ", ".join(
@@ -2314,7 +2439,7 @@ def main():
         f"PASS OpenAPI 3.1.1; local references; {len(operations)} operations; "
         f"{len(procedures)} controlled procedures; {len(stage4_policies)} Stage 4 policies; "
         f"{len(reused_policies)} reused policies; {len(participants)} internal participants; "
-        f"{len(names)} worked cases; {checked} schema/example checks"
+        f"{len(names)} worked cases; {checked} schema/example checks; handoff parity"
     )
 
     if args.invalid_example:
@@ -2327,6 +2452,18 @@ def main():
                 rejections.append(f"{probe_label}: {err}")
             else:
                 raise ValueError(f"Invalid-example probe unexpectedly passed: {probe_label}")
+
+        for section in ("http_operations", "internal_participants", "stage4_policies", "committed_events",
+                        "derived_alerts", "reports", "requirement_trace", "downstream_scenarios", "human_review"):
+            run_structural_probe(
+                lambda: check_handoff(dict(manifest, **{section: {}}), summary, inventory, case_names),
+                f"missing handoff {section}",
+            )
+        run_structural_probe(
+            lambda: check_handoff(manifest, summary.replace("Pending actual combined review", "Approved"),
+                                  inventory, case_names),
+            "unverified human sign-off",
+        )
 
         booth_report = deepcopy(http_cases["stage4-07-booths-json"]["response"]["body"])
         booth = booth_report["booths"][0]
