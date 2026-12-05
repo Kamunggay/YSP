@@ -79,6 +79,13 @@ class RequisitionIssueService
                 ->first();
 
             if ($rf) {
+                if (strtolower((string) ($rf->purpose ?: 'internal_use')) === 'booth_checkout') {
+                    throw new ContractException(409, 'state_conflict', 'Booth checkout RFs must be fulfilled through signed booth checkout instead of ordinary actual issue.', [
+                        'failed_intent_committed' => false,
+                        'current' => null,
+                        'setup_blockers' => [],
+                    ]);
+                }
                 InternalRfLine::where('rf_id', $rf->id)->orderBy('id')->lockForUpdate()->get();
             }
 

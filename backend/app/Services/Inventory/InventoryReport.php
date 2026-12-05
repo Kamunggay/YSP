@@ -83,7 +83,7 @@ final class InventoryReport
             }
             $variant = $variants->get($lot->variant_id);
             $condition = match (strtolower($lot->condition)) {
-                'quarantine', 'quarantined' => 'quarantined',
+                'quarantine', 'quarantined', 'damaged' => 'quarantined',
                 'rejected' => 'rejected',
                 default => 'usable',
             };

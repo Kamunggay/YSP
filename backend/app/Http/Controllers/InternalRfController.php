@@ -3,13 +3,17 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\ContractException;
+use App\Http\Requests\OpeningDraftInput;
+use App\Models\Booth;
 use App\Models\IdempotencyRecord;
 use App\Models\InternalRf;
 use App\Models\InternalRfVersion;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Inventory\InternalRfService;
+use App\Services\Shared\SnapshotPage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class InternalRfController extends Controller
@@ -21,43 +25,121 @@ class InternalRfController extends Controller
     public function listInternalRfs(Request $request, string $chapterId): JsonResponse
     {
         $allowedStatuses = ['draft', 'submitted', 'approved', 'returned', 'canceled'];
-        $status = $request->query('status');
+        $allowedPurposes = ['internal_use', 'booth_checkout'];
+        $selectors = OpeningDraftInput::selectors($request, [
+            'limit', 'cursor', 'status', 'requesting_unit_id', 'purpose', 'booth_id', 'event_id',
+        ]);
+
+        $limit = 25;
+        if (isset($selectors['limit'])) {
+            $parsedLimit = filter_var($selectors['limit'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100]]);
+            if ($parsedLimit === false) {
+                throw new ContractException(400, 'invalid_selector', 'limit must be an integer between 1 and 100.');
+            }
+            $limit = $parsedLimit;
+        }
+
+        $status = $selectors['status'] ?? null;
         if ($status !== null && ! in_array($status, $allowedStatuses, true)) {
-            return response()->json([
-                'error' => ['code' => 'invalid_filter', 'message' => "Invalid status filter '{$status}'."],
-            ], 400, ['Cache-Control' => 'no-store']);
+            throw new ContractException(400, 'invalid_selector', "Invalid status filter '{$status}'.");
         }
 
-        $query = InternalRf::where('chapter_id', $chapterId)->with('lines');
-
-        if ($status !== null) {
-            $query->where('status', $status);
-        }
-        if ($request->filled('fulfillment')) {
-            $query->where('fulfillment_status', $request->query('fulfillment'));
-        }
-        if ($request->filled('requester_id')) {
-            $query->where('requester_user_id', $request->query('requester_id'));
-        }
-        if ($request->filled('requesting_unit_id')) {
-            $query->where('requesting_unit_id', $request->query('requesting_unit_id'));
-        }
-        if ($request->filled('event_id')) {
-            $query->where('event_id', $request->query('event_id'));
+        $purpose = $selectors['purpose'] ?? null;
+        if ($purpose !== null && ! in_array($purpose, $allowedPurposes, true)) {
+            throw new ContractException(400, 'invalid_selector', "Invalid purpose filter '{$purpose}'.");
         }
 
+        $unitId = isset($selectors['requesting_unit_id'])
+            ? OpeningDraftInput::requireUuid($selectors['requesting_unit_id'], 'requesting_unit_id')
+            : null;
+        $boothId = isset($selectors['booth_id'])
+            ? OpeningDraftInput::requireUuid($selectors['booth_id'], 'booth_id')
+            : null;
+        $eventId = isset($selectors['event_id'])
+            ? OpeningDraftInput::requireUuid($selectors['event_id'], 'event_id')
+            : null;
+
+        /** @var ChapterAuthority $authority */
         $authority = $request->attributes->get(ChapterAuthority::class);
-        $rfs = $query->orderByDesc('created_at')->get()->filter(fn (InternalRf $rf) => $authority->canReadRf($rf));
-        $data = $rfs->map(fn (InternalRf $rf) => $this->rfService->formatRf($rf))->values();
 
-        return response()->json([
-            'data' => $data,
-            'page' => [
-                'has_more' => false,
-                'next_cursor' => null,
-                'total_elements' => $data->count(),
-            ],
-        ], 200, ['Cache-Control' => 'no-store']);
+        return DB::transaction(function () use ($request, $authority, $chapterId, $status, $purpose, $unitId, $boothId, $eventId, $limit, $selectors): JsonResponse {
+            if ($unitId !== null && ! DB::table('chapter_organizational_units')
+                ->where('chapter_id', $chapterId)
+                ->where('id', $unitId)
+                ->whereNull('ended_at')
+                ->lock('for share')
+                ->exists()) {
+                throw new ContractException(404, 'resource_not_found', 'Resource not found.');
+            }
+
+            if ($eventId !== null && ! DB::table('chapter_events')
+                ->where('chapter_id', $chapterId)
+                ->where('id', $eventId)
+                ->lock('for share')
+                ->exists()) {
+                throw new ContractException(404, 'resource_not_found', 'Resource not found.');
+            }
+
+            if ($boothId !== null && ! Booth::where('chapter_id', $chapterId)
+                ->whereKey($boothId)
+                ->sharedLock()
+                ->exists()) {
+                throw new ContractException(404, 'resource_not_found', 'Booth not found.');
+            }
+
+            $query = InternalRf::where('chapter_id', $chapterId)->with('lines');
+
+            if ($status !== null) {
+                $query->where('status', $status);
+            }
+            if ($unitId !== null) {
+                $query->where('requesting_unit_id', $unitId);
+            }
+            if ($eventId !== null) {
+                $query->where('event_id', $eventId);
+            }
+            if ($boothId !== null) {
+                $query->where('booth_id', $boothId);
+            }
+            if ($purpose !== null) {
+                $query->whereIn('purpose', $purpose === 'booth_checkout'
+                    ? ['booth_checkout', 'BOOTH_CHECKOUT']
+                    : ['internal_use', 'INTERNAL_USE']);
+            }
+
+            $rfs = $query->orderByDesc('created_at')->orderBy('id')->sharedLock()->get()
+                ->filter(fn (InternalRf $rf): bool => $authority->canReadRf($rf))
+                ->values();
+
+            $data = $rfs->map(fn (InternalRf $rf): array => $this->rfService->formatRf($rf))->all();
+
+            return SnapshotPage::response(
+                $request,
+                $chapterId,
+                'internal_rfs',
+                [
+                    'status' => $status,
+                    'requesting_unit_id' => $unitId,
+                    'purpose' => $purpose,
+                    'booth_id' => $boothId,
+                    'event_id' => $eventId,
+                ],
+                $limit,
+                $selectors['cursor'] ?? null,
+                $data,
+                max(1, (int) $authority->chapter->version),
+                array_map(fn (array $row): array => [
+                    $row['id'],
+                    $row['version'],
+                    $row['material_version'],
+                    $row['progress_version'],
+                    $row['status'],
+                    $row['purpose'],
+                    $row['booth_id'] ?? null,
+                    $row['event_id'] ?? null,
+                ], $data),
+            );
+        });
     }
 
     public function createInternalRf(Request $request, string $chapterId): JsonResponse

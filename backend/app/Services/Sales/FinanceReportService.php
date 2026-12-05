@@ -19,7 +19,10 @@ use App\Models\PolicyRecord;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Services\Authority\ChapterAuthority;
+use App\Services\Inventory\AdjAndFinanceHistoryReadService;
 use App\Services\Shared\BcMath;
+use App\Services\Stage4\BoothReconciliationDataSourceInterface;
+use App\Services\Stage4\Stage4HistoryDataSourceInterface;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 
@@ -217,6 +220,48 @@ final class FinanceReportService
             'orders' => $orderRows,
             'collections_by_channel' => array_values($channelAgg),
             'collections_by_payment_account' => array_values($accountAgg),
+        ];
+    }
+
+    /**
+     * Build Stage 4 FinanceReport extending Stage 3 collections with Booth totals,
+     * FinancialResolutions (approval vs execution), and Stage 3->4 obligations.
+     *
+     * @return array<string, mixed>
+     */
+    public function buildStage4Report(
+        Request $request,
+        ?BoothReconciliationDataSourceInterface $reconcileSource = null,
+        ?Stage4HistoryDataSourceInterface $historySource = null,
+    ): array {
+        $base = $this->build($request);
+        $fromManila = CarbonImmutable::parse($base['date_from'], 'Asia/Manila')->startOfDay()->utc();
+        $untilManila = CarbonImmutable::parse($base['date_to'], 'Asia/Manila')->addDay()->startOfDay()->utc();
+
+        $boothSummary = app(BoothReconciliationReadService::class)->projectChapterBoothsSummary(
+            $base['chapter_id'],
+            $fromManila,
+            $untilManila,
+            lock: true,
+            source: $reconcileSource,
+        );
+        $settlements = app(AdjAndFinanceHistoryReadService::class)->projectFinancialResolutionsAndObligations(
+            $base['chapter_id'],
+            $fromManila,
+            $untilManila,
+            source: $historySource,
+        );
+
+        return [
+            ...$base,
+            'booth_reconciliation_deferred_to_stage4' => false,
+            'business_timezone' => 'Asia/Manila',
+            'financial_resolutions' => $settlements['financial_resolutions'],
+            'financial_obligations' => $settlements['financial_obligations'],
+            'booth_sales_totals' => $boothSummary['booth_sales_totals'],
+            'booth_executed_refunds_php' => $boothSummary['booth_executed_refunds_php'],
+            'booth_verified_cash_remittances_php' => $boothSummary['booth_verified_cash_remittances_php'],
+            'booth_verified_gcash_remittances_php' => $boothSummary['booth_verified_gcash_remittances_php'],
         ];
     }
 
