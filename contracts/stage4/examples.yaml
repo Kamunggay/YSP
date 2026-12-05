@@ -7979,36 +7979,6 @@ cases:
         error:
           code: operation_not_found
           message: Operation receipt was not found for this actor and chapter.
-  - name: stage4-01-finance-operation-by-key-200
-    operationId: findFinanceOperationByKey
-    request:
-      path:
-        chapter_id: 60000000-0000-4000-8000-000000000001
-      query:
-        operation_name: executeFinancialResolution
-        action_key: 41000000-0000-4000-8000-000000000403
-    response:
-      status: '200'
-      body:
-        data:
-          operation_id: 4c000000-0000-4000-8000-000000000001
-          chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000003
-          operation_name: executeFinancialResolution
-          action_key: 41000000-0000-4000-8000-000000000403
-          resource_kind: financial_resolution
-          resource_id: d3000000-0000-4000-8000-000000000001
-          committed_version: 3
-          committed_material_version: null
-          status_code: 200
-          committed_at: '2026-12-04T07:10:00.000000Z'
-          outcome: committed
-          result:
-            resource_id: d3000000-0000-4000-8000-000000000001
-            reference_number: CEBRFND-2026-000001
-            status: executed
-            version: 3
-            material_version: null
   - name: stage4-01-finance-operation-by-key-404
     operationId: findFinanceOperationByKey
     request:
@@ -8024,64 +7994,6 @@ cases:
         error:
           code: operation_not_found
           message: Operation receipt was not found for this actor and chapter.
-  - name: stage4-01-finance-operation-read-200
-    operationId: readFinanceOperation
-    request:
-      path:
-        chapter_id: 60000000-0000-4000-8000-000000000001
-        operation_id: 4c000000-0000-4000-8000-000000000001
-    response:
-      status: '200'
-      body:
-        data:
-          operation_id: 4c000000-0000-4000-8000-000000000001
-          chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000003
-          operation_name: executeFinancialResolution
-          action_key: 41000000-0000-4000-8000-000000000403
-          resource_kind: financial_resolution
-          resource_id: d3000000-0000-4000-8000-000000000001
-          committed_version: 3
-          committed_material_version: null
-          status_code: 200
-          committed_at: '2026-12-04T07:10:00.000000Z'
-          outcome: committed
-          result:
-            resource_id: d3000000-0000-4000-8000-000000000001
-            reference_number: CEBRFND-2026-000001
-            status: executed
-            version: 3
-            material_version: null
-  - name: stage4-01-procurement-operation-by-key-200
-    operationId: findProcurementOperationByKey
-    request:
-      path:
-        chapter_id: 60000000-0000-4000-8000-000000000001
-      query:
-        operation_name: resolveSupplierFollowup
-        action_key: 41000000-0000-4000-8000-000000000404
-    response:
-      status: '200'
-      body:
-        data:
-          operation_id: 4f000000-0000-4000-8000-000000000001
-          chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000005
-          operation_name: resolveSupplierFollowup
-          action_key: 41000000-0000-4000-8000-000000000404
-          resource_kind: supplier_followup
-          resource_id: d4000000-0000-4000-8000-000000000001
-          committed_version: 2
-          committed_material_version: null
-          status_code: 200
-          committed_at: '2026-12-04T07:20:00.000000Z'
-          outcome: committed
-          result:
-            resource_id: d4000000-0000-4000-8000-000000000001
-            reference_number: null
-            status: resolved
-            version: 2
-            material_version: null
   - name: stage4-01-procurement-operation-by-key-404
     operationId: findProcurementOperationByKey
     request:
@@ -8097,34 +8009,6 @@ cases:
         error:
           code: operation_not_found
           message: Operation receipt was not found for this actor and chapter.
-  - name: stage4-01-procurement-operation-read-200
-    operationId: readProcurementOperation
-    request:
-      path:
-        chapter_id: 60000000-0000-4000-8000-000000000001
-        operation_id: 4f000000-0000-4000-8000-000000000001
-    response:
-      status: '200'
-      body:
-        data:
-          operation_id: 4f000000-0000-4000-8000-000000000001
-          chapter_id: 60000000-0000-4000-8000-000000000001
-          actor_id: 10000000-0000-4000-8000-000000000005
-          operation_name: resolveSupplierFollowup
-          action_key: 41000000-0000-4000-8000-000000000404
-          resource_kind: supplier_followup
-          resource_id: d4000000-0000-4000-8000-000000000001
-          committed_version: 2
-          committed_material_version: null
-          status_code: 200
-          committed_at: '2026-12-04T07:20:00.000000Z'
-          outcome: committed
-          result:
-            resource_id: d4000000-0000-4000-8000-000000000001
-            reference_number: null
-            status: resolved
-            version: 2
-            material_version: null
   - name: stage4-02-listBooths
     operationId: listBooths
     request:
@@ -12580,6 +12464,2090 @@ cases:
               actor_id: 63000000-0000-4000-8000-000000000008
               approved_at: '2026-12-05T02:00:00.000000Z'
               material_version: 1
+  - name: stage4-06-AC-20-create
+    operationId: createFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      body:
+        source_kind: financial_obligation
+        adj_id: null
+        obligation_id: d6000000-0000-4000-8000-000000000005
+        resolution_mode: refund_disbursement
+        amount_php: '750.00'
+        reason: Settle the verified source amount.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003e8
+    response:
+      status: '201'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000014
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: 1
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          resolution_mode: refund_disbursement
+          amount_php: '750.00'
+          reason: Settle the verified source amount.
+          so_id: d6000000-0000-4000-8000-000000000004
+          booth_id: null
+          status: pending_finance_approval
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: null
+          approved_at: null
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    actor_id: d6000000-0000-4000-8000-000000000001
+  - name: stage4-06-AC-20-approve
+    operationId: approveFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000014
+      body:
+        expected_version: 1
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003e9
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000014
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 2
+          material_version: 1
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          resolution_mode: refund_disbursement
+          amount_php: '750.00'
+          reason: Settle the verified source amount.
+          so_id: d6000000-0000-4000-8000-000000000004
+          booth_id: null
+          status: approved_pending_execution
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    before: stage4-06-AC-20-create
+    actor_id: d6000000-0000-4000-8000-000000000002
+  - name: stage4-06-AC-20-execute
+    operationId: executeFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000014
+      body:
+        expected_version: 2
+        disbursement_source: chapter_treasury
+        disbursement_channel: gcash
+        booth_id: null
+        disbursed_at: '2026-12-05T08:00:00.000000Z'
+        refund_execution_proof:
+          evidence_id: d6000000-0000-4000-8000-0000000000c8
+          version_id: d6000000-0000-4000-8000-0000000000c9
+          attachments:
+          - attachment_id: d6000000-0000-4000-8000-0000000000ca
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003ea
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000014
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          resolution_mode: refund_disbursement
+          amount_php: '750.00'
+          reason: Settle the verified source amount.
+          so_id: d6000000-0000-4000-8000-000000000004
+          booth_id: null
+          status: executed
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: d6000000-0000-4000-8000-000000000002
+          executed_at: '2026-12-05T08:00:00.000000Z'
+          refund:
+            material:
+              resolution_id: d6000000-0000-4000-8000-000000000014
+              amount_php: '750.00'
+              disbursement_source: chapter_treasury
+              disbursement_channel: gcash
+              booth_id: null
+              disbursed_at: '2026-12-05T08:00:00.000000Z'
+            refund_reference: CEBRFND-2026-000200
+            refund_execution_proof:
+              evidence_id: d6000000-0000-4000-8000-0000000000c8
+              version_id: d6000000-0000-4000-8000-0000000000c9
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-0000000000ca
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          credit: null
+          payment: null
+    before: stage4-06-AC-20-approve
+    actor_id: d6000000-0000-4000-8000-000000000002
+    financial_facts:
+      unconsumed_credit_php: '750.00'
+      original_or_ids:
+      - d6000000-0000-4000-8000-0000000000cf
+      resulting_original_or_ids:
+      - d6000000-0000-4000-8000-0000000000cf
+      open_booth_cash_php: null
+      booth_status: null
+      reconciliation_case: null
+  - name: stage4-06-booth-create
+    operationId: createFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      body:
+        source_kind: adj
+        adj_id: d6000000-0000-4000-8000-000000000016
+        obligation_id: null
+        resolution_mode: refund_disbursement
+        amount_php: '500.00'
+        reason: Settle the verified source amount.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003eb
+    response:
+      status: '201'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000015
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: 1
+          source_kind: adj
+          adj_id: d6000000-0000-4000-8000-000000000016
+          obligation_id: null
+          resolution_mode: refund_disbursement
+          amount_php: '500.00'
+          reason: Settle the verified source amount.
+          so_id: null
+          booth_id: 64000000-0000-4000-8000-000000000040
+          status: pending_finance_approval
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: null
+          approved_at: null
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    actor_id: d6000000-0000-4000-8000-000000000001
+  - name: stage4-06-booth-approve
+    operationId: approveFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000015
+      body:
+        expected_version: 1
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003ec
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000015
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 2
+          material_version: 1
+          source_kind: adj
+          adj_id: d6000000-0000-4000-8000-000000000016
+          obligation_id: null
+          resolution_mode: refund_disbursement
+          amount_php: '500.00'
+          reason: Settle the verified source amount.
+          so_id: null
+          booth_id: 64000000-0000-4000-8000-000000000040
+          status: approved_pending_execution
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    before: stage4-06-booth-create
+    actor_id: d6000000-0000-4000-8000-000000000002
+  - name: stage4-06-booth-execute
+    operationId: executeFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000015
+      body:
+        expected_version: 2
+        disbursement_source: booth_cash
+        disbursement_channel: cash
+        booth_id: 64000000-0000-4000-8000-000000000040
+        disbursed_at: '2026-12-05T08:00:00.000000Z'
+        refund_execution_proof:
+          evidence_id: d6000000-0000-4000-8000-0000000000d2
+          version_id: d6000000-0000-4000-8000-0000000000d3
+          attachments:
+          - attachment_id: d6000000-0000-4000-8000-0000000000d4
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003ed
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000015
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          source_kind: adj
+          adj_id: d6000000-0000-4000-8000-000000000016
+          obligation_id: null
+          resolution_mode: refund_disbursement
+          amount_php: '500.00'
+          reason: Settle the verified source amount.
+          so_id: null
+          booth_id: 64000000-0000-4000-8000-000000000040
+          status: executed
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: d6000000-0000-4000-8000-000000000002
+          executed_at: '2026-12-05T08:00:00.000000Z'
+          refund:
+            material:
+              resolution_id: d6000000-0000-4000-8000-000000000015
+              amount_php: '500.00'
+              disbursement_source: booth_cash
+              disbursement_channel: cash
+              booth_id: 64000000-0000-4000-8000-000000000040
+              disbursed_at: '2026-12-05T08:00:00.000000Z'
+            refund_reference: CEBRFND-2026-000210
+            refund_execution_proof:
+              evidence_id: d6000000-0000-4000-8000-0000000000d2
+              version_id: d6000000-0000-4000-8000-0000000000d3
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-0000000000d4
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          credit: null
+          payment: null
+    before: stage4-06-booth-approve
+    actor_id: d6000000-0000-4000-8000-000000000002
+    financial_facts:
+      unconsumed_credit_php: '500.00'
+      original_or_ids:
+      - d6000000-0000-4000-8000-0000000000d9
+      resulting_original_or_ids:
+      - d6000000-0000-4000-8000-0000000000d9
+      open_booth_cash_php: '4500.00'
+      booth_status: closing_in_progress
+      reconciliation_case: stage4-04-ADD-AC-10-reconciliation
+  - name: stage4-06-unequal-create
+    operationId: createFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      body:
+        source_kind: adj
+        adj_id: d5000000-0000-4000-8000-000000000022
+        obligation_id: null
+        resolution_mode: additional_payment_collection
+        amount_php: '10.00'
+        reason: Settle the verified source amount.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003ee
+    response:
+      status: '201'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000017
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: 1
+          source_kind: adj
+          adj_id: d5000000-0000-4000-8000-000000000022
+          obligation_id: null
+          resolution_mode: additional_payment_collection
+          amount_php: '10.00'
+          reason: Settle the verified source amount.
+          so_id: null
+          booth_id: null
+          status: pending_finance_approval
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: null
+          approved_at: null
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    actor_id: d6000000-0000-4000-8000-000000000001
+  - name: stage4-06-unequal-approve
+    operationId: approveFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000017
+      body:
+        expected_version: 1
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003ef
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000017
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 2
+          material_version: 1
+          source_kind: adj
+          adj_id: d5000000-0000-4000-8000-000000000022
+          obligation_id: null
+          resolution_mode: additional_payment_collection
+          amount_php: '10.00'
+          reason: Settle the verified source amount.
+          so_id: null
+          booth_id: null
+          status: approved_pending_execution
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    before: stage4-06-unequal-create
+    actor_id: d6000000-0000-4000-8000-000000000002
+  - name: stage4-06-unequal-collected
+    operationId: collectUnequalExchangePayment
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000017
+      body:
+        expected_version: 2
+        amount_php: '10.00'
+        channel: gcash
+        received_at: '2026-12-05T08:00:00.000000Z'
+        payment_account_id: d6000000-0000-4000-8000-000000000052
+        channel_transaction_reference: GCASH-EXCHANGE-2026-84
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f0
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000017
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          source_kind: adj
+          adj_id: d5000000-0000-4000-8000-000000000022
+          obligation_id: null
+          resolution_mode: additional_payment_collection
+          amount_php: '10.00'
+          reason: Settle the verified source amount.
+          so_id: null
+          booth_id: null
+          status: executed
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: d6000000-0000-4000-8000-000000000002
+          executed_at: '2026-12-05T08:00:00.000000Z'
+          refund: null
+          credit: null
+          payment:
+            payment_id: d6000000-0000-4000-8000-000000000050
+            official_receipt_id: d6000000-0000-4000-8000-000000000051
+            official_receipt_reference: CEBOR-2026-000084
+    before: stage4-06-unequal-approve
+    actor_id: d6000000-0000-4000-8000-000000000002
+    financial_facts:
+      actual_payment_verified: true
+      prior_global_references: []
+      adj_case: stage4-05-additional-payment-missing
+  - name: stage4-06-credit-create
+    operationId: createFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      body:
+        source_kind: financial_obligation
+        adj_id: null
+        obligation_id: d6000000-0000-4000-8000-000000000019
+        resolution_mode: credit_reapplication
+        amount_php: '240.00'
+        reason: Settle the verified source amount.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f1
+    response:
+      status: '201'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000018
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: 1
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000019
+          resolution_mode: credit_reapplication
+          amount_php: '240.00'
+          reason: Settle the verified source amount.
+          so_id: d6000000-0000-4000-8000-00000000001a
+          booth_id: null
+          status: pending_finance_approval
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: null
+          approved_at: null
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    actor_id: d6000000-0000-4000-8000-000000000001
+  - name: stage4-06-credit-approve
+    operationId: approveFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000018
+      body:
+        expected_version: 1
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f2
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000018
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 2
+          material_version: 1
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000019
+          resolution_mode: credit_reapplication
+          amount_php: '240.00'
+          reason: Settle the verified source amount.
+          so_id: d6000000-0000-4000-8000-00000000001a
+          booth_id: null
+          status: approved_pending_execution
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    before: stage4-06-credit-create
+    actor_id: d6000000-0000-4000-8000-000000000002
+  - name: stage4-06-credit-execute
+    operationId: executeFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000018
+      body:
+        expected_version: 2
+        target_so_id: d6000000-0000-4000-8000-00000000001b
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f3
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000018
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000019
+          resolution_mode: credit_reapplication
+          amount_php: '240.00'
+          reason: Settle the verified source amount.
+          so_id: d6000000-0000-4000-8000-00000000001a
+          booth_id: null
+          status: executed
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: d6000000-0000-4000-8000-000000000002
+          executed_at: '2026-12-05T08:00:00.000000Z'
+          refund: null
+          credit:
+            target_so_id: d6000000-0000-4000-8000-00000000001b
+            credit_allocation_id: d6000000-0000-4000-8000-00000000001c
+          payment: null
+    before: stage4-06-credit-approve
+    actor_id: d6000000-0000-4000-8000-000000000002
+  - name: stage4-06-rejection-create
+    operationId: createFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      body:
+        source_kind: adj
+        adj_id: d6000000-0000-4000-8000-00000000001e
+        obligation_id: null
+        resolution_mode: refund_disbursement
+        amount_php: '50.00'
+        reason: Settle the verified source amount.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f4
+    response:
+      status: '201'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-00000000001d
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: 1
+          source_kind: adj
+          adj_id: d6000000-0000-4000-8000-00000000001e
+          obligation_id: null
+          resolution_mode: refund_disbursement
+          amount_php: '50.00'
+          reason: Settle the verified source amount.
+          so_id: null
+          booth_id: null
+          status: pending_finance_approval
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: null
+          approved_at: null
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    actor_id: d6000000-0000-4000-8000-000000000001
+  - name: stage4-06-rejected
+    operationId: rejectFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-00000000001d
+      body:
+        expected_version: 1
+        reason: Claim did not match the payout record.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f5
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-00000000001d
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 2
+          material_version: 1
+          source_kind: adj
+          adj_id: d6000000-0000-4000-8000-00000000001e
+          obligation_id: null
+          resolution_mode: refund_disbursement
+          amount_php: '50.00'
+          reason: Settle the verified source amount.
+          so_id: null
+          booth_id: null
+          status: rejected
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: null
+          approved_at: null
+          rejection_reason: Claim did not match the payout record.
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+    before: stage4-06-rejection-create
+    actor_id: d6000000-0000-4000-8000-000000000002
+  - name: stage4-06-AC-20-supplier-open
+    operationId: createSupplierFollowup
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      body:
+        kind: funded_cancellation_commitment
+        adj_id: null
+        quarantine_lot_id: null
+        obligation_id: d6000000-0000-4000-8000-000000000005
+        repf_id: d6000000-0000-4000-8000-000000000006
+        po_id: d6000000-0000-4000-8000-000000000007
+        reason: Document the linked supplier obligation.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f6
+    response:
+      status: '201'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000028
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: 1
+          kind: funded_cancellation_commitment
+          adj_id: null
+          quarantine_lot_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          repf_id: d6000000-0000-4000-8000-000000000006
+          po_id: d6000000-0000-4000-8000-000000000007
+          reason: Document the linked supplier obligation.
+          status: open
+          prepared_by: d6000000-0000-4000-8000-000000000003
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          last_contact: null
+          resolution: null
+    actor_id: d6000000-0000-4000-8000-000000000003
+  - name: stage4-06-AC-20-supplier-contact
+    operationId: recordSupplierFollowupContact
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        followup_id: d6000000-0000-4000-8000-000000000028
+      body:
+        expected_version: 1
+        status: supplier_contacted
+        notes: Supplier confirmed the next step.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f7
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000028
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 2
+          material_version: 1
+          kind: funded_cancellation_commitment
+          adj_id: null
+          quarantine_lot_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          repf_id: d6000000-0000-4000-8000-000000000006
+          po_id: d6000000-0000-4000-8000-000000000007
+          reason: Document the linked supplier obligation.
+          status: supplier_contacted
+          prepared_by: d6000000-0000-4000-8000-000000000003
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          last_contact: Supplier confirmed the next step.
+          resolution: null
+    before: stage4-06-AC-20-supplier-open
+    actor_id: d6000000-0000-4000-8000-000000000003
+  - name: stage4-06-AC-20-supplier-resolved
+    operationId: resolveSupplierFollowup
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        followup_id: d6000000-0000-4000-8000-000000000028
+      body:
+        expected_version: 2
+        disposition: po_canceled
+        rm_id: null
+        supplier_followup_evidence:
+          evidence_id: d6000000-0000-4000-8000-000000000154
+          version_id: d6000000-0000-4000-8000-000000000155
+          attachments:
+          - attachment_id: d6000000-0000-4000-8000-000000000156
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        reason: Signed disposition checked against the linked procurement records.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f8
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000028
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          kind: funded_cancellation_commitment
+          adj_id: null
+          quarantine_lot_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          repf_id: d6000000-0000-4000-8000-000000000006
+          po_id: d6000000-0000-4000-8000-000000000007
+          reason: Document the linked supplier obligation.
+          status: resolved
+          prepared_by: d6000000-0000-4000-8000-000000000003
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          last_contact: Supplier confirmed the next step.
+          resolution:
+            material:
+              kind: funded_cancellation_commitment
+              adj_id: null
+              quarantine_lot_id: null
+              obligation_id: d6000000-0000-4000-8000-000000000005
+              repf_id: d6000000-0000-4000-8000-000000000006
+              po_id: d6000000-0000-4000-8000-000000000007
+              followup_id: d6000000-0000-4000-8000-000000000028
+              disposition: po_canceled
+              rm_id: null
+              reason: Signed disposition checked against the linked procurement records.
+            supplier_followup_evidence:
+              evidence_id: d6000000-0000-4000-8000-000000000154
+              version_id: d6000000-0000-4000-8000-000000000155
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-000000000156
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            resolved_by: d6000000-0000-4000-8000-000000000003
+            resolved_at: '2026-12-05T08:00:00.000000Z'
+    before: stage4-06-AC-20-supplier-contact
+    actor_id: d6000000-0000-4000-8000-000000000003
+    financial_facts:
+      live_disposition: po_canceled
+      live_repf_id: d6000000-0000-4000-8000-000000000006
+      live_po_id: d6000000-0000-4000-8000-000000000007
+      live_rm_id: null
+  - name: stage4-06-defective-open
+    operationId: createSupplierFollowup
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      body:
+        kind: defective_return_claim
+        adj_id: d5000000-0000-4000-8000-000000000016
+        quarantine_lot_id: d5000000-0000-4000-8000-000000000068
+        obligation_id: null
+        repf_id: null
+        po_id: d6000000-0000-4000-8000-00000000002b
+        reason: Document the linked supplier obligation.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003f9
+    response:
+      status: '201'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000029
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 1
+          material_version: 1
+          kind: defective_return_claim
+          adj_id: d5000000-0000-4000-8000-000000000016
+          quarantine_lot_id: d5000000-0000-4000-8000-000000000068
+          obligation_id: null
+          repf_id: null
+          po_id: d6000000-0000-4000-8000-00000000002b
+          reason: Document the linked supplier obligation.
+          status: open
+          prepared_by: d6000000-0000-4000-8000-000000000003
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          last_contact: null
+          resolution: null
+    actor_id: d6000000-0000-4000-8000-000000000003
+  - name: stage4-06-defective-contact
+    operationId: recordSupplierFollowupContact
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        followup_id: d6000000-0000-4000-8000-000000000029
+      body:
+        expected_version: 1
+        status: supplier_contacted
+        notes: Supplier confirmed the next step.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003fa
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000029
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 2
+          material_version: 1
+          kind: defective_return_claim
+          adj_id: d5000000-0000-4000-8000-000000000016
+          quarantine_lot_id: d5000000-0000-4000-8000-000000000068
+          obligation_id: null
+          repf_id: null
+          po_id: d6000000-0000-4000-8000-00000000002b
+          reason: Document the linked supplier obligation.
+          status: supplier_contacted
+          prepared_by: d6000000-0000-4000-8000-000000000003
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          last_contact: Supplier confirmed the next step.
+          resolution: null
+    before: stage4-06-defective-open
+    actor_id: d6000000-0000-4000-8000-000000000003
+  - name: stage4-06-defective-resolved
+    operationId: resolveSupplierFollowup
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        followup_id: d6000000-0000-4000-8000-000000000029
+      body:
+        expected_version: 2
+        disposition: supplier_replacement_received
+        rm_id: d6000000-0000-4000-8000-00000000002a
+        supplier_followup_evidence:
+          evidence_id: d6000000-0000-4000-8000-000000000155
+          version_id: d6000000-0000-4000-8000-000000000156
+          attachments:
+          - attachment_id: d6000000-0000-4000-8000-000000000157
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        reason: Signed disposition checked against the linked procurement records.
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-0000000003fb
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000029
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          kind: defective_return_claim
+          adj_id: d5000000-0000-4000-8000-000000000016
+          quarantine_lot_id: d5000000-0000-4000-8000-000000000068
+          obligation_id: null
+          repf_id: null
+          po_id: d6000000-0000-4000-8000-00000000002b
+          reason: Document the linked supplier obligation.
+          status: resolved
+          prepared_by: d6000000-0000-4000-8000-000000000003
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          last_contact: Supplier confirmed the next step.
+          resolution:
+            material:
+              kind: defective_return_claim
+              adj_id: d5000000-0000-4000-8000-000000000016
+              quarantine_lot_id: d5000000-0000-4000-8000-000000000068
+              obligation_id: null
+              repf_id: null
+              po_id: d6000000-0000-4000-8000-00000000002b
+              followup_id: d6000000-0000-4000-8000-000000000029
+              disposition: supplier_replacement_received
+              rm_id: d6000000-0000-4000-8000-00000000002a
+              reason: Signed disposition checked against the linked procurement records.
+            supplier_followup_evidence:
+              evidence_id: d6000000-0000-4000-8000-000000000155
+              version_id: d6000000-0000-4000-8000-000000000156
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-000000000157
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            resolved_by: d6000000-0000-4000-8000-000000000003
+            resolved_at: '2026-12-05T08:00:00.000000Z'
+    before: stage4-06-defective-contact
+    actor_id: d6000000-0000-4000-8000-000000000003
+    financial_facts:
+      live_disposition: supplier_replacement_received
+      live_repf_id: null
+      live_po_id: d6000000-0000-4000-8000-00000000002b
+      live_rm_id: d6000000-0000-4000-8000-00000000002a
+  - name: stage4-06-approved-visible
+    operationId: readFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000014
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000014
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 2
+          material_version: 1
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          resolution_mode: refund_disbursement
+          amount_php: '750.00'
+          reason: Settle the verified source amount.
+          so_id: d6000000-0000-4000-8000-000000000004
+          booth_id: null
+          status: approved_pending_execution
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: null
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+  - name: stage4-06-executed-visible
+    operationId: readFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000014
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000014
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          resolution_mode: refund_disbursement
+          amount_php: '750.00'
+          reason: Settle the verified source amount.
+          so_id: d6000000-0000-4000-8000-000000000004
+          booth_id: null
+          status: executed
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: d6000000-0000-4000-8000-000000000002
+          executed_at: '2026-12-05T08:00:00.000000Z'
+          refund:
+            material:
+              resolution_id: d6000000-0000-4000-8000-000000000014
+              amount_php: '750.00'
+              disbursement_source: chapter_treasury
+              disbursement_channel: gcash
+              booth_id: null
+              disbursed_at: '2026-12-05T08:00:00.000000Z'
+            refund_reference: CEBRFND-2026-000200
+            refund_execution_proof:
+              evidence_id: d6000000-0000-4000-8000-0000000000c8
+              version_id: d6000000-0000-4000-8000-0000000000c9
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-0000000000ca
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          credit: null
+          payment: null
+  - name: stage4-06-financial-register
+    operationId: listFinancialResolutions
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        source_kind: financial_obligation
+        resolution_mode: refund_disbursement
+        status: executed
+        so_id: d6000000-0000-4000-8000-000000000004
+    response:
+      status: '200'
+      body:
+        data:
+        - id: d6000000-0000-4000-8000-000000000014
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          resolution_mode: refund_disbursement
+          amount_php: '750.00'
+          reason: Settle the verified source amount.
+          so_id: d6000000-0000-4000-8000-000000000004
+          booth_id: null
+          status: executed
+          prepared_by: d6000000-0000-4000-8000-000000000001
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          approved_by: d6000000-0000-4000-8000-000000000002
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          rejection_reason: null
+          executed_by: d6000000-0000-4000-8000-000000000002
+          executed_at: '2026-12-05T08:00:00.000000Z'
+          refund:
+            material:
+              resolution_id: d6000000-0000-4000-8000-000000000014
+              amount_php: '750.00'
+              disbursement_source: chapter_treasury
+              disbursement_channel: gcash
+              booth_id: null
+              disbursed_at: '2026-12-05T08:00:00.000000Z'
+            refund_reference: CEBRFND-2026-000200
+            refund_execution_proof:
+              evidence_id: d6000000-0000-4000-8000-0000000000c8
+              version_id: d6000000-0000-4000-8000-0000000000c9
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-0000000000ca
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          credit: null
+          payment: null
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-06-supplier-register
+    operationId: listSupplierFollowups
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        kind: funded_cancellation_commitment
+        status: resolved
+        po_id: d6000000-0000-4000-8000-000000000007
+        obligation_id: d6000000-0000-4000-8000-000000000005
+    response:
+      status: '200'
+      body:
+        data:
+        - id: d6000000-0000-4000-8000-000000000028
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          kind: funded_cancellation_commitment
+          adj_id: null
+          quarantine_lot_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          repf_id: d6000000-0000-4000-8000-000000000006
+          po_id: d6000000-0000-4000-8000-000000000007
+          reason: Document the linked supplier obligation.
+          status: resolved
+          prepared_by: d6000000-0000-4000-8000-000000000003
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          last_contact: Supplier confirmed the next step.
+          resolution:
+            material:
+              kind: funded_cancellation_commitment
+              adj_id: null
+              quarantine_lot_id: null
+              obligation_id: d6000000-0000-4000-8000-000000000005
+              repf_id: d6000000-0000-4000-8000-000000000006
+              po_id: d6000000-0000-4000-8000-000000000007
+              followup_id: d6000000-0000-4000-8000-000000000028
+              disposition: po_canceled
+              rm_id: null
+              reason: Signed disposition checked against the linked procurement records.
+            supplier_followup_evidence:
+              evidence_id: d6000000-0000-4000-8000-000000000154
+              version_id: d6000000-0000-4000-8000-000000000155
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-000000000156
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            resolved_by: d6000000-0000-4000-8000-000000000003
+            resolved_at: '2026-12-05T08:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-06-supplier-detail
+    operationId: readSupplierFollowup
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        followup_id: d6000000-0000-4000-8000-000000000028
+    response:
+      status: '200'
+      body:
+        data:
+          id: d6000000-0000-4000-8000-000000000028
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          version: 3
+          material_version: 1
+          kind: funded_cancellation_commitment
+          adj_id: null
+          quarantine_lot_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          repf_id: d6000000-0000-4000-8000-000000000006
+          po_id: d6000000-0000-4000-8000-000000000007
+          reason: Document the linked supplier obligation.
+          status: resolved
+          prepared_by: d6000000-0000-4000-8000-000000000003
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          last_contact: Supplier confirmed the next step.
+          resolution:
+            material:
+              kind: funded_cancellation_commitment
+              adj_id: null
+              quarantine_lot_id: null
+              obligation_id: d6000000-0000-4000-8000-000000000005
+              repf_id: d6000000-0000-4000-8000-000000000006
+              po_id: d6000000-0000-4000-8000-000000000007
+              followup_id: d6000000-0000-4000-8000-000000000028
+              disposition: po_canceled
+              rm_id: null
+              reason: Signed disposition checked against the linked procurement records.
+            supplier_followup_evidence:
+              evidence_id: d6000000-0000-4000-8000-000000000154
+              version_id: d6000000-0000-4000-8000-000000000155
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-000000000156
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            resolved_by: d6000000-0000-4000-8000-000000000003
+            resolved_at: '2026-12-05T08:00:00.000000Z'
+  - name: stage4-06-financial-history
+    operationId: listFinancialResolutionHistory
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000014
+    response:
+      status: '200'
+      body:
+        data:
+        - version: 3
+          actor_id: d6000000-0000-4000-8000-000000000002
+          recorded_at: '2026-12-05T08:00:00.000000Z'
+          action: executeFinancialResolution
+          status: executed
+          reason: null
+        - version: 2
+          actor_id: d6000000-0000-4000-8000-000000000002
+          recorded_at: '2026-12-05T08:00:00.000000Z'
+          action: approveFinancialResolution
+          status: approved_pending_execution
+          reason: null
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-06-supplier-history
+    operationId: listSupplierFollowupHistory
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        followup_id: d6000000-0000-4000-8000-000000000028
+    response:
+      status: '200'
+      body:
+        data:
+        - version: 3
+          actor_id: d6000000-0000-4000-8000-000000000003
+          recorded_at: '2026-12-05T08:00:00.000000Z'
+          action: resolveSupplierFollowup
+          status: resolved
+          reason: Signed disposition checked against the linked procurement records.
+        - version: 2
+          actor_id: d6000000-0000-4000-8000-000000000003
+          recorded_at: '2026-12-05T08:00:00.000000Z'
+          action: recordSupplierFollowupContact
+          status: supplier_contacted
+          reason: null
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-06-financial-related
+    operationId: listFinancialResolutionRelatedRecords
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000014
+    response:
+      status: '200'
+      body:
+        data:
+        - kind: sales_order
+          id: d6000000-0000-4000-8000-000000000004
+          label: CEBSO-2026-000085
+        - kind: supplier_followup
+          id: d6000000-0000-4000-8000-000000000028
+          label: Funded cancellation
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-06-financial-print
+    operationId: printFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000014
+    response:
+      status: '200'
+      body: <html><body>Executed refund CEBRFND-2026-000200</body></html>
+      media_type: text/html
+      headers:
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
+        X-Content-Type-Options: nosniff
+  - name: stage4-06-obligation-candidates
+    operationId: listFinancialObligationCandidates
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        kind: funded_so_cancellation
+        so_id: d6000000-0000-4000-8000-000000000004
+    response:
+      status: '200'
+      body:
+        data:
+        - obligation_id: d6000000-0000-4000-8000-000000000005
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          so_id: d6000000-0000-4000-8000-000000000004
+          so_line_id: null
+          status: pending_stage4_resolution
+          kind: funded_so_cancellation
+          amount_php: '750.00'
+          or_ids:
+          - d6000000-0000-4000-8000-0000000000cf
+          repf_id: d6000000-0000-4000-8000-000000000006
+          po_id: d6000000-0000-4000-8000-000000000007
+          linked_demand_canceled: true
+          blocks_so_closure: true
+          read_only_in_stage3: true
+          reason: Buyer balance and open supplier commitment require settlement.
+          created_at: '2026-12-05T08:00:00.000000Z'
+          so_reference: CEBSO-2026-000085
+          buyer_label: Example buyer
+        page:
+          next_cursor: null
+          snapshot_version: 1
+  - name: stage4-06-AC-20-execute-findFinanceOperationByKey
+    operationId: findFinanceOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: executeFinancialResolution
+        action_key: d6000000-0000-4000-8000-0000000003ea
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007ee
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000002
+          operation_name: executeFinancialResolution
+          action_key: d6000000-0000-4000-8000-0000000003ea
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-000000000014
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000014
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 3
+            material_version: 1
+            source_kind: financial_obligation
+            adj_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            resolution_mode: refund_disbursement
+            amount_php: '750.00'
+            reason: Settle the verified source amount.
+            so_id: d6000000-0000-4000-8000-000000000004
+            booth_id: null
+            status: executed
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: d6000000-0000-4000-8000-000000000002
+            approved_at: '2026-12-05T08:00:00.000000Z'
+            rejection_reason: null
+            executed_by: d6000000-0000-4000-8000-000000000002
+            executed_at: '2026-12-05T08:00:00.000000Z'
+            refund:
+              material:
+                resolution_id: d6000000-0000-4000-8000-000000000014
+                amount_php: '750.00'
+                disbursement_source: chapter_treasury
+                disbursement_channel: gcash
+                booth_id: null
+                disbursed_at: '2026-12-05T08:00:00.000000Z'
+              refund_reference: CEBRFND-2026-000200
+              refund_execution_proof:
+                evidence_id: d6000000-0000-4000-8000-0000000000c8
+                version_id: d6000000-0000-4000-8000-0000000000c9
+                attachments:
+                - attachment_id: d6000000-0000-4000-8000-0000000000ca
+                  sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            credit: null
+            payment: null
+    committed_case: stage4-06-AC-20-execute
+  - name: stage4-06-AC-20-execute-readFinanceOperation
+    operationId: readFinanceOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d6000000-0000-4000-8000-0000000007ee
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007ee
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000002
+          operation_name: executeFinancialResolution
+          action_key: d6000000-0000-4000-8000-0000000003ea
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-000000000014
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000014
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 3
+            material_version: 1
+            source_kind: financial_obligation
+            adj_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            resolution_mode: refund_disbursement
+            amount_php: '750.00'
+            reason: Settle the verified source amount.
+            so_id: d6000000-0000-4000-8000-000000000004
+            booth_id: null
+            status: executed
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: d6000000-0000-4000-8000-000000000002
+            approved_at: '2026-12-05T08:00:00.000000Z'
+            rejection_reason: null
+            executed_by: d6000000-0000-4000-8000-000000000002
+            executed_at: '2026-12-05T08:00:00.000000Z'
+            refund:
+              material:
+                resolution_id: d6000000-0000-4000-8000-000000000014
+                amount_php: '750.00'
+                disbursement_source: chapter_treasury
+                disbursement_channel: gcash
+                booth_id: null
+                disbursed_at: '2026-12-05T08:00:00.000000Z'
+              refund_reference: CEBRFND-2026-000200
+              refund_execution_proof:
+                evidence_id: d6000000-0000-4000-8000-0000000000c8
+                version_id: d6000000-0000-4000-8000-0000000000c9
+                attachments:
+                - attachment_id: d6000000-0000-4000-8000-0000000000ca
+                  sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            credit: null
+            payment: null
+    committed_case: stage4-06-AC-20-execute
+  - name: stage4-06-AC-20-supplier-resolved-findProcurementOperationByKey
+    operationId: findProcurementOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: resolveSupplierFollowup
+        action_key: d6000000-0000-4000-8000-0000000003f8
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f0
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000003
+          operation_name: resolveSupplierFollowup
+          action_key: d6000000-0000-4000-8000-0000000003f8
+          resource_kind: supplier_followup
+          resource_id: d6000000-0000-4000-8000-000000000028
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000028
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 3
+            material_version: 1
+            kind: funded_cancellation_commitment
+            adj_id: null
+            quarantine_lot_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            repf_id: d6000000-0000-4000-8000-000000000006
+            po_id: d6000000-0000-4000-8000-000000000007
+            reason: Document the linked supplier obligation.
+            status: resolved
+            prepared_by: d6000000-0000-4000-8000-000000000003
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            last_contact: Supplier confirmed the next step.
+            resolution:
+              material:
+                kind: funded_cancellation_commitment
+                adj_id: null
+                quarantine_lot_id: null
+                obligation_id: d6000000-0000-4000-8000-000000000005
+                repf_id: d6000000-0000-4000-8000-000000000006
+                po_id: d6000000-0000-4000-8000-000000000007
+                followup_id: d6000000-0000-4000-8000-000000000028
+                disposition: po_canceled
+                rm_id: null
+                reason: Signed disposition checked against the linked procurement records.
+              supplier_followup_evidence:
+                evidence_id: d6000000-0000-4000-8000-000000000154
+                version_id: d6000000-0000-4000-8000-000000000155
+                attachments:
+                - attachment_id: d6000000-0000-4000-8000-000000000156
+                  sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              resolved_by: d6000000-0000-4000-8000-000000000003
+              resolved_at: '2026-12-05T08:00:00.000000Z'
+    committed_case: stage4-06-AC-20-supplier-resolved
+  - name: stage4-06-AC-20-supplier-resolved-readProcurementOperation
+    operationId: readProcurementOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d6000000-0000-4000-8000-0000000007f0
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f0
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000003
+          operation_name: resolveSupplierFollowup
+          action_key: d6000000-0000-4000-8000-0000000003f8
+          resource_kind: supplier_followup
+          resource_id: d6000000-0000-4000-8000-000000000028
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000028
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 3
+            material_version: 1
+            kind: funded_cancellation_commitment
+            adj_id: null
+            quarantine_lot_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            repf_id: d6000000-0000-4000-8000-000000000006
+            po_id: d6000000-0000-4000-8000-000000000007
+            reason: Document the linked supplier obligation.
+            status: resolved
+            prepared_by: d6000000-0000-4000-8000-000000000003
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            last_contact: Supplier confirmed the next step.
+            resolution:
+              material:
+                kind: funded_cancellation_commitment
+                adj_id: null
+                quarantine_lot_id: null
+                obligation_id: d6000000-0000-4000-8000-000000000005
+                repf_id: d6000000-0000-4000-8000-000000000006
+                po_id: d6000000-0000-4000-8000-000000000007
+                followup_id: d6000000-0000-4000-8000-000000000028
+                disposition: po_canceled
+                rm_id: null
+                reason: Signed disposition checked against the linked procurement records.
+              supplier_followup_evidence:
+                evidence_id: d6000000-0000-4000-8000-000000000154
+                version_id: d6000000-0000-4000-8000-000000000155
+                attachments:
+                - attachment_id: d6000000-0000-4000-8000-000000000156
+                  sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              resolved_by: d6000000-0000-4000-8000-000000000003
+              resolved_at: '2026-12-05T08:00:00.000000Z'
+    committed_case: stage4-06-AC-20-supplier-resolved
+  - name: stage4-06-AC-20-create-findFinanceOperationByKey
+    operationId: findFinanceOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: createFinancialResolution
+        action_key: d6000000-0000-4000-8000-0000000003e8
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f2
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000001
+          operation_name: createFinancialResolution
+          action_key: d6000000-0000-4000-8000-0000000003e8
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-000000000014
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000014
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 1
+            material_version: 1
+            source_kind: financial_obligation
+            adj_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            resolution_mode: refund_disbursement
+            amount_php: '750.00'
+            reason: Settle the verified source amount.
+            so_id: d6000000-0000-4000-8000-000000000004
+            booth_id: null
+            status: pending_finance_approval
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: null
+            approved_at: null
+            rejection_reason: null
+            executed_by: null
+            executed_at: null
+            refund: null
+            credit: null
+            payment: null
+    committed_case: stage4-06-AC-20-create
+  - name: stage4-06-AC-20-create-readFinanceOperation
+    operationId: readFinanceOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d6000000-0000-4000-8000-0000000007f2
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f2
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000001
+          operation_name: createFinancialResolution
+          action_key: d6000000-0000-4000-8000-0000000003e8
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-000000000014
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000014
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 1
+            material_version: 1
+            source_kind: financial_obligation
+            adj_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            resolution_mode: refund_disbursement
+            amount_php: '750.00'
+            reason: Settle the verified source amount.
+            so_id: d6000000-0000-4000-8000-000000000004
+            booth_id: null
+            status: pending_finance_approval
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: null
+            approved_at: null
+            rejection_reason: null
+            executed_by: null
+            executed_at: null
+            refund: null
+            credit: null
+            payment: null
+    committed_case: stage4-06-AC-20-create
+  - name: stage4-06-AC-20-approve-findFinanceOperationByKey
+    operationId: findFinanceOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: approveFinancialResolution
+        action_key: d6000000-0000-4000-8000-0000000003e9
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f4
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000002
+          operation_name: approveFinancialResolution
+          action_key: d6000000-0000-4000-8000-0000000003e9
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-000000000014
+          committed_version: 2
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000014
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 2
+            material_version: 1
+            source_kind: financial_obligation
+            adj_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            resolution_mode: refund_disbursement
+            amount_php: '750.00'
+            reason: Settle the verified source amount.
+            so_id: d6000000-0000-4000-8000-000000000004
+            booth_id: null
+            status: approved_pending_execution
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: d6000000-0000-4000-8000-000000000002
+            approved_at: '2026-12-05T08:00:00.000000Z'
+            rejection_reason: null
+            executed_by: null
+            executed_at: null
+            refund: null
+            credit: null
+            payment: null
+    committed_case: stage4-06-AC-20-approve
+  - name: stage4-06-AC-20-approve-readFinanceOperation
+    operationId: readFinanceOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d6000000-0000-4000-8000-0000000007f4
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f4
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000002
+          operation_name: approveFinancialResolution
+          action_key: d6000000-0000-4000-8000-0000000003e9
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-000000000014
+          committed_version: 2
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000014
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 2
+            material_version: 1
+            source_kind: financial_obligation
+            adj_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            resolution_mode: refund_disbursement
+            amount_php: '750.00'
+            reason: Settle the verified source amount.
+            so_id: d6000000-0000-4000-8000-000000000004
+            booth_id: null
+            status: approved_pending_execution
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: d6000000-0000-4000-8000-000000000002
+            approved_at: '2026-12-05T08:00:00.000000Z'
+            rejection_reason: null
+            executed_by: null
+            executed_at: null
+            refund: null
+            credit: null
+            payment: null
+    committed_case: stage4-06-AC-20-approve
+  - name: stage4-06-unequal-collected-findFinanceOperationByKey
+    operationId: findFinanceOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: collectUnequalExchangePayment
+        action_key: d6000000-0000-4000-8000-0000000003f0
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f6
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000002
+          operation_name: collectUnequalExchangePayment
+          action_key: d6000000-0000-4000-8000-0000000003f0
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-000000000017
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000017
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 3
+            material_version: 1
+            source_kind: adj
+            adj_id: d5000000-0000-4000-8000-000000000022
+            obligation_id: null
+            resolution_mode: additional_payment_collection
+            amount_php: '10.00'
+            reason: Settle the verified source amount.
+            so_id: null
+            booth_id: null
+            status: executed
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: d6000000-0000-4000-8000-000000000002
+            approved_at: '2026-12-05T08:00:00.000000Z'
+            rejection_reason: null
+            executed_by: d6000000-0000-4000-8000-000000000002
+            executed_at: '2026-12-05T08:00:00.000000Z'
+            refund: null
+            credit: null
+            payment:
+              payment_id: d6000000-0000-4000-8000-000000000050
+              official_receipt_id: d6000000-0000-4000-8000-000000000051
+              official_receipt_reference: CEBOR-2026-000084
+    committed_case: stage4-06-unequal-collected
+  - name: stage4-06-unequal-collected-readFinanceOperation
+    operationId: readFinanceOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d6000000-0000-4000-8000-0000000007f6
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f6
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000002
+          operation_name: collectUnequalExchangePayment
+          action_key: d6000000-0000-4000-8000-0000000003f0
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-000000000017
+          committed_version: 3
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000017
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 3
+            material_version: 1
+            source_kind: adj
+            adj_id: d5000000-0000-4000-8000-000000000022
+            obligation_id: null
+            resolution_mode: additional_payment_collection
+            amount_php: '10.00'
+            reason: Settle the verified source amount.
+            so_id: null
+            booth_id: null
+            status: executed
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: d6000000-0000-4000-8000-000000000002
+            approved_at: '2026-12-05T08:00:00.000000Z'
+            rejection_reason: null
+            executed_by: d6000000-0000-4000-8000-000000000002
+            executed_at: '2026-12-05T08:00:00.000000Z'
+            refund: null
+            credit: null
+            payment:
+              payment_id: d6000000-0000-4000-8000-000000000050
+              official_receipt_id: d6000000-0000-4000-8000-000000000051
+              official_receipt_reference: CEBOR-2026-000084
+    committed_case: stage4-06-unequal-collected
+  - name: stage4-06-rejected-findFinanceOperationByKey
+    operationId: findFinanceOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: rejectFinancialResolution
+        action_key: d6000000-0000-4000-8000-0000000003f5
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f8
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000002
+          operation_name: rejectFinancialResolution
+          action_key: d6000000-0000-4000-8000-0000000003f5
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-00000000001d
+          committed_version: 2
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-00000000001d
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 2
+            material_version: 1
+            source_kind: adj
+            adj_id: d6000000-0000-4000-8000-00000000001e
+            obligation_id: null
+            resolution_mode: refund_disbursement
+            amount_php: '50.00'
+            reason: Settle the verified source amount.
+            so_id: null
+            booth_id: null
+            status: rejected
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: null
+            approved_at: null
+            rejection_reason: Claim did not match the payout record.
+            executed_by: null
+            executed_at: null
+            refund: null
+            credit: null
+            payment: null
+    committed_case: stage4-06-rejected
+  - name: stage4-06-rejected-readFinanceOperation
+    operationId: readFinanceOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d6000000-0000-4000-8000-0000000007f8
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007f8
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000002
+          operation_name: rejectFinancialResolution
+          action_key: d6000000-0000-4000-8000-0000000003f5
+          resource_kind: financial_resolution
+          resource_id: d6000000-0000-4000-8000-00000000001d
+          committed_version: 2
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-00000000001d
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 2
+            material_version: 1
+            source_kind: adj
+            adj_id: d6000000-0000-4000-8000-00000000001e
+            obligation_id: null
+            resolution_mode: refund_disbursement
+            amount_php: '50.00'
+            reason: Settle the verified source amount.
+            so_id: null
+            booth_id: null
+            status: rejected
+            prepared_by: d6000000-0000-4000-8000-000000000001
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            approved_by: null
+            approved_at: null
+            rejection_reason: Claim did not match the payout record.
+            executed_by: null
+            executed_at: null
+            refund: null
+            credit: null
+            payment: null
+    committed_case: stage4-06-rejected
+  - name: stage4-06-AC-20-supplier-open-findProcurementOperationByKey
+    operationId: findProcurementOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: createSupplierFollowup
+        action_key: d6000000-0000-4000-8000-0000000003f6
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007fa
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000003
+          operation_name: createSupplierFollowup
+          action_key: d6000000-0000-4000-8000-0000000003f6
+          resource_kind: supplier_followup
+          resource_id: d6000000-0000-4000-8000-000000000028
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000028
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 1
+            material_version: 1
+            kind: funded_cancellation_commitment
+            adj_id: null
+            quarantine_lot_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            repf_id: d6000000-0000-4000-8000-000000000006
+            po_id: d6000000-0000-4000-8000-000000000007
+            reason: Document the linked supplier obligation.
+            status: open
+            prepared_by: d6000000-0000-4000-8000-000000000003
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            last_contact: null
+            resolution: null
+    committed_case: stage4-06-AC-20-supplier-open
+  - name: stage4-06-AC-20-supplier-open-readProcurementOperation
+    operationId: readProcurementOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d6000000-0000-4000-8000-0000000007fa
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007fa
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000003
+          operation_name: createSupplierFollowup
+          action_key: d6000000-0000-4000-8000-0000000003f6
+          resource_kind: supplier_followup
+          resource_id: d6000000-0000-4000-8000-000000000028
+          committed_version: 1
+          committed_material_version: 1
+          status_code: 201
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000028
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 1
+            material_version: 1
+            kind: funded_cancellation_commitment
+            adj_id: null
+            quarantine_lot_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            repf_id: d6000000-0000-4000-8000-000000000006
+            po_id: d6000000-0000-4000-8000-000000000007
+            reason: Document the linked supplier obligation.
+            status: open
+            prepared_by: d6000000-0000-4000-8000-000000000003
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            last_contact: null
+            resolution: null
+    committed_case: stage4-06-AC-20-supplier-open
+  - name: stage4-06-AC-20-supplier-contact-findProcurementOperationByKey
+    operationId: findProcurementOperationByKey
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        operation_name: recordSupplierFollowupContact
+        action_key: d6000000-0000-4000-8000-0000000003f7
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007fc
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000003
+          operation_name: recordSupplierFollowupContact
+          action_key: d6000000-0000-4000-8000-0000000003f7
+          resource_kind: supplier_followup
+          resource_id: d6000000-0000-4000-8000-000000000028
+          committed_version: 2
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000028
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 2
+            material_version: 1
+            kind: funded_cancellation_commitment
+            adj_id: null
+            quarantine_lot_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            repf_id: d6000000-0000-4000-8000-000000000006
+            po_id: d6000000-0000-4000-8000-000000000007
+            reason: Document the linked supplier obligation.
+            status: supplier_contacted
+            prepared_by: d6000000-0000-4000-8000-000000000003
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            last_contact: Supplier confirmed the next step.
+            resolution: null
+    committed_case: stage4-06-AC-20-supplier-contact
+  - name: stage4-06-AC-20-supplier-contact-readProcurementOperation
+    operationId: readProcurementOperation
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        operation_id: d6000000-0000-4000-8000-0000000007fc
+    response:
+      status: '200'
+      body:
+        data:
+          operation_id: d6000000-0000-4000-8000-0000000007fc
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          actor_id: d6000000-0000-4000-8000-000000000003
+          operation_name: recordSupplierFollowupContact
+          action_key: d6000000-0000-4000-8000-0000000003f7
+          resource_kind: supplier_followup
+          resource_id: d6000000-0000-4000-8000-000000000028
+          committed_version: 2
+          committed_material_version: 1
+          status_code: 200
+          committed_at: '2026-12-05T08:00:00.000000Z'
+          outcome: committed
+          result:
+            id: d6000000-0000-4000-8000-000000000028
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            version: 2
+            material_version: 1
+            kind: funded_cancellation_commitment
+            adj_id: null
+            quarantine_lot_id: null
+            obligation_id: d6000000-0000-4000-8000-000000000005
+            repf_id: d6000000-0000-4000-8000-000000000006
+            po_id: d6000000-0000-4000-8000-000000000007
+            reason: Document the linked supplier obligation.
+            status: supplier_contacted
+            prepared_by: d6000000-0000-4000-8000-000000000003
+            updated_at: '2026-12-05T08:00:00.000000Z'
+            last_contact: Supplier confirmed the next step.
+            resolution: null
+    committed_case: stage4-06-AC-20-supplier-contact
+  - name: stage4-06-refund-proof-missing
+    operationId: executeFinancialResolution
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        resolution_id: d6000000-0000-4000-8000-000000000014
+      body:
+        expected_version: 2
+        disbursement_source: chapter_treasury
+        disbursement_channel: gcash
+        booth_id: null
+        disbursed_at: '2026-12-05T08:00:00.000000Z'
+      headers:
+        X-Action-Key: d6000000-0000-4000-8000-00000000a001
+    response:
+      status: '409'
+      body:
+        request_id: d6000000-0000-4000-8000-00000000a002
+        error:
+          code: evidence_missing
+          message: Signed refund execution proof is required.
+        failed_intent_committed: false
+        current: null
+        setup_blockers: []
+    before: stage4-06-AC-20-approve
+    actor_id: d6000000-0000-4000-8000-000000000002
 procedure_cases:
   - name: stage4-01-record-policy-booth-series
     procedureId: recordPolicy
@@ -14234,3 +16202,251 @@ participant_cases:
         material_version: 1
         sha256: e10942100e49c7e9ce66b9a19f08fb7e31a1c2663edde1599208d43f1490091a
       acknowledgment_id: 64000000-0000-4000-8000-000000000114
+  - name: stage4-06-AC-20-execute-coverage
+    participantId: adjustPaymentCoverageForRefund
+    financial_case: stage4-06-AC-20-execute
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      resolution_id: d6000000-0000-4000-8000-000000000014
+      amount_php: '750.00'
+    output:
+      outcome: ready
+      remaining_unconsumed_credit_php: '0.00'
+  - name: stage4-06-AC-20-execute-binding
+    participantId: checkEvidenceBinding
+    financial_case: stage4-06-AC-20-execute
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d6000000-0000-4000-8000-000000000002
+      snapshot:
+        target:
+          purpose: refund_execution_proof
+          record_id: d6000000-0000-4000-8000-000000000014
+        material_version: 1
+        sha256: 8596e2034ee5ee635844f4e64f2c82c5d5ad4ed421ab2fdf6d4ad67bdefed1ab
+      required_bytes:
+        evidence_id: d6000000-0000-4000-8000-0000000000c8
+        version_id: d6000000-0000-4000-8000-0000000000c9
+        attachments:
+        - attachment_id: d6000000-0000-4000-8000-0000000000ca
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: d6000000-0000-4000-8000-0000000000c8
+        version_id: d6000000-0000-4000-8000-0000000000c9
+        attachments:
+        - attachment_id: d6000000-0000-4000-8000-0000000000ca
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: refund_execution_proof
+          record_id: d6000000-0000-4000-8000-000000000014
+        material_version: 1
+        sha256: 8596e2034ee5ee635844f4e64f2c82c5d5ad4ed421ab2fdf6d4ad67bdefed1ab
+      acknowledgment_id: d6000000-0000-4000-8000-0000000000cb
+  - name: stage4-06-booth-execute-coverage
+    participantId: adjustPaymentCoverageForRefund
+    financial_case: stage4-06-booth-execute
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      resolution_id: d6000000-0000-4000-8000-000000000015
+      amount_php: '500.00'
+    output:
+      outcome: ready
+      remaining_unconsumed_credit_php: '0.00'
+  - name: stage4-06-booth-execute-binding
+    participantId: checkEvidenceBinding
+    financial_case: stage4-06-booth-execute
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d6000000-0000-4000-8000-000000000002
+      snapshot:
+        target:
+          purpose: refund_execution_proof
+          record_id: d6000000-0000-4000-8000-000000000015
+        material_version: 1
+        sha256: aa02a0f633c5f47f1a5843d9800860999c45dd06968964e4cdb9cfe859f9ddcc
+      required_bytes:
+        evidence_id: d6000000-0000-4000-8000-0000000000d2
+        version_id: d6000000-0000-4000-8000-0000000000d3
+        attachments:
+        - attachment_id: d6000000-0000-4000-8000-0000000000d4
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: d6000000-0000-4000-8000-0000000000d2
+        version_id: d6000000-0000-4000-8000-0000000000d3
+        attachments:
+        - attachment_id: d6000000-0000-4000-8000-0000000000d4
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: refund_execution_proof
+          record_id: d6000000-0000-4000-8000-000000000015
+        material_version: 1
+        sha256: aa02a0f633c5f47f1a5843d9800860999c45dd06968964e4cdb9cfe859f9ddcc
+      acknowledgment_id: d6000000-0000-4000-8000-0000000000d5
+  - name: stage4-06-AC-20-supplier-resolved-commitment
+    participantId: checkAndLinkSupplierCommitment
+    financial_case: stage4-06-AC-20-supplier-resolved
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      material:
+        kind: funded_cancellation_commitment
+        adj_id: null
+        quarantine_lot_id: null
+        obligation_id: d6000000-0000-4000-8000-000000000005
+        repf_id: d6000000-0000-4000-8000-000000000006
+        po_id: d6000000-0000-4000-8000-000000000007
+        followup_id: d6000000-0000-4000-8000-000000000028
+        disposition: po_canceled
+        rm_id: null
+        reason: Signed disposition checked against the linked procurement records.
+    output:
+      outcome: ready
+  - name: stage4-06-AC-20-supplier-resolved-binding
+    participantId: checkEvidenceBinding
+    financial_case: stage4-06-AC-20-supplier-resolved
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d6000000-0000-4000-8000-000000000003
+      snapshot:
+        target:
+          purpose: supplier_followup_evidence
+          record_id: d6000000-0000-4000-8000-000000000028
+        material_version: 1
+        sha256: 91a8423b88dfbb92e9c6fdeca1bbb1c950f13ae98cb5b5eac0c1367f0dd4600e
+      required_bytes:
+        evidence_id: d6000000-0000-4000-8000-000000000154
+        version_id: d6000000-0000-4000-8000-000000000155
+        attachments:
+        - attachment_id: d6000000-0000-4000-8000-000000000156
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: d6000000-0000-4000-8000-000000000154
+        version_id: d6000000-0000-4000-8000-000000000155
+        attachments:
+        - attachment_id: d6000000-0000-4000-8000-000000000156
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: supplier_followup_evidence
+          record_id: d6000000-0000-4000-8000-000000000028
+        material_version: 1
+        sha256: 91a8423b88dfbb92e9c6fdeca1bbb1c950f13ae98cb5b5eac0c1367f0dd4600e
+      acknowledgment_id: d6000000-0000-4000-8000-000000000158
+  - name: stage4-06-defective-resolved-commitment
+    participantId: checkAndLinkSupplierCommitment
+    financial_case: stage4-06-defective-resolved
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      material:
+        kind: defective_return_claim
+        adj_id: d5000000-0000-4000-8000-000000000016
+        quarantine_lot_id: d5000000-0000-4000-8000-000000000068
+        obligation_id: null
+        repf_id: null
+        po_id: d6000000-0000-4000-8000-00000000002b
+        followup_id: d6000000-0000-4000-8000-000000000029
+        disposition: supplier_replacement_received
+        rm_id: d6000000-0000-4000-8000-00000000002a
+        reason: Signed disposition checked against the linked procurement records.
+    output:
+      outcome: ready
+  - name: stage4-06-defective-resolved-binding
+    participantId: checkEvidenceBinding
+    financial_case: stage4-06-defective-resolved
+    input:
+      chapter_id: 60000000-0000-4000-8000-000000000001
+      actor_id: d6000000-0000-4000-8000-000000000003
+      snapshot:
+        target:
+          purpose: supplier_followup_evidence
+          record_id: d6000000-0000-4000-8000-000000000029
+        material_version: 1
+        sha256: 09a10b4337080bc8463d96637ed72aa12cc292bbc70f3102ba505789562f22df
+      required_bytes:
+        evidence_id: d6000000-0000-4000-8000-000000000155
+        version_id: d6000000-0000-4000-8000-000000000156
+        attachments:
+        - attachment_id: d6000000-0000-4000-8000-000000000157
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      acknowledgment: null
+    output:
+      outcome: ready
+      binding:
+        evidence_id: d6000000-0000-4000-8000-000000000155
+        version_id: d6000000-0000-4000-8000-000000000156
+        attachments:
+        - attachment_id: d6000000-0000-4000-8000-000000000157
+          sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      snapshot:
+        target:
+          purpose: supplier_followup_evidence
+          record_id: d6000000-0000-4000-8000-000000000029
+        material_version: 1
+        sha256: 09a10b4337080bc8463d96637ed72aa12cc292bbc70f3102ba505789562f22df
+      acknowledgment_id: d6000000-0000-4000-8000-000000000159
+financial_settlement_cases:
+- name: stage4-06-both-open
+  financial_case: stage4-06-AC-20-approve
+  supplier_cases:
+  - stage4-06-AC-20-supplier-open
+  obligation_candidate_case: stage4-06-obligation-candidates
+  result:
+    obligation_id: d6000000-0000-4000-8000-000000000005
+    status: pending_stage4_resolution
+    blocks_so_closure: true
+- name: stage4-06-only-money-complete
+  financial_case: stage4-06-AC-20-execute
+  supplier_cases:
+  - stage4-06-AC-20-supplier-contact
+  obligation_candidate_case: stage4-06-obligation-candidates
+  result:
+    obligation_id: d6000000-0000-4000-8000-000000000005
+    status: pending_stage4_resolution
+    blocks_so_closure: true
+- name: stage4-06-only-supplier-complete
+  financial_case: stage4-06-AC-20-approve
+  supplier_cases:
+  - stage4-06-AC-20-supplier-resolved
+  obligation_candidate_case: stage4-06-obligation-candidates
+  result:
+    obligation_id: d6000000-0000-4000-8000-000000000005
+    status: pending_stage4_resolution
+    blocks_so_closure: true
+- name: stage4-06-untracked-open-po
+  financial_case: stage4-06-AC-20-execute
+  supplier_cases: []
+  obligation_candidate_case: stage4-06-obligation-candidates
+  result:
+    obligation_id: d6000000-0000-4000-8000-000000000005
+    status: pending_stage4_resolution
+    blocks_so_closure: true
+- name: stage4-06-both-complete
+  financial_case: stage4-06-AC-20-execute
+  supplier_cases:
+  - stage4-06-AC-20-supplier-resolved
+  obligation_candidate_case: stage4-06-obligation-candidates
+  result:
+    obligation_id: d6000000-0000-4000-8000-000000000005
+    status: resolved
+    blocks_so_closure: false
+unequal_exchange_handover_cases:
+  - name: stage4-06-unequal-handover-blocked-until-verified
+    adj_case: stage4-05-additional-payment-missing
+    financial_case: stage4-06-unequal-approve
+    prepare_allowed: false
+    post_allowed: false
+  - name: stage4-06-unequal-handover-unlocked-with-or
+    adj_case: stage4-05-additional-payment-missing
+    financial_case: stage4-06-unequal-collected
+    prepare_allowed: true
+    post_allowed: true

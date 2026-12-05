@@ -863,6 +863,193 @@ def check_adj_case(case, before, rules, policy):
         raise ValueError(f"{name}: ADJ cannot close with open follow-ups")
 
 
+
+def check_financial_action(case, prior, transitions, policy, http_cases):
+    operation = case["operationId"]
+    body = case["request"]["body"]
+    result = case["response"]["body"]["data"]
+    rule = transitions[operation]
+    if (prior and prior["status"]) not in rule["from"] or result["status"] not in rule["to"]:
+        raise ValueError("invalid_transition")
+    financial = "resolution_mode" in result
+    immutable = ("source_kind", "resolution_mode", "amount_php", "so_id", "booth_id") if financial else (
+        "kind", "quarantine_lot_id", "repf_id", "po_id",
+    )
+    if prior:
+        resource_id = case["request"]["path"].get("resolution_id", case["request"]["path"].get("followup_id"))
+        if (
+            prior["id"] != result["id"] or result["id"] != resource_id
+            or body["expected_version"] != prior["version"] or result["version"] != prior["version"] + 1
+            or any(result[key] != prior[key] for key in (
+                "chapter_id", "material_version", "prepared_by", "adj_id", "obligation_id", "reason", *immutable,
+            ))
+        ):
+            raise ValueError("Action must update the expected record version once")
+    elif (
+        result["version"] != 1 or result["prepared_by"] != case["actor_id"]
+        or any(result[key] != value for key, value in body.items())
+    ):
+        raise ValueError("Creation must preserve the requested material and identify its preparer")
+    if operation in {"approveFinancialResolution", "rejectFinancialResolution"}:
+        if prior["prepared_by"] == case["actor_id"]:
+            raise ValueError("independence_required")
+        if operation == "approveFinancialResolution" and result["approved_by"] != case["actor_id"]:
+            raise ValueError("Approval must record its independent Finance actor")
+        if operation == "rejectFinancialResolution" and result["rejection_reason"] != body["reason"]:
+            raise ValueError("Rejection must retain the required reason")
+    if operation in {"executeFinancialResolution", "collectUnequalExchangePayment"}:
+        if any(result[key] != prior[key] for key in (
+            "approved_by", "approved_at", "source_kind", "resolution_mode", "amount_php",
+        )) or result["executed_by"] != case["actor_id"]:
+            raise ValueError("Execution must preserve the approved intent")
+    facts = case.get("financial_facts", {})
+    if operation == "executeFinancialResolution" and result["refund"]:
+        refund = result["refund"]
+        material = refund["material"]
+        if (
+            refund["refund_execution_proof"] != body.get("refund_execution_proof")
+            or material != {"resolution_id": result["id"], "amount_php": result["amount_php"],
+                            **{key: body[key] for key in ("disbursement_source", "disbursement_channel", "booth_id", "disbursed_at")}}
+        ):
+            raise ValueError("Refund execution requires proof of the actual disbursement")
+        if Decimal(material["amount_php"]) > Decimal(facts["unconsumed_credit_php"]):
+            raise ValueError("refund_exceeds_unconsumed_credit")
+        if not facts["original_or_ids"] or facts["original_or_ids"] != facts["resulting_original_or_ids"]:
+            raise ValueError("Original OR history must survive the refund")
+        if material["disbursement_source"] not in policy["allowed_refund_disbursement_sources"]:
+            raise ValueError("Refund disbursement source is disabled by policy")
+        if material["disbursement_source"] == "booth_cash":
+            reconciliation = http_cases[facts["reconciliation_case"]]
+            summary = reconciliation["response"]["body"]["reconciliation"]
+            if (
+                not policy["allow_booth_cash_refunds"]
+                or material["disbursement_channel"] != "cash"
+                or material["booth_id"] != result["booth_id"]
+                or facts["booth_status"] not in {"trading", "closing_in_progress"}
+                or Decimal(material["amount_php"]) > min(
+                    Decimal(policy["max_booth_cash_refund_php"]), Decimal(facts["open_booth_cash_php"])
+                )
+                or reconciliation["request"]["path"]["booth_id"] != material["booth_id"]
+                or summary["executed_booth_cash_refunds_php"] != material["amount_php"]
+            ):
+                raise ValueError("Booth refund must be allowed, funded and counted once on its open booth")
+            check_cash_reconciliation(summary)
+    if operation == "executeFinancialResolution" and result["credit"]:
+        if result["credit"]["target_so_id"] != body["target_so_id"]:
+            raise ValueError("Credit reapplication must identify its committed target allocation")
+    if operation == "collectUnequalExchangePayment":
+        adj = http_cases[facts["adj_case"]]["before"]
+        if (
+            not facts["actual_payment_verified"] or not result["payment"]
+            or adj["id"] != result["adj_id"] or adj["adj_kind"] != "claim_unequal_exchange"
+            or body["amount_php"] != result["amount_php"] or body["amount_php"] != adj["buyer_balance_due_php"]
+        ):
+            raise ValueError("additional_payment_unverified")
+        key = [body["payment_account_id"], body["channel_transaction_reference"]]
+        if body["channel"] == "gcash" and key in facts["prior_global_references"]:
+            raise ValueError("duplicate_payment_reference")
+    if operation == "recordSupplierFollowupContact":
+        if result["status"] != body["status"] or result["last_contact"] != body["notes"]:
+            raise ValueError("Supplier contact result must preserve recorded status and notes")
+    if operation == "resolveSupplierFollowup":
+        resolution = result["resolution"]
+        material = resolution["material"]
+        if (
+            resolution["resolved_by"] != case["actor_id"]
+            or resolution["supplier_followup_evidence"] != body["supplier_followup_evidence"]
+            or material["followup_id"] != result["id"]
+            or any(material[key] != result[key] for key in (
+                "kind", "adj_id", "quarantine_lot_id", "obligation_id", "repf_id", "po_id",
+            ))
+            or any(material[key] != body[key] for key in ("disposition", "rm_id", "reason"))
+            or any(material[key] != facts["live_" + key] for key in ("disposition", "repf_id", "po_id", "rm_id"))
+        ):
+            raise ValueError("supplier_followup_pending")
+
+
+def check_unequal_exchange_handover(case, http_cases):
+    financial = http_cases[case["financial_case"]]["response"]["body"]["data"]
+    adj = http_cases[case["adj_case"]]["before"]
+    if (
+        adj["id"] != financial["adj_id"] or adj["adj_kind"] != "claim_unequal_exchange"
+        or financial["resolution_mode"] != "additional_payment_collection"
+        or Decimal(adj["buyer_balance_due_php"]) <= 0
+        or adj["buyer_balance_due_php"] != financial["amount_php"]
+    ):
+        raise ValueError("Payment must match the approved unequal-exchange balance")
+    allowed = financial["status"] == "executed" and bool(financial["payment"])
+    if case["prepare_allowed"] != allowed or case["post_allowed"] != allowed:
+        raise ValueError("additional_payment_unverified")
+
+
+def check_financial_settlement(case, http_cases):
+    def record(name):
+        return http_cases[name]["response"]["body"]["data"]
+
+    settlement = case["result"]
+    obligation_id = settlement["obligation_id"]
+    financial = record(case["financial_case"])
+    candidate = next(item for item in record(case["obligation_candidate_case"]) if item["obligation_id"] == obligation_id)
+    commitment_required = candidate["kind"] == "funded_so_cancellation" and bool(candidate["repf_id"] or candidate["po_id"])
+    suppliers = [record(name) for name in case["supplier_cases"]]
+    if (
+        financial["obligation_id"] != obligation_id
+        or financial["chapter_id"] != candidate["chapter_id"]
+        or financial["so_id"] != candidate["so_id"]
+        or financial["amount_php"] != candidate["amount_php"]
+        or any(
+            followup["obligation_id"] != obligation_id or followup["chapter_id"] != financial["chapter_id"]
+            or followup["kind"] != "funded_cancellation_commitment"
+            or any(followup[key] != candidate[key] for key in ("repf_id", "po_id") if candidate[key] is not None)
+            for followup in suppliers
+        )
+    ):
+        raise ValueError("Settlement actions must all link to the same obligation")
+    cleared = (
+        financial["status"] == "executed"
+        and all(followup["status"] == "resolved" for followup in suppliers)
+        and (not commitment_required or bool(suppliers))
+    )
+    expected = ("resolved", False) if cleared else ("pending_stage4_resolution", True)
+    if (settlement["status"], settlement["blocks_so_closure"]) != expected:
+        raise ValueError("Money and every supplier commitment must settle before closure")
+
+
+def check_financial_participant(case, http):
+    record = http["response"]["body"]["data"]
+    supplied, output = case["input"], case["output"]
+    participant = case["participantId"]
+    if supplied["chapter_id"] != record["chapter_id"]:
+        raise ValueError("Participant calls must bind the committed chapter")
+    if participant == "adjustPaymentCoverageForRefund":
+        prior_credit = Decimal(http["financial_facts"]["unconsumed_credit_php"])
+        amount = Decimal(record["amount_php"])
+        if (
+            supplied["resolution_id"] != record["id"] or supplied["amount_php"] != record["amount_php"]
+            or Decimal(output["remaining_unconsumed_credit_php"]) != prior_credit - amount
+        ):
+            raise ValueError("Refund must reduce unconsumed coverage exactly once")
+    elif participant == "checkAndLinkSupplierCommitment":
+        if supplied["material"] != record["resolution"]["material"]:
+            raise ValueError("Supplier participant must verify the committed disposition")
+    else:
+        refund = record.get("refund")
+        purpose = "refund_execution_proof" if refund else "supplier_followup_evidence"
+        evidence = refund or record["resolution"]
+        canonical = json.dumps(evidence["material"], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        snapshot = {
+            "target": {"purpose": purpose, "record_id": record["id"]},
+            "material_version": record["material_version"],
+            "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        }
+        if (
+            supplied["actor_id"] != http["actor_id"] or supplied["snapshot"] != snapshot
+            or supplied["acknowledgment"] is not None or supplied["required_bytes"] != evidence[purpose]
+            or output["snapshot"] != snapshot or output["binding"] != evidence[purpose] or output["outcome"] != "ready"
+        ):
+            raise ValueError("Signed evidence must bind the immutable execution or disposition material")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--invalid-example", action="store_true")
@@ -1157,6 +1344,25 @@ def main():
     adj_policy_example = next(case for case in examples["procedure_cases"]
                               if case["input"]["input"]["setting_key"] == "adj_operational_policy")
     adj_policy = json.loads(adj_policy_example["input"]["input"]["value"])
+    financial_transitions = (
+        document["x-stage4-financial-resolution-transitions"]["operations"]
+        | document["x-stage4-supplier-followup-transitions"]["operations"]
+    )
+    financial_http_writes = {name for name, (_, op) in operations.items()
+                             if op["x-required-action"].startswith(("financial_resolutions.", "supplier_followups."))
+                             and "requestBody" in op}
+    if set(financial_transitions) != financial_http_writes:
+        raise ValueError("Financial resolution and supplier follow-up transition coverage differs from HTTP")
+    for name in ("approveFinancialResolution", "rejectFinancialResolution", "executeFinancialResolution",
+                 "collectUnequalExchangePayment"):
+        if action_duties[operations[name][1]["x-required-action"]] != ["FINANCE"]:
+            raise ValueError(f"{name}: action requires Finance")
+    financial_policy_case = next(case for case in examples["procedure_cases"]
+                                 if case["input"]["input"]["setting_key"] == "adj_financial_policy")
+    financial_policy = json.loads(financial_policy_case["input"]["input"]["value"])
+    financial_receipts = set()
+    financial_bindings = set()
+    financial_references = set()
     adj_receipts = set()
     adj_modes = set()
     trading_transitions = document["x-stage4-booth-trading-transitions"]
@@ -1215,6 +1421,25 @@ def main():
             if case["operationId"] == "matchAdjReplacementAcknowledgment" and status == "200":
                 adj_modes.add(request["body"]["mode"])
 
+        if case["operationId"] == "executeFinancialResolution" and status == "409":
+            if response["body"]["error"]["code"] == "evidence_missing":
+                prior = http_cases[case["before"]]["response"]["body"]["data"]
+                if (
+                    prior["status"] != "approved_pending_execution" or prior["resolution_mode"] != "refund_disbursement"
+                    or request["body"]["expected_version"] != prior["version"]
+                    or "refund_execution_proof" in request["body"]
+                ):
+                    raise ValueError("Missing-proof example must reach refund execution with a valid approval")
+        if status.startswith("2") and case["operationId"] in financial_transitions:
+            prior = http_cases[case["before"]]["response"]["body"]["data"] if "before" in case else None
+            check_financial_action(case, prior, financial_transitions, financial_policy, http_cases)
+            committed = response["body"]["data"]
+            for field, key in (("refund", "refund_reference"), ("payment", "official_receipt_reference")):
+                if committed.get(field):
+                    reference = committed[field][key]
+                    if reference in financial_references:
+                        raise ValueError(f"Reference allocated twice: {reference}")
+                    financial_references.add(reference)
         if status.startswith("2"):
             covered.add(case["operationId"])
         if status.startswith("2") and case["operationId"] in (booth_transitions["setup"] | booth_transitions["checkout"]):
@@ -1316,6 +1541,20 @@ def main():
                     or receipt["committed_material_version"] != result["material_version"]
                 ):
                     raise ValueError(f"{name}: operation receipt metadata diverges from result")
+                if receipt["operation_name"] in financial_transitions:
+                    committed = http_cases[case["committed_case"]]
+                    if (
+                        committed["operationId"] != receipt["operation_name"]
+                        or committed["actor_id"] != receipt["actor_id"]
+                        or committed["request"]["path"]["chapter_id"] != receipt["chapter_id"]
+                        or committed["request"]["headers"]["X-Action-Key"] != receipt["action_key"]
+                        or committed["response"]["body"]["data"] != result
+                        or int(committed["response"]["status"]) != receipt["status_code"]
+                        or (case["operationId"] in recovery_read_ops
+                            and request["path"]["operation_id"] != receipt["operation_id"])
+                    ):
+                        raise ValueError(f"{name}: recovery receipt diverges from the financial or supplier commit")
+                    financial_receipts.add((receipt["operation_name"], case["operationId"] in recovery_by_key_ops))
                 if case["operationId"] in {"findAdjOperationByKey", "readAdjOperation"}:
                     committed = http_cases[case["committed_case"]]
                     if (
@@ -1385,6 +1624,23 @@ def main():
     if adj_receipts != adj_actions or adj_modes != {"canvas_signature", "signed_paper_scan"}:
         raise ValueError("ADJ receipt or replacement acknowledgment mode coverage incomplete")
 
+    if financial_receipts != {
+        (operation, by_key) for operation in financial_transitions for by_key in (True, False)
+    }:
+        raise ValueError("Both recovery selectors must cover every financial and supplier mutation")
+    handover_cases = examples["unequal_exchange_handover_cases"]
+    for case in handover_cases:
+        if case["name"] in names:
+            raise ValueError(f"Duplicate example case: {case['name']}")
+        names.add(case["name"])
+        check_unequal_exchange_handover(case, http_cases)
+    settlements = examples["financial_settlement_cases"]
+    for case in settlements:
+        if case["name"] in names:
+            raise ValueError(f"Duplicate example case: {case['name']}")
+        names.add(case["name"])
+        check_value("#/components/schemas/FinancialObligationSettlement", case["result"], case["name"])
+        check_financial_settlement(case, http_cases)
     if covered != operations.keys():
         raise ValueError(f"Missing worked success: {sorted(operations.keys() - covered)}")
 
@@ -1449,7 +1705,11 @@ def main():
         raise ValueError(f"Missing committed reused Stage 1-3 policy example: {sorted(reused_policies.keys() - reused_policy_coverage)}")
 
     # Validate internal synchronous participants & controlled procedures (zero public HTTP routes or readiness tokens)
-    participants = document["x-stage4-evidence-participants"] | document["x-stage4-inventory-participants"]
+    finance_participants = document["x-stage4-financial-participants"]
+    if any(participant["public_http_route_permitted"] for participant in finance_participants.values()):
+        raise ValueError("Financial and supplier posting participants must be internal")
+    participants = (document["x-stage4-evidence-participants"] | document["x-stage4-inventory-participants"]
+                    | finance_participants)
     booth_inventory = participants["prepareBoothCheckoutInventory"]
     if booth_inventory["public_http_route_permitted"] or booth_inventory["source_free_posting_permitted"]:
         raise ValueError("Booth checkout inventory must be internal and source-bound")
@@ -1488,6 +1748,9 @@ def main():
         participant = participants[participant_id]
         check_value(participant["input"]["$ref"], case["input"], name + " input", case.get("input_valid", True))
         check_value(participant["output"]["$ref"], case["output"], name + " output")
+        if "financial_case" in case:
+            check_financial_participant(case, http_cases[case["financial_case"]])
+            financial_bindings.add((case["financial_case"], participant_id))
         if participant_id == "prepareAdjInventory":
             http = http_cases[case["http_case"]]
             operation = http["operationId"]
@@ -1641,6 +1904,15 @@ def main():
     if adj_evidence_cases != {case["name"] for case in examples["cases"]
                                if case["operationId"] in adj_evidence_rules and case["response"]["status"] == "200"}:
         raise ValueError("A committed ADJ evidence action lacks its evidence binding participant result")
+    for case in examples["cases"]:
+        operation = case["operationId"]
+        if operation not in {"executeFinancialResolution", "resolveSupplierFollowup"} or case["response"]["status"] != "200":
+            continue
+        if operation == "executeFinancialResolution" and not case["response"]["body"]["data"]["refund"]:
+            continue
+        posting = "adjustPaymentCoverageForRefund" if operation == "executeFinancialResolution" else "checkAndLinkSupplierCommitment"
+        if any((case["name"], participant) not in financial_bindings for participant in (posting, "checkEvidenceBinding")):
+            raise ValueError(f"{case['name']}: signed proof and posting participant examples are required")
     if participant_coverage != participants.keys():
         raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
 
@@ -1668,6 +1940,55 @@ def main():
             else:
                 raise ValueError(f"Invalid-example probe unexpectedly passed: {probe_label}")
 
+        booth_refund = http_cases["stage4-06-booth-execute"]["request"]["body"]
+        for changes, label in (
+            ({"disbursement_channel": "gcash"}, "GCash debited from booth cash"),
+            ({"booth_id": None}, "booth cash refund without a booth"),
+        ):
+            run_structural_probe(
+                lambda: check_value("#/components/schemas/RefundExecutionInput", booth_refund | changes, label),
+                label,
+            )
+        refund_case = http_cases["stage4-06-AC-20-execute"]
+        pending_financial = http_cases["stage4-06-AC-20-create"]["response"]["body"]["data"]
+        approved_financial = http_cases[refund_case["before"]]["response"]["body"]["data"]
+        run_structural_probe(
+            lambda: check_financial_action(refund_case, pending_financial, financial_transitions, financial_policy, http_cases),
+            "refund execution before Finance approval",
+        )
+        over_refund = refund_case | {"financial_facts": refund_case["financial_facts"] | {"unconsumed_credit_php": "749.99"}}
+        run_structural_probe(
+            lambda: check_financial_action(over_refund, approved_financial, financial_transitions, financial_policy, http_cases),
+            "refund exceeds unconsumed credit",
+        )
+        forfeited = http_cases["stage4-06-AC-20-create"]["request"]["body"] | {"resolution_mode": "silent_forfeiture"}
+        run_structural_probe(
+            lambda: check_value("#/components/schemas/FinancialResolutionCreateInput", forfeited, "silent forfeiture"),
+            "silent forfeiture mode",
+        )
+        open_supplier = next(case for case in settlements if case["name"] == "stage4-06-only-money-complete")
+        premature = open_supplier | {"result": open_supplier["result"] | {"status": "resolved", "blocks_so_closure": False}}
+        run_structural_probe(
+            lambda: check_financial_settlement(premature, http_cases),
+            "closure with supplier follow-up open",
+        )
+        complete = next(case for case in settlements if case["result"]["status"] == "resolved")
+        run_structural_probe(
+            lambda: check_financial_settlement(complete | {"supplier_cases": []}, http_cases),
+            "closure with a required supplier commitment missing",
+        )
+        unpaid_handover = next(case for case in handover_cases if not case["prepare_allowed"])
+        run_structural_probe(
+            lambda: check_unequal_exchange_handover(unpaid_handover | {"prepare_allowed": True, "post_allowed": True}, http_cases),
+            "unverified unequal-exchange replacement handover",
+        )
+        payment_case = http_cases["stage4-06-unequal-collected"]
+        unverified = payment_case | {"financial_facts": payment_case["financial_facts"] | {"actual_payment_verified": False}}
+        approved_exchange = http_cases[payment_case["before"]]["response"]["body"]["data"]
+        run_structural_probe(
+            lambda: check_financial_action(unverified, approved_exchange, financial_transitions, financial_policy, http_cases),
+            "unverified unequal-exchange collection",
+        )
         run_structural_probe(
             lambda: check_forbidden_paths(["/api/v1/chapters/{chapter_id}/policies"]),
             "public policy-mutation route",

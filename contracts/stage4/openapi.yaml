@@ -35,6 +35,10 @@ tags:
     description: Safe GET action-receipt recovery extending Stage 3 Finance operations with Stage 4 Financial Resolutions.
   - name: Procurement Operations
     description: Safe GET action-receipt recovery extending Stage 2 Procurement operations with Stage 4 Supplier Follow-Ups.
+  - name: Financial Resolutions
+    description: Finance approval, refund execution and unequal-exchange payment.
+  - name: Supplier Follow-Ups
+    description: Defective return claims and funded cancellation commitments.
   - name: Booth Sales
     description: Verified immediate Track 2 sales and their ORs.
   - name: Booth Manual Outage
@@ -64,6 +68,29 @@ x-controlled-procedures:
       $ref: '#/components/schemas/ControlledSetupResult'
     transport: controlled-command-only; no HTTP route; executable command syntax belongs to later runtime implementation
 x-stage4-action-duties:
+  financial_resolutions.read:
+  - FINANCE
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  financial_resolutions.manage:
+  - FINANCE
+  financial_resolutions.approve:
+  - FINANCE
+  financial_resolutions.execute:
+  - FINANCE
+  supplier_followups.read:
+  - PURCHASING
+  - BUDGET_APPROVER
+  - CHAPTER_HEAD
+  - INDEPENDENT_REVIEWER
+  supplier_followups.manage:
+  - PURCHASING
+  - BUDGET_APPROVER
+  - CHAPTER_HEAD
+  supplier_followups.resolve:
+  - PURCHASING
+  - BUDGET_APPROVER
+  - CHAPTER_HEAD
   adjs.read:
   - SALES_OFFICER
   - SALES_REVIEWER
@@ -848,7 +875,1120 @@ x-stage4-adj-evidence:
       material:
         $ref: '#/components/schemas/AdjQuarantineEvidenceMaterial'
 
+x-stage4-financial-resolution-transitions:
+  operations:
+    createFinancialResolution:
+      from:
+      - null
+      to:
+      - pending_finance_approval
+    approveFinancialResolution:
+      from:
+      - pending_finance_approval
+      to:
+      - approved_pending_execution
+    rejectFinancialResolution:
+      from:
+      - pending_finance_approval
+      to:
+      - rejected
+    executeFinancialResolution:
+      from:
+      - approved_pending_execution
+      to:
+      - executed
+    collectUnequalExchangePayment:
+      from:
+      - approved_pending_execution
+      to:
+      - executed
+  approval:
+    required_duty: FINANCE
+    preparer_excluded: true
+    denial_status: 403
+    denial_code: independence_required
+  refund:
+    execution_operation: executeFinancialResolution
+    reference_family: RFND
+    allocate_once: true
+    evidence_purpose: refund_execution_proof
+    evidence_material:
+      $ref: '#/components/schemas/RefundExecutionMaterial'
+    policy: adj_financial_policy
+    booth_cash_requires_matching_open_booth: true
+    reconciliation_field: BoothCashReconciliationSummary.executed_booth_cash_refunds_php
+    participant: adjustPaymentCoverageForRefund
+  additional_payment:
+    execution_operation: collectUnequalExchangePayment
+    reference_family: OR
+    allocate_once: true
+    uniqueness_scope: global
+    unique_key:
+    - payment_account_id
+    - channel_transaction_reference
+    gated_operations:
+    - prepareAdjReplacementHandover
+    - postAdjReplacementHandover
+    requires_committed_verified_payment: true
+    unverified_conflict: additional_payment_unverified
+  silent_forfeiture_permitted: false
+x-stage4-supplier-followup-transitions:
+  operations:
+    createSupplierFollowup:
+      from:
+      - null
+      to:
+      - open
+    recordSupplierFollowupContact:
+      from:
+      - open
+      - supplier_contacted
+      - under_review
+      to:
+      - supplier_contacted
+      - under_review
+    resolveSupplierFollowup:
+      from:
+      - supplier_contacted
+      - under_review
+      to:
+      - resolved
+  resolution:
+    participant: checkAndLinkSupplierCommitment
+    evidence_purpose: supplier_followup_evidence
+    evidence_material:
+      $ref: '#/components/schemas/SupplierFollowupEvidenceMaterial'
+    dispositions:
+    - po_canceled
+    - po_closed_short
+    - reallocated_to_chapter_stock
+    - supplier_replacement_received
+    - supplier_credit_received
+    - approved_write_off
+x-stage3-compatibility:
+  financialObligationResolution:
+    owner: Efren
+    supplier_owner: Leader
+    stage3_view_preserved: true
+    trigger_operations:
+    - executeFinancialResolution
+    - collectUnequalExchangePayment
+    - resolveSupplierFollowup
+    from: pending_stage4_resolution
+    to: resolved
+    blocks_so_closure_when_pending: true
+    blocks_so_closure_when_resolved: false
+    settlement:
+      $ref: '#/components/schemas/FinancialObligationSettlement'
+    requires_all:
+      financial_resolution_status: executed
+      all_linked_supplier_followups_status: resolved
+      no_untracked_open_supplier_commitment: true
+    applies_to_closure:
+    - sales_order
+    - adj
+    transaction: Recheck both legs and all required links under the common source lock after either leg commits.
+      Preserve historical OR and Stage 3 obligation provenance.
+x-stage4-financial-participants:
+  adjustPaymentCoverageForRefund:
+    owner: Efren
+    public_http_route_permitted: false
+    called_by:
+    - executeFinancialResolution
+    input:
+      $ref: '#/components/schemas/RefundCoverageInput'
+    output:
+      $ref: '#/components/schemas/RefundCoverageResult'
+    locks:
+    - FinancialResolution
+    - Payment
+    - PaymentCreditAllocation
+    - FinancialResolutionObligation
+    conflict: refund_exceeds_unconsumed_credit
+    original_or_history_immutable: true
+    description: Recompute all still-unconsumed coverage from the linked receipts and allocations under lock. Decrease
+      it once and persist an adjustment linked to the refund.
+  checkAndLinkSupplierCommitment:
+    owner: Leader
+    public_http_route_permitted: false
+    called_by:
+    - createSupplierFollowup
+    - resolveSupplierFollowup
+    input:
+      $ref: '#/components/schemas/SupplierCommitmentInput'
+    output:
+      $ref: '#/components/schemas/SupplierCommitmentResult'
+    locks:
+    - SupplierFollowup
+    - Repf
+    - PurchaseOrder
+    - ReceivingReport
+    description: Creation read-checks existing source commitments. Resolution locks and checks the live linked disposition
+      against authoritative Stage 2 records, verifies signed evidence, and links the result atomically. A claim
+      or note alone cannot satisfy the commitment.
 paths:
+  /api/v1/chapters/{chapter_id}/financial-resolutions:
+    get:
+      operationId: listFinancialResolutions
+      tags:
+      - Financial Resolutions
+      summary: List visible records by updated time descending then ID
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. List visible records by updated time descending then ID. Search reference
+        or source and apply all supplied filters. Use a five-minute cursor bound to chapter, actor, filters, order
+        and snapshot. Return 409 snapshot_stale for stale or mismatched cursors.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/CandidateSearchQuery'
+      - $ref: '#/components/parameters/FinancialSourceFilter'
+      - $ref: '#/components/parameters/FinancialModeFilter'
+      - $ref: '#/components/parameters/FinancialStatusFilter'
+      - $ref: '#/components/parameters/FinancialSoFilter'
+      - $ref: '#/components/parameters/ResolutionAdjFilter'
+      - $ref: '#/components/parameters/FinancialBoothFilter'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinancialResolutionList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.read
+    post:
+      operationId: createFinancialResolution
+      tags:
+      - Financial Resolutions
+      summary: Prepare one source-linked resolution against an approved ADJ or a pending Stage 3 obligation
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Prepare one source-linked resolution against an approved ADJ or a pending
+        Stage 3 obligation. Recheck source, amount, mode and existing active resolutions under lock. Require the exact
+        eligible settlement amount. Additional collection is limited to an approved unequal-exchange ADJ with a positive
+        buyer balance. Credit reapplication is limited to a Stage 3 obligation. Silent forfeiture is forbidden. Creation
+        moves no money. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and
+        target under chapter, actor, operation and action key. Exact replay returns the immutable committed snapshot
+        before version and state checks. Changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '201':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateFinancialResolutionResult'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/CreateFinancialResolutionConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinancialResolutionCreateInput'
+  /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}:
+    get:
+      operationId: readFinancialResolution
+      tags:
+      - Financial Resolutions
+      summary: Read current status, source and committed outcome
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Read current status, source and committed outcome.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/FinancialResolutionId'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinancialResolutionResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.read
+  /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/history:
+    get:
+      operationId: listFinancialResolutionHistory
+      tags:
+      - Financial Resolutions
+      summary: List immutable actor, action, reason and version entries newest first then by version
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. List immutable actor, action, reason and version entries newest first then
+        by version. Use a five-minute cursor bound to chapter, actor, filters, order and snapshot. Return 409 snapshot_stale
+        for stale or mismatched cursors.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/FinancialResolutionId'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinancialResolutionHistoryList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.read
+  /api/v1/chapters/{chapter_id}/supplier-followups:
+    get:
+      operationId: listSupplierFollowups
+      tags:
+      - Supplier Follow-Ups
+      summary: List visible records by updated time descending then ID
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. List visible records by updated time descending then ID. Search reference
+        or source and apply all supplied filters. Use a five-minute cursor bound to chapter, actor, filters, order
+        and snapshot. Return 409 snapshot_stale for stale or mismatched cursors.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/CandidateSearchQuery'
+      - $ref: '#/components/parameters/SupplierKindFilter'
+      - $ref: '#/components/parameters/SupplierStatusFilter'
+      - $ref: '#/components/parameters/SupplierPoFilter'
+      - $ref: '#/components/parameters/ResolutionAdjFilter'
+      - $ref: '#/components/parameters/SupplierObligationFilter'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierFollowupList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Efren
+      x-existence: new
+      x-required-action: supplier_followups.read
+    post:
+      operationId: createSupplierFollowup
+      tags:
+      - Supplier Follow-Ups
+      summary: Open a follow-up linked to defective ADJ quarantine or a funded SO cancellation obligation
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Open a follow-up linked to defective ADJ quarantine or a funded SO cancellation
+        obligation. Read-check live same-chapter Stage 2 commitment links with checkAndLinkSupplierCommitment. Require
+        an open RepF or PO for funded cancellation and persist the link before the obligation can clear. Require exact
+        Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target under chapter, actor,
+        operation and action key. Exact replay returns the immutable committed snapshot before version and state checks.
+        Changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '201':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSupplierFollowupResult'
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/CreateSupplierFollowupConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Efren
+      x-existence: new
+      x-required-action: supplier_followups.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupplierFollowupCreateInput'
+  /api/v1/chapters/{chapter_id}/supplier-followups/{followup_id}:
+    get:
+      operationId: readSupplierFollowup
+      tags:
+      - Supplier Follow-Ups
+      summary: Read current status, source and committed outcome
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Read current status, source and committed outcome.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/SupplierFollowupId'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierFollowupResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Efren
+      x-existence: new
+      x-required-action: supplier_followups.read
+  /api/v1/chapters/{chapter_id}/supplier-followups/{followup_id}/history:
+    get:
+      operationId: listSupplierFollowupHistory
+      tags:
+      - Supplier Follow-Ups
+      summary: List immutable actor, action, reason and version entries newest first then by version
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. List immutable actor, action, reason and version entries newest first then
+        by version. Use a five-minute cursor bound to chapter, actor, filters, order and snapshot. Return 409 snapshot_stale
+        for stale or mismatched cursors.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/SupplierFollowupId'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierFollowupHistoryList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Efren
+      x-existence: new
+      x-required-action: supplier_followups.read
+  /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/approve:
+    post:
+      operationId: approveFinancialResolution
+      tags:
+      - Financial Resolutions
+      summary: Approve the pending current version as FINANCE independent of the preparer
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Approve the pending current version as FINANCE independent of the preparer.
+        Return 403 independence_required for self-approval. Record approval only. Execution, reference allocation,
+        coverage and cash changes are separate. Require exact Origin and CSRF. Authorize before replay. Fingerprint
+        the canonical body and target under chapter, actor, operation and action key. Exact replay returns the immutable
+        committed snapshot before version and state checks. Changed intent returns action_key_conflict. Rejections
+        consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/FinancialResolutionId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/ApproveFinancialResolutionConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApproveFinancialResolutionResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.approve
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolutionVersionInput'
+  /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/reject:
+    post:
+      operationId: rejectFinancialResolution
+      tags:
+      - Financial Resolutions
+      summary: Reject a pending resolution with a reason as independent FINANCE
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Reject a pending resolution with a reason as independent FINANCE. Return
+        403 independence_required for the preparer. Retain all source obligations and balances. Require exact Origin
+        and CSRF. Authorize before replay. Fingerprint the canonical body and target under chapter, actor, operation
+        and action key. Exact replay returns the immutable committed snapshot before version and state checks. Changed
+        intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/FinancialResolutionId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/RejectFinancialResolutionConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RejectFinancialResolutionResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.approve
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolutionReasonInput'
+  /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/execute:
+    post:
+      operationId: executeFinancialResolution
+      tags:
+      - Financial Resolutions
+      summary: Execute an approved current version once
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Execute an approved current version once. For refunds require actual disbursement
+        and signed refund_execution_proof bound to RefundExecutionMaterial via checkEvidenceBinding. Use the effective
+        adj_financial_policy, and for booth_cash require its allowance and limit and the matching open booth. Check
+        coverage through adjustPaymentCoverageForRefund and allocate RFND once in the same transaction. Update BoothCashReconciliationSummary
+        only for the committed booth cash refund. For credit reapplication atomically link the credit allocation to
+        eligible same-buyer same-chapter SO demand and retain original OR history. Recompute the source closure gate
+        in the same transaction. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical
+        body and target under chapter, actor, operation and action key. Exact replay returns the immutable committed
+        snapshot before version and state checks. Changed intent returns action_key_conflict. Rejections consume no
+        key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/FinancialResolutionId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/ExecuteFinancialResolutionConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecuteFinancialResolutionResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.execute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinancialResolutionExecuteInput'
+  /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/collect-additional-payment:
+    post:
+      operationId: collectUnequalExchangePayment
+      tags:
+      - Financial Resolutions
+      summary: Collect the exact balance of an approved current unequal-exchange resolution once
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Collect the exact balance of an approved current unequal-exchange resolution
+        once. Verify actual cash or actual credit in the approved official chapter GCash account. Enforce global cross-chapter
+        uniqueness of payment_account_id and channel_transaction_reference. Atomically issue OR once and unlock linked
+        ADJ replacement prepare and post only after verification commits. Require exact Origin and CSRF. Authorize
+        before replay. Fingerprint the canonical body and target under chapter, actor, operation and action key. Exact
+        replay returns the immutable committed snapshot before version and state checks. Changed intent returns action_key_conflict.
+        Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/FinancialResolutionId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/CollectUnequalExchangePaymentConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollectUnequalExchangePaymentResult'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.execute
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnequalExchangePaymentInput'
+  /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/related:
+    get:
+      operationId: listFinancialResolutionRelatedRecords
+      tags:
+      - Financial Resolutions
+      summary: List currently visible related records by kind then ID
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. List currently visible related records by kind then ID. Use a five-minute
+        cursor bound to chapter, actor, filters, order and snapshot. Return 409 snapshot_stale for stale or mismatched
+        cursors.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/FinancialResolutionId'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinancialResolutionRelatedList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.read
+  /api/v1/chapters/{chapter_id}/financial-resolutions/{resolution_id}/print:
+    get:
+      operationId: printFinancialResolution
+      tags:
+      - Financial Resolutions
+      summary: Render protected HTML identifying the source, status and approval or execution trail
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Render protected HTML identifying the source, status and approval or execution
+        trail. Display RFND only for an executed refund.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/FinancialResolutionId'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/PrintCsp'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/NoSniff'
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.read
+  /api/v1/chapters/{chapter_id}/candidates/financial-obligations:
+    get:
+      operationId: listFinancialObligationCandidates
+      tags:
+      - Candidates
+      summary: Search visible pending obligations by sales order reference or buyer label, sorted by created time
+        descending then ID
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Search visible pending obligations by sales order reference or buyer label,
+        sorted by created time descending then ID. Apply kind and sales order filters and return only eligible open
+        obligations for the current chapter. Use a five-minute cursor bound to chapter, actor, filters, order and
+        snapshot. Return 409 snapshot_stale for stale or mismatched cursors.
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/CandidateSearchQuery'
+      - $ref: '#/components/parameters/FinancialObligationKindFilter'
+      - $ref: '#/components/parameters/FinancialSoFilter'
+      - $ref: '#/components/parameters/PageLimit'
+      - $ref: '#/components/parameters/SnapshotCursor'
+      responses:
+        '200':
+          description: Authorized current view.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinancialResolutionObligationCandidateList'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/SnapshotStaleConflict'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      x-owner: Efren
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Leader
+      x-existence: new
+      x-required-action: financial_resolutions.read
+  /api/v1/chapters/{chapter_id}/supplier-followups/{followup_id}/contact:
+    post:
+      operationId: recordSupplierFollowupContact
+      tags:
+      - Supplier Follow-Ups
+      summary: Record supplier contact or review notes for an unresolved follow-up, preserving immutable history
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Record supplier contact or review notes for an unresolved follow-up, preserving
+        immutable history. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body
+        and target under chapter, actor, operation and action key. Exact replay returns the immutable committed snapshot
+        before version and state checks. Changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/SupplierFollowupId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/RecordSupplierFollowupContactConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordSupplierFollowupContactResult'
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Efren
+      x-existence: new
+      x-required-action: supplier_followups.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupplierFollowupContactInput'
+  /api/v1/chapters/{chapter_id}/supplier-followups/{followup_id}/resolve:
+    post:
+      operationId: resolveSupplierFollowup
+      tags:
+      - Supplier Follow-Ups
+      summary: Resolve after contact or review
+      description: Reauthorize current session, chapter, duty and record scope. Return uniform 404 for hidden or foreign
+        records after chapter admission. Resolve after contact or review. With checkAndLinkSupplierCommitment lock
+        and verify actual live Stage 2 RepF, PO and RM disposition. Bind signed supplier_followup_evidence to SupplierFollowupEvidenceMaterial
+        using checkEvidenceBinding. Return supplier_followup_pending while the disposition is unverified. Recompute
+        SO and ADJ closure under the source lock and preserve either block while its money or supplier leg remains
+        open. Require exact Origin and CSRF. Authorize before replay. Fingerprint the canonical body and target under
+        chapter, actor, operation and action key. Exact replay returns the immutable committed snapshot before version
+        and state checks. Changed intent returns action_key_conflict. Rejections consume no key.
+      security:
+      - browserSession: []
+        csrfProof: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/SupplierFollowupId'
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/ActionKey'
+      responses:
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ChapterAccessDenied'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/ResolveSupplierFollowupConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '419':
+          $ref: '#/components/responses/CsrfMismatch'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: Committed operation snapshot.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            X-Action-Replayed:
+              $ref: '#/components/headers/ActionReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResolveSupplierFollowupResult'
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Glenn
+      - Efren
+      x-existence: new
+      x-required-action: supplier_followups.resolve
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupplierFollowupResolveInput'
   /api/v1/chapters/{chapter_id}/candidates/evidence:
     get:
       operationId: listEvidenceCandidates
@@ -5604,6 +6744,73 @@ components:
         - 'false'
       example: 'false'
   parameters:
+    FinancialResolutionId:
+      name: resolution_id
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      in: path
+    SupplierFollowupId:
+      name: followup_id
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      in: path
+    FinancialSourceFilter:
+      name: source_kind
+      schema:
+        $ref: '#/components/schemas/FinancialResolutionSourceKind'
+      in: query
+    FinancialModeFilter:
+      name: resolution_mode
+      schema:
+        $ref: '#/components/schemas/FinancialResolutionMode'
+      in: query
+    FinancialStatusFilter:
+      name: status
+      schema:
+        $ref: '#/components/schemas/FinancialResolutionStatus'
+      in: query
+    FinancialSoFilter:
+      name: so_id
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      in: query
+    ResolutionAdjFilter:
+      name: adj_id
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      in: query
+    FinancialBoothFilter:
+      name: booth_id
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      in: query
+    SupplierKindFilter:
+      name: kind
+      schema:
+        $ref: '#/components/schemas/SupplierFollowupKind'
+      in: query
+    SupplierStatusFilter:
+      name: status
+      schema:
+        $ref: '#/components/schemas/SupplierFollowupStatus'
+      in: query
+    SupplierPoFilter:
+      name: po_id
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      in: query
+    SupplierObligationFilter:
+      name: obligation_id
+      schema:
+        $ref: '#/components/schemas/Uuid'
+      in: query
+    FinancialObligationKindFilter:
+      name: kind
+      schema:
+        $ref: '#/components/schemas/FinancialResolutionObligationKind'
+      in: query
     AdjId:
       name: adj_id
       in: path
@@ -5974,6 +7181,192 @@ components:
       schema:
         $ref: '#/components/schemas/InternalRfPurpose'
   responses:
+    CreateFinancialResolutionConflict:
+      description: The intent did not commit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/SetupBlocked'
+            - allOf:
+              - $ref: '#/components/schemas/Stage4Conflict'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                        - action_key_conflict
+                        - invalid_transition
+                        - target_locked
+    ApproveFinancialResolutionConflict:
+      description: The intent did not commit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/SetupBlocked'
+            - allOf:
+              - $ref: '#/components/schemas/Stage4Conflict'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                        - action_key_conflict
+                        - invalid_transition
+                        - target_locked
+                        - version_conflict
+    RejectFinancialResolutionConflict:
+      description: The intent did not commit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/SetupBlocked'
+            - allOf:
+              - $ref: '#/components/schemas/Stage4Conflict'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                        - action_key_conflict
+                        - invalid_transition
+                        - target_locked
+                        - version_conflict
+    ExecuteFinancialResolutionConflict:
+      description: The intent did not commit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/SetupBlocked'
+            - allOf:
+              - $ref: '#/components/schemas/Stage4Conflict'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                        - action_key_conflict
+                        - invalid_transition
+                        - target_locked
+                        - version_conflict
+                        - evidence_missing
+                        - evidence_invalid
+                        - evidence_mismatch
+                        - refund_exceeds_unconsumed_credit
+                        - allocation_exceeds_credit
+    CollectUnequalExchangePaymentConflict:
+      description: The intent did not commit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/SetupBlocked'
+            - allOf:
+              - $ref: '#/components/schemas/Stage4Conflict'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                        - action_key_conflict
+                        - invalid_transition
+                        - target_locked
+                        - version_conflict
+                        - additional_payment_unverified
+                        - duplicate_payment_reference
+    CreateSupplierFollowupConflict:
+      description: The intent did not commit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/SetupBlocked'
+            - allOf:
+              - $ref: '#/components/schemas/Stage4Conflict'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                        - action_key_conflict
+                        - invalid_transition
+                        - target_locked
+                        - supplier_followup_pending
+    RecordSupplierFollowupContactConflict:
+      description: The intent did not commit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/SetupBlocked'
+            - allOf:
+              - $ref: '#/components/schemas/Stage4Conflict'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                        - action_key_conflict
+                        - invalid_transition
+                        - target_locked
+                        - version_conflict
+    ResolveSupplierFollowupConflict:
+      description: The intent did not commit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/SetupBlocked'
+            - allOf:
+              - $ref: '#/components/schemas/Stage4Conflict'
+              - properties:
+                  error:
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                        - action_key_conflict
+                        - invalid_transition
+                        - target_locked
+                        - version_conflict
+                        - supplier_followup_pending
+                        - evidence_missing
+                        - evidence_invalid
+                        - evidence_mismatch
     CreateAdjConflict:
       description: ADJ intent did not commit.
       headers:
@@ -6840,6 +8233,1357 @@ components:
                 message: Request must be a JSON object.
             request_id: 50000000-0000-4000-8000-000000000001
   schemas:
+    FinancialResolutionMode:
+      type: string
+      enum:
+      - refund_disbursement
+      - credit_reapplication
+      - additional_payment_collection
+    FinancialResolutionStatus:
+      type: string
+      enum:
+      - pending_finance_approval
+      - approved_pending_execution
+      - rejected
+      - executed
+    FinancialResolutionSourceKind:
+      type: string
+      enum:
+      - adj
+      - financial_obligation
+    SupplierFollowupKind:
+      type: string
+      enum:
+      - defective_return_claim
+      - funded_cancellation_commitment
+    SupplierFollowupStatus:
+      type: string
+      enum:
+      - open
+      - supplier_contacted
+      - under_review
+      - resolved
+    SupplierFollowupDisposition:
+      type: string
+      enum:
+      - po_canceled
+      - po_closed_short
+      - reallocated_to_chapter_stock
+      - supplier_replacement_received
+      - supplier_credit_received
+      - approved_write_off
+    FinancialResolutionObligationKind:
+      type: string
+      enum:
+      - partial_deposit_unfunded_lapse
+      - late_payment_no_stock
+      - funded_so_cancellation
+      - excess_credit_balance
+    ResolutionVersionInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+    ResolutionReasonInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - reason
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    FinancialResolutionCreateInput:
+      type: object
+      additionalProperties: false
+      required:
+      - source_kind
+      - adj_id
+      - obligation_id
+      - resolution_mode
+      - amount_php
+      - reason
+      properties:
+        source_kind:
+          $ref: '#/components/schemas/FinancialResolutionSourceKind'
+        adj_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        obligation_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        resolution_mode:
+          $ref: '#/components/schemas/FinancialResolutionMode'
+        amount_php:
+          allOf:
+          - $ref: '#/components/schemas/PhpAmount'
+          - not:
+              const: '0.00'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+      oneOf:
+      - properties:
+          source_kind:
+            const: adj
+          adj_id:
+            $ref: '#/components/schemas/Uuid'
+          obligation_id:
+            type: 'null'
+      - properties:
+          source_kind:
+            const: financial_obligation
+          adj_id:
+            type: 'null'
+          obligation_id:
+            $ref: '#/components/schemas/Uuid'
+      allOf:
+      - if:
+          properties:
+            resolution_mode:
+              const: credit_reapplication
+        then:
+          properties:
+            source_kind:
+              const: financial_obligation
+      - if:
+          properties:
+            resolution_mode:
+              const: additional_payment_collection
+        then:
+          properties:
+            source_kind:
+              const: adj
+    RefundExecutionMaterial:
+      type: object
+      additionalProperties: false
+      required:
+      - resolution_id
+      - amount_php
+      - disbursement_source
+      - disbursement_channel
+      - booth_id
+      - disbursed_at
+      properties:
+        resolution_id:
+          $ref: '#/components/schemas/Uuid'
+        amount_php:
+          allOf:
+          - $ref: '#/components/schemas/PhpAmount'
+          - not:
+              const: '0.00'
+        disbursement_source:
+          type: string
+          enum:
+          - chapter_treasury
+          - booth_cash
+        disbursement_channel:
+          type: string
+          enum:
+          - cash
+          - gcash
+        booth_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        disbursed_at:
+          $ref: '#/components/schemas/UtcInstant'
+      oneOf:
+      - properties:
+          disbursement_source:
+            const: chapter_treasury
+          booth_id:
+            type: 'null'
+      - properties:
+          disbursement_source:
+            const: booth_cash
+          disbursement_channel:
+            const: cash
+          booth_id:
+            $ref: '#/components/schemas/Uuid'
+    RefundExecutionInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - disbursement_source
+      - disbursement_channel
+      - booth_id
+      - disbursed_at
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        disbursement_source:
+          type: string
+          enum:
+          - chapter_treasury
+          - booth_cash
+        disbursement_channel:
+          type: string
+          enum:
+          - cash
+          - gcash
+        booth_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        disbursed_at:
+          $ref: '#/components/schemas/UtcInstant'
+        refund_execution_proof:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+      oneOf:
+      - properties:
+          disbursement_source:
+            const: chapter_treasury
+          booth_id:
+            type: 'null'
+      - properties:
+          disbursement_source:
+            const: booth_cash
+          disbursement_channel:
+            const: cash
+          booth_id:
+            $ref: '#/components/schemas/Uuid'
+    CreditReapplicationInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - target_so_id
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        target_so_id:
+          $ref: '#/components/schemas/Uuid'
+    FinancialResolutionExecuteInput:
+      oneOf:
+      - $ref: '#/components/schemas/RefundExecutionInput'
+      - $ref: '#/components/schemas/CreditReapplicationInput'
+    UnequalExchangePaymentInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - amount_php
+      - channel
+      - received_at
+      - payment_account_id
+      - channel_transaction_reference
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        amount_php:
+          allOf:
+          - $ref: '#/components/schemas/PhpAmount'
+          - not:
+              const: '0.00'
+        channel:
+          type: string
+          enum:
+          - cash
+          - gcash
+        received_at:
+          $ref: '#/components/schemas/UtcInstant'
+        payment_account_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        channel_transaction_reference:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 120
+            pattern: \S
+          - type: 'null'
+      oneOf:
+      - properties:
+          channel:
+            const: cash
+          payment_account_id:
+            type: 'null'
+          channel_transaction_reference:
+            type: 'null'
+      - properties:
+          channel:
+            const: gcash
+          payment_account_id:
+            $ref: '#/components/schemas/Uuid'
+          channel_transaction_reference:
+            type: string
+            minLength: 1
+            maxLength: 120
+            pattern: \S
+    RefundExecution:
+      type: object
+      additionalProperties: false
+      required:
+      - material
+      - refund_reference
+      - refund_execution_proof
+      properties:
+        material:
+          $ref: '#/components/schemas/RefundExecutionMaterial'
+        refund_reference:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        refund_execution_proof:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+    CreditReapplication:
+      type: object
+      additionalProperties: false
+      required:
+      - target_so_id
+      - credit_allocation_id
+      properties:
+        target_so_id:
+          $ref: '#/components/schemas/Uuid'
+        credit_allocation_id:
+          $ref: '#/components/schemas/Uuid'
+    UnequalExchangePayment:
+      type: object
+      additionalProperties: false
+      required:
+      - payment_id
+      - official_receipt_id
+      - official_receipt_reference
+      properties:
+        payment_id:
+          $ref: '#/components/schemas/Uuid'
+        official_receipt_id:
+          $ref: '#/components/schemas/Uuid'
+        official_receipt_reference:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+    FinancialResolution:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - chapter_id
+      - version
+      - material_version
+      - source_kind
+      - adj_id
+      - obligation_id
+      - so_id
+      - booth_id
+      - resolution_mode
+      - amount_php
+      - reason
+      - status
+      - prepared_by
+      - updated_at
+      - approved_by
+      - approved_at
+      - rejection_reason
+      - executed_by
+      - executed_at
+      - refund
+      - credit
+      - payment
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        source_kind:
+          $ref: '#/components/schemas/FinancialResolutionSourceKind'
+        adj_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        obligation_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        so_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        booth_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        resolution_mode:
+          $ref: '#/components/schemas/FinancialResolutionMode'
+        amount_php:
+          allOf:
+          - $ref: '#/components/schemas/PhpAmount'
+          - not:
+              const: '0.00'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        status:
+          $ref: '#/components/schemas/FinancialResolutionStatus'
+        prepared_by:
+          $ref: '#/components/schemas/Uuid'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        approved_by:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        approved_at:
+          anyOf:
+          - $ref: '#/components/schemas/UtcInstant'
+          - type: 'null'
+        rejection_reason:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          - type: 'null'
+        executed_by:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        executed_at:
+          anyOf:
+          - $ref: '#/components/schemas/UtcInstant'
+          - type: 'null'
+        refund:
+          anyOf:
+          - $ref: '#/components/schemas/RefundExecution'
+          - type: 'null'
+        credit:
+          anyOf:
+          - $ref: '#/components/schemas/CreditReapplication'
+          - type: 'null'
+        payment:
+          anyOf:
+          - $ref: '#/components/schemas/UnequalExchangePayment'
+          - type: 'null'
+      oneOf:
+      - properties:
+          source_kind:
+            const: adj
+          adj_id:
+            $ref: '#/components/schemas/Uuid'
+          obligation_id:
+            type: 'null'
+      - properties:
+          source_kind:
+            const: financial_obligation
+          adj_id:
+            type: 'null'
+          obligation_id:
+            $ref: '#/components/schemas/Uuid'
+      allOf:
+      - oneOf:
+        - properties:
+            status:
+              const: pending_finance_approval
+            approved_by:
+              type: 'null'
+            approved_at:
+              type: 'null'
+            rejection_reason:
+              type: 'null'
+            executed_by:
+              type: 'null'
+            executed_at:
+              type: 'null'
+            refund:
+              type: 'null'
+            credit:
+              type: 'null'
+            payment:
+              type: 'null'
+        - properties:
+            status:
+              const: rejected
+            approved_by:
+              type: 'null'
+            approved_at:
+              type: 'null'
+            rejection_reason:
+              type: string
+              minLength: 1
+              maxLength: 500
+              pattern: \S
+            executed_by:
+              type: 'null'
+            executed_at:
+              type: 'null'
+            refund:
+              type: 'null'
+            credit:
+              type: 'null'
+            payment:
+              type: 'null'
+        - properties:
+            status:
+              const: approved_pending_execution
+            approved_by:
+              $ref: '#/components/schemas/Uuid'
+            approved_at:
+              $ref: '#/components/schemas/UtcInstant'
+            rejection_reason:
+              type: 'null'
+            executed_by:
+              type: 'null'
+            executed_at:
+              type: 'null'
+            refund:
+              type: 'null'
+            credit:
+              type: 'null'
+            payment:
+              type: 'null'
+        - properties:
+            status:
+              const: executed
+            approved_by:
+              $ref: '#/components/schemas/Uuid'
+            approved_at:
+              $ref: '#/components/schemas/UtcInstant'
+            rejection_reason:
+              type: 'null'
+            executed_by:
+              $ref: '#/components/schemas/Uuid'
+            executed_at:
+              $ref: '#/components/schemas/UtcInstant'
+      - if:
+          properties:
+            status:
+              const: executed
+        then:
+          oneOf:
+          - properties:
+              resolution_mode:
+                const: refund_disbursement
+              refund:
+                $ref: '#/components/schemas/RefundExecution'
+              credit:
+                type: 'null'
+              payment:
+                type: 'null'
+          - properties:
+              resolution_mode:
+                const: credit_reapplication
+              refund:
+                type: 'null'
+              credit:
+                $ref: '#/components/schemas/CreditReapplication'
+              payment:
+                type: 'null'
+          - properties:
+              resolution_mode:
+                const: additional_payment_collection
+              refund:
+                type: 'null'
+              credit:
+                type: 'null'
+              payment:
+                $ref: '#/components/schemas/UnequalExchangePayment'
+    SupplierFollowupCreateInput:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - adj_id
+      - quarantine_lot_id
+      - obligation_id
+      - repf_id
+      - po_id
+      - reason
+      properties:
+        kind:
+          $ref: '#/components/schemas/SupplierFollowupKind'
+        adj_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        quarantine_lot_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        obligation_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        repf_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        po_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+      oneOf:
+      - properties:
+          kind:
+            const: defective_return_claim
+          adj_id:
+            $ref: '#/components/schemas/Uuid'
+          quarantine_lot_id:
+            $ref: '#/components/schemas/Uuid'
+          obligation_id:
+            type: 'null'
+      - properties:
+          kind:
+            const: funded_cancellation_commitment
+          adj_id:
+            type: 'null'
+          quarantine_lot_id:
+            type: 'null'
+          obligation_id:
+            $ref: '#/components/schemas/Uuid'
+      allOf:
+      - if:
+          properties:
+            kind:
+              const: funded_cancellation_commitment
+        then:
+          anyOf:
+          - properties:
+              repf_id:
+                $ref: '#/components/schemas/Uuid'
+          - properties:
+              po_id:
+                $ref: '#/components/schemas/Uuid'
+    SupplierFollowupContactInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - status
+      - notes
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status:
+          type: string
+          enum:
+          - supplier_contacted
+          - under_review
+        notes:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    SupplierFollowupResolveInput:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_version
+      - disposition
+      - rm_id
+      - supplier_followup_evidence
+      - reason
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        disposition:
+          $ref: '#/components/schemas/SupplierFollowupDisposition'
+        rm_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        supplier_followup_evidence:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    SupplierFollowupEvidenceMaterial:
+      type: object
+      additionalProperties: false
+      required:
+      - followup_id
+      - kind
+      - adj_id
+      - quarantine_lot_id
+      - obligation_id
+      - repf_id
+      - po_id
+      - disposition
+      - rm_id
+      - reason
+      properties:
+        followup_id:
+          $ref: '#/components/schemas/Uuid'
+        kind:
+          $ref: '#/components/schemas/SupplierFollowupKind'
+        adj_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        quarantine_lot_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        obligation_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        repf_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        po_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        disposition:
+          $ref: '#/components/schemas/SupplierFollowupDisposition'
+        rm_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    SupplierFollowupResolution:
+      type: object
+      additionalProperties: false
+      required:
+      - material
+      - supplier_followup_evidence
+      - resolved_by
+      - resolved_at
+      properties:
+        material:
+          $ref: '#/components/schemas/SupplierFollowupEvidenceMaterial'
+        supplier_followup_evidence:
+          $ref: '#/components/schemas/EvidenceByteBinding'
+        resolved_by:
+          $ref: '#/components/schemas/Uuid'
+        resolved_at:
+          $ref: '#/components/schemas/UtcInstant'
+    SupplierFollowup:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - chapter_id
+      - version
+      - material_version
+      - kind
+      - adj_id
+      - quarantine_lot_id
+      - obligation_id
+      - repf_id
+      - po_id
+      - status
+      - reason
+      - prepared_by
+      - updated_at
+      - last_contact
+      - resolution
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        kind:
+          $ref: '#/components/schemas/SupplierFollowupKind'
+        adj_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        quarantine_lot_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        obligation_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        repf_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        po_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        status:
+          $ref: '#/components/schemas/SupplierFollowupStatus'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        prepared_by:
+          $ref: '#/components/schemas/Uuid'
+        updated_at:
+          $ref: '#/components/schemas/UtcInstant'
+        last_contact:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          - type: 'null'
+        resolution:
+          anyOf:
+          - $ref: '#/components/schemas/SupplierFollowupResolution'
+          - type: 'null'
+      oneOf:
+      - properties:
+          kind:
+            const: defective_return_claim
+          adj_id:
+            $ref: '#/components/schemas/Uuid'
+          quarantine_lot_id:
+            $ref: '#/components/schemas/Uuid'
+          obligation_id:
+            type: 'null'
+      - properties:
+          kind:
+            const: funded_cancellation_commitment
+          adj_id:
+            type: 'null'
+          quarantine_lot_id:
+            type: 'null'
+          obligation_id:
+            $ref: '#/components/schemas/Uuid'
+      allOf:
+      - if:
+          properties:
+            kind:
+              const: funded_cancellation_commitment
+        then:
+          anyOf:
+          - properties:
+              repf_id:
+                $ref: '#/components/schemas/Uuid'
+          - properties:
+              po_id:
+                $ref: '#/components/schemas/Uuid'
+      - if:
+          properties:
+            status:
+              const: resolved
+        then:
+          properties:
+            resolution:
+              $ref: '#/components/schemas/SupplierFollowupResolution'
+        else:
+          properties:
+            resolution:
+              type: 'null'
+    FinancialResolutionObligationCandidate:
+      type: object
+      additionalProperties: false
+      required:
+      - obligation_id
+      - chapter_id
+      - so_id
+      - so_line_id
+      - status
+      - kind
+      - amount_php
+      - or_ids
+      - repf_id
+      - po_id
+      - linked_demand_canceled
+      - blocks_so_closure
+      - read_only_in_stage3
+      - reason
+      - created_at
+      - so_reference
+      - buyer_label
+      properties:
+        obligation_id:
+          $ref: '#/components/schemas/Uuid'
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        so_id:
+          $ref: '#/components/schemas/Uuid'
+        so_line_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        status:
+          const: pending_stage4_resolution
+        kind:
+          $ref: '#/components/schemas/FinancialResolutionObligationKind'
+        amount_php:
+          $ref: '#/components/schemas/PhpAmount'
+        or_ids:
+          type: array
+          minItems: 0
+          maxItems: 100
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Uuid'
+        repf_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        po_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        linked_demand_canceled:
+          type: boolean
+        blocks_so_closure:
+          const: true
+        read_only_in_stage3:
+          const: true
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        created_at:
+          $ref: '#/components/schemas/UtcInstant'
+        so_reference:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        buyer_label:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+    FinancialResolutionObligationCandidateList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinancialResolutionObligationCandidate'
+        page:
+          $ref: '#/components/schemas/Page'
+    FinancialObligationSettlement:
+      type: object
+      additionalProperties: false
+      required:
+      - obligation_id
+      - status
+      - blocks_so_closure
+      properties:
+        obligation_id:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          type: string
+          enum:
+          - pending_stage4_resolution
+          - resolved
+        blocks_so_closure:
+          type: boolean
+      oneOf:
+      - properties:
+          status:
+            const: pending_stage4_resolution
+          blocks_so_closure:
+            const: true
+      - properties:
+          status:
+            const: resolved
+          blocks_so_closure:
+            const: false
+    RefundCoverageInput:
+      type: object
+      additionalProperties: false
+      required:
+      - chapter_id
+      - resolution_id
+      - amount_php
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        resolution_id:
+          $ref: '#/components/schemas/Uuid'
+        amount_php:
+          allOf:
+          - $ref: '#/components/schemas/PhpAmount'
+          - not:
+              const: '0.00'
+    RefundCoverageResult:
+      type: object
+      additionalProperties: false
+      required:
+      - outcome
+      - remaining_unconsumed_credit_php
+      properties:
+        outcome:
+          const: ready
+        remaining_unconsumed_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
+    SupplierCommitmentInput:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - chapter_id
+        - source
+        properties:
+          chapter_id:
+            $ref: '#/components/schemas/Uuid'
+          source:
+            $ref: '#/components/schemas/SupplierFollowupCreateInput'
+      - type: object
+        additionalProperties: false
+        required:
+        - chapter_id
+        - material
+        properties:
+          chapter_id:
+            $ref: '#/components/schemas/Uuid'
+          material:
+            $ref: '#/components/schemas/SupplierFollowupEvidenceMaterial'
+    SupplierCommitmentResult:
+      type: object
+      additionalProperties: false
+      required:
+      - outcome
+      properties:
+        outcome:
+          const: ready
+    FinancialResolutionRelatedRecord:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - id
+      - label
+      properties:
+        kind:
+          type: string
+          enum:
+          - adj
+          - sales_order
+          - financial_obligation
+          - official_receipt
+          - booth
+          - supplier_followup
+        id:
+          $ref: '#/components/schemas/Uuid'
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+    FinancialResolutionRelatedList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinancialResolutionRelatedRecord'
+        page:
+          $ref: '#/components/schemas/Page'
+    FinancialResolutionList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinancialResolution'
+        page:
+          $ref: '#/components/schemas/Page'
+    FinancialResolutionResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/FinancialResolution'
+    FinancialResolutionHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+      - version
+      - actor_id
+      - recorded_at
+      - action
+      - status
+      - reason
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        recorded_at:
+          $ref: '#/components/schemas/UtcInstant'
+        action:
+          $ref: '#/components/schemas/FinanceOperationName'
+        status:
+          $ref: '#/components/schemas/FinancialResolutionStatus'
+        reason:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          - type: 'null'
+    FinancialResolutionHistoryList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/FinancialResolutionHistoryEntry'
+        page:
+          $ref: '#/components/schemas/Page'
+    SupplierFollowupList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupplierFollowup'
+        page:
+          $ref: '#/components/schemas/Page'
+    SupplierFollowupResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/SupplierFollowup'
+    SupplierFollowupHistoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+      - version
+      - actor_id
+      - recorded_at
+      - action
+      - status
+      - reason
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        recorded_at:
+          $ref: '#/components/schemas/UtcInstant'
+        action:
+          $ref: '#/components/schemas/ProcurementOperationName'
+        status:
+          $ref: '#/components/schemas/SupplierFollowupStatus'
+        reason:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 500
+            pattern: \S
+          - type: 'null'
+    SupplierFollowupHistoryList:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      - page
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupplierFollowupHistoryEntry'
+        page:
+          $ref: '#/components/schemas/Page'
+    CreateFinancialResolutionSnapshot:
+      allOf:
+      - $ref: '#/components/schemas/FinancialResolution'
+      - properties:
+          status:
+            const: pending_finance_approval
+    CreateFinancialResolutionResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/CreateFinancialResolutionSnapshot'
+    ApproveFinancialResolutionSnapshot:
+      allOf:
+      - $ref: '#/components/schemas/FinancialResolution'
+      - properties:
+          status:
+            const: approved_pending_execution
+    ApproveFinancialResolutionResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/ApproveFinancialResolutionSnapshot'
+    RejectFinancialResolutionSnapshot:
+      allOf:
+      - $ref: '#/components/schemas/FinancialResolution'
+      - properties:
+          status:
+            const: rejected
+    RejectFinancialResolutionResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/RejectFinancialResolutionSnapshot'
+    ExecuteFinancialResolutionSnapshot:
+      allOf:
+      - $ref: '#/components/schemas/FinancialResolution'
+      - properties:
+          status:
+            const: executed
+          resolution_mode:
+            type: string
+            enum:
+            - refund_disbursement
+            - credit_reapplication
+    ExecuteFinancialResolutionResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/ExecuteFinancialResolutionSnapshot'
+    CollectUnequalExchangePaymentSnapshot:
+      allOf:
+      - $ref: '#/components/schemas/FinancialResolution'
+      - properties:
+          status:
+            const: executed
+          resolution_mode:
+            const: additional_payment_collection
+    CollectUnequalExchangePaymentResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/CollectUnequalExchangePaymentSnapshot'
+    CreateSupplierFollowupSnapshot:
+      allOf:
+      - $ref: '#/components/schemas/SupplierFollowup'
+      - properties:
+          status:
+            const: open
+    CreateSupplierFollowupResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/CreateSupplierFollowupSnapshot'
+    RecordSupplierFollowupContactSnapshot:
+      allOf:
+      - $ref: '#/components/schemas/SupplierFollowup'
+      - properties:
+          status:
+            type: string
+            enum:
+            - supplier_contacted
+            - under_review
+    RecordSupplierFollowupContactResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/RecordSupplierFollowupContactSnapshot'
+    ResolveSupplierFollowupSnapshot:
+      allOf:
+      - $ref: '#/components/schemas/SupplierFollowup'
+      - properties:
+          status:
+            const: resolved
+    ResolveSupplierFollowupResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/ResolveSupplierFollowupSnapshot'
     AdjKind:
       type: string
       enum:
@@ -12138,7 +14882,72 @@ components:
         outcome:
           const: committed
         result:
-          $ref: '#/components/schemas/RecoveryResourceSummary'
+          anyOf:
+          - $ref: '#/components/schemas/RecoveryResourceSummary'
+          - $ref: '#/components/schemas/FinancialResolution'
+      oneOf:
+      - properties:
+          resource_kind:
+            not:
+              const: financial_resolution
+          operation_name:
+            type: string
+            enum:
+            - issueSalesInvoice
+            - recordSalesInvoiceAdjustment
+            - recordPaymentSubmission
+            - verifyPaymentAndIssueOr
+            - rejectPaymentSubmission
+            - allocatePaymentCredit
+            - approveBackorderProcurementCost
+            - resolveBackorderCostExceedance
+          result:
+            $ref: '#/components/schemas/RecoveryResourceSummary'
+      - properties:
+          resource_kind:
+            const: financial_resolution
+          operation_name:
+            const: createFinancialResolution
+          status_code:
+            const: 201
+          result:
+            $ref: '#/components/schemas/CreateFinancialResolutionSnapshot'
+      - properties:
+          resource_kind:
+            const: financial_resolution
+          operation_name:
+            const: approveFinancialResolution
+          status_code:
+            const: 200
+          result:
+            $ref: '#/components/schemas/ApproveFinancialResolutionSnapshot'
+      - properties:
+          resource_kind:
+            const: financial_resolution
+          operation_name:
+            const: rejectFinancialResolution
+          status_code:
+            const: 200
+          result:
+            $ref: '#/components/schemas/RejectFinancialResolutionSnapshot'
+      - properties:
+          resource_kind:
+            const: financial_resolution
+          operation_name:
+            const: executeFinancialResolution
+          status_code:
+            const: 200
+          result:
+            $ref: '#/components/schemas/ExecuteFinancialResolutionSnapshot'
+      - properties:
+          resource_kind:
+            const: financial_resolution
+          operation_name:
+            const: collectUnequalExchangePayment
+          status_code:
+            const: 200
+          result:
+            $ref: '#/components/schemas/CollectUnequalExchangePaymentSnapshot'
     FinanceOperationResult:
       type: object
       additionalProperties: false
@@ -12235,7 +15044,68 @@ components:
         outcome:
           const: committed
         result:
-          $ref: '#/components/schemas/RecoveryResourceSummary'
+          anyOf:
+          - $ref: '#/components/schemas/RecoveryResourceSummary'
+          - $ref: '#/components/schemas/SupplierFollowup'
+      oneOf:
+      - properties:
+          resource_kind:
+            not:
+              const: supplier_followup
+          operation_name:
+            type: string
+            enum:
+            - createRepf
+            - replaceRepf
+            - submitRepf
+            - reviewRepfBudget
+            - resumeRepfReview
+            - reviseRepf
+            - cancelRepf
+            - createRepfQuotation
+            - replaceRepfQuotation
+            - deleteRepfQuotation
+            - recordSupplierSelection
+            - createPurchaseOrder
+            - replacePurchaseOrder
+            - submitPurchaseOrder
+            - approvePurchaseOrder
+            - returnPurchaseOrder
+            - rejectPurchaseOrder
+            - recordPurchaseOrderAcknowledgment
+            - proposePurchaseOrderAmendment
+            - approvePurchaseOrderAmendment
+            - closeShortPurchaseOrder
+            - cancelPurchaseOrder
+          result:
+            $ref: '#/components/schemas/RecoveryResourceSummary'
+      - properties:
+          resource_kind:
+            const: supplier_followup
+          operation_name:
+            const: createSupplierFollowup
+          status_code:
+            const: 201
+          result:
+            $ref: '#/components/schemas/CreateSupplierFollowupSnapshot'
+      - properties:
+          resource_kind:
+            const: supplier_followup
+          operation_name:
+            const: recordSupplierFollowupContact
+          status_code:
+            const: 200
+          result:
+            $ref: '#/components/schemas/RecordSupplierFollowupContactSnapshot'
+      - properties:
+          resource_kind:
+            const: supplier_followup
+          operation_name:
+            const: resolveSupplierFollowup
+          status_code:
+            const: 200
+          result:
+            $ref: '#/components/schemas/ResolveSupplierFollowupSnapshot'
     ProcurementOperationResult:
       type: object
       additionalProperties: false
