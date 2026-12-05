@@ -2133,6 +2133,18 @@ def main():
         ):
             run_structural_probe(lambda: check(value), label)
 
+        resolutions = http_cases["stage4-07-finance-json"]["response"]["body"]["financial_resolutions"]
+        executed = next(record for record in resolutions if record["refund"] is not None)
+        pending = next(record for record in resolutions if record["status"] == "approved_pending_execution")
+        for record, label in (
+            (pending | {"refund": executed["refund"], "executed_at": executed["executed_at"]},
+             "pending report refund with disbursement"),
+            (executed | {"refund": None, "executed_at": None}, "executed report refund without disbursement"),
+        ):
+            run_structural_probe(
+                lambda: check_value("#/components/schemas/FinanceReportResolution", record, label), label
+            )
+
         booth_refund = http_cases["stage4-06-booth-execute"]["request"]["body"]
         for changes, label in (
             ({"disbursement_channel": "gcash"}, "GCash debited from booth cash"),

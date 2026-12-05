@@ -10671,6 +10671,86 @@ components:
           - $ref: '#/components/schemas/FinanceReportRefundCoverage'
           - type: 'null'
       allOf:
+      - oneOf:
+        - properties:
+            status:
+              const: pending_finance_approval
+            approved_at:
+              type: 'null'
+            executed_at:
+              type: 'null'
+            refund:
+              type: 'null'
+            credit:
+              type: 'null'
+            payment:
+              type: 'null'
+        - properties:
+            status:
+              const: rejected
+            approved_at:
+              type: 'null'
+            executed_at:
+              type: 'null'
+            refund:
+              type: 'null'
+            credit:
+              type: 'null'
+            payment:
+              type: 'null'
+        - properties:
+            status:
+              const: approved_pending_execution
+            approved_at:
+              $ref: '#/components/schemas/UtcInstant'
+            executed_at:
+              type: 'null'
+            refund:
+              type: 'null'
+            credit:
+              type: 'null'
+            payment:
+              type: 'null'
+        - properties:
+            status:
+              const: executed
+            approved_at:
+              $ref: '#/components/schemas/UtcInstant'
+            executed_at:
+              $ref: '#/components/schemas/UtcInstant'
+      - if:
+          properties:
+            status:
+              const: executed
+        then:
+          oneOf:
+          - properties:
+              resolution_mode:
+                const: refund_disbursement
+              refund:
+                $ref: '#/components/schemas/RefundExecution'
+              credit:
+                type: 'null'
+              payment:
+                type: 'null'
+          - properties:
+              resolution_mode:
+                const: credit_reapplication
+              refund:
+                type: 'null'
+              credit:
+                $ref: '#/components/schemas/CreditReapplication'
+              payment:
+                type: 'null'
+          - properties:
+              resolution_mode:
+                const: additional_payment_collection
+              refund:
+                type: 'null'
+              credit:
+                type: 'null'
+              payment:
+                $ref: '#/components/schemas/UnequalExchangePayment'
       - if:
           properties:
             status:
@@ -10685,6 +10765,21 @@ components:
           properties:
             refund_coverage_adjustment:
               const: null
+      oneOf:
+      - properties:
+          source_kind:
+            const: adj
+          adj_id:
+            $ref: '#/components/schemas/Uuid'
+          obligation_id:
+            type: 'null'
+      - properties:
+          source_kind:
+            const: financial_obligation
+          adj_id:
+            type: 'null'
+          obligation_id:
+            $ref: '#/components/schemas/Uuid'
     ControlReportAdj:
       type: object
       additionalProperties: false
