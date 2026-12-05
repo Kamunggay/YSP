@@ -1228,6 +1228,190 @@ def check_reporting_examples(document, http_cases):
         raise ValueError("Every added officer alert requires a worked example")
 
 
+def validate_notifications(root, document, operations, http_cases, dereference, invalid_example):
+    agreement = read_anchor_free_yaml(root / "events.yaml")
+    schema = read_anchor_free_yaml(root / "events.schema.yaml")
+    fields = {
+        "event_name", "event_id", "committed_at", "chapter_id",
+        "resource_kind", "resource_id", "resource_version", "material_version",
+    }
+    subjects = {
+        "booth": "Booth", "booth-sale": "BoothSale", "adj": "Adj",
+        "financial-resolution": "FinancialResolution", "supplier-followup": "SupplierFollowup",
+    }
+    definitions = agreement["definitions"]
+    if definitions.keys() != {f"stage4.{kind}.changed.v1" for kind in subjects}:
+        raise ValueError("Expected exactly five Stage 4 committed event definitions")
+    stage3_events = read_anchor_free_yaml(root.parent / "stage3/events.yaml")
+    if agreement["channel_conventions"] != stage3_events["channel_conventions"] or (
+        agreement["channel_conventions"]["synthetic_alert_events_allowed"] is not False
+    ):
+        raise ValueError("Notification channel or synthetic alert policy differs from the inherited contract")
+    standard = read_anchor_free_yaml(root.parent / "stage3/events.schema.yaml")
+    if schema["$schema"] != Draft202012Validator.META_SCHEMA["$id"]:
+        raise ValueError("Notification schemas must use Draft 2020-12")
+    Draft202012Validator.check_schema(schema)
+    expected_refs = {f"#/$defs/{kind}" for kind in subjects}
+    if len(schema["oneOf"]) != len(subjects) or {item["$ref"] for item in schema["oneOf"]} != expected_refs:
+        raise ValueError("Event union must contain exactly the five Stage 4 schemas")
+    for name in ("uuid_v4", "utc_timestamp", "positive_int32"):
+        if schema["$defs"][name] != standard["$defs"][name]:
+            raise ValueError(f"Event scalar differs from inherited {name}")
+
+    def canonical_operations(contract):
+        return {
+            op["operationId"]: (path, method)
+            for path, item in contract["paths"].items()
+            for method, op in item.items()
+            if isinstance(op, dict) and "operationId" in op
+        }
+
+    stage4 = canonical_operations(document)
+    inherited = {}
+    inherited_events = {}
+    compatibility = set()
+    for stage in (1, 2, 3):
+        prior = canonical_operations(read_anchor_free_yaml(root.parent / f"stage{stage}/openapi.yaml"))
+        inherited.update(prior)
+        registry_path = f"../stage{stage}/events.yaml"
+        for event in read_anchor_free_yaml(root / registry_path)["definitions"]:
+            inherited_events[event] = registry_path
+        compatibility.update(prior.keys() & stage4.keys())
+        compatibility.update(
+            operation for operation, (path, _) in prior.items()
+            if (stage == 1 and (
+                path.partition("/{chapter_id}/")[2].split("/")[0] in {"evidence", "internal-rfs"}
+                or operation == "postActualIssue"
+            )) or operation == "readSalesOrderFinancialSummary"
+        )
+    methods = inherited | stage4
+
+    def check_refresh(entry, label, *, required=False):
+        refresh = entry["refresh_operations"]
+        if (required and not refresh) or len(refresh) != len(set(refresh)) or any(
+            methods.get(operation, (None, None))[1] != "get" for operation in refresh
+        ):
+            raise ValueError(f"{label}: refresh_operations must be distinct canonical safe GETs")
+
+    for event, entry in agreement["inherited_events"].items():
+        if inherited_events.get(event) != entry["registry"]:
+            raise ValueError(f"{event}: missing owning inherited definition")
+        check_refresh(entry, event)
+
+    def check_dispositions(dispositions, expected, label):
+        if dispositions.keys() != expected:
+            raise ValueError(f"{label} disposition mismatch: {sorted(dispositions.keys() ^ expected)}")
+        for operation, entry in dispositions.items():
+            events = entry["events"]
+            if len(events) != len(set(events)) or set(events) - (definitions.keys() | agreement["inherited_events"].keys()):
+                raise ValueError(f"{operation}: unknown or duplicate notification event")
+            if set(entry.get("co_emissions", {})) - set(events):
+                raise ValueError(f"{operation}: undeclared co-emission")
+            if methods.get(operation, (None, None))[1] == "get" and events:
+                raise ValueError(f"{operation}: a safe GET cannot emit an event")
+            if not entry.get("when" if events else "reason"):
+                raise ValueError(f"{operation}: missing emission condition or zero-event reason")
+
+    dispositions = agreement["operation_disposition"]
+    check_dispositions(dispositions, operations.keys(), "HTTP operation")
+    check_dispositions(agreement["compatibility_disposition"], compatibility, "Compatibility operation")
+    check_dispositions(agreement["procedure_disposition"], document["x-controlled-procedures"].keys(), "Procedure")
+    if set(stage4) & set(agreement["channel_conventions"]["authorization_operations"]):
+        raise ValueError("Stage 4 must reuse inherited channel authorization operations")
+
+    def resolved(node):
+        return dereference(node["$ref"])[1] if "$ref" in node else node
+
+    template = standard["$defs"]["buyer"]
+    for event, entry in definitions.items():
+        kind = event.split(".")[1]
+        ref = f"#/$defs/{kind}"
+        shape = schema["$defs"][kind]
+        expected_shape = deepcopy(template)
+        expected_shape["properties"]["event_name"]["const"] = event
+        expected_shape["properties"]["resource_kind"]["const"] = kind.replace("-", "_")
+        if entry["schema"] != ref or shape != expected_shape or set(shape["required"]) != fields:
+            raise ValueError(f"{event}: expected the exact closed eight-field envelope")
+        read = entry["read_operation"]
+        check_refresh(entry, event, required=True)
+        if read not in entry["refresh_operations"] or entry["channel"] != "chapter":
+            raise ValueError(f"{event}: expected chapter subject read in refresh operations")
+        _, operation = operations[read]
+        response = resolved(operation["responses"]["200"])
+        subject_ref = f"#/components/schemas/{subjects[kind]}"
+        result = resolved(response["content"]["application/json"]["schema"])
+        if (entry["subject_schema"] != subjects[kind]
+                or entry["read_action"] != operation["x-required-action"]
+                or result["properties"]["data"].get("$ref") != subject_ref):
+            raise ValueError(f"{event}: subject read or authorization binding differs from OpenAPI")
+        subject = dereference(subject_ref)[1]
+        for branch in subject.get("oneOf", [subject]):
+            branch = resolved(branch)
+            for wire, field, canonical in (
+                ("resource_id", "id_field", "id"),
+                ("resource_version", "resource_version_field", "version"),
+                ("material_version", "material_version_field", "material_version"),
+            ):
+                properties = branch["properties"]
+                if entry[field] != canonical or canonical not in branch["required"]:
+                    raise ValueError(f"{event}: missing required subject field {canonical}")
+                http_shape = resolved(properties[canonical])
+                wire_shape = schema["$defs"][shape["properties"][wire]["$ref"].split("/")[-1]]
+                # The inherited notice uses UUIDv4, a subset of HTTP's opaque UUID format.
+                keys = wire_shape.keys() - {"pattern"} if canonical == "id" else wire_shape.keys()
+                if any(http_shape.get(key) != wire_shape[key] for key in keys):
+                    raise ValueError(f"{event}: incompatible subject field {canonical}")
+
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+
+    def check_payload(payload):
+        errors = list(validator.iter_errors(payload))
+        if errors:
+            raise ValueError("Payload violates closed Stage 4 notification schema")
+
+    seen = set()
+    for example in agreement["examples"]:
+        payload = example["payload"]
+        check_payload(payload)
+        event = example["definition"]
+        entry = definitions[event]
+        case = http_cases[example["current_http_case"]]
+        data = case["response"]["body"]["data"]
+        if (payload["event_name"] != event or case["operationId"] != entry["read_operation"]
+                or str(case["response"]["status"]) != "200"
+                or payload["chapter_id"] != case["request"]["path"]["chapter_id"]
+                or payload["resource_id"] != data[entry["id_field"]]
+                or payload["resource_version"] != data[entry["resource_version_field"]]
+                or payload["material_version"] != data[entry["material_version_field"]]
+                or ("chapter_id" in data and payload["chapter_id"] != data["chapter_id"])):
+            raise ValueError(f"{example['name']}: notice differs from its current HTTP subject")
+        seen.add(event)
+    if seen != definitions.keys():
+        raise ValueError("Missing positive example for a Stage 4 event")
+
+    rejections = []
+    if invalid_example:
+        base = agreement["examples"][0]["payload"]
+        unmapped = dict(dispositions)
+        unmapped.pop("readBooth")
+        unsafe_refresh = {"refresh_operations": ["recordBoothLiveSale"]}
+        for label, probe in (
+            ("private amount in WebSocket notice", lambda: check_payload({**base, "amount_php": "50.00"})),
+            ("private reference in WebSocket notice", lambda: check_payload({**base, "receipt_reference": "OR-1"})),
+            ("synthetic alert event", lambda: check_payload({**base, "event_name": "stage4.alert.changed.v1"})),
+            ("wrong subject version type", lambda: check_payload({**base, "resource_version": "1"})),
+            ("unmapped Stage 4 operation", lambda: check_dispositions(unmapped, operations.keys(), "HTTP operation")),
+            ("unsafe notification refresh", lambda: check_refresh(unsafe_refresh, "Probe")),
+        ):
+            try:
+                probe()
+            except ValueError as err:
+                rejections.append(f"{label}: {err}")
+            else:
+                raise ValueError(f"Invalid-example probe unexpectedly passed: {label}")
+    return len(agreement["examples"]), rejections
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--invalid-example", action="store_true")
@@ -2096,6 +2280,10 @@ def main():
     if participant_coverage != participants.keys():
         raise ValueError(f"Missing worked participant success: {sorted(participants.keys() - participant_coverage)}")
 
+    notification_examples, notification_rejections = validate_notifications(
+        root, document, operations, http_cases, dereference, args.invalid_example
+    )
+    checked += notification_examples
     print(
         "Versions: "
         + ", ".join(
@@ -2110,7 +2298,7 @@ def main():
     )
 
     if args.invalid_example:
-        rejections = []
+        rejections = notification_rejections
 
         def run_structural_probe(fn, probe_label):
             try:
