@@ -198,7 +198,7 @@ and supplier follow-up operations.
   order after selectors. The caller_matched_duties list reflects active alert
   duties. A resolution clears the row on the next live read. No acknowledgment
   or dismissal record, write API, or alert-only event is produced.
-- **Efren, RPT-03 and RPT-05.** Own the Finance and Booths JSON and print pairs.
+- **Efren, RPT-05.** Own the Finance and Booths JSON and print pairs.
   Preserve the Track 1 report cohort, verified OR collection clocks and account
   and channel totals. Extend with committed refunds, exchange settlements,
   Stage 3 obligations, and chapter-wide Track 2 totals. Keep pending approval
@@ -212,7 +212,7 @@ and supplier follow-up operations.
   zero sales revenue. Refunds are reported separately from gross.
 - **Leader, RPT-06.** Extend Control while retaining inherited donation,
   restriction, procurement and receiving data and existing selectors. Include
-  the ADJ claim and variance register, physical counts, quarantine dispositions
+  the ADJ claim and variance register, booth and stockroom IPC count history, quarantine dispositions
   and supplier follow-ups. Show the GOV-06 approval slot, independent actor,
   approval time and material version for each historical decision, including
   authorized fallback. Inventory and Procurement keep their existing contracts.

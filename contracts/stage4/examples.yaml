@@ -14554,13 +14554,13 @@ cases:
       path:
         chapter_id: 60000000-0000-4000-8000-000000000001
       query:
-        date_from: '2026-10-01'
+        date_from: '2026-11-01'
         date_to: '2026-12-05'
     response:
       status: '200'
       body:
         chapter_id: 60000000-0000-4000-8000-000000000001
-        date_from: '2026-10-01'
+        date_from: '2026-11-01'
         date_to: '2026-12-05'
         generated_at: '2026-12-05T15:00:00.000000Z'
         currency: PHP
@@ -14573,7 +14573,7 @@ cases:
         - variant_id: 64000000-0000-4000-8000-000000000008
           unit: piece
         booths:
-        - booth_id: d1000000-0000-4000-8000-000000000001
+        - booth_id: 64000000-0000-4000-8000-000000000040
           event_id: 61000000-0000-4000-8000-000000000001
           status: closing_in_progress
           checkouts:
@@ -14727,19 +14727,35 @@ cases:
           - code: unresolved_count_variance_adj
             resource_id: 64000000-0000-4000-8000-000000000048
             message: Independent recount disposition pending.
+          cash_reconciliation:
+            float_issued_php: '2000.00'
+            verified_cash_sales_php: '1500.00'
+            executed_booth_cash_refunds_php: '500.00'
+            prior_verified_sales_remittances_php: '1000.00'
+            prior_verified_float_returns_php: '2000.00'
+            float_still_due_php: '0.00'
+            sales_cash_still_due_php: '0.00'
+            actual_counted_cash_php: '0.00'
+            gcash_expected_total_php: '250.00'
+            gcash_verified_total_php: '250.00'
+            expected_cash_due_php: '0.00'
+            cash_difference_php: '0.00'
+            gcash_difference_php: '0.00'
   - name: stage4-07-finance-json
     operationId: readFinanceReport
     request:
       path:
         chapter_id: 60000000-0000-4000-8000-000000000001
       query:
-        date_from: '2026-10-01'
+        date_from: '2026-11-01'
         date_to: '2026-12-05'
+        channel: gcash
+        payment_account_id: b2000000-0000-4000-8000-000000000002
     response:
       status: '200'
       body:
         chapter_id: 60000000-0000-4000-8000-000000000001
-        date_from: '2026-10-01'
+        date_from: '2026-11-01'
         date_to: '2026-12-05'
         generated_at: '2026-12-05T15:00:00.000000Z'
         currency: PHP
@@ -14802,7 +14818,7 @@ cases:
             purpose: release_coverage
             amount_php: '600.00'
             consumed_release_coverage_php: '0.00'
-            unconsumed_release_coverage_php: '600.00'
+            unconsumed_release_coverage_php: '0.00'
             counts_once_for_line_release_coverage: true
             creates_second_payment: false
             shared_with_other_lines: false
@@ -14821,7 +14837,7 @@ cases:
             allocated_credit_php: '1000.00'
             procurement_funding_designated_php: '400.00'
             release_coverage_consumed_php: '300.00'
-            release_coverage_available_php: '700.00'
+            release_coverage_available_php: '100.00'
             isolated_to_line: true
           posted_customer_releases:
           - id: a9900000-0000-4000-8000-000000000001
@@ -14831,7 +14847,24 @@ cases:
             release_coverage_consumed_php: '300.00'
           remaining_balance_due_php: '100.00'
           financial_resolution_obligations:
-          - obligation_id: a9500000-0000-4000-8000-000000000006
+          - obligation_id: d6000000-0000-4000-8000-000000000005
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: a9100000-0000-4000-8000-000000000006
+            so_line_id: a9200000-0000-4000-8000-000000000006
+            status: pending_stage4_resolution
+            kind: funded_so_cancellation
+            amount_php: '600.00'
+            or_ids:
+            - a9700000-0000-4000-8000-000000000027
+            repf_id: a9700000-0000-4000-8000-000000000001
+            po_id: a9800000-0000-4000-8000-000000000026
+            linked_demand_canceled: true
+            blocks_so_closure: true
+            read_only_in_stage3: true
+            reason: Funded SO remainder canceled with verified deposit and open supplier PO; requires Stage 4 Finance
+              resolution (PAY-12, AC-20).
+            created_at: '2026-11-30T06:00:00.000000Z'
+          - obligation_id: d7000000-0000-4000-8000-000000000002
             chapter_id: 60000000-0000-4000-8000-000000000001
             so_id: a9100000-0000-4000-8000-000000000006
             so_line_id: a9200000-0000-4000-8000-000000000006
@@ -14863,17 +14896,17 @@ cases:
           source_kind: financial_obligation
           adj_id: null
           obligation_id: d6000000-0000-4000-8000-000000000005
-          so_id: d6000000-0000-4000-8000-000000000004
+          so_id: a9100000-0000-4000-8000-000000000006
           booth_id: null
           resolution_mode: refund_disbursement
           status: executed
-          amount_php: '750.00'
+          amount_php: '600.00'
           approved_at: '2026-12-05T08:00:00.000000Z'
           executed_at: '2026-12-05T08:00:00.000000Z'
           refund:
             material:
               resolution_id: d6000000-0000-4000-8000-000000000014
-              amount_php: '750.00'
+              amount_php: '600.00'
               disbursement_source: chapter_treasury
               disbursement_channel: gcash
               booth_id: null
@@ -14887,6 +14920,9 @@ cases:
                 sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           credit: null
           payment: null
+          refund_coverage_adjustment:
+            adjusted_amount_php: '600.00'
+            remaining_unconsumed_credit_php: '100.00'
         - id: d6000000-0000-4000-8000-000000000015
           source_kind: adj
           adj_id: d6000000-0000-4000-8000-000000000016
@@ -14915,20 +14951,24 @@ cases:
                 sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           credit: null
           payment: null
+          refund_coverage_adjustment:
+            adjusted_amount_php: '500.00'
+            remaining_unconsumed_credit_php: '0.00'
         - id: d7000000-0000-4000-8000-000000000001
           source_kind: financial_obligation
           adj_id: null
           obligation_id: d7000000-0000-4000-8000-000000000002
-          so_id: d6000000-0000-4000-8000-000000000004
+          so_id: a9100000-0000-4000-8000-000000000006
           booth_id: null
           resolution_mode: refund_disbursement
           status: approved_pending_execution
-          amount_php: '750.00'
+          amount_php: '100.00'
           approved_at: '2026-12-05T08:00:00.000000Z'
           executed_at: null
           refund: null
           credit: null
           payment: null
+          refund_coverage_adjustment: null
         - id: d6000000-0000-4000-8000-000000000017
           source_kind: adj
           adj_id: d5000000-0000-4000-8000-000000000022
@@ -14946,16 +14986,17 @@ cases:
             payment_id: d6000000-0000-4000-8000-000000000050
             official_receipt_id: d6000000-0000-4000-8000-000000000051
             official_receipt_reference: CEBOR-2026-000084
+          refund_coverage_adjustment: null
         financial_obligations:
         - obligation_id: d6000000-0000-4000-8000-000000000005
-          so_id: d6000000-0000-4000-8000-000000000004
+          so_id: a9100000-0000-4000-8000-000000000006
           status: resolved
           blocks_so_closure: false
           financial_resolution_id: d6000000-0000-4000-8000-000000000014
           supplier_followup_ids:
           - d6000000-0000-4000-8000-000000000028
         - obligation_id: d7000000-0000-4000-8000-000000000002
-          so_id: d6000000-0000-4000-8000-000000000004
+          so_id: a9100000-0000-4000-8000-000000000006
           status: pending_stage4_resolution
           blocks_so_closure: true
           financial_resolution_id: d7000000-0000-4000-8000-000000000001
@@ -14973,7 +15014,7 @@ cases:
       path:
         chapter_id: 60000000-0000-4000-8000-000000000001
       query:
-        date_from: '2026-10-01'
+        date_from: '2026-11-01'
         date_to: '2026-12-05'
     response:
       status: '200'
@@ -14986,7 +15027,7 @@ cases:
           currency_label: Philippine Peso (PHP)
           generated_at: '2026-12-05T15:00:00.000000Z'
           filters:
-            date_from: '2026-10-01'
+            date_from: '2026-11-01'
             date_to: '2026-12-05'
             item_id: null
             variant_id: null
@@ -15278,24 +15319,89 @@ cases:
                 sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             resolved_by: d6000000-0000-4000-8000-000000000003
             resolved_at: '2026-12-05T08:00:00.000000Z'
+        ipc_count_history:
+        - id: 95000000-0000-4000-8000-000000000010
+          reference: CEB-IPC-000001
+          revision: 7
+          material_version: 2
+          state: authorized
+          counts:
+          - actor_id: 95000000-0000-4000-8000-000000000001
+            material_version: 2
+            counted_at: '2026-11-09T01:00:00.000000Z'
+            completed: true
+            signed_at: '2026-11-09T01:00:00.000000Z'
+            entries:
+            - ipc_line_id: 95000000-0000-4000-8000-000000000040
+              quantity: '12'
+              condition: usable
+              notes: null
+            - ipc_line_id: 95000000-0000-4000-8000-000000000041
+              quantity: '2'
+              condition: damaged
+              notes: null
+            - ipc_line_id: 95000000-0000-4000-8000-000000000042
+              quantity: '1'
+              condition: rejected
+              notes: null
+          - actor_id: 95000000-0000-4000-8000-000000000002
+            material_version: 2
+            counted_at: '2026-11-09T01:00:00.000000Z'
+            completed: true
+            signed_at: '2026-11-09T01:00:00.000000Z'
+            entries:
+            - ipc_line_id: 95000000-0000-4000-8000-000000000040
+              quantity: '12'
+              condition: usable
+              notes: null
+            - ipc_line_id: 95000000-0000-4000-8000-000000000041
+              quantity: '2'
+              condition: damaged
+              notes: null
+            - ipc_line_id: 95000000-0000-4000-8000-000000000042
+              quantity: '1'
+              condition: rejected
+              notes: null
+          lines:
+          - line_id: 95000000-0000-4000-8000-000000000040
+            variant_id: 95000000-0000-4000-8000-000000000051
+            historical_variant_label: Example shirt / M
+            location_id: 95000000-0000-4000-8000-000000000053
+            unit: piece
+          - line_id: 95000000-0000-4000-8000-000000000041
+            variant_id: 95000000-0000-4000-8000-000000000051
+            historical_variant_label: Example shirt / M
+            location_id: 95000000-0000-4000-8000-000000000053
+            unit: piece
+          - line_id: 95000000-0000-4000-8000-000000000042
+            variant_id: 95000000-0000-4000-8000-000000000051
+            historical_variant_label: Example shirt / M
+            location_id: 95000000-0000-4000-8000-000000000053
+            unit: piece
   - name: stage4-07-booths-print
     operationId: printBoothsReport
     request:
       path:
         chapter_id: 60000000-0000-4000-8000-000000000001
       query:
-        date_from: '2026-10-01'
+        date_from: '2026-11-01'
         date_to: '2026-12-05'
       headers:
         Accept: text/html
     response:
       status: '200'
-      body: '<!doctype html><html lang="en"><meta charset="utf-8"><title>Booths report</title><h1>Booths report</h1><p>Chapter
-        60000000-0000-4000-8000-000000000001. 2026-10-01 to 2026-12-05 (Asia/Manila). Server generated_at 2026-12-05T15:00:00.000000Z.
-        Currency PHP.</p><p>Checkout and signed usable returns (piece). Live PHP 1500.00; manual PHP 250.00; gross PHP
-        1750.00. Manual OR PAPER-101: original_sold_at 2026-12-05T09:00:00.000000Z, entered_at 2026-12-05T12:00:00.000000Z.
-        Voided and missing ORs reconciled separately. Float custody; verified cash and GCash remittances. Closure blocked
-        by missing manual OR numbers and unresolved count variance.</p></html>'
+      body: <!doctype html><html lang="en"><meta charset="utf-8"><title>Booths report</title><h1>Booths report</h1><p>Chapter
+        60000000-0000-4000-8000-000000000001. 2026-11-01 to 2026-12-05 (Asia/Manila). Server generated_at 2026-12-05T15:00:00.000000Z.
+        Currency PHP.</p><ul><li>Gross sales PHP 1750.00</li><li>live receipt OR-2026-000001, PHP 1500.00, original_sold_at
+        2026-12-05T08:00:00.000000Z, entered_at 2026-12-05T08:00:00.000000Z</li><li>manual_outage receipt PAPER-101,
+        PHP 250.00, original_sold_at 2026-12-05T09:00:00.000000Z, entered_at 2026-12-05T12:00:00.000000Z</li><li>Posted
+        checkout 63000000-0000-4000-8000-000000000002, 2026-12-05T02:00:00.000000Z (piece)</li><li>Verified signed usable
+        return 64000000-0000-4000-8000-000000000022, 2026-12-05T08:00:00.000000Z (piece)</li><li>Manual OR missing numbers
+        103</li><li>Manual OR voided numbers 102</li><li>Float issue PHP 2000.00</li><li>Float return PHP 2000.00</li><li>Verified
+        cash remittance PHP 1000.00</li><li>Verified gcash remittance PHP 250.00</li><li>Expected cash due PHP 0.00</li><li>Actual
+        counted cash PHP 0.00</li><li>Cash difference PHP 0.00</li><li>Gcash difference PHP 0.00</li><li>Closure blocked
+        by 64000000-0000-4000-8000-000000000009. Unresolved manual OR numbers.</li><li>Closure blocked by 64000000-0000-4000-8000-000000000048.
+        Independent recount disposition pending.</li></ul></html>
       media_type: text/html
       headers:
         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
@@ -15307,17 +15413,24 @@ cases:
       path:
         chapter_id: 60000000-0000-4000-8000-000000000001
       query:
-        date_from: '2026-10-01'
+        date_from: '2026-11-01'
         date_to: '2026-12-05'
+        channel: gcash
+        payment_account_id: b2000000-0000-4000-8000-000000000002
       headers:
         Accept: text/html
     response:
       status: '200'
       body: <!doctype html><html lang="en"><meta charset="utf-8"><title>Finance report</title><h1>Finance report</h1><p>Chapter
-        60000000-0000-4000-8000-000000000001. 2026-10-01 to 2026-12-05 (Asia/Manila). Server generated_at 2026-12-05T15:00:00.000000Z.
-        Currency PHP.</p><p>Track 1 collections; approved pending execution and executed refunds; unequal-exchange payments
-        and credits; Stage 3 obligation resolutions. Chapter booth gross sales PHP 1750.00 by original_sold_at; refunds
-        by executed_at; cash and GCash remittances by verified_at.</p></html>
+        60000000-0000-4000-8000-000000000001. 2026-11-01 to 2026-12-05 (Asia/Manila). Server generated_at 2026-12-05T15:00:00.000000Z.
+        Currency PHP.</p><ul><li>Track 1 verified GCash collections PHP 400.00</li><li>refund_disbursement executed,
+        PHP 600.00, CEBRFND-2026-000200, coverage adjusted PHP 600.00</li><li>refund_disbursement executed, PHP 500.00,
+        CEBRFND-2026-000210, coverage adjusted PHP 500.00</li><li>refund_disbursement approved_pending_execution, PHP
+        100.00</li><li>additional_payment_collection executed, PHP 10.00, CEBOR-2026-000084</li><li>Stage 3 obligation
+        d6000000-0000-4000-8000-000000000005 resolved</li><li>Stage 3 obligation d7000000-0000-4000-8000-000000000002
+        pending_stage4_resolution</li><li>Booth gross sales by original_sold_at PHP 1750.00</li><li>Booth executed refunds
+        by executed_at PHP 500.00</li><li>Booth verified cash remittances by verified_at PHP 1000.00</li><li>Booth verified
+        GCash remittances by verified_at PHP 250.00</li></ul></html>
       media_type: text/html
       headers:
         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
@@ -15329,18 +15442,21 @@ cases:
       path:
         chapter_id: 60000000-0000-4000-8000-000000000001
       query:
-        date_from: '2026-10-01'
+        date_from: '2026-11-01'
         date_to: '2026-12-05'
       headers:
         Accept: text/html
     response:
       status: '200'
-      body: '<!doctype html><html lang="en"><meta charset="utf-8"><title>Control report</title><h1>Control report</h1><p>Chapter
-        60000000-0000-4000-8000-000000000001. 2026-10-01 to 2026-12-05 (Asia/Manila). Server generated_at 2026-12-05T15:00:00.000000Z.
-        Currency PHP.</p><p>Donation restrictions and procurement exceptions. ADJs: claim_defective_replacement, stockroom_count_variance.
-        GOV-06: d5000000-0000-4000-8000-000000000004 chapter_head and d5000000-0000-4000-8000-000000000005 finance at
-        2026-12-05T08:00:00.000000Z for material version 1. Count 64000000-0000-4000-8000-000000000041: 60 usable pieces.
-        Quarantine dispositions: 1. Supplier follow-up resolved.</p></html>'
+      body: <!doctype html><html lang="en"><meta charset="utf-8"><title>Control report</title><h1>Control report</h1><p>Chapter
+        60000000-0000-4000-8000-000000000001. 2026-11-01 to 2026-12-05 (Asia/Manila). Server generated_at 2026-12-05T15:00:00.000000Z.
+        Currency PHP.</p><ul><li>Donation, restriction and procurement audit records 1</li><li>ADJ CEBADJ-2026-000022
+        claim_defective_replacement posted_pending_followup</li><li>ADJ CEBADJ-2026-000031 stockroom_count_variance
+        approved</li><li>GOV-06 chapter_head d5000000-0000-4000-8000-000000000004, 2026-12-05T08:00:00.000000Z, material
+        1</li><li>GOV-06 finance d5000000-0000-4000-8000-000000000005, 2026-12-05T08:00:00.000000Z, material 1</li><li>Booth
+        count 64000000-0000-4000-8000-000000000041, 2026-12-05T08:00:00.000000Z, 60 usable pieces</li><li>Stockroom
+        IPC count history CEB-IPC-000001, revision 7, 2 recorded counts (piece)</li><li>Quarantine dispositions 1</li><li>Supplier
+        follow-up d6000000-0000-4000-8000-000000000029 resolved</li></ul></html>
       media_type: text/html
       headers:
         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';

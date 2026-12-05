@@ -7,6 +7,7 @@ import json
 import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from html import escape
 from importlib.metadata import version
 from pathlib import Path
 
@@ -1080,11 +1081,17 @@ def check_booth_report(report):
             day = business_date(sale["original_sold_at"])
             if report["date_from"] <= day <= report["date_to"]:
                 sale_totals[sale["entry_mode"]] += Decimal(sale["total_php"])
-        expected = dict(zip(chapter_gross, (*sale_totals.values(), sum(sale_totals.values())), strict=True))
+        expected = {
+            "live_sales_php": sale_totals["live"],
+            "manual_sales_php": sale_totals["manual_outage"],
+            "gross_sales_php": sum(sale_totals.values()),
+        }
         if any(Decimal(booth["sales_totals"][key]) != total for key, total in expected.items()):
             raise ValueError("Booth sales revenue must total verified in-range sales, excluding float and custody")
         if booth["closure_ready"] != (not booth["closure_blockers"]):
             raise ValueError("Booth readiness disagrees with closure blockers")
+        if booth["cash_reconciliation"] is not None:
+            check_cash_reconciliation(booth["cash_reconciliation"])
         for key, total in expected.items():
             chapter_gross[key] += total
     return chapter_gross
@@ -1095,8 +1102,45 @@ def check_report_print(html):
         raise ValueError("Printable report exposes a raw evidence URL, signature image or executable content")
 
 
+def require_print_values(html, *values):
+    if any(escape(str(value)) not in html for value in values):
+        raise ValueError("Printable worked report omits corresponding JSON values")
+
+
+def check_finance_report(report, query):
+    resolutions = {record["id"]: record for record in report["financial_resolutions"]}
+    order_ids = {order["so_id"] for order in report["orders"]}
+    for obligation in report["financial_obligations"]:
+        if obligation["so_id"] not in order_ids:
+            raise ValueError("Finance report obligation falls outside the selected SO cohort")
+        if obligation["status"] == "resolved" and (
+            obligation["financial_resolution_id"] not in resolutions
+            or resolutions[obligation["financial_resolution_id"]]["status"] != "executed"
+        ):
+            raise ValueError("Resolved obligation requires an executed resolution")
+    for record in resolutions.values():
+        if record["so_id"] is not None and record["so_id"] not in order_ids:
+            raise ValueError("Finance report resolution falls outside the selected SO cohort")
+        coverage = record["refund_coverage_adjustment"]
+        if coverage is not None and coverage["adjusted_amount_php"] != record["amount_php"]:
+            raise ValueError("Refund amount differs from posted coverage adjustment")
+
+    receipts = [
+        receipt for order in report["orders"] for receipt in order["verified_official_receipts"]
+        if query["date_from"] <= business_date(receipt["actual_received_at"]) <= query["date_to"]
+        and receipt["channel"] == query.get("channel", receipt["channel"])
+        and receipt["payment_account_id"] == query.get("payment_account_id", receipt["payment_account_id"])
+    ]
+    collected = sum(Decimal(receipt["amount_php"]) for receipt in receipts)
+    for group in ("collections_by_channel", "collections_by_payment_account"):
+        if collected != sum(Decimal(row["collected_php"]) for row in report[group]):
+            raise ValueError("Track 1 collection totals differ from the selected verified OR set")
+
+
 def check_reporting_examples(document, http_cases):
     paths = document["paths"]
+    route_by_operation = {item["get"]["operationId"]: path for path, item in paths.items() if "get" in item}
+    print_html = {}
     for report in REPORTS:
         data = paths[REPORT_PATH + report.lower()]["get"]
         printed = paths[REPORT_PATH + report.lower() + "/print"]["get"]
@@ -1119,12 +1163,38 @@ def check_reporting_examples(document, http_cases):
         check_report_dates(query)
         if query != print_case["request"]["query"]:
             raise ValueError(f"{report} worked JSON and print filters differ")
-        check_report_print(print_case["response"]["body"])
+        html = print_case["response"]["body"]
+        check_report_print(html)
+        payload = json_case["response"]["body"]
+        scope = payload["metadata"]["filters"] if report == "Control" else payload
+        metadata = payload.get("metadata", payload)
+        require_print_values(html, query["date_from"], query["date_to"], metadata["chapter_id"],
+                             metadata["generated_at"], "Asia/Manila", "PHP")
+        if any(scope[key] != query[key] for key in ("date_from", "date_to")):
+            raise ValueError(f"{report} JSON response echoes the wrong date range")
+        print_html[report] = html
 
     booths = http_cases["stage4-07-booths-json"]["response"]["body"]
     finance = http_cases["stage4-07-finance-json"]["response"]["body"]
     if {k: Decimal(v) for k, v in finance["booth_sales_totals"].items()} != check_booth_report(booths):
         raise ValueError("Chapter booth revenue must reconcile to the same Booths report cohort")
+
+    finance_case = http_cases["stage4-07-finance-json"]
+    check_finance_report(finance, finance_case["request"]["query"])
+    for resolution in finance["financial_resolutions"]:
+        require_print_values(print_html["Finance"], resolution["status"], resolution["amount_php"])
+    for obligation in finance["financial_obligations"]:
+        require_print_values(print_html["Finance"], obligation["obligation_id"], obligation["status"])
+    for booth in booths["booths"]:
+        for sale in booth["sales"]:
+            require_print_values(print_html["Booths"], sale["receipt_reference"], sale["original_sold_at"], sale["entered_at"])
+        for remittance in booth["verified_remittances"]:
+            require_print_values(print_html["Booths"], f'{remittance["channel"]} remittance PHP {remittance["amount_php"]}')
+    control = http_cases["stage4-07-control-json"]["response"]["body"]
+    for approval in control["gov06_approvals"]:
+        require_print_values(print_html["Control"], approval["actor_id"], approval["approved_at"])
+    for ipc in control["ipc_count_history"]:
+        require_print_values(print_html["Control"], ipc["reference"])
 
     alerts = document["x-stage4-officer-alerts"]
     seen = set()
@@ -1149,6 +1219,10 @@ def check_reporting_examples(document, http_cases):
                 rule = alerts[category]
                 if alert["record_kind"] != rule["record_kind"] or duty not in rule["responsible_duties"]:
                     raise ValueError("Stage 4 officer alert violates its subject/duty rule")
+                subject_route = route_by_operation[rule["read_operation"]].replace("{chapter_id}", case["request"]["path"]["chapter_id"])
+                subject_target = re.sub(r"\{[^}]+\}", alert["record_id"], subject_route)
+                if alert["target_route_hint"] != subject_target:
+                    raise ValueError("Officer alert target is outside its authorized subject route")
                 seen.add(category)
     if seen != set(alerts):
         raise ValueError("Every added officer alert requires a worked example")
@@ -2055,7 +2129,7 @@ def main():
             (check_booth_report, booth_report, "float counted as sales revenue"),
             (check_forbidden_paths, {REPORT_PATH + "booths.pdf": {"get": {}}}, "RPT-07 binary PDF export"),
             (check_report_dates, {"date_from": "2026-12-06", "date_to": "2026-12-05"}, "inverted report dates"),
-            (check_report_print, '<a href="/api/v1/evidence/private-download">proof</a>', "raw evidence URL in report print"),
+            (check_report_print, '<a href="/api/v1/chapters/60000000-0000-4000-8000-000000000001/evidence/95000000-0000-4000-8000-000000000001/versions/95000000-0000-4000-8000-000000000002/attachments/95000000-0000-4000-8000-000000000003/content">proof</a>', "raw evidence URL in report print"),
         ):
             run_structural_probe(lambda: check(value), label)
 

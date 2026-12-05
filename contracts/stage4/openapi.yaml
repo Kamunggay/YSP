@@ -99,7 +99,7 @@ x-stage4-officer-alerts:
     read_operation: readBooth
     responsible_duties:
     - FINANCE
-    trigger: A committed closing reconciliation has nonzero cash_difference_php or gcash_difference_php, independently
+    trigger: A committed closing reconciliation has an unresolved nonzero cash_difference_php or gcash_difference_php, independently; an approved resolution clears the alert
   adj_pending_inspection_or_recount:
     record_kind: adj
     read_operation: readAdj
@@ -1218,16 +1218,21 @@ paths:
         require a matching verified OR received in that range. For selected SOs include complete committed reconciliation
         through generated_at, including linked records outside the period. Collection sums count only verified ORs whose
         actual_received_at falls in the period and matches the account and channel filters. Both collection summaries
-        total the same OR set independently. All financial projections use one committed snapshot.  Preserve Track 1
-        selectors, cohort, collection totals and order details. Report linked Track 1 obligations and financial resolutions
-        through generated_at within the selected order cohort. Show approved-pending refund amounts separately from
-        executed refunds and distinguish unequal-exchange payment or credit. Include booth-linked and other ADJ financial resolutions by committed approval or execution activity in range, independent of Track 1-only selectors. Include chapter-wide Track 2 totals under
-        the same dates, independent of Track 1-only selectors: gross verified sales by occurrence (the Booths report
-        basis), executed booth-linked refunds by executed_at and verified sales remittances by channel and verified_at,
-        excluding float returns from sales remittances. Report amounts in PHP. Dates are inclusive Asia/Manila business
-        dates, at most 366 calendar days. Missing, unknown, repeated, malformed, inverted or oversized selectors return
-        400 invalid_selector. Unknown, foreign or out-of-scope chapter-owned IDs return uniform 404 resource_not_found
-        after admission. Safe GET accepts no body or X-Action-Key. Every response sends Cache-Control: no-store.'
+        total the same OR set independently. All financial projections use one committed snapshot. Requires full individual
+        session/MFA, current chapter membership and reports.finance.read. Preserve Track 1 selectors, cohort, collection
+        totals and order details. Report linked Track 1 obligations and financial resolutions through generated_at within
+        the selected order cohort. Nested order obligations retain the historical Stage 3 source projection; financial_obligations
+        reports current status and closure blocking. Executed refunds summarize the posted payment coverage adjustment,
+        preserving source ADJ/obligation links and historical ORs. Show approved-pending refund amounts separately from
+        executed refunds and distinguish unequal-exchange payment or credit. Include booth-linked and other ADJ financial
+        resolutions by committed approval or execution activity in range, independent of Track 1-only selectors. Include
+        chapter-wide Track 2 totals under the same dates, independent of Track 1-only selectors: gross verified sales
+        by occurrence (the Booths report basis), executed booth-linked refunds by executed_at and verified sales remittances
+        by channel and verified_at, excluding float returns from sales remittances. Report amounts in PHP. Dates are
+        inclusive Asia/Manila business dates, at most 366 calendar days. Missing, unknown, repeated, malformed, inverted
+        or oversized selectors return 400 invalid_selector. Unknown, foreign or out-of-scope chapter-owned IDs return
+        uniform 404 resource_not_found after admission. Safe GET accepts no body or X-Action-Key. Every response sends
+        Cache-Control: no-store.'
       security:
       - browserSession: []
       parameters:
@@ -1276,17 +1281,21 @@ paths:
       summary: Print Stage 4 finance report
       description: 'Requires full individual session/MFA, chapter membership and reports.finance.read. Preserve Track
         1 selectors, cohort, collection totals and order details. Report linked Track 1 obligations and financial resolutions
-        through generated_at within the selected order cohort. Show approved-pending refund amounts separately from
-        executed refunds and distinguish unequal-exchange payment or credit. Include booth-linked and other ADJ financial resolutions by committed approval or execution activity in range, independent of Track 1-only selectors. Include chapter-wide Track 2 totals under
-        the same dates, independent of Track 1-only selectors: gross verified sales by occurrence (the Booths report
-        basis), executed booth-linked refunds by executed_at and verified sales remittances by channel and verified_at,
-        excluding float returns from sales remittances. Report amounts in PHP. Dates are inclusive Asia/Manila business
-        dates, at most 366 calendar days. Missing, unknown, repeated, malformed, inverted or oversized selectors return
-        400 invalid_selector. Unknown, foreign or out-of-scope chapter-owned IDs return uniform 404 resource_not_found
-        after admission. Safe GET accepts no body or X-Action-Key. Every response sends Cache-Control: no-store. Render
-        the same authorized report data as escaped non-executable printable HTML, with chapter, date range, business
-        date basis, server generated_at, quantities and stock units where applicable, and PHP labels. Omit raw evidence
-        attachment URLs and signature images. Send PrintCsp and NoSniff.'
+        through generated_at within the selected order cohort. Nested order obligations retain the historical Stage
+        3 source projection; financial_obligations reports current status and closure blocking. Executed refunds summarize
+        the posted payment coverage adjustment, preserving source ADJ/obligation links and historical ORs. Show approved-pending
+        refund amounts separately from executed refunds and distinguish unequal-exchange payment or credit. Include
+        booth-linked and other ADJ financial resolutions by committed approval or execution activity in range, independent
+        of Track 1-only selectors. Include chapter-wide Track 2 totals under the same dates, independent of Track 1-only
+        selectors: gross verified sales by occurrence (the Booths report basis), executed booth-linked refunds by executed_at
+        and verified sales remittances by channel and verified_at, excluding float returns from sales remittances. Report
+        amounts in PHP. Dates are inclusive Asia/Manila business dates, at most 366 calendar days. Missing, unknown,
+        repeated, malformed, inverted or oversized selectors return 400 invalid_selector. Unknown, foreign or out-of-scope
+        chapter-owned IDs return uniform 404 resource_not_found after admission. Safe GET accepts no body or X-Action-Key.
+        Every response sends Cache-Control: no-store. Render the same authorized report data as escaped non-executable
+        printable HTML, with chapter, date range, business date basis, server generated_at, quantities and stock units
+        where applicable, and PHP labels. Omit raw evidence attachment URLs and signature images. Send PrintCsp and
+        NoSniff.'
       security:
       - browserSession: []
       parameters:
@@ -1346,13 +1355,14 @@ paths:
         audit history with labeled units, PHP currency, and server generated_at timestamp (RPT-06). Every response sends
         Cache-Control: no-store. Preserve inherited donation, restricted-stock and procurement controls. Add ADJ claim
         and variance records by committed audit occurrence, GOV-06 slot/actor/time/material history, signed quarantine
-        dispositions nested under their ADJs, booth physical counts by counted_at, and supplier follow-up audit state
-        by committed activity. Apply existing item, variant, location and status selectors to relevant sources. JSON
-        serves snapshot-bound pages and print renders the same authorized selector scope; cursor semantics are inherited.
-        Label quantities by stock unit and amounts in PHP. Dates are inclusive Asia/Manila business dates, at most 366
-        calendar days. Missing, unknown, repeated, malformed, inverted or oversized selectors return 400 invalid_selector.
-        Unknown, foreign or out-of-scope chapter-owned IDs return uniform 404 resource_not_found after admission. Safe
-        GET accepts no body or X-Action-Key. Every response sends Cache-Control: no-store.'
+        dispositions nested under their ADJs, booth physical counts and inherited stockroom IPC count revisions by counted_at,
+        and supplier follow-up audit state by committed activity. Apply existing item, variant, location and status
+        selectors to relevant sources. JSON serves snapshot-bound pages and print renders the same authorized selector
+        scope; cursor semantics are inherited. Label quantities by stock unit and amounts in PHP. Dates are inclusive
+        Asia/Manila business dates, at most 366 calendar days. Missing, unknown, repeated, malformed, inverted or oversized
+        selectors return 400 invalid_selector. Unknown, foreign or out-of-scope chapter-owned IDs return uniform 404
+        resource_not_found after admission. Safe GET accepts no body or X-Action-Key. Every response sends Cache-Control:
+        no-store.'
       security:
       - browserSession: []
       parameters:
@@ -1405,15 +1415,16 @@ paths:
       description: 'Requires full individual session/MFA, chapter membership and reports.control.read. Preserve inherited
         donation, restricted-stock and procurement controls. Add ADJ claim and variance records by committed audit occurrence,
         GOV-06 slot/actor/time/material history, signed quarantine dispositions nested under their ADJs, booth physical
-        counts by counted_at, and supplier follow-up audit state by committed activity. Apply existing item, variant,
-        location and status selectors to relevant sources. JSON serves snapshot-bound pages and print renders the same
-        authorized selector scope; cursor semantics are inherited. Label quantities by stock unit and amounts in PHP.
-        Dates are inclusive Asia/Manila business dates, at most 366 calendar days. Missing, unknown, repeated, malformed,
-        inverted or oversized selectors return 400 invalid_selector. Unknown, foreign or out-of-scope chapter-owned
-        IDs return uniform 404 resource_not_found after admission. Safe GET accepts no body or X-Action-Key. Every response
-        sends Cache-Control: no-store. Render the same authorized report data as escaped non-executable printable HTML,
-        with chapter, date range, business date basis, server generated_at, quantities and stock units where applicable,
-        and PHP labels. Omit raw evidence attachment URLs and signature images. Send PrintCsp and NoSniff.'
+        counts and inherited stockroom IPC count revisions by counted_at, and supplier follow-up audit state by committed
+        activity. Apply existing item, variant, location and status selectors to relevant sources. JSON serves snapshot-bound
+        pages and print renders the same authorized selector scope; cursor semantics are inherited. Label quantities
+        by stock unit and amounts in PHP. Dates are inclusive Asia/Manila business dates, at most 366 calendar days.
+        Missing, unknown, repeated, malformed, inverted or oversized selectors return 400 invalid_selector. Unknown,
+        foreign or out-of-scope chapter-owned IDs return uniform 404 resource_not_found after admission. Safe GET accepts
+        no body or X-Action-Key. Every response sends Cache-Control: no-store. Render the same authorized report data
+        as escaped non-executable printable HTML, with chapter, date range, business date basis, server generated_at,
+        quantities and stock units where applicable, and PHP labels. Omit raw evidence attachment URLs and signature
+        images. Send PrintCsp and NoSniff.'
       security:
       - browserSession: []
       parameters:
@@ -1426,7 +1437,7 @@ paths:
       - $ref: '#/components/parameters/ControlReportStatusFilter'
       responses:
         '200':
-          description: Escaped non-executable printable HTML Stage 2 control and donation report view.
+          description: Escaped non-executable printable HTML control and donation report.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -1470,12 +1481,12 @@ paths:
         close-out history through server generated_at; sales totals count only verified sales whose original_sold_at
         falls in range, split into live and manual. entered_at is the server entry/posting time. Report posted checkouts
         and signed usable returns, receipt voids and missing sequence exceptions, open damage/variance ADJs, float transfers,
-        verified remittances by independent cash and GCash channels, and current closure blockers. Only sales create
-        gross revenue. Float, checkouts, returns and remittances are custody or settlement movements. Dates are inclusive
-        Asia/Manila business dates, at most 366 calendar days. Missing, unknown, repeated, malformed, inverted or oversized
-        selectors return 400 invalid_selector. Unknown, foreign or out-of-scope chapter-owned IDs return uniform 404
-        resource_not_found after admission. Safe GET accepts no body or X-Action-Key. Every response sends Cache-Control:
-        no-store.'
+        verified remittances by independent cash and GCash channels, current closure blockers, and the existing cash
+        and GCash reconciliation summary (null before independent cash count). Only sales create gross revenue. Float,
+        checkouts, returns and remittances are custody or settlement movements. Dates are inclusive Asia/Manila business
+        dates, at most 366 calendar days. Missing, unknown, repeated, malformed, inverted or oversized selectors return
+        400 invalid_selector. Unknown, foreign or out-of-scope chapter-owned IDs return uniform 404 resource_not_found
+        after admission. Safe GET accepts no body or X-Action-Key. Every response sends Cache-Control: no-store.'
       security:
       - browserSession: []
       parameters:
@@ -1524,14 +1535,15 @@ paths:
         close-out history through server generated_at; sales totals count only verified sales whose original_sold_at
         falls in range, split into live and manual. entered_at is the server entry/posting time. Report posted checkouts
         and signed usable returns, receipt voids and missing sequence exceptions, open damage/variance ADJs, float transfers,
-        verified remittances by independent cash and GCash channels, and current closure blockers. Only sales create
-        gross revenue. Float, checkouts, returns and remittances are custody or settlement movements. Dates are inclusive
-        Asia/Manila business dates, at most 366 calendar days. Missing, unknown, repeated, malformed, inverted or oversized
-        selectors return 400 invalid_selector. Unknown, foreign or out-of-scope chapter-owned IDs return uniform 404
-        resource_not_found after admission. Safe GET accepts no body or X-Action-Key. Every response sends Cache-Control:
-        no-store. Render the same authorized report data as escaped non-executable printable HTML, with chapter, date
-        range, business date basis, server generated_at, quantities and stock units where applicable, and PHP labels.
-        Omit raw evidence attachment URLs and signature images. Send PrintCsp and NoSniff.'
+        verified remittances by independent cash and GCash channels, current closure blockers, and the existing cash
+        and GCash reconciliation summary (null before independent cash count). Only sales create gross revenue. Float,
+        checkouts, returns and remittances are custody or settlement movements. Dates are inclusive Asia/Manila business
+        dates, at most 366 calendar days. Missing, unknown, repeated, malformed, inverted or oversized selectors return
+        400 invalid_selector. Unknown, foreign or out-of-scope chapter-owned IDs return uniform 404 resource_not_found
+        after admission. Safe GET accepts no body or X-Action-Key. Every response sends Cache-Control: no-store. Render
+        the same authorized report data as escaped non-executable printable HTML, with chapter, date range, business
+        date basis, server generated_at, quantities and stock units where applicable, and PHP labels. Omit raw evidence
+        attachment URLs and signature images. Send PrintCsp and NoSniff.'
       security:
       - browserSession: []
       parameters:
@@ -9860,6 +9872,7 @@ components:
       - physical_counts
       - supplier_followups
       - stock_units
+      - ipc_count_history
       properties:
         metadata:
           allOf:
@@ -9901,22 +9914,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ControlReportAdj'
+          maxItems: 100
         gov06_approvals:
           type: array
           items:
             $ref: '#/components/schemas/ControlReportAdjApproval'
+          maxItems: 100
         physical_counts:
           type: array
           items:
             $ref: '#/components/schemas/ControlReportBoothCount'
+          maxItems: 100
         supplier_followups:
           type: array
           items:
             $ref: '#/components/schemas/ControlReportSupplierFollowup'
+          maxItems: 100
         stock_units:
           type: array
           items:
             $ref: '#/components/schemas/ReportStockUnit'
+        ipc_count_history:
+          type: array
+          items:
+            $ref: '#/components/schemas/ControlReportIpcCount'
+          maxItems: 100
     ReportMetadata:
       type: object
       additionalProperties: false
@@ -10348,6 +10370,29 @@ components:
           minItems: 1
         total_php:
           $ref: '#/components/schemas/PhpAmount'
+      allOf:
+      - if:
+          properties:
+            entry_mode:
+              const: live
+        then:
+          properties:
+            manual_or_book_id:
+              const: null
+            manual_or_number:
+              const: null
+      - if:
+          properties:
+            entry_mode:
+              const: manual_outage
+        then:
+          properties:
+            manual_or_book_id:
+              $ref: '#/components/schemas/Uuid'
+            manual_or_number:
+              type: integer
+              minimum: 1
+              maximum: 2147483647
     BoothReportCheckout:
       type: object
       additionalProperties: false
@@ -10570,6 +10615,7 @@ components:
       - refund
       - credit
       - payment
+      - refund_coverage_adjustment
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -10620,6 +10666,25 @@ components:
           anyOf:
           - $ref: '#/components/schemas/UnequalExchangePayment'
           - type: 'null'
+        refund_coverage_adjustment:
+          anyOf:
+          - $ref: '#/components/schemas/FinanceReportRefundCoverage'
+          - type: 'null'
+      allOf:
+      - if:
+          properties:
+            status:
+              const: executed
+            resolution_mode:
+              const: refund_disbursement
+        then:
+          properties:
+            refund_coverage_adjustment:
+              $ref: '#/components/schemas/FinanceReportRefundCoverage'
+        else:
+          properties:
+            refund_coverage_adjustment:
+              const: null
     ControlReportAdj:
       type: object
       additionalProperties: false
@@ -10770,6 +10835,7 @@ components:
       - verified_remittances
       - closure_ready
       - closure_blockers
+      - cash_reconciliation
       properties:
         booth_id:
           $ref: '#/components/schemas/Uuid'
@@ -10813,6 +10879,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BoothClosureBlocker'
+        cash_reconciliation:
+          anyOf:
+          - $ref: '#/components/schemas/BoothCashReconciliationSummary'
+          - type: 'null'
     ReportStockUnit:
       type: object
       additionalProperties: false
@@ -10826,6 +10896,149 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+    ControlReportIpcCount:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - reference
+      - revision
+      - material_version
+      - state
+      - counts
+      - lines
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        reference:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 80
+          - type: 'null'
+        revision:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        state:
+          type: string
+          enum:
+          - draft
+          - awaiting_authorization
+          - authorized
+          - posted
+        counts:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/IpcCount'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/ControlReportIpcLine'
+    ControlReportIpcLine:
+      type: object
+      additionalProperties: false
+      required:
+      - line_id
+      - variant_id
+      - historical_variant_label
+      - location_id
+      - unit
+      properties:
+        line_id:
+          $ref: '#/components/schemas/Uuid'
+        variant_id:
+          $ref: '#/components/schemas/Uuid'
+        historical_variant_label:
+          type: string
+          minLength: 1
+          maxLength: 120
+        location_id:
+          $ref: '#/components/schemas/Uuid'
+        unit:
+          type: string
+          minLength: 1
+          maxLength: 120
+    IpcCount:
+      type: object
+      additionalProperties: false
+      required:
+      - actor_id
+      - material_version
+      - counted_at
+      - completed
+      - signed_at
+      - entries
+      properties:
+        actor_id:
+          $ref: '#/components/schemas/Uuid'
+        material_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        counted_at:
+          anyOf:
+          - $ref: '#/components/schemas/UtcInstant'
+          - type: 'null'
+        completed:
+          type: boolean
+        signed_at:
+          anyOf:
+          - $ref: '#/components/schemas/UtcInstant'
+          - type: 'null'
+        entries:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/IpcCountEntry'
+    IpcCountEntry:
+      type: object
+      additionalProperties: false
+      required:
+      - ipc_line_id
+      - quantity
+      - condition
+      - notes
+      properties:
+        ipc_line_id:
+          $ref: '#/components/schemas/Uuid'
+        quantity:
+          anyOf:
+          - $ref: '#/components/schemas/StockQuantity'
+          - type: 'null'
+        condition:
+          anyOf:
+          - type: string
+            enum:
+            - usable
+            - damaged
+            - rejected
+          - type: 'null'
+        notes:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 500
+          - type: 'null'
+    FinanceReportRefundCoverage:
+      type: object
+      additionalProperties: false
+      required:
+      - adjusted_amount_php
+      - remaining_unconsumed_credit_php
+      properties:
+        adjusted_amount_php:
+          allOf:
+          - $ref: '#/components/schemas/PhpAmount'
+          - not:
+              const: '0.00'
+        remaining_unconsumed_credit_php:
+          $ref: '#/components/schemas/PhpAmount'
     BoothsReport:
       type: object
       additionalProperties: false
