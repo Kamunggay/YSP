@@ -8413,8 +8413,8 @@ components:
       - properties:
           disbursement_source:
             const: booth_cash
-        disbursement_channel:
-          const: cash
+          disbursement_channel:
+            const: cash
           booth_id:
             $ref: '#/components/schemas/Uuid'
     RefundExecutionInput:
@@ -8458,8 +8458,8 @@ components:
       - properties:
           disbursement_source:
             const: booth_cash
-        disbursement_channel:
-          const: cash
+          disbursement_channel:
+            const: cash
           booth_id:
             $ref: '#/components/schemas/Uuid'
     CreditReapplicationInput:

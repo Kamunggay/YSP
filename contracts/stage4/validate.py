@@ -1940,6 +1940,15 @@ def main():
             else:
                 raise ValueError(f"Invalid-example probe unexpectedly passed: {probe_label}")
 
+        booth_refund = http_cases["stage4-06-booth-execute"]["request"]["body"]
+        for changes, label in (
+            ({"disbursement_channel": "gcash"}, "GCash debited from booth cash"),
+            ({"booth_id": None}, "booth cash refund without a booth"),
+        ):
+            run_structural_probe(
+                lambda: check_value("#/components/schemas/RefundExecutionInput", booth_refund | changes, label),
+                label,
+            )
         refund_case = http_cases["stage4-06-AC-20-execute"]
         pending_financial = http_cases["stage4-06-AC-20-create"]["response"]["body"]["data"]
         approved_financial = http_cases[refund_case["before"]]["response"]["body"]["data"]
