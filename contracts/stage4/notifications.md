@@ -44,9 +44,10 @@ generations and restart expired snapshots. Refresh an HTML print preview only wh
 and leave physical printing to the officer.
 
 On disconnect, mark live projections stale and hold consequential submissions. On initial
-connection, reconnect or focus following disconnect, recheck current session, memberships,
-chapter context and chapter access. Reauthorize the owned subscription through the inherited
-routes, await acknowledgment and buffer hints while current permitted GETs refresh mounted
+connection, reconnect or focus following disconnect, call `readCurrentSession`,
+`listMyChapterMemberships`, `readChapterContext` and `readChapterAccess`. Reauthorize the
+owned subscription through the inherited routes, await acknowledgment and buffer hints
+while current permitted GETs refresh mounted
 subjects, lists, alerts and reports. Drain buffered hints through current reads. Delivery
 provides no replay cursor or cross-subject ordering guarantee.
 

@@ -168,18 +168,23 @@ inherited_events:
     refresh_operations: []
   stage1.chapter-setup.changed.v1:
     registry: ../stage1/events.yaml
-    refresh_operations: []
+    refresh_operations:
+    - listOfficerAlerts
   stage1.internal-rf.changed.v1:
     registry: ../stage1/events.yaml
     refresh_operations:
     - listBoothCheckouts
     - listBoothRelatedRecords
+    - listRfReservations
+    - readRfReservation
+    - listRfReservationHistory
     - listOfficerAlerts
     - readControlReport
     - printControlReport
   stage1.paper-evidence.changed.v1:
     registry: ../stage1/events.yaml
-    refresh_operations: []
+    refresh_operations:
+    - listEvidenceCandidates
   stage1.reservation-preparation.changed.v1:
     registry: ../stage1/events.yaml
     refresh_operations: []
@@ -427,10 +432,12 @@ operation_disposition:
     - stage4.booth.changed.v1
     - stage1.stock-lot.changed.v1
     - stage1.internal-rf.changed.v1
+    - stage1.rf-reservation.changed.v1
     when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
     co_emissions:
       stage1.stock-lot.changed.v1: Each source or destination lot changed by custody transfer.
       stage1.internal-rf.changed.v1: The linked RF whose reserved quantities and fulfillment change.
+      stage1.rf-reservation.changed.v1: Each persisted RF reservation consumed by the checkout.
   cancelBoothCheckout:
     events:
     - stage4.booth.changed.v1
@@ -472,9 +479,12 @@ operation_disposition:
     events:
     - stage4.booth.changed.v1
     - stage1.stock-lot.changed.v1
+    - stage1.internal-rf.changed.v1
     when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
     co_emissions:
       stage1.stock-lot.changed.v1: Each BOOTH and STOCKROOM lot changed by the verified transfer.
+      stage1.internal-rf.changed.v1: The linked RF only if the return commits a change to its
+        fulfillment projection. RF-08 closure emits separately at closeBooth.
   cancelBoothReturn:
     events:
     - stage4.booth.changed.v1
@@ -858,9 +868,9 @@ procedure_disposition:
     events:
     - stage1.chapter-setup.changed.v1
     - stage1.authority.changed.v1
-    when: Committed affected existing identities only; account/MFA revocation disconnects affected sockets
-      before further delivery, even if its notice is dropped. Setup notices only to admitted members, never
-      provider-only accounts. prepareAccount has no admitted consumer.
+    when: On a committed policy change, emit chapter setup for affected chapters. Retain private authority
+      notices only for users whose effective authority policies or limits change. Rejection, rollback and
+      no-op emit nothing.
 examples:
 - name: booth-committed
   definition: stage4.booth.changed.v1

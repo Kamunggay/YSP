@@ -1314,7 +1314,26 @@ def validate_notifications(root, document, operations, http_cases, dereference, 
 
     dispositions = agreement["operation_disposition"]
     check_dispositions(dispositions, operations.keys(), "HTTP operation")
-    check_dispositions(agreement["compatibility_disposition"], compatibility, "Compatibility operation")
+    for operation, (_, method) in stage4.items():
+        if method != "get" and not dispositions[operation]["events"]:
+            raise ValueError(f"{operation}: missing committed mutation events")
+    mandatory_co_emissions = {
+        "postBoothCheckout": ("stage1.stock-lot.changed.v1", "stage1.internal-rf.changed.v1"),
+        "postBoothReturn": ("stage1.stock-lot.changed.v1", "stage1.internal-rf.changed.v1"),
+        "recordBoothLiveSale": ("stage4.booth-sale.changed.v1", "stage1.stock-lot.changed.v1"),
+        "recordBoothManualSale": ("stage4.booth-sale.changed.v1", "stage1.stock-lot.changed.v1"),
+        "postAdj": ("stage1.stock-lot.changed.v1",),
+        "executeFinancialResolution": ("stage3.sales-order.changed.v1", "stage3.payment.changed.v1"),
+        "resolveSupplierFollowup": ("stage3.sales-order.changed.v1", "stage2.purchase-order.changed.v1"),
+    }
+    for operation, events in mandatory_co_emissions.items():
+        if not all(dispositions[operation].get("co_emissions", {}).get(event) for event in events):
+            raise ValueError(f"{operation}: missing required conditional co-emission")
+    compatibility_dispositions = agreement["compatibility_disposition"]
+    check_dispositions(compatibility_dispositions, compatibility, "Compatibility operation")
+    for operation in compatibility & dispositions.keys():
+        if compatibility_dispositions[operation] != dispositions[operation]:
+            raise ValueError(f"{operation}: conflicting HTTP and compatibility dispositions")
     check_dispositions(agreement["procedure_disposition"], document["x-controlled-procedures"].keys(), "Procedure")
     if set(stage4) & set(agreement["channel_conventions"]["authorization_operations"]):
         raise ValueError("Stage 4 must reuse inherited channel authorization operations")
@@ -1345,7 +1364,8 @@ def validate_notifications(root, document, operations, http_cases, dereference, 
                 or result["properties"]["data"].get("$ref") != subject_ref):
             raise ValueError(f"{event}: subject read or authorization binding differs from OpenAPI")
         subject = dereference(subject_ref)[1]
-        for branch in subject.get("oneOf", [subject]):
+        variants = [subject] if "properties" in subject else subject["oneOf"]
+        for branch in variants:
             branch = resolved(branch)
             for wire, field, canonical in (
                 ("resource_id", "id_field", "id"),
