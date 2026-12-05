@@ -3895,3 +3895,49 @@ html.dark .s02-demo-toggle-btn {
     min-width: 100%;
   }
 }
+
+/* Stage 3 Track 1 Sales, Two-Clock & Customer Signature Pad Utilities */
+.s3-conflict-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.s3-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.s3-clock-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.s3-field-highlight {
+  outline: 2px solid rgba(239, 68, 68, 0.72);
+  outline-offset: 2px;
+  border-radius: 10px;
+  padding: 0.35rem;
+}
+
+.s3-signature-pad-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.s3-signature-canvas {
+  width: 100%;
+  max-width: 440px;
+  height: 160px;
+  background: #ffffff;
+  border: 1.5px solid var(--glass-field-border);
+  border-radius: 12px;
+  touch-action: none;
+  cursor: crosshair;
+}

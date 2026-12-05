@@ -35,7 +35,11 @@ export type AllEvidencePurpose =
   | 'opening_receipt'
   | 'hold_clearance'
   | 'actual_issue'
-  | Stage2EvidencePurpose;
+  | Stage2EvidencePurpose
+  | 'payment_submission_proof'
+  | 'payment_verification_proof'
+  | 'customer_dr_acknowledgment'
+  | 'so_buyer_acceptance_evidence';
 
 export interface Stage2EvidenceTarget {
   purpose: AllEvidencePurpose;
@@ -146,6 +150,29 @@ export interface ReplenishmentNeedItem {
   proposed_uncovered_quantity: string;
   contributing_rf_lines: ReplenishmentRfShortageLine[];
   inbound_sources: ReplenishmentInboundSource[];
+  active_so_reservations?: string;
+  gross_funded_so_shortage_need?: string;
+  open_chapter_inbound_coverage?: string;
+  open_so_funded_inbound_coverage?: string;
+  uncovered_funded_so_shortage_quantity?: string;
+  contributing_funded_so_lines?: Array<{
+    so_id: string;
+    so_reference: string;
+    so_line_id: string;
+    variant_id?: string;
+    quantity_scale?: number;
+    funded_backorder_quantity?: string;
+    verified_designated_funding_php?: string;
+    approved_procurement_cost_php?: string;
+    funding_designation_ids?: string[];
+    so_material_version?: number;
+    buyer_display_name?: string;
+    shortage_quantity?: string;
+    funded_status?: string;
+    funding_designation_id?: string | null;
+  }>;
+  unfunded_so_shortage_excluded?: string;
+  so_funded_inbound_isolated_from_chapter_inbound?: boolean;
   setup_blockers: SettingBlocker[];
   observed_at: string;
 }
@@ -163,9 +190,10 @@ export type RepfStatus =
   | 'ordered'
   | 'canceled';
 
-export type RepfTriggerKind = 'rf_shortage' | 'rop_replenishment';
+export type RepfTriggerKind = 'rf_shortage' | 'rop_replenishment' | 'so_shortage';
 export type RepfUrgency = 'normal' | 'urgent' | 'critical';
 export type RepfBudgetDecision = 'approve' | 'hold' | 'return' | 'reject';
+export type RepfFundingSource = 'chapter_funds' | 'buyer_or_deposit' | 'mixed';
 
 export interface AdditionalPurchaseReason {
   category: 'late_supply' | 'disputed_supply' | 'ineligible_supply';
@@ -179,6 +207,9 @@ export interface RepfLineInput {
   unit_id: string;
   rf_id: string | null;
   rf_line_id: string | null;
+  so_id?: string | null;
+  so_line_id?: string | null;
+  funding_designation_ids?: string[];
   requested_quantity: string;
   estimated_unit_cost_php: string;
   needed_by: string | null;
@@ -226,6 +257,18 @@ export interface RepfLine {
   rf_reference: string | null;
   rf_line_id: string | null;
   rf_material_version: number | null;
+  so_id?: string | null;
+  so_reference?: string | null;
+  so_line_id?: string | null;
+  so_material_version?: number | null;
+  funding_designation_ids?: string[];
+  so_funding_attribution?: {
+    funding_source: RepfFundingSource;
+    so_id: string | null;
+    so_line_id: string | null;
+    funding_designation_ids: string[];
+    funded_deposit_php?: string | null;
+  } | null;
   linked_demand_canceled: boolean;
   linked_demand_canceled_at: string | null;
   requested_quantity: string;
@@ -247,7 +290,10 @@ export interface Repf {
   status: RepfStatus;
   version: number;
   material_version: number;
-  funding_source: 'chapter_funds';
+  funding_source: RepfFundingSource;
+  chapter_funds_total_php?: string;
+  buyer_or_deposit_total_php?: string;
+  so_funding_gate_verified?: boolean;
   urgency: RepfUrgency;
   trigger_kinds: RepfTriggerKind[];
   justification: string;
@@ -656,12 +702,39 @@ export interface ReceivingReport {
   updated_at: string;
 }
 
+export interface FundedSoReceivingAllocation {
+  so_id: string;
+  so_reference?: string | null;
+  so_line_id: string;
+  po_id?: string;
+  po_line_id?: string;
+  variant_id?: string;
+  quantity_scale?: number;
+  accepted_usable_quantity?: string;
+  open_funded_backorder_quantity?: string;
+  protected_so_quantity?: string;
+  protected_quantity?: string;
+  quantity?: string;
+  excess_to_unrestricted_stockroom_quantity?: string;
+  from_demand_state?: string;
+  to_demand_state?: string;
+  protection_mode?: string;
+  lot_ids?: string[];
+  reservation?: {
+    reservation_id?: string;
+    status: string;
+    quantity: string;
+  };
+}
+
 export interface ReceivingPostingSummary {
   stock_version: number;
   usable_lot_ids: string[];
   quarantined_or_rejected_lot_ids: string[];
   created_discrepancy_ids: string[];
   source_status_after: string;
+  funded_so_protections?: FundedSoReceivingAllocation[];
+  allocations?: FundedSoReceivingAllocation[];
 }
 
 export interface ReceivingMovement {
@@ -1044,7 +1117,15 @@ export type OfficerAlertType =
   | 'demand_changed'
   | 'open_receiving_discrepancy'
   | 'active_missing_source_hold'
-  | 'open_rf_shortage';
+  | 'open_rf_shortage'
+  | 'so_pending_review'
+  | 'so_backorder_cost_pending'
+  | 'so_backorder_cost_exceeded'
+  | 'so_payment_verification_pending'
+  | 'so_reservation_expired_notify_buyer'
+  | 'so_backorder_funding_lapsed'
+  | 'so_pickup_overdue'
+  | 'so_financial_resolution_pending';
 
 export type OfficerAlertSeverity = 'critical' | 'warning' | 'info';
 
@@ -1052,7 +1133,18 @@ export interface OfficerAlert {
   alert_key: string;
   alert_type: OfficerAlertType;
   severity: OfficerAlertSeverity;
-  record_kind: 'variant' | 'repf' | 'purchase_order' | 'donation' | 'receiving_discrepancy' | 'receiving_hold' | 'internal_rf';
+  record_kind:
+    | 'variant'
+    | 'repf'
+    | 'purchase_order'
+    | 'donation'
+    | 'receiving_discrepancy'
+    | 'receiving_hold'
+    | 'internal_rf'
+    | 'sales_order'
+    | 'sales_order_line'
+    | 'payment'
+    | 'financial_resolution_obligation';
   record_id: string;
   record_reference: string | null;
   responsible_duty: Stage2Duty;

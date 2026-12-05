@@ -8,7 +8,9 @@ import type { ChapterAccessSnapshot } from './types.ts';
 export interface CandidateCatalogueItem {
   id: string;
   code: string;
-  name: string;
+  name?: string;
+  display_name?: string;
+  description?: string;
   is_active?: boolean;
 }
 
@@ -16,7 +18,10 @@ export interface CandidateCatalogueVariant {
   id: string;
   item_id: string;
   code: string;
-  label: string;
+  label?: string;
+  name?: string;
+  display_name?: string;
+  unit_id?: string | null;
   default_unit_id?: string | null;
   is_active?: boolean;
 }
@@ -24,7 +29,9 @@ export interface CandidateCatalogueVariant {
 export interface CandidateCatalogueUnit {
   id: string;
   code: string;
-  label: string;
+  label?: string;
+  name?: string;
+  display_name?: string;
   quantity_scale?: number;
   is_active?: boolean;
 }
@@ -225,13 +232,16 @@ export function useStage2Candidates(
 
   const itemOptions = useMemo<Array<SearchablePickerOption<CandidateCatalogueItem>>>(
     () =>
-      items.map((i) => ({
-        id: i.id,
-        primaryLabel: `${i.code} — ${i.name}`,
-        badge: i.is_active === false ? 'Inactive' : 'Active',
-        badgeTone: i.is_active === false ? 'warning' : 'neutral',
-        meta: i,
-      })),
+      items.map((i) => {
+        const displayName = i.name || i.display_name || i.description || i.code;
+        return {
+          id: i.id,
+          primaryLabel: displayName === i.code ? i.code : `${i.code} — ${displayName}`,
+          badge: i.is_active === false ? 'Inactive' : 'Active',
+          badgeTone: i.is_active === false ? 'warning' : 'neutral',
+          meta: i,
+        };
+      }),
     [items],
   );
 
@@ -239,13 +249,19 @@ export function useStage2Candidates(
     () =>
       variants.map((v) => {
         const parent = itemMap.get(v.item_id);
+        const variantTitle = v.label || v.name || v.display_name || v.code;
+        const parentName = parent ? parent.name || parent.display_name || parent.description : '';
         return {
           id: v.id,
-          primaryLabel: `${v.code} — ${v.label}`,
-          secondaryLabel: parent ? `Item: ${parent.code} (${parent.name})` : undefined,
+          primaryLabel: variantTitle === v.code ? v.code : `${v.code} — ${variantTitle}`,
+          secondaryLabel: parent
+            ? parentName
+              ? `Item: ${parent.code} (${parentName})`
+              : `Item: ${parent.code}`
+            : undefined,
           badge: v.is_active === false ? 'Inactive' : 'Variant',
           badgeTone: v.is_active === false ? 'warning' : 'neutral',
-          searchText: `${v.code} ${v.label} ${parent?.code ?? ''} ${parent?.name ?? ''}`,
+          searchText: `${v.code} ${variantTitle} ${parent?.code ?? ''} ${parentName}`,
           meta: v,
         };
       }),
@@ -254,12 +270,15 @@ export function useStage2Candidates(
 
   const unitOptions = useMemo<Array<SearchablePickerOption<CandidateCatalogueUnit>>>(
     () =>
-      units.map((u) => ({
-        id: u.id,
-        primaryLabel: `${u.code} — ${u.label}`,
-        badge: `Scale ${u.quantity_scale ?? 0}`,
-        meta: u,
-      })),
+      units.map((u) => {
+        const unitLabel = u.label || u.name || u.display_name || u.code;
+        return {
+          id: u.id,
+          primaryLabel: unitLabel === u.code ? u.code : `${u.code} — ${unitLabel}`,
+          badge: `Scale ${u.quantity_scale ?? 0}`,
+          meta: u,
+        };
+      }),
     [units],
   );
 

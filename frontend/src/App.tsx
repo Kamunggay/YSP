@@ -16,6 +16,8 @@ import { OperationBanner } from './components/OperationBanner.tsx';
 import { S02Dashboard } from './components/S02Dashboard.tsx';
 import { getRefreshDomainsForNotice } from './realtime/stage2NoticeRouter.ts';
 import type { Stage2RefreshDomain } from './realtime/stage2NoticeRouter.ts';
+import { getStage3RefreshDomainsForNotice } from './realtime/stage3NoticeRouter.ts';
+import type { Stage3RefreshDomain } from './realtime/stage3NoticeRouter.ts';
 import { Stage1ReverbClient, type RealtimeStatus } from './realtime/reverbClient.ts';
 import { memoryDraftStore, type MemoryDraftEntry } from './state/memoryDraftStore.ts';
 import { getInitialSoundsEnabled, playClickPen, playOutageSwitch } from './theme/batcaveAudio.ts';
@@ -28,6 +30,9 @@ import { ReceivingDiscrepancyHoldWorkspace } from './workspaces/ReceivingDiscrep
 import { ReplenishmentRepfWorkspace } from './workspaces/ReplenishmentRepfWorkspace.tsx';
 import { RequisitionWorkspace } from './workspaces/RequisitionWorkspace.tsx';
 import { ReservationAndHoldWorkspace } from './workspaces/ReservationAndHoldWorkspace.tsx';
+import { SalesCustomerReleaseReportWorkspace } from './workspaces/SalesCustomerReleaseReportWorkspace.tsx';
+import { SalesFinanceClocksWorkspace } from './workspaces/SalesFinanceClocksWorkspace.tsx';
+import { SalesOrdersBuyersWorkspace } from './workspaces/SalesOrdersBuyersWorkspace.tsx';
 import { Stage2AlertsReportsWorkspace } from './workspaces/Stage2AlertsReportsWorkspace.tsx';
 import { DonationRestrictionWorkspace } from './workspaces/DonationRestrictionWorkspace.tsx';
 import { StockWorkspace } from './workspaces/StockWorkspace.tsx';
@@ -53,6 +58,12 @@ export function App() {
     poId?: string;
     daId?: string;
   }>({});
+  const [stage3DeepLink, setStage3DeepLink] = useState<{
+    buyerId?: string;
+    soId?: string;
+    paymentId?: string;
+    releaseId?: string;
+  }>({});
   const [rfHandoff, setRfHandoff] = useState<{
     rfId: string;
     rfLineId?: string;
@@ -65,6 +76,9 @@ export function App() {
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [stage2DomainSignals, setStage2DomainSignals] = useState<
     Partial<Record<Stage2RefreshDomain, number>>
+  >({});
+  const [stage3DomainSignals, setStage3DomainSignals] = useState<
+    Partial<Record<Stage3RefreshDomain, number>>
   >({});
   const [drafts, setDrafts] = useState<MemoryDraftEntry[]>([]);
 
@@ -97,7 +111,9 @@ export function App() {
     }
     stage2EvidenceStore.clearAll();
     setStage2DomainSignals({});
+    setStage3DomainSignals({});
     setStage2DeepLink({});
+    setStage3DeepLink({});
     setRfHandoff(null);
     setMemberships([]);
     setMembershipCursor(null);
@@ -247,6 +263,16 @@ export function App() {
                 return next;
               });
             }
+            const s3Domains = getStage3RefreshDomainsForNotice(notice);
+            if (s3Domains.length > 0) {
+              setStage3DomainSignals((prev) => {
+                const next = { ...prev };
+                for (const d of s3Domains) {
+                  next[d] = (next[d] ?? 0) + 1;
+                }
+                return next;
+              });
+            }
           }
         },
         onResyncNeeded: () => {
@@ -270,6 +296,23 @@ export function App() {
       reverbRef.current?.disconnect();
     };
   }, [session, selectedChapterId, loadMemberships, loadChapterState, clearProtectedState, soundEnabled]);
+
+  useEffect(() => {
+    if (!session || session.state !== 'authenticated' || !selectedChapterId) {
+      return undefined;
+    }
+    const handleResyncCheck = () => {
+      if (realtimeStatus !== 'connected') {
+        void loadChapterState(selectedChapterId, contextGenRef.current);
+      }
+    };
+    window.addEventListener('focus', handleResyncCheck);
+    window.addEventListener('online', handleResyncCheck);
+    return () => {
+      window.removeEventListener('focus', handleResyncCheck);
+      window.removeEventListener('online', handleResyncCheck);
+    };
+  }, [loadChapterState, realtimeStatus, selectedChapterId, session]);
 
   function handleSessionUpdated(next: SessionProjection | null) {
     const prevUserId = session?.user.id;
@@ -395,8 +438,10 @@ export function App() {
             setChapterContext(null);
             setChapterAccess(null);
             setStage2DeepLink({});
+            setStage3DeepLink({});
             setRfHandoff(null);
             setStage2DomainSignals({});
+            setStage3DomainSignals({});
             setSelectedChapterId(cid);
           }}
           onLoadMoreMemberships={() => void loadMemberships(membershipCursor)}
@@ -574,7 +619,79 @@ export function App() {
                     setRfHandoff({ rfId, rfLineId });
                     setActiveTab(targetTab);
                   }}
-                  onNavigateTab={(tab) => setActiveTab(tab)}
+                  onNavigateTab={(tab, opts) => {
+                    if (opts) setStage3DeepLink(opts);
+                    setActiveTab(tab);
+                  }}
+                  onBackToDashboard={handleBackToDashboard}
+                />
+              )}
+              {activeTab === 'sales_buyers_orders' && (
+                <SalesOrdersBuyersWorkspace
+                  key={`${session.user.id}::${selectedChapterId}::s3so`}
+                  userId={session.user.id}
+                  chapterId={selectedChapterId}
+                  refreshSignal={refreshSignal}
+                  domainSignal={
+                    (stage3DomainSignals.buyers ?? 0) +
+                    (stage3DomainSignals.sales_orders ?? 0) +
+                    (stage3DomainSignals.chapter_setup ?? 0)
+                  }
+                  evidenceSignal={stage3DomainSignals.evidence ?? 0}
+                  chapterAccess={chapterAccess}
+                  initialBuyerId={stage3DeepLink.buyerId ?? null}
+                  initialSoId={stage3DeepLink.soId ?? null}
+                  onNavigateTab={(tab, opts) => {
+                    if (opts) setStage3DeepLink(opts);
+                    setActiveTab(tab);
+                  }}
+                  onBackToDashboard={handleBackToDashboard}
+                />
+              )}
+              {activeTab === 'sales_finance_clocks' && (
+                <SalesFinanceClocksWorkspace
+                  key={`${session.user.id}::${selectedChapterId}::s3fin`}
+                  userId={session.user.id}
+                  chapterId={selectedChapterId}
+                  refreshSignal={refreshSignal}
+                  domainSignal={
+                    (stage3DomainSignals.sales_invoices ?? 0) +
+                    (stage3DomainSignals.payments ?? 0) +
+                    (stage3DomainSignals.backorder_cost ?? 0) +
+                    (stage3DomainSignals.finance_summary ?? 0) +
+                    (stage3DomainSignals.sales_orders ?? 0)
+                  }
+                  evidenceSignal={stage3DomainSignals.evidence ?? 0}
+                  chapterAccess={chapterAccess}
+                  initialSoId={stage3DeepLink.soId ?? null}
+                  initialPaymentId={stage3DeepLink.paymentId ?? null}
+                  onNavigateTab={(tab, opts) => {
+                    if (opts) setStage3DeepLink(opts);
+                    setActiveTab(tab);
+                  }}
+                  onBackToDashboard={handleBackToDashboard}
+                />
+              )}
+              {activeTab === 'sales_customer_releases' && (
+                <SalesCustomerReleaseReportWorkspace
+                  key={`${session.user.id}::${selectedChapterId}::s3dr`}
+                  userId={session.user.id}
+                  chapterId={selectedChapterId}
+                  refreshSignal={refreshSignal}
+                  domainSignal={
+                    (stage3DomainSignals.customer_releases ?? 0) +
+                    (stage3DomainSignals.sales_orders ?? 0) +
+                    (stage3DomainSignals.payments ?? 0) +
+                    (stage3DomainSignals.reports ?? 0)
+                  }
+                  evidenceSignal={stage3DomainSignals.evidence ?? 0}
+                  chapterAccess={chapterAccess}
+                  initialSoId={stage3DeepLink.soId ?? null}
+                  initialReleaseId={stage3DeepLink.releaseId ?? null}
+                  onNavigateTab={(tab, opts) => {
+                    if (opts) setStage3DeepLink(opts);
+                    setActiveTab(tab);
+                  }}
                   onBackToDashboard={handleBackToDashboard}
                 />
               )}

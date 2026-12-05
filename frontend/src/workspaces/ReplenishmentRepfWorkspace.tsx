@@ -26,6 +26,7 @@ import type {
   ProcurementOperationName,
   Repf,
   RepfBudgetDecision,
+  RepfFundingSource,
   RepfHistoryEntry,
   RepfLineInput,
   RepfRelatedRecord,
@@ -35,6 +36,11 @@ import type {
   ReplenishmentNeedItem,
   ReplenishmentTriggerFilter,
 } from '../api/stage2Types.ts';
+import {
+  extractFundedSoDesignationIds,
+  listAllSalesOrders,
+} from '../api/stage3Client.ts';
+import type { SalesOrder } from '../api/stage3Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
@@ -62,6 +68,9 @@ interface EditableRepfLine {
   unit_id: string;
   rf_id: string;
   rf_line_id: string;
+  so_id: string;
+  so_line_id: string;
+  funding_designation_ids: string[];
   requested_quantity: string;
   estimated_unit_cost_php: string;
   needed_by: string;
@@ -74,6 +83,7 @@ interface EditableRepfLine {
 
 interface SavedRepfDraft {
   editingRepfId?: string | null;
+  fundingSource?: RepfFundingSource;
   urgency?: RepfUrgency;
   justification?: string;
   lines?: EditableRepfLine[];
@@ -87,6 +97,9 @@ function emptyLine(seed?: Partial<EditableRepfLine>): EditableRepfLine {
     unit_id: '',
     rf_id: '',
     rf_line_id: '',
+    so_id: '',
+    so_line_id: '',
+    funding_designation_ids: [],
     requested_quantity: '10',
     estimated_unit_cost_php: '100.00',
     needed_by: '',
@@ -133,6 +146,7 @@ export function ReplenishmentRepfWorkspace({
   const [variantFilter, setVariantFilter] = useState('');
   const [needSearch, setNeedSearch] = useState('');
   const [needs, setNeeds] = useState<ReplenishmentNeedItem[]>([]);
+  const [salesOrders, setSalesOrders] = useState<SalesOrder[]>([]);
   const [expandedNeedId, setExpandedNeedId] = useState<string | null>(null);
 
   const [repfStatusFilter, setRepfStatusFilter] = useState<string>('');
@@ -145,6 +159,9 @@ export function ReplenishmentRepfWorkspace({
 
   const [editingRepfId, setEditingRepfId] = useState<string | null>(
     initialDraft.editingRepfId ?? null,
+  );
+  const [fundingSource, setFundingSource] = useState<RepfFundingSource>(
+    initialDraft.fundingSource ?? 'chapter_funds',
   );
   const [urgency, setUrgency] = useState<RepfUrgency>(initialDraft.urgency ?? 'normal');
   const [justification, setJustification] = useState<string>(initialDraft.justification ?? '');
@@ -184,10 +201,9 @@ export function ReplenishmentRepfWorkspace({
       if (!opts?.preserveError) {
         setError(null);
       }
-      const {
-        values: [needRows, repfRows],
-        firstError,
-      } = await settleStage2Tuple([
+      const [soRows, settled] = await Promise.all([
+        listAllSalesOrders(targetChapter, { status: 'approved' }).catch(() => [] as SalesOrder[]),
+        settleStage2Tuple([
         canReadNeeds
           ? listAllStage2Pages(
               (q) =>
@@ -211,10 +227,16 @@ export function ReplenishmentRepfWorkspace({
               { shouldContinue: guard },
             )
           : Promise.resolve([] as Repf[]),
+      ]),
       ]);
+      const {
+        values: [needRows, repfRows],
+        firstError,
+      } = settled;
       if (!guard()) {
         return;
       }
+      setSalesOrders(soRows);
       if (needRows !== undefined) {
         setNeeds(needRows);
       }
@@ -305,7 +327,7 @@ export function ReplenishmentRepfWorkspace({
       skipDraftSaveRef.current = false;
       return;
     }
-    const payload: SavedRepfDraft = { editingRepfId, urgency, justification, lines };
+    const payload: SavedRepfDraft = { editingRepfId, fundingSource, urgency, justification, lines };
     memoryDraftStore.saveDraft({
       userId,
       chapterId,
@@ -315,7 +337,7 @@ export function ReplenishmentRepfWorkspace({
       pendingActionKey,
       payloadJson: JSON.stringify(payload),
     });
-  }, [chapterId, editingRepfId, justification, lines, urgency, userId]);
+  }, [chapterId, editingRepfId, fundingSource, justification, lines, urgency, userId]);
 
   const repfOptions = useMemo<Array<SearchablePickerOption<Repf>>>(
     () =>
@@ -344,6 +366,7 @@ export function ReplenishmentRepfWorkspace({
   function handleSeedFromNeed(need: ReplenishmentNeedItem) {
     const nextLines: EditableRepfLine[] = [];
     const rfShort = Number.parseFloat(need.uncovered_rf_shortage_quantity);
+    const soShort = Number.parseFloat(need.uncovered_funded_so_shortage_quantity ?? '0');
     const ropShort = Number.parseFloat(need.uncovered_rop_replenishment_quantity);
     if (rfShort > 0) {
       const topRf = need.contributing_rf_lines[0];
@@ -360,6 +383,21 @@ export function ReplenishmentRepfWorkspace({
         }),
       );
     }
+    if (soShort > 0) {
+      const topSo = need.contributing_funded_so_lines?.[0];
+      nextLines.push(
+        emptyLine({
+          trigger_kind: 'so_shortage',
+          variant_id: need.variant_id,
+          unit_id: need.unit_id,
+          so_id: topSo?.so_id ?? '',
+          so_line_id: topSo?.so_line_id ?? '',
+          funding_designation_ids: extractFundedSoDesignationIds(topSo),
+          requested_quantity: need.uncovered_funded_so_shortage_quantity ?? '0',
+          notes: `Funded SO backorder shortage for ${need.variant_code}`,
+        }),
+      );
+    }
     if (ropShort > 0 || nextLines.length === 0) {
       nextLines.push(
         emptyLine({
@@ -373,7 +411,14 @@ export function ReplenishmentRepfWorkspace({
       );
     }
     setEditingRepfId(null);
-    setUrgency(rfShort > 0 ? 'urgent' : 'normal');
+    setFundingSource(
+      soShort > 0
+        ? rfShort > 0 || ropShort > 0
+          ? 'mixed'
+          : 'buyer_or_deposit'
+        : 'chapter_funds',
+    );
+    setUrgency(rfShort > 0 || soShort > 0 ? 'urgent' : 'normal');
     setJustification(
       `Replenish ${need.variant_code} (${need.display_name}) covering ${need.proposed_uncovered_quantity} ${need.unit_code} uncovered need.`,
     );
@@ -384,6 +429,7 @@ export function ReplenishmentRepfWorkspace({
 
   function handleLoadSelectedForEdit(repf: Repf) {
     setEditingRepfId(repf.id);
+    setFundingSource(repf.funding_source);
     setUrgency(repf.urgency);
     setJustification(repf.justification);
     setLines(
@@ -394,6 +440,9 @@ export function ReplenishmentRepfWorkspace({
         unit_id: l.unit_id,
         rf_id: l.rf_id ?? '',
         rf_line_id: l.rf_line_id ?? '',
+        so_id: l.so_id ?? '',
+        so_line_id: l.so_line_id ?? '',
+        funding_designation_ids: l.funding_designation_ids ?? [],
         requested_quantity: l.requested_quantity,
         estimated_unit_cost_php: l.estimated_unit_cost_php,
         needed_by: l.needed_by ? l.needed_by.slice(0, 10) : '',
@@ -418,6 +467,13 @@ export function ReplenishmentRepfWorkspace({
       unit_id: l.unit_id,
       rf_id: l.trigger_kind === 'rf_shortage' && l.rf_id ? l.rf_id : null,
       rf_line_id: l.trigger_kind === 'rf_shortage' && l.rf_line_id ? l.rf_line_id : null,
+      ...(l.trigger_kind === 'so_shortage'
+        ? {
+            so_id: l.so_id || null,
+            so_line_id: l.so_line_id || null,
+            funding_designation_ids: l.funding_designation_ids,
+          }
+        : {}),
       requested_quantity: l.requested_quantity.trim(),
       estimated_unit_cost_php: l.estimated_unit_cost_php.trim(),
       needed_by: l.needed_by.trim() ? `${l.needed_by.trim()}T00:00:00.000000Z` : null,
@@ -444,7 +500,7 @@ export function ReplenishmentRepfWorkspace({
         const { data, actionKey, replayed: wasReplayed } = await replaceRepf(chapterId, editingRepfId, {
           expected_version: selectedRepf.version,
           expected_material_version: selectedRepf.material_version,
-          funding_source: 'chapter_funds',
+          funding_source: fundingSource,
           urgency,
           justification: justification.trim(),
           lines: payloadLines,
@@ -460,7 +516,7 @@ export function ReplenishmentRepfWorkspace({
         setReplayed(wasReplayed);
       } else {
         const { data, actionKey, replayed: wasReplayed } = await createRepf(chapterId, {
-          funding_source: 'chapter_funds',
+          funding_source: fundingSource,
           urgency,
           justification: justification.trim(),
           lines: payloadLines,
@@ -483,6 +539,10 @@ export function ReplenishmentRepfWorkspace({
       if (err instanceof ContractApiError && err.code === 'duplicate_supply_coverage') {
         setDuplicateConflictHint(
           'Requested quantity exceeds uncovered need due to open inbound coverage. Enable "Additional Purchase Reason" on the exceeding line(s) — your unsaved draft has been preserved.',
+        );
+      } else if (err instanceof ContractApiError && err.code === 'so_funding_gate_unmet') {
+        setDuplicateConflictHint(
+          'Blocked by SO Funding Gate: funded SO backorder shortage lines require verified cost approval, active RSV-04 deadline, and allocated procurement funding first.',
         );
       }
       setError(err);
@@ -668,6 +728,14 @@ export function ReplenishmentRepfWorkspace({
                       <div className="s2-muted-sm">
                         RF {need.uncovered_rf_shortage_quantity} + ROP{' '}
                         {need.uncovered_rop_replenishment_quantity}
+                        {need.uncovered_funded_so_shortage_quantity &&
+                        Number.parseFloat(need.uncovered_funded_so_shortage_quantity) > 0
+                          ? ` · Funded SO ${need.uncovered_funded_so_shortage_quantity}`
+                          : ''}
+                        {need.unfunded_so_shortage_excluded &&
+                        Number.parseFloat(need.unfunded_so_shortage_excluded) > 0
+                          ? ` (Unfunded SO ${need.unfunded_so_shortage_excluded} excl.)`
+                          : ''}
                       </div>
                     </td>
                     <td>
@@ -844,7 +912,17 @@ export function ReplenishmentRepfWorkspace({
               <div>
                 <span className="s2-muted-sm">Urgency / Funding</span>
                 <div>
-                  {selectedRepf.urgency} · Chapter Funds
+                  {selectedRepf.urgency} ·{' '}
+                  {selectedRepf.funding_source === 'buyer_or_deposit'
+                    ? 'Buyer / OR Deposit'
+                    : selectedRepf.funding_source === 'mixed'
+                      ? 'Mixed (Chapter + Buyer Deposit)'
+                      : 'Chapter Funds'}
+                  {selectedRepf.so_funding_gate_verified && (
+                    <span className="s2-badge is-ready" style={{ marginLeft: '0.4rem' }}>
+                      SO Gate Verified
+                    </span>
+                  )}
                 </div>
               </div>
               <div>
@@ -892,8 +970,11 @@ export function ReplenishmentRepfWorkspace({
                       <td>
                         {line.trigger_kind.replaceAll('_', ' ')}
                         {line.rf_reference && <div className="s2-muted-sm">{line.rf_reference}</div>}
+                        {line.so_reference && (
+                          <div className="s2-muted-sm">SO {line.so_reference}</div>
+                        )}
                         {line.linked_demand_canceled && (
-                          <span className="s2-badge is-danger">RF Canceled</span>
+                          <span className="s2-badge is-danger">Demand Canceled</span>
                         )}
                       </td>
                       <td>
@@ -1114,7 +1195,22 @@ export function ReplenishmentRepfWorkspace({
         </div>
 
         <form onSubmit={(e) => void handleSaveDraft(e)} className="s2-form-stack">
-          <div className="s2-grid-2">
+          <div className="s2-grid-3">
+            <div className="form-group">
+              <label className="form-label" htmlFor="repf-funding-source">
+                Funding Source
+              </label>
+              <select
+                id="repf-funding-source"
+                className="form-control"
+                value={fundingSource}
+                onChange={(e) => setFundingSource(e.target.value as RepfFundingSource)}
+              >
+                <option value="chapter_funds">Chapter Funds</option>
+                <option value="buyer_or_deposit">Buyer / OR Deposit (SO Funded)</option>
+                <option value="mixed">Mixed (Chapter + Buyer Deposit)</option>
+              </select>
+            </div>
             <div className="form-group">
               <label className="form-label" htmlFor="repf-urgency">
                 Urgency
@@ -1199,11 +1295,14 @@ export function ReplenishmentRepfWorkspace({
                           trigger_kind: e.target.value as RepfTriggerKind,
                           rf_id: '',
                           rf_line_id: '',
+                          so_id: '',
+                          so_line_id: '',
                         })
                       }
                     >
                       <option value="rf_shortage">Approved RF Shortage</option>
                       <option value="rop_replenishment">ROP Replenishment</option>
+                      <option value="so_shortage">Funded SO Backorder Shortage</option>
                     </select>
                   </div>
 
@@ -1256,6 +1355,87 @@ export function ReplenishmentRepfWorkspace({
                       disabled={!line.rf_id}
                       placeholder="Select RF line..."
                     />
+                  </div>
+                )}
+
+                {line.trigger_kind === 'so_shortage' && (
+                  <div className="s2-form-stack">
+                    <div className="s2-grid-2">
+                      <SearchableRecordPicker<SalesOrder>
+                        id={`repf-line-so-${line.key}`}
+                        label="Linked Funded Sales Order"
+                        valueId={line.so_id}
+                        options={salesOrders.map((o) => ({
+                          id: o.id,
+                          primaryLabel: `${o.so_reference ?? o.id.slice(0, 8)} — ${o.buyer_snapshot.display_name}`,
+                          secondaryLabel: `${o.status} · ${o.lines.length} line(s)`,
+                          meta: o,
+                        }))}
+                        onSelect={(opt) =>
+                          updateLine(line.key, {
+                            so_id: opt?.id ?? '',
+                            so_line_id: '',
+                            funding_designation_ids: [],
+                          })
+                        }
+                        placeholder="Select funded Sales Order..."
+                      />
+                      <SearchableRecordPicker<string>
+                        id={`repf-line-soline-${line.key}`}
+                        label="Linked Funded SO Line"
+                        valueId={line.so_line_id}
+                        options={(
+                          salesOrders.find((o) => o.id === line.so_id)?.lines ?? []
+                        ).map((sl) => ({
+                          id: sl.id,
+                          primaryLabel: `Line #${sl.line_number} — ${sl.shortage_quantity} shortage (${sl.demand_state})`,
+                          secondaryLabel: sl.id,
+                          meta: sl.id,
+                        }))}
+                        onSelect={(opt) => {
+                          const selectedLineId = opt?.id ?? '';
+                          const matchedNeedLine = needs
+                            .flatMap((n) => n.contributing_funded_so_lines ?? [])
+                            .find(
+                              (cf) => cf.so_id === line.so_id && cf.so_line_id === selectedLineId,
+                            );
+                          const autoDesignations = extractFundedSoDesignationIds(matchedNeedLine);
+                          const chosenOrderLine = salesOrders
+                            .find((o) => o.id === line.so_id)
+                            ?.lines.find((sl) => sl.id === selectedLineId);
+                          updateLine(line.key, {
+                            so_line_id: selectedLineId,
+                            ...(chosenOrderLine
+                              ? {
+                                  variant_id: chosenOrderLine.variant_id,
+                                  unit_id: chosenOrderLine.unit_id,
+                                }
+                              : {}),
+                            funding_designation_ids: autoDesignations,
+                          });
+                        }}
+                        disabled={!line.so_id}
+                        placeholder="Select funded SO line..."
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">
+                        Verified Payment Designation IDs (comma-separated UUIDs)
+                      </label>
+                      <input
+                        className="form-control"
+                        placeholder="Auto-filled from funded SO need or enter designation UUID(s)..."
+                        value={line.funding_designation_ids.join(', ')}
+                        onChange={(e) =>
+                          updateLine(line.key, {
+                            funding_designation_ids: e.target.value
+                              .split(',')
+                              .map((part) => part.trim())
+                              .filter((part) => part.length > 0),
+                          })
+                        }
+                      />
+                    </div>
                   </div>
                 )}
 
