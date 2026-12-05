@@ -1,0 +1,934 @@
+contract_version: 4.0.0
+status: candidate
+channel_conventions:
+  logical_chapter_channel: private-stage1.chapter.{chapter_id}
+  delivery_chapter_channel: private-stage1.chapter.{chapter_id}.user.{user_id}
+  delivery_session_channel: private-stage1.user.{user_id}
+  authorization_operations:
+  - authorizeSessionNotifications
+  - authorizeChapterNotifications
+  synthetic_alert_events_allowed: false
+definitions:
+  stage4.booth.changed.v1:
+    schema: '#/$defs/booth'
+    subject_schema: Booth
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    read_operation: readBooth
+    read_action: booths.read
+    refresh_operations:
+    - readBooth
+    - listBooths
+    - listBoothCandidates
+    - listBoothHistory
+    - listBoothRelatedRecords
+    - printBooth
+    - listBoothCheckouts
+    - readBoothCheckout
+    - printBoothCheckout
+    - listBoothFloatMovements
+    - listBoothCounts
+    - listBoothReturns
+    - printBoothReturn
+    - listBoothRemittances
+    - listBoothEligibleStock
+    - listBoothSales
+    - listBoothManualOrBooks
+    - listInternalRfs
+    - readInternalRf
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+    - readBoothsReport
+    - printBoothsReport
+  stage4.booth-sale.changed.v1:
+    schema: '#/$defs/booth-sale'
+    subject_schema: BoothSale
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    read_operation: readBoothSale
+    read_action: booth_sales.read
+    refresh_operations:
+    - readBoothSale
+    - listBoothSales
+    - printBoothSale
+    - listBoothEligibleStock
+    - listBoothManualOrBooks
+    - listClaimSourceCandidates
+    - listBoothRelatedRecords
+    - listBoothRemittances
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+    - readBoothsReport
+    - printBoothsReport
+  stage4.adj.changed.v1:
+    schema: '#/$defs/adj'
+    subject_schema: Adj
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    read_operation: readAdj
+    read_action: adjs.read
+    refresh_operations:
+    - readAdj
+    - listAdjs
+    - listAdjHistory
+    - listAdjRelatedRecords
+    - printAdj
+    - listClaimSourceCandidates
+    - listBoothRelatedRecords
+    - listFinancialResolutionRelatedRecords
+    - listSupplierFollowups
+    - listBoothEligibleStock
+    - readBooth
+    - listBooths
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+    - readBoothsReport
+    - printBoothsReport
+  stage4.financial-resolution.changed.v1:
+    schema: '#/$defs/financial-resolution'
+    subject_schema: FinancialResolution
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Efren
+    channel: chapter
+    read_operation: readFinancialResolution
+    read_action: financial_resolutions.read
+    refresh_operations:
+    - readFinancialResolution
+    - listFinancialResolutions
+    - listFinancialResolutionHistory
+    - listFinancialResolutionRelatedRecords
+    - printFinancialResolution
+    - listFinancialObligationCandidates
+    - readAdj
+    - listAdjRelatedRecords
+    - readBooth
+    - listBoothRemittances
+    - readSalesOrder
+    - readSalesOrderFinancialSummary
+    - readPayment
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+    - readBoothsReport
+    - printBoothsReport
+  stage4.supplier-followup.changed.v1:
+    schema: '#/$defs/supplier-followup'
+    subject_schema: SupplierFollowup
+    id_field: id
+    resource_version_field: version
+    material_version_field: material_version
+    owner: Leader
+    channel: chapter
+    read_operation: readSupplierFollowup
+    read_action: supplier_followups.read
+    refresh_operations:
+    - readSupplierFollowup
+    - listSupplierFollowups
+    - listSupplierFollowupHistory
+    - listAdjRelatedRecords
+    - readAdj
+    - listFinancialResolutionRelatedRecords
+    - listFinancialObligationCandidates
+    - readPurchaseOrder
+    - readSalesOrder
+    - readSalesOrderFinancialSummary
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+inherited_events:
+  stage1.actual-issue.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations: []
+  stage1.authority.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations: []
+  stage1.chapter-setup.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations:
+    - listOfficerAlerts
+  stage1.internal-rf.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations:
+    - listBoothCheckouts
+    - listBoothRelatedRecords
+    - listRfReservations
+    - readRfReservation
+    - listRfReservationHistory
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+  stage1.paper-evidence.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations:
+    - listEvidenceCandidates
+  stage1.reservation-preparation.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations: []
+  stage1.rf-reservation.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations: []
+  stage1.stock-lot.changed.v1:
+    registry: ../stage1/events.yaml
+    refresh_operations:
+    - listBoothEligibleStock
+    - readBoothsReport
+    - printBoothsReport
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+  stage2.purchase-order.changed.v1:
+    registry: ../stage2/events.yaml
+    refresh_operations:
+    - readSupplierFollowup
+    - listSupplierFollowups
+    - listFinancialObligationCandidates
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+  stage3.payment.changed.v1:
+    registry: ../stage3/events.yaml
+    refresh_operations:
+    - listClaimSourceCandidates
+    - listFinancialObligationCandidates
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+  stage3.sales-order.changed.v1:
+    registry: ../stage3/events.yaml
+    refresh_operations:
+    - listClaimSourceCandidates
+    - listFinancialObligationCandidates
+    - listOfficerAlerts
+    - readControlReport
+    - printControlReport
+    - readFinanceReport
+    - printFinanceReport
+operation_disposition:
+  listOfficerAlerts:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readFinanceReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printFinanceReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readControlReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printControlReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readBoothsReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printBoothsReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listFinancialResolutions:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createFinancialResolution:
+    events:
+    - stage4.financial-resolution.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  readFinancialResolution:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listFinancialResolutionHistory:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listSupplierFollowups:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createSupplierFollowup:
+    events:
+    - stage4.supplier-followup.changed.v1
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage4.adj.changed.v1: The linked ADJ if creating the follow-up changes its pending work.
+  readSupplierFollowup:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listSupplierFollowupHistory:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  approveFinancialResolution:
+    events:
+    - stage4.financial-resolution.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  rejectFinancialResolution:
+    events:
+    - stage4.financial-resolution.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  executeFinancialResolution:
+    events:
+    - stage4.financial-resolution.changed.v1
+    - stage3.payment.changed.v1
+    - stage3.sales-order.changed.v1
+    - stage4.adj.changed.v1
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage3.payment.changed.v1: Each payment whose persisted coverage changes through adjustment.
+      stage3.sales-order.changed.v1: The linked SO if its obligation or closure projection changes.
+      stage4.adj.changed.v1: The linked ADJ if its financial follow-up projection changes.
+      stage4.booth.changed.v1: The linked booth if its refund or remittance projection changes.
+  collectUnequalExchangePayment:
+    events:
+    - stage4.financial-resolution.changed.v1
+    - stage3.payment.changed.v1
+    - stage3.sales-order.changed.v1
+    - stage4.adj.changed.v1
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage3.payment.changed.v1: The verified payment created by collection when represented by Stage 3 Payment.
+      stage3.sales-order.changed.v1: The linked SO if its obligation or closure projection changes.
+      stage4.adj.changed.v1: The linked ADJ whose verified payment clears the additional-payment gate.
+      stage4.booth.changed.v1: The linked booth if its authorized reconciliation projection changes.
+  listFinancialResolutionRelatedRecords:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printFinancialResolution:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listFinancialObligationCandidates:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordSupplierFollowupContact:
+    events:
+    - stage4.supplier-followup.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  resolveSupplierFollowup:
+    events:
+    - stage4.supplier-followup.changed.v1
+    - stage2.purchase-order.changed.v1
+    - stage3.sales-order.changed.v1
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage2.purchase-order.changed.v1: The linked PO if the committed resolution changes its supplier
+        commitment projection using the verified Stage 2 disposition.
+      stage3.sales-order.changed.v1: The linked SO if its obligation or closure projection changes.
+      stage4.adj.changed.v1: The linked ADJ if its supplier follow-up projection changes.
+  listEvidenceCandidates:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findBoothOperationByKey:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readBoothOperation:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findAdjOperationByKey:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readAdjOperation:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findFinanceOperationByKey:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readFinanceOperation:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findProcurementOperationByKey:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readProcurementOperation:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBooths:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createBooth:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  readBooth:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  replaceBooth:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  submitBooth:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  approveBoothOperational:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  approveBoothFinancial:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  returnBoothForRevision:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  reviseBooth:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  cancelBooth:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  listBoothHistory:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothRelatedRecords:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printBooth:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothCheckouts:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  prepareBoothCheckout:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  readBoothCheckout:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  matchBoothCheckoutAcknowledgment:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  postBoothCheckout:
+    events:
+    - stage4.booth.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.internal-rf.changed.v1
+    - stage1.rf-reservation.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage1.stock-lot.changed.v1: Each source or destination lot changed by custody transfer.
+      stage1.internal-rf.changed.v1: The linked RF whose reserved quantities and fulfillment change.
+      stage1.rf-reservation.changed.v1: Each persisted RF reservation consumed by the checkout.
+  cancelBoothCheckout:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  printBoothCheckout:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothFloatMovements:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordBoothFloatMovement:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  listBoothCounts:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordBoothClosingCount:
+    events:
+    - stage4.booth.changed.v1
+    - stage4.adj.changed.v1
+    - stage1.stock-lot.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage4.adj.changed.v1: Each linked damage or variance ADJ created by this count.
+      stage1.stock-lot.changed.v1: Each lot whose sale or issue availability changes through a damage hold.
+  listBoothReturns:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  prepareBoothReturn:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  matchBoothReturnAcknowledgment:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  postBoothReturn:
+    events:
+    - stage4.booth.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.internal-rf.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage1.stock-lot.changed.v1: Each BOOTH and STOCKROOM lot changed by the verified transfer.
+      stage1.internal-rf.changed.v1: The linked RF only if the return commits a change to its
+        fulfillment projection. RF-08 closure emits separately at closeBooth.
+  cancelBoothReturn:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  printBoothReturn:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothRemittances:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordBoothRemittance:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  recordBoothCloseoutReview:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  closeBooth:
+    events:
+    - stage4.booth.changed.v1
+    - stage1.internal-rf.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage1.internal-rf.changed.v1: The linked RF only if RF-08 closure changes it.
+  listBoothEligibleStock:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothSales:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  recordBoothLiveSale:
+    events:
+    - stage4.booth.changed.v1
+    - stage4.booth-sale.changed.v1
+    - stage1.stock-lot.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage4.booth-sale.changed.v1: The new live sale.
+      stage1.stock-lot.changed.v1: Each BOOTH lot debited by this sale.
+  readBoothSale:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printBoothSale:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listBoothManualOrBooks:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  allocateBoothManualOrBook:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  voidBoothManualOrReceipt:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  reconcileBoothManualOrBook:
+    events:
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  recordBoothManualSale:
+    events:
+    - stage4.booth.changed.v1
+    - stage4.booth-sale.changed.v1
+    - stage1.stock-lot.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage4.booth-sale.changed.v1: The new manual sale.
+      stage1.stock-lot.changed.v1: Each BOOTH lot debited by this sale.
+  listBoothCandidates:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listInternalRfs:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  replaceInternalRfDraft:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  listAdjs:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createAdj:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  listClaimSourceCandidates:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readAdj:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  replaceAdj:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  listAdjHistory:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readAdjVersion:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listAdjRelatedRecords:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printAdj:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  submitAdj:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  recordAdjInspection:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  recordAdjRecount:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  approveAdj:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  returnAdjForRevision:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  rejectAdj:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  reviseAdj:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  cancelAdj:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  postAdj:
+    events:
+    - stage4.adj.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage1.stock-lot.changed.v1: Each lot changed by resalable return, quarantine placement or approved variance
+        posting.
+      stage4.booth.changed.v1: The linked booth if its custody, variance or closure projection changes.
+  prepareAdjReplacementHandover:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  matchAdjReplacementAcknowledgment:
+    events:
+    - stage4.adj.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+  postAdjReplacementHandover:
+    events:
+    - stage4.adj.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage1.stock-lot.changed.v1: Each eligible lot changed by the signed replacement deduction.
+      stage4.booth.changed.v1: The linked booth if its custody or close-out projection changes.
+  recordAdjQuarantineDisposition:
+    events:
+    - stage4.adj.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage4.booth.changed.v1
+    when: Only on a committed change. Rejection, rollback, no-op and identical replay emit nothing.
+    co_emissions:
+      stage1.stock-lot.changed.v1: Each lot changed by quarantine clearance or disposal.
+      stage4.booth.changed.v1: The linked booth if its custody or close-out projection changes.
+compatibility_disposition:
+  uploadPaperEvidence:
+    events:
+    - stage1.paper-evidence.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readPaperEvidence:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  listPaperEvidenceVersions:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  replacePaperEvidence:
+    events:
+    - stage1.paper-evidence.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readPaperEvidenceVersion:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  retrievePaperEvidenceAttachment:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  listInternalRfs:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  createInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readInternalRf:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  replaceInternalRfDraft:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  submitInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  approveInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  returnInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  reviseInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  cancelInternalRf:
+    events:
+    - stage1.internal-rf.changed.v1
+    - stage1.rf-reservation.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  listInternalRfHistory:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  readInternalRfVersion:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  listInternalRfRelatedRecords:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  readInternalRfOperationResult:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  findInternalRfOperationResult:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  prepareRfReservation:
+    events:
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readRfReservationPreparation:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  commitRfReservation:
+    events:
+    - stage1.reservation-preparation.changed.v1
+    - stage1.rf-reservation.changed.v1
+    - stage1.internal-rf.changed.v1
+    - stage1.stock-lot.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  listRfReservations:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  readRfReservation:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  listRfReservationHistory:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  releaseRfReservation:
+    events:
+    - stage1.rf-reservation.changed.v1
+    - stage1.internal-rf.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.actual-issue.changed.v1
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  reallocateRfReservation:
+    events:
+    - stage1.rf-reservation.changed.v1
+    - stage1.internal-rf.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.actual-issue.changed.v1
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents.
+  readRfAllocationReview:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  prepareActualIssue:
+    events:
+    - stage1.actual-issue.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents. Reject booth RFs with zero intent. Ordinary RFs retain Stage 1 behavior.
+  listActualIssues:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  postActualIssue:
+    events:
+    - stage1.actual-issue.changed.v1
+    - stage1.internal-rf.changed.v1
+    - stage1.rf-reservation.changed.v1
+    - stage1.stock-lot.changed.v1
+    - stage1.reservation-preparation.changed.v1
+    when: Only affected committed subjects whose represented state/version changes. Persist intent with commit;
+      no event on rejection, rollback, identical replay or no-op. Also invalidate current operation-result/history
+      queries for local pending intents. Reject booth RFs with zero intent. Ordinary RFs retain Stage 1 behavior.
+  findProcurementOperationByKey:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readProcurementOperation:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listOfficerAlerts:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readControlReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printControlReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  listEvidenceCandidates:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readSalesOrderFinancialSummary:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  findFinanceOperationByKey:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readFinanceOperation:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  readFinanceReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+  printFinanceReport:
+    events: []
+    reason: Authorized safe GET. Reading or deriving current state writes no outbox intent.
+procedure_disposition:
+  recordPolicy:
+    events:
+    - stage1.chapter-setup.changed.v1
+    - stage1.authority.changed.v1
+    when: On a committed policy change, emit chapter setup for affected chapters. Retain private authority
+      notices only for users whose effective authority policies or limits change. Rejection, rollback and
+      no-op emit nothing.
+examples:
+- name: booth-committed
+  definition: stage4.booth.changed.v1
+  current_http_case: stage4-02-readBooth
+  payload:
+    event_name: stage4.booth.changed.v1
+    event_id: f4000000-0000-4000-8000-000000000001
+    committed_at: '2026-12-05T05:00:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: booth
+    resource_id: d1000000-0000-4000-8000-000000000001
+    resource_version: 6
+    material_version: 1
+- name: booth-sale-committed
+  definition: stage4.booth-sale.changed.v1
+  current_http_case: stage4-03-read-sale
+  payload:
+    event_name: stage4.booth-sale.changed.v1
+    event_id: f4000000-0000-4000-8000-000000000002
+    committed_at: '2026-12-05T05:00:00.000000Z'
+    chapter_id: 64000000-0000-4000-8000-000000000001
+    resource_kind: booth_sale
+    resource_id: 64000000-0000-4000-8000-000000000011
+    resource_version: 1
+    material_version: 1
+- name: adj-committed
+  definition: stage4.adj.changed.v1
+  current_http_case: stage4-05-read
+  payload:
+    event_name: stage4.adj.changed.v1
+    event_id: f4000000-0000-4000-8000-000000000003
+    committed_at: '2026-12-05T05:00:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: adj
+    resource_id: d5000000-0000-4000-8000-000000000016
+    resource_version: 9
+    material_version: 1
+- name: financial-resolution-committed
+  definition: stage4.financial-resolution.changed.v1
+  current_http_case: stage4-06-executed-visible
+  payload:
+    event_name: stage4.financial-resolution.changed.v1
+    event_id: f4000000-0000-4000-8000-000000000004
+    committed_at: '2026-12-05T05:00:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: financial_resolution
+    resource_id: d6000000-0000-4000-8000-000000000014
+    resource_version: 3
+    material_version: 1
+- name: supplier-followup-committed
+  definition: stage4.supplier-followup.changed.v1
+  current_http_case: stage4-06-supplier-detail
+  payload:
+    event_name: stage4.supplier-followup.changed.v1
+    event_id: f4000000-0000-4000-8000-000000000005
+    committed_at: '2026-12-05T05:00:00.000000Z'
+    chapter_id: 60000000-0000-4000-8000-000000000001
+    resource_kind: supplier_followup
+    resource_id: d6000000-0000-4000-8000-000000000028
+    resource_version: 3
+    material_version: 1
