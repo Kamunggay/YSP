@@ -14548,6 +14548,984 @@ cases:
         setup_blockers: []
     before: stage4-06-AC-20-approve
     actor_id: d6000000-0000-4000-8000-000000000002
+  - name: stage4-07-booths-json
+    operationId: readBoothsReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-10-01'
+        date_to: '2026-12-05'
+    response:
+      status: '200'
+      body:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        date_from: '2026-10-01'
+        date_to: '2026-12-05'
+        generated_at: '2026-12-05T15:00:00.000000Z'
+        currency: PHP
+        business_timezone: Asia/Manila
+        stock_units:
+        - variant_id: 63000000-0000-4000-8000-000000000006
+          unit: piece
+        - variant_id: 64000000-0000-4000-8000-000000000005
+          unit: piece
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          unit: piece
+        booths:
+        - booth_id: d1000000-0000-4000-8000-000000000001
+          event_id: 61000000-0000-4000-8000-000000000001
+          status: closing_in_progress
+          checkouts:
+          - id: 63000000-0000-4000-8000-000000000002
+            posted_at: '2026-12-05T02:00:00.000000Z'
+            lines:
+            - reservation_id: 63000000-0000-4000-8000-000000000009
+              rf_line_id: 63000000-0000-4000-8000-000000000010
+              lot_id: 63000000-0000-4000-8000-000000000011
+              variant_id: 63000000-0000-4000-8000-000000000006
+              unit_id: 63000000-0000-4000-8000-000000000012
+              actual_quantity: '100'
+              price_php: '150.00'
+              reservation_material_version: 2
+              ranges:
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '0'
+                quantity: '60'
+              - stock_lot_id: 63000000-0000-4000-8000-000000000011
+                basis_segment_id: 63000000-0000-4000-8000-000000000022
+                offset_quantity: '80'
+                quantity: '40'
+          sales:
+          - id: 64000000-0000-4000-8000-000000000011
+            entry_mode: live
+            receipt_reference: OR-2026-000001
+            original_sold_at: '2026-12-05T08:00:00.000000Z'
+            entered_at: '2026-12-05T08:00:00.000000Z'
+            manual_or_book_id: null
+            manual_or_number: null
+            payment:
+              channel: cash
+              amount_php: '1500.00'
+              payment_account_id: null
+              channel_transaction_reference: null
+              payer_name: Cash buyer
+              received_at: '2026-12-05T08:00:00.000000Z'
+              verified: true
+              verified_by: 64000000-0000-4000-8000-000000000004
+              verified_at: '2026-12-05T08:00:00.000000Z'
+              verification_evidence: null
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000008
+              quantity: '30'
+              quantity_scale: 0
+              unit_price_php: '50.00'
+              line_total_php: '1500.00'
+            total_php: '1500.00'
+          - id: 64000000-0000-4000-8000-000000000012
+            entry_mode: manual_outage
+            receipt_reference: PAPER-101
+            original_sold_at: '2026-12-05T09:00:00.000000Z'
+            entered_at: '2026-12-05T12:00:00.000000Z'
+            manual_or_book_id: 64000000-0000-4000-8000-000000000009
+            manual_or_number: 101
+            payment:
+              channel: gcash
+              amount_php: '250.00'
+              payment_account_id: 64000000-0000-4000-8000-000000000010
+              channel_transaction_reference: GCASH-130417
+              payer_name: Outage buyer
+              received_at: '2026-12-05T09:00:00.000000Z'
+              verified: true
+              verified_by: 64000000-0000-4000-8000-000000000004
+              verified_at: '2026-12-05T12:00:00.000000Z'
+              verification_evidence:
+                evidence_id: 64000000-0000-4000-8000-000000000042
+                version_id: 64000000-0000-4000-8000-000000000043
+                attachments:
+                - attachment_id: 64000000-0000-4000-8000-000000000044
+                  sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000008
+              quantity: '5'
+              quantity_scale: 0
+              unit_price_php: '50.00'
+              line_total_php: '250.00'
+            total_php: '250.00'
+          sales_totals:
+            live_sales_php: '1500.00'
+            manual_sales_php: '250.00'
+            gross_sales_php: '1750.00'
+          manual_or_books:
+          - id: 64000000-0000-4000-8000-000000000009
+            series_prefix: PAPER
+            start_number: 101
+            end_number: 105
+            voided_receipts:
+            - manual_or_number: 102
+              reason: Spoiled carbon copy
+              evidence:
+                evidence_id: 64000000-0000-4000-8000-000000000033
+                version_id: 64000000-0000-4000-8000-000000000034
+                attachments:
+                - attachment_id: 64000000-0000-4000-8000-000000000035
+                  sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+              voided_by: 64000000-0000-4000-8000-000000000004
+              voided_at: '2026-12-05T12:00:00.000000Z'
+            missing_numbers:
+            - 103
+            resolved_exceptions: []
+            reconciliation:
+              tail:
+                first_unused_number: 104
+                all_used: false
+              reconciled_by: 64000000-0000-4000-8000-000000000006
+              reconciled_at: '2026-12-05T14:00:00.000000Z'
+          verified_returns:
+          - id: 64000000-0000-4000-8000-000000000022
+            posted_at: '2026-12-05T08:00:00.000000Z'
+            lines:
+            - variant_id: 64000000-0000-4000-8000-000000000005
+              lot_id: 64000000-0000-4000-8000-000000000006
+              quantity: '70'
+              ranges:
+              - stock_lot_id: 64000000-0000-4000-8000-000000000006
+                basis_segment_id: 64000000-0000-4000-8000-000000000007
+                offset_quantity: '30'
+                quantity: '70'
+          open_damage_or_variance_adj_ids:
+          - 64000000-0000-4000-8000-000000000047
+          - 64000000-0000-4000-8000-000000000048
+          float_movements:
+          - id: 63000000-0000-4000-8000-000000000003
+            direction: issue
+            amount_php: '2000.00'
+            transferred_at: '2026-12-05T02:00:00.000000Z'
+            revenue_recognized_php: '0.00'
+          - id: 63000000-0000-4000-8000-000000000020
+            direction: return
+            amount_php: '2000.00'
+            transferred_at: '2026-12-05T14:00:00.000000Z'
+            revenue_recognized_php: '0.00'
+          verified_remittances:
+          - id: 64000000-0000-4000-8000-000000000100
+            channel: cash
+            amount_php: '1000.00'
+            verified_at: '2026-12-05T08:00:00.000000Z'
+            verified_by: 64000000-0000-4000-8000-000000000001
+          - id: 64000000-0000-4000-8000-000000000110
+            channel: gcash
+            amount_php: '250.00'
+            verified_at: '2026-12-05T13:00:00.000000Z'
+            verified_by: 64000000-0000-4000-8000-000000000001
+          closure_ready: false
+          closure_blockers:
+          - code: manual_or_missing_numbers
+            resource_id: 64000000-0000-4000-8000-000000000009
+            message: Unresolved manual OR numbers.
+          - code: unresolved_count_variance_adj
+            resource_id: 64000000-0000-4000-8000-000000000048
+            message: Independent recount disposition pending.
+  - name: stage4-07-finance-json
+    operationId: readFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-10-01'
+        date_to: '2026-12-05'
+    response:
+      status: '200'
+      body:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+        date_from: '2026-10-01'
+        date_to: '2026-12-05'
+        generated_at: '2026-12-05T15:00:00.000000Z'
+        currency: PHP
+        booth_reconciliation_deferred_to_stage4: false
+        orders:
+        - so_id: a9100000-0000-4000-8000-000000000006
+          buyer_id: a1000000-0000-4000-8000-000000000001
+          so_reference: CEBSO-2026-000026
+          so_status: partially_fulfilled
+          order_date: '2026-10-31'
+          sales_invoice:
+            id: a9600000-0000-4000-8000-000000000026
+            si_reference: CEBSI-2026-000026
+            status: issued
+            original_invoice_total_php: '1200.00'
+            adjustments_total_php: '-100.00'
+            net_invoice_due_php: '1100.00'
+          verified_official_receipts:
+          - payment_id: a9700000-0000-4000-8000-000000000026
+            or_reference: CEBOR-2026-000026
+            channel: gcash
+            amount_php: '400.00'
+            allocated_amount_php: '400.00'
+            unallocated_amount_php: '0.00'
+            actual_received_at: '2026-11-29T04:24:05.000000Z'
+            independent_reconciliation_required: false
+            payment_account_id: b2000000-0000-4000-8000-000000000002
+          - payment_id: a9700000-0000-4000-8000-000000000027
+            or_reference: CEBOR-2026-000027
+            channel: cash
+            amount_php: '600.00'
+            allocated_amount_php: '600.00'
+            unallocated_amount_php: '0.00'
+            actual_received_at: '2026-11-29T05:10:05.000000Z'
+            independent_reconciliation_required: true
+            payment_account_id: b2000000-0000-4000-8000-000000000001
+          credit_allocations:
+          - allocation_id: a9710000-0000-4000-8000-000000000026
+            payment_id: a9700000-0000-4000-8000-000000000026
+            or_reference: CEBOR-2026-000026
+            so_id: a9100000-0000-4000-8000-000000000006
+            so_line_id: a9200000-0000-4000-8000-000000000006
+            purpose: procurement_funding
+            amount_php: '400.00'
+            consumed_release_coverage_php: '300.00'
+            unconsumed_release_coverage_php: '100.00'
+            counts_once_for_line_release_coverage: true
+            creates_second_payment: false
+            shared_with_other_lines: false
+            allocated_by:
+              user_id: 10000000-0000-4000-8000-000000000013
+              display_name: Efren Finance
+            allocated_at: '2026-11-29T04:26:00.000000Z'
+            notes: Designate PHP 400.00 deposit to backorder procurement funding (PAY-06).
+          - allocation_id: a9710000-0000-4000-8000-000000000027
+            payment_id: a9700000-0000-4000-8000-000000000027
+            or_reference: CEBOR-2026-000027
+            so_id: a9100000-0000-4000-8000-000000000006
+            so_line_id: a9200000-0000-4000-8000-000000000006
+            purpose: release_coverage
+            amount_php: '600.00'
+            consumed_release_coverage_php: '0.00'
+            unconsumed_release_coverage_php: '600.00'
+            counts_once_for_line_release_coverage: true
+            creates_second_payment: false
+            shared_with_other_lines: false
+            allocated_by:
+              user_id: 10000000-0000-4000-8000-000000000013
+              display_name: Efren Finance
+            allocated_at: '2026-11-29T05:12:00.000000Z'
+            notes: Allocate remaining PHP 600.00 to Line 1 release coverage.
+          lines:
+          - so_line_id: a9200000-0000-4000-8000-000000000006
+            line_number: 1
+            variant_id: e1000000-0000-4000-8000-000000000001
+            demand_state: backorder_replenished_protected
+            line_net_php: '1100.00'
+            approved_procurement_cost_php: '400.00'
+            allocated_credit_php: '1000.00'
+            procurement_funding_designated_php: '400.00'
+            release_coverage_consumed_php: '300.00'
+            release_coverage_available_php: '700.00'
+            isolated_to_line: true
+          posted_customer_releases:
+          - id: a9900000-0000-4000-8000-000000000001
+            dr_reference: CEBDR-2026-000026
+            posted_at: '2026-11-30T06:00:00.000000Z'
+            status: posted
+            release_coverage_consumed_php: '300.00'
+          remaining_balance_due_php: '100.00'
+          financial_resolution_obligations:
+          - obligation_id: a9500000-0000-4000-8000-000000000006
+            chapter_id: 60000000-0000-4000-8000-000000000001
+            so_id: a9100000-0000-4000-8000-000000000006
+            so_line_id: a9200000-0000-4000-8000-000000000006
+            status: pending_stage4_resolution
+            kind: funded_so_cancellation
+            amount_php: '100.00'
+            or_ids:
+            - a9700000-0000-4000-8000-000000000026
+            repf_id: a9700000-0000-4000-8000-000000000001
+            po_id: a9800000-0000-4000-8000-000000000026
+            linked_demand_canceled: true
+            blocks_so_closure: true
+            read_only_in_stage3: true
+            reason: Funded SO remainder canceled with verified deposit and open supplier PO; requires Stage 4 Finance
+              resolution (PAY-12, AC-20).
+            created_at: '2026-11-30T06:00:00.000000Z'
+        collections_by_channel:
+        - channel: gcash
+          receipt_count: 1
+          collected_php: '400.00'
+        collections_by_payment_account:
+        - payment_account_id: b2000000-0000-4000-8000-000000000002
+          channel: gcash
+          receipt_count: 1
+          collected_php: '400.00'
+        business_timezone: Asia/Manila
+        financial_resolutions:
+        - id: d6000000-0000-4000-8000-000000000014
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d6000000-0000-4000-8000-000000000005
+          so_id: d6000000-0000-4000-8000-000000000004
+          booth_id: null
+          resolution_mode: refund_disbursement
+          status: executed
+          amount_php: '750.00'
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          executed_at: '2026-12-05T08:00:00.000000Z'
+          refund:
+            material:
+              resolution_id: d6000000-0000-4000-8000-000000000014
+              amount_php: '750.00'
+              disbursement_source: chapter_treasury
+              disbursement_channel: gcash
+              booth_id: null
+              disbursed_at: '2026-12-05T08:00:00.000000Z'
+            refund_reference: CEBRFND-2026-000200
+            refund_execution_proof:
+              evidence_id: d6000000-0000-4000-8000-0000000000c8
+              version_id: d6000000-0000-4000-8000-0000000000c9
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-0000000000ca
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          credit: null
+          payment: null
+        - id: d6000000-0000-4000-8000-000000000015
+          source_kind: adj
+          adj_id: d6000000-0000-4000-8000-000000000016
+          obligation_id: null
+          so_id: null
+          booth_id: 64000000-0000-4000-8000-000000000040
+          resolution_mode: refund_disbursement
+          status: executed
+          amount_php: '500.00'
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          executed_at: '2026-12-05T08:00:00.000000Z'
+          refund:
+            material:
+              resolution_id: d6000000-0000-4000-8000-000000000015
+              amount_php: '500.00'
+              disbursement_source: booth_cash
+              disbursement_channel: cash
+              booth_id: 64000000-0000-4000-8000-000000000040
+              disbursed_at: '2026-12-05T08:00:00.000000Z'
+            refund_reference: CEBRFND-2026-000210
+            refund_execution_proof:
+              evidence_id: d6000000-0000-4000-8000-0000000000d2
+              version_id: d6000000-0000-4000-8000-0000000000d3
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-0000000000d4
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          credit: null
+          payment: null
+        - id: d7000000-0000-4000-8000-000000000001
+          source_kind: financial_obligation
+          adj_id: null
+          obligation_id: d7000000-0000-4000-8000-000000000002
+          so_id: d6000000-0000-4000-8000-000000000004
+          booth_id: null
+          resolution_mode: refund_disbursement
+          status: approved_pending_execution
+          amount_php: '750.00'
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          executed_at: null
+          refund: null
+          credit: null
+          payment: null
+        - id: d6000000-0000-4000-8000-000000000017
+          source_kind: adj
+          adj_id: d5000000-0000-4000-8000-000000000022
+          obligation_id: null
+          so_id: null
+          booth_id: null
+          resolution_mode: additional_payment_collection
+          status: executed
+          amount_php: '10.00'
+          approved_at: '2026-12-05T08:00:00.000000Z'
+          executed_at: '2026-12-05T08:00:00.000000Z'
+          refund: null
+          credit: null
+          payment:
+            payment_id: d6000000-0000-4000-8000-000000000050
+            official_receipt_id: d6000000-0000-4000-8000-000000000051
+            official_receipt_reference: CEBOR-2026-000084
+        financial_obligations:
+        - obligation_id: d6000000-0000-4000-8000-000000000005
+          so_id: d6000000-0000-4000-8000-000000000004
+          status: resolved
+          blocks_so_closure: false
+          financial_resolution_id: d6000000-0000-4000-8000-000000000014
+          supplier_followup_ids:
+          - d6000000-0000-4000-8000-000000000028
+        - obligation_id: d7000000-0000-4000-8000-000000000002
+          so_id: d6000000-0000-4000-8000-000000000004
+          status: pending_stage4_resolution
+          blocks_so_closure: true
+          financial_resolution_id: d7000000-0000-4000-8000-000000000001
+          supplier_followup_ids: []
+        booth_sales_totals:
+          live_sales_php: '1500.00'
+          manual_sales_php: '250.00'
+          gross_sales_php: '1750.00'
+        booth_executed_refunds_php: '500.00'
+        booth_verified_cash_remittances_php: '1000.00'
+        booth_verified_gcash_remittances_php: '250.00'
+  - name: stage4-07-control-json
+    operationId: readControlReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-10-01'
+        date_to: '2026-12-05'
+    response:
+      status: '200'
+      body:
+        metadata:
+          report_kind: control
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          chapter_name: YSP Metro Chapter
+          currency_code: PHP
+          currency_label: Philippine Peso (PHP)
+          generated_at: '2026-12-05T15:00:00.000000Z'
+          filters:
+            date_from: '2026-10-01'
+            date_to: '2026-12-05'
+            item_id: null
+            variant_id: null
+            location_id: null
+            status: all
+        donation_restrictions:
+        - da_id: 92000000-0000-4000-8000-000000000001
+          da_reference: DA-2026-0001
+          da_status: received
+          donor_name: Youth Civic Foundation
+          location_id: 61000000-0000-4000-8000-000000000001
+          item_id: 95000000-0000-4000-8000-000000000050
+          variant_id: 95000000-0000-4000-8000-000000000051
+          variant_code: TSHIRT-M
+          unit_id: 95000000-0000-4000-8000-000000000052
+          unit_code: PCS
+          quantity_scale: 0
+          declared_quantity: '15'
+          received_quantity: '15'
+          declared_value_php: '3600.00'
+          restriction:
+            state: bounded
+            allowed_uses:
+            - internal_use
+            event_ids:
+            - 63000000-0000-4000-8000-000000000001
+            requesting_unit_ids:
+            - 62000000-0000-4000-8000-000000000001
+            effective_from: '2026-11-26T00:00:00.000000Z'
+            effective_until: '2026-12-31T23:59:59.000000Z'
+            interpretation_id: 92500000-0000-4000-8000-000000000001
+            source_condition_reference: Donor letter section 2.1
+          allocatable_now: true
+        - da_id: 92000000-0000-4000-8000-000000000001
+          da_reference: DA-2026-0001
+          da_status: received
+          donor_name: Youth Civic Foundation
+          location_id: 61000000-0000-4000-8000-000000000001
+          item_id: 95000000-0000-4000-8000-000000000050
+          variant_id: 95000000-0000-4000-8000-000000000051
+          variant_code: TSHIRT-M
+          unit_id: 95000000-0000-4000-8000-000000000052
+          unit_code: PCS
+          quantity_scale: 0
+          declared_quantity: '10'
+          received_quantity: '10'
+          declared_value_php: '2400.00'
+          restriction:
+            state: uninterpreted
+            allowed_uses: []
+            event_ids: []
+            requesting_unit_ids: []
+            effective_from: null
+            effective_until: null
+            interpretation_id: null
+            source_condition_reference: Pending donor clarification letter
+          allocatable_now: false
+        restriction_resolutions:
+        - resolution_id: 92500000-0000-4000-8000-000000000001
+          da_id: 92000000-0000-4000-8000-000000000001
+          da_reference: DA-2026-0001
+          da_line_id: 92000000-0000-4000-8000-000000000011
+          previous_state: uninterpreted
+          resolved_state: bounded
+          affected_lot_count: 1
+          evidence_id: 92400000-0000-4000-8000-000000000011
+          actor:
+            user_id: 10000000-0000-4000-8000-000000000001
+            display_name: Chapter Head
+          resolved_at: '2026-11-26T14:00:00.000000Z'
+          reason: Donor signed clarification restricting 15 shirts to Event 0001 internal volunteers.
+        - resolution_id: 92500000-0000-4000-8000-000000000002
+          da_id: 92000000-0000-4000-8000-000000000001
+          da_reference: DA-2026-0001
+          da_line_id: 92000000-0000-4000-8000-000000000012
+          previous_state: uninterpreted
+          resolved_state: uninterpreted
+          affected_lot_count: 1
+          evidence_id: 92400000-0000-4000-8000-000000000012
+          actor:
+            user_id: 10000000-0000-4000-8000-000000000001
+            display_name: Chapter Head
+          resolved_at: '2026-11-26T15:00:00.000000Z'
+          reason: Audit review recorded; remaining 10 shirts stay uninterpreted and blocked per ADR 0004 pending written
+            donor amendment.
+        overdue_exceptions:
+        - exception_kind: overdue_receiving_discrepancy
+          record_id: 97100000-0000-4000-8000-000000000001
+          record_reference: RM-2026-0002
+          location_id: 61000000-0000-4000-8000-000000000001
+          responsible_duty: RECEIVING
+          status: supplier_notified
+          due_or_since_at: '2026-11-26T08:40:00.000000Z'
+          overdue_hours: 25
+          summary: 10 rejected shirts on RM-2026-0002 awaiting supplier replacement PO-RM.
+        audit_history:
+        - event_id: 98000000-0000-4000-8000-000000000001
+          record_kind: donation
+          record_id: 92000000-0000-4000-8000-000000000001
+          record_reference: DA-2026-0001
+          action: resolve_restriction
+          actor:
+            user_id: 10000000-0000-4000-8000-000000000001
+            display_name: Chapter Head
+          occurred_at: '2026-11-26T14:00:00.000000Z'
+          reason: Donor signed clarification restricting 15 shirts to Event 0001 internal volunteers.
+        totals:
+          donation_row_count: 2
+          uninterpreted_donation_count: 1
+          resolution_count: 2
+          overdue_exception_count: 1
+          audit_entry_count: 1
+          total_declared_donation_value_php: '6000.00'
+        page:
+          next_cursor: null
+          snapshot_version: 24
+        business_timezone: Asia/Manila
+        stock_units:
+        - variant_id: 63000000-0000-4000-8000-000000000006
+          unit: piece
+        - variant_id: 64000000-0000-4000-8000-000000000005
+          unit: piece
+        - variant_id: 64000000-0000-4000-8000-000000000008
+          unit: piece
+        adjs:
+        - id: d5000000-0000-4000-8000-000000000016
+          adj_kind: claim_defective_replacement
+          reference_number: CEBADJ-2026-000022
+          status: posted_pending_followup
+          reason: Source verified for adjustment.
+          prepared_by:
+            user_id: d5000000-0000-4000-8000-000000000001
+            display_name: Preparer
+          affected_custodian_user_ids: []
+          material_version: 1
+          approval_route:
+            required_slots:
+            - ordinary_claim
+            slot_authority:
+            - slot: ordinary_claim
+              allowed_duties:
+              - SALES_REVIEWER
+              - INVENTORY
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            approvals:
+            - slot: ordinary_claim
+              actor:
+                user_id: d5000000-0000-4000-8000-000000000003
+                display_name: Sales reviewer
+              duty: SALES_REVIEWER
+              material_version: 1
+              approved_at: '2026-12-05T08:00:00.000000Z'
+              reason: Verified current adjustment.
+              alternate_authorization_id: null
+            remaining_slots: []
+            requires_independent_co_approver: false
+            blockers: []
+            eligible_slots_for_actor: []
+          posted_at: '2026-12-05T08:00:00.000000Z'
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          quarantine_dispositions:
+          - stock_lot_id: d5000000-0000-4000-8000-000000000068
+            quantity: '1'
+            disposition: returned_to_supplier
+            reason: Signed supplier return.
+            evidence:
+              snapshot:
+                target:
+                  purpose: adj_quarantine_disposition
+                  record_id: d5000000-0000-4000-8000-000000000016
+                material_version: 1
+                sha256: 5e4018734f071c0d0c56c9fcf84e645a8c24dbcd6c7d21e8ef7cb7ddbd572374
+              bytes:
+                evidence_id: d5000000-0000-4000-8000-000000000106
+                version_id: d5000000-0000-4000-8000-000000000107
+                attachments:
+                - attachment_id: d5000000-0000-4000-8000-000000000108
+                  sha256: '0000000000000000000000000000000000000000000000000000000000000107'
+            id: d5000000-0000-4000-8000-00000000010a
+            authorized_by:
+              user_id: d5000000-0000-4000-8000-000000000005
+              display_name: Finance officer
+            authorized_at: '2026-12-05T08:00:00.000000Z'
+            movement_id: d5000000-0000-4000-8000-000000000109
+        - id: d5000000-0000-4000-8000-00000000001f
+          adj_kind: stockroom_count_variance
+          reference_number: CEBADJ-2026-000031
+          status: approved
+          reason: Source verified for adjustment.
+          prepared_by:
+            user_id: d5000000-0000-4000-8000-000000000001
+            display_name: Preparer
+          affected_custodian_user_ids:
+          - d5000000-0000-4000-8000-000000000007
+          material_version: 1
+          approval_route:
+            required_slots:
+            - chapter_head
+            - finance
+            slot_authority:
+            - slot: chapter_head
+              allowed_duties:
+              - CHAPTER_HEAD
+              approved_alternate_permitted: false
+            - slot: finance
+              allowed_duties:
+              - FINANCE
+              approved_alternate_permitted: false
+            approvals:
+            - slot: chapter_head
+              actor:
+                user_id: d5000000-0000-4000-8000-000000000004
+                display_name: Chapter Head
+              duty: CHAPTER_HEAD
+              material_version: 1
+              approved_at: '2026-12-05T08:00:00.000000Z'
+              reason: Verified current adjustment.
+              alternate_authorization_id: null
+            - slot: finance
+              actor:
+                user_id: d5000000-0000-4000-8000-000000000005
+                display_name: Finance officer
+              duty: FINANCE
+              material_version: 1
+              approved_at: '2026-12-05T08:00:00.000000Z'
+              reason: Verified current adjustment.
+              alternate_authorization_id: null
+            remaining_slots: []
+            requires_independent_co_approver: false
+            blockers: []
+            eligible_slots_for_actor: []
+          posted_at: null
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          quarantine_dispositions: []
+        gov06_approvals:
+        - adj_id: d5000000-0000-4000-8000-00000000001f
+          material_version: 1
+          slot: chapter_head
+          actor_id: d5000000-0000-4000-8000-000000000004
+          approved_at: '2026-12-05T08:00:00.000000Z'
+        - adj_id: d5000000-0000-4000-8000-00000000001f
+          material_version: 1
+          slot: finance
+          actor_id: d5000000-0000-4000-8000-000000000005
+          approved_at: '2026-12-05T08:00:00.000000Z'
+        physical_counts:
+        - id: 64000000-0000-4000-8000-000000000041
+          booth_id: 64000000-0000-4000-8000-000000000040
+          counted_at: '2026-12-05T08:00:00.000000Z'
+          recorded_by: 64000000-0000-4000-8000-000000000001
+          lines:
+          - variant_id: 64000000-0000-4000-8000-000000000005
+            usable_quantity: '60'
+            damaged_quantity: '5'
+            unexplained_quantity: '5'
+            condition: Five damaged units held apart.
+            expected_quantity: '70'
+            damage_adj_id: 64000000-0000-4000-8000-000000000047
+            variance_adj_id: 64000000-0000-4000-8000-000000000048
+        supplier_followups:
+        - id: d6000000-0000-4000-8000-000000000029
+          kind: defective_return_claim
+          adj_id: d5000000-0000-4000-8000-000000000016
+          obligation_id: null
+          repf_id: null
+          po_id: d6000000-0000-4000-8000-00000000002b
+          status: resolved
+          prepared_by: d6000000-0000-4000-8000-000000000003
+          updated_at: '2026-12-05T08:00:00.000000Z'
+          last_contact: Supplier confirmed the next step.
+          resolution:
+            material:
+              kind: defective_return_claim
+              adj_id: d5000000-0000-4000-8000-000000000016
+              quarantine_lot_id: d5000000-0000-4000-8000-000000000068
+              obligation_id: null
+              repf_id: null
+              po_id: d6000000-0000-4000-8000-00000000002b
+              followup_id: d6000000-0000-4000-8000-000000000029
+              disposition: supplier_replacement_received
+              rm_id: d6000000-0000-4000-8000-00000000002a
+              reason: Signed disposition checked against the linked procurement records.
+            supplier_followup_evidence:
+              evidence_id: d6000000-0000-4000-8000-000000000155
+              version_id: d6000000-0000-4000-8000-000000000156
+              attachments:
+              - attachment_id: d6000000-0000-4000-8000-000000000157
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            resolved_by: d6000000-0000-4000-8000-000000000003
+            resolved_at: '2026-12-05T08:00:00.000000Z'
+  - name: stage4-07-booths-print
+    operationId: printBoothsReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-10-01'
+        date_to: '2026-12-05'
+      headers:
+        Accept: text/html
+    response:
+      status: '200'
+      body: '<!doctype html><html lang="en"><meta charset="utf-8"><title>Booths report</title><h1>Booths report</h1><p>Chapter
+        60000000-0000-4000-8000-000000000001. 2026-10-01 to 2026-12-05 (Asia/Manila). Server generated_at 2026-12-05T15:00:00.000000Z.
+        Currency PHP.</p><p>Checkout and signed usable returns (piece). Live PHP 1500.00; manual PHP 250.00; gross PHP
+        1750.00. Manual OR PAPER-101: original_sold_at 2026-12-05T09:00:00.000000Z, entered_at 2026-12-05T12:00:00.000000Z.
+        Voided and missing ORs reconciled separately. Float custody; verified cash and GCash remittances. Closure blocked
+        by missing manual OR numbers and unresolved count variance.</p></html>'
+      media_type: text/html
+      headers:
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
+        X-Content-Type-Options: nosniff
+  - name: stage4-07-finance-print
+    operationId: printFinanceReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-10-01'
+        date_to: '2026-12-05'
+      headers:
+        Accept: text/html
+    response:
+      status: '200'
+      body: <!doctype html><html lang="en"><meta charset="utf-8"><title>Finance report</title><h1>Finance report</h1><p>Chapter
+        60000000-0000-4000-8000-000000000001. 2026-10-01 to 2026-12-05 (Asia/Manila). Server generated_at 2026-12-05T15:00:00.000000Z.
+        Currency PHP.</p><p>Track 1 collections; approved pending execution and executed refunds; unequal-exchange payments
+        and credits; Stage 3 obligation resolutions. Chapter booth gross sales PHP 1750.00 by original_sold_at; refunds
+        by executed_at; cash and GCash remittances by verified_at.</p></html>
+      media_type: text/html
+      headers:
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
+        X-Content-Type-Options: nosniff
+  - name: stage4-07-control-print
+    operationId: printControlReport
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        date_from: '2026-10-01'
+        date_to: '2026-12-05'
+      headers:
+        Accept: text/html
+    response:
+      status: '200'
+      body: '<!doctype html><html lang="en"><meta charset="utf-8"><title>Control report</title><h1>Control report</h1><p>Chapter
+        60000000-0000-4000-8000-000000000001. 2026-10-01 to 2026-12-05 (Asia/Manila). Server generated_at 2026-12-05T15:00:00.000000Z.
+        Currency PHP.</p><p>Donation restrictions and procurement exceptions. ADJs: claim_defective_replacement, stockroom_count_variance.
+        GOV-06: d5000000-0000-4000-8000-000000000004 chapter_head and d5000000-0000-4000-8000-000000000005 finance at
+        2026-12-05T08:00:00.000000Z for material version 1. Count 64000000-0000-4000-8000-000000000041: 60 usable pieces.
+        Quarantine dispositions: 1. Supplier follow-up resolved.</p></html>'
+      media_type: text/html
+      headers:
+        Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none';
+          form-action 'none'
+        X-Content-Type-Options: nosniff
+  - name: stage4-07-alerts-all
+    operationId: listOfficerAlerts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        caller_matched_duties:
+        - CHAPTER_HEAD
+        - FINANCE
+        - INVENTORY
+        - PURCHASING
+        persisted_ack_supported: false
+        data:
+        - alert_key: booth_pending_approval:booth:d7000000-0000-4000-8000-000000000011
+          alert_type: booth_pending_approval
+          severity: warning
+          record_kind: booth
+          record_id: d7000000-0000-4000-8000-000000000011
+          record_reference: null
+          responsible_duty: CHAPTER_HEAD
+          summary: Booth pending approval
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/booths/d7000000-0000-4000-8000-000000000011
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: booth_manual_or_reconciliation_pending:booth:d7000000-0000-4000-8000-000000000012
+          alert_type: booth_manual_or_reconciliation_pending
+          severity: warning
+          record_kind: booth
+          record_id: d7000000-0000-4000-8000-000000000012
+          record_reference: null
+          responsible_duty: FINANCE
+          summary: Booth manual or reconciliation pending
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/booths/d7000000-0000-4000-8000-000000000012
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: booth_open_variance_or_damage:booth:d7000000-0000-4000-8000-000000000013
+          alert_type: booth_open_variance_or_damage
+          severity: warning
+          record_kind: booth
+          record_id: d7000000-0000-4000-8000-000000000013
+          record_reference: null
+          responsible_duty: INVENTORY
+          summary: Booth open variance or damage
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/booths/d7000000-0000-4000-8000-000000000013
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: booth_remittance_discrepancy:booth:d7000000-0000-4000-8000-000000000014
+          alert_type: booth_remittance_discrepancy
+          severity: warning
+          record_kind: booth
+          record_id: d7000000-0000-4000-8000-000000000014
+          record_reference: null
+          responsible_duty: FINANCE
+          summary: Booth remittance discrepancy
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/booths/d7000000-0000-4000-8000-000000000014
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: adj_pending_inspection_or_recount:adj:d7000000-0000-4000-8000-000000000015
+          alert_type: adj_pending_inspection_or_recount
+          severity: warning
+          record_kind: adj
+          record_id: d7000000-0000-4000-8000-000000000015
+          record_reference: null
+          responsible_duty: INVENTORY
+          summary: Adj pending inspection or recount
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/adjs/d7000000-0000-4000-8000-000000000015
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: adj_pending_approval:adj:d7000000-0000-4000-8000-000000000016
+          alert_type: adj_pending_approval
+          severity: warning
+          record_kind: adj
+          record_id: d7000000-0000-4000-8000-000000000016
+          record_reference: null
+          responsible_duty: INVENTORY
+          summary: Adj pending approval
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/adjs/d7000000-0000-4000-8000-000000000016
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: adj_variance_pending_second_approval:adj:d7000000-0000-4000-8000-000000000017
+          alert_type: adj_variance_pending_second_approval
+          severity: warning
+          record_kind: adj
+          record_id: d7000000-0000-4000-8000-000000000017
+          record_reference: null
+          responsible_duty: CHAPTER_HEAD
+          summary: Adj variance pending second approval
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/adjs/d7000000-0000-4000-8000-000000000017
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: refund_approved_pending_execution:financial_resolution:d7000000-0000-4000-8000-000000000018
+          alert_type: refund_approved_pending_execution
+          severity: warning
+          record_kind: financial_resolution
+          record_id: d7000000-0000-4000-8000-000000000018
+          record_reference: null
+          responsible_duty: FINANCE
+          summary: Refund approved pending execution
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/financial-resolutions/d7000000-0000-4000-8000-000000000018
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: supplier_followup_pending:supplier_followup:d7000000-0000-4000-8000-000000000019
+          alert_type: supplier_followup_pending
+          severity: warning
+          record_kind: supplier_followup
+          record_id: d7000000-0000-4000-8000-000000000019
+          record_reference: null
+          responsible_duty: PURCHASING
+          summary: Supplier followup pending
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/supplier-followups/d7000000-0000-4000-8000-000000000019
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        observed_at: '2026-12-05T15:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 30
+    before: Nine separately authorized subjects meet the current committed predicates in x-stage4-officer-alerts. The
+      ADJs for inspection, ordinary approval and second approval are distinct records.
+  - name: stage4-07-alerts-finance
+    operationId: listOfficerAlerts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        responsible_duty: FINANCE
+    response:
+      status: '200'
+      body:
+        caller_matched_duties:
+        - FINANCE
+        persisted_ack_supported: false
+        data:
+        - alert_key: booth_manual_or_reconciliation_pending:booth:d7000000-0000-4000-8000-000000000012
+          alert_type: booth_manual_or_reconciliation_pending
+          severity: warning
+          record_kind: booth
+          record_id: d7000000-0000-4000-8000-000000000012
+          record_reference: null
+          responsible_duty: FINANCE
+          summary: Booth manual or reconciliation pending
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/booths/d7000000-0000-4000-8000-000000000012
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: booth_remittance_discrepancy:booth:d7000000-0000-4000-8000-000000000014
+          alert_type: booth_remittance_discrepancy
+          severity: warning
+          record_kind: booth
+          record_id: d7000000-0000-4000-8000-000000000014
+          record_reference: null
+          responsible_duty: FINANCE
+          summary: Booth remittance discrepancy
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/booths/d7000000-0000-4000-8000-000000000014
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        - alert_key: refund_approved_pending_execution:financial_resolution:d7000000-0000-4000-8000-000000000018
+          alert_type: refund_approved_pending_execution
+          severity: warning
+          record_kind: financial_resolution
+          record_id: d7000000-0000-4000-8000-000000000018
+          record_reference: null
+          responsible_duty: FINANCE
+          summary: Refund approved pending execution
+          target_route_hint: /api/v1/chapters/60000000-0000-4000-8000-000000000001/financial-resolutions/d7000000-0000-4000-8000-000000000018
+          detected_at: '2026-12-05T15:00:00.000000Z'
+        observed_at: '2026-12-05T15:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 30
+    before: A Finance-only reader can read the two subjects whose eligible slot is Finance. Other subject duties are
+      absent.
+  - name: stage4-07-alerts-cleared
+    operationId: listOfficerAlerts
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        alert_type: refund_approved_pending_execution
+    response:
+      status: '200'
+      body:
+        caller_matched_duties:
+        - FINANCE
+        persisted_ack_supported: false
+        data: []
+        observed_at: '2026-12-05T15:00:00.000000Z'
+        page:
+          next_cursor: null
+          snapshot_version: 30
+    before: The refund executed in a committed transaction; a fresh Finance read clears the pending execution row.
 procedure_cases:
   - name: stage4-01-record-policy-booth-series
     procedureId: recordPolicy

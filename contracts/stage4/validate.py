@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import re
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from importlib.metadata import version
 from pathlib import Path
@@ -151,6 +152,8 @@ def read_anchor_free_yaml(path):
 
 def check_forbidden_paths(paths):
     for path in paths:
+        if re.search(r"/alerts/.+", path) or (path.endswith("/alerts") and isinstance(paths, dict) and set(paths[path]) != {"get"}):
+            raise ValueError(f"Persisted alert acknowledgment/dismissal route: {path}")
         if re.search(r"/adjs/(?:post|quarantine-dispositions|replacement-handover)(?:/|$)", path):
             raise ValueError(f"Source-free public ADJ posting route: {path}")
         segments = [seg.lower() for seg in path.strip("/").split("/") if seg]
@@ -1050,6 +1053,107 @@ def check_financial_participant(case, http):
             raise ValueError("Signed evidence must bind the immutable execution or disposition material")
 
 
+REPORTS = ("Finance", "Booths", "Control")
+REPORT_PATH = "/api/v1/chapters/{chapter_id}/reports/"
+
+
+def check_report_dates(query):
+    start = date.fromisoformat(query["date_from"])
+    end = date.fromisoformat(query["date_to"])
+    if not 0 <= (end - start).days < 366:
+        raise ValueError("Report date range must cover 1 to 366 inclusive dates")
+
+
+def business_date(instant):
+    return datetime.fromisoformat(instant).astimezone(timezone(timedelta(hours=8))).date().isoformat()
+
+
+def check_booth_report(report):
+    chapter_gross = dict.fromkeys(("live_sales_php", "manual_sales_php", "gross_sales_php"), Decimal(0))
+    sale_ids = set()
+    for booth in report["booths"]:
+        sale_totals = dict.fromkeys(("live", "manual_outage"), Decimal(0))
+        for sale in booth["sales"]:
+            if sale["id"] in sale_ids or sale["original_sold_at"] > sale["entered_at"]:
+                raise ValueError("Booth report duplicated a sale or placed its entry before occurrence")
+            sale_ids.add(sale["id"])
+            day = business_date(sale["original_sold_at"])
+            if report["date_from"] <= day <= report["date_to"]:
+                sale_totals[sale["entry_mode"]] += Decimal(sale["total_php"])
+        expected = dict(zip(chapter_gross, (*sale_totals.values(), sum(sale_totals.values())), strict=True))
+        if any(Decimal(booth["sales_totals"][key]) != total for key, total in expected.items()):
+            raise ValueError("Booth sales revenue must total verified in-range sales, excluding float and custody")
+        if booth["closure_ready"] != (not booth["closure_blockers"]):
+            raise ValueError("Booth readiness disagrees with closure blockers")
+        for key, total in expected.items():
+            chapter_gross[key] += total
+    return chapter_gross
+
+
+def check_report_print(html):
+    if re.search(r"<\\s*(img|script|iframe|object|embed)\\b|(?:https?://|/)(?:[^\\s<>]*?/)?(?:evidence|storage)(?:/|[?])", html, re.I):
+        raise ValueError("Printable report exposes a raw evidence URL, signature image or executable content")
+
+
+def check_reporting_examples(document, http_cases):
+    paths = document["paths"]
+    for report in REPORTS:
+        data = paths[REPORT_PATH + report.lower()]["get"]
+        printed = paths[REPORT_PATH + report.lower() + "/print"]["get"]
+        selectors = [
+            [param for param in operation["parameters"] if not param["$ref"].endswith(("/PageLimit", "/SnapshotCursor"))]
+            for operation in (data, printed)
+        ]
+        if selectors[0] != selectors[1] or data["x-required-action"] != printed["x-required-action"]:
+            raise ValueError(f"{report} JSON and print selectors or authorization differ")
+        headers = printed["responses"]["200"]["headers"]
+        for name, component in (("Cache-Control", "NoStore"), ("Content-Security-Policy", "PrintCsp"),
+                                ("X-Content-Type-Options", "NoSniff")):
+            if headers.get(name) != {"$ref": f"#/components/headers/{component}"}:
+                raise ValueError(f"{report} print missing {component}")
+        if set(printed["responses"]["200"]["content"]) != {"text/html"}:
+            raise ValueError(f"{report} print must serve HTML only")
+        json_case = http_cases[f"stage4-07-{report.lower()}-json"]
+        print_case = http_cases[f"stage4-07-{report.lower()}-print"]
+        query = json_case["request"]["query"]
+        check_report_dates(query)
+        if query != print_case["request"]["query"]:
+            raise ValueError(f"{report} worked JSON and print filters differ")
+        check_report_print(print_case["response"]["body"])
+
+    booths = http_cases["stage4-07-booths-json"]["response"]["body"]
+    finance = http_cases["stage4-07-finance-json"]["response"]["body"]
+    if {k: Decimal(v) for k, v in finance["booth_sales_totals"].items()} != check_booth_report(booths):
+        raise ValueError("Chapter booth revenue must reconcile to the same Booths report cohort")
+
+    alerts = document["x-stage4-officer-alerts"]
+    seen = set()
+    for case in http_cases.values():
+        if case["operationId"] != "listOfficerAlerts" or case["response"]["status"] != "200":
+            continue
+        response = case["response"]["body"]
+        query = case["request"].get("query", {})
+        keys = set()
+        for alert in response["data"]:
+            category = alert["alert_type"]
+            duty = alert["responsible_duty"]
+            if duty not in response["caller_matched_duties"] or duty != query.get("responsible_duty", duty):
+                raise ValueError("Officer alert exceeds caller_matched_duties or requested duty")
+            if category != query.get("alert_type", category):
+                raise ValueError("Officer alert exceeds requested type")
+            key = f"{category}:{alert['record_kind']}:{alert['record_id']}"
+            if alert["alert_key"] != key or key in keys:
+                raise ValueError("Officer alerts require one stable key per category and subject")
+            keys.add(key)
+            if category in alerts:
+                rule = alerts[category]
+                if alert["record_kind"] != rule["record_kind"] or duty not in rule["responsible_duties"]:
+                    raise ValueError("Stage 4 officer alert violates its subject/duty rule")
+                seen.add(category)
+    if seen != set(alerts):
+        raise ValueError("Every added officer alert requires a worked example")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--invalid-example", action="store_true")
@@ -1195,7 +1299,7 @@ def main():
 
     # Verify path safety, static /by-key ordering, security, Cache-Control, and operation registry
     path_keys = list(document["paths"].keys())
-    check_forbidden_paths(path_keys)
+    check_forbidden_paths(document["paths"])
     for prefix in ("booth-operations", "adj-operations", "finance-operations", "procurement-operations"):
         by_key = f"/api/v1/chapters/{{chapter_id}}/{prefix}/by-key"
         by_id = f"/api/v1/chapters/{{chapter_id}}/{prefix}/{{operation_id}}"
@@ -1618,6 +1722,8 @@ def main():
                     if key not in allowed_props:
                         raise ValueError(f"{name}: 422 pointer {field_pointer} points outside operation body")
 
+    check_reporting_examples(document, http_cases)
+
     closeout_rules = booth_transitions | document["x-stage4-booth-closeout"]
     check_closeout_examples(examples, closeout_rules)
 
@@ -1939,6 +2045,19 @@ def main():
                 rejections.append(f"{probe_label}: {err}")
             else:
                 raise ValueError(f"Invalid-example probe unexpectedly passed: {probe_label}")
+
+        booth_report = deepcopy(http_cases["stage4-07-booths-json"]["response"]["body"])
+        booth = booth_report["booths"][0]
+        totals = booth["sales_totals"]
+        totals["gross_sales_php"] = str(Decimal(totals["gross_sales_php"]) + Decimal(booth["float_movements"][0]["amount_php"]))
+        for check, value, label in (
+            (check_forbidden_paths, {"/api/v1/chapters/{chapter_id}/alerts/ack": {"post": {}}}, "persisted alert ack"),
+            (check_booth_report, booth_report, "float counted as sales revenue"),
+            (check_forbidden_paths, {REPORT_PATH + "booths.pdf": {"get": {}}}, "RPT-07 binary PDF export"),
+            (check_report_dates, {"date_from": "2026-12-06", "date_to": "2026-12-05"}, "inverted report dates"),
+            (check_report_print, '<a href="/api/v1/evidence/private-download">proof</a>', "raw evidence URL in report print"),
+        ):
+            run_structural_probe(lambda: check(value), label)
 
         booth_refund = http_cases["stage4-06-booth-execute"]["request"]["body"]
         for changes, label in (
