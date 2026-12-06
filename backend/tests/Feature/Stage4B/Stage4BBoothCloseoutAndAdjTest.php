@@ -652,6 +652,9 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $varianceAdjId = $countRes->json('data.lines.0.variance_adj_id');
         $damageAdjId = $countRes->json('data.lines.0.damage_adj_id');
 
+        $this->asBrowserOfficer($this->inventoryId)->get("{$base}/alerts?alert_type=booth_open_variance_or_damage")
+            ->assertOk()->assertJsonPath('data.0.record_id', $boothId);
+
         // Missing ADJ / adj_operational_policy -> 409 setup_blocked on submitAdj.
         PolicyRecord::where('chapter_id', $this->chapterId)->where('policy_code', 'adj_operational_policy')->delete();
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
@@ -665,6 +668,10 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->postJson("{$base}/adjs/{$varianceAdjId}/submit", ['expected_version' => 1])
             ->assertOk()
             ->assertJsonPath('data.status', 'pending_recount');
+        $this->asBrowserOfficer($this->reviewerId)->get("{$base}/alerts?alert_type=adj_pending_inspection_or_recount")
+            ->assertOk()->assertJsonPath('data.0.record_id', $varianceAdjId);
+        $this->asBrowserOfficer($this->custodianId)->get("{$base}/alerts?alert_type=adj_pending_inspection_or_recount")
+            ->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('caller_matched_duties', ['BOOTH_CUSTODIAN']);
         $adjRef = $subRes->json('data.reference_number');
         $this->assertNotNull($adjRef);
 
@@ -720,6 +727,9 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->postJson("{$base}/adjs/{$varianceAdjId}/recount", $recountBody)
             ->assertOk()->assertJsonPath('data.status', 'pending_approval');
 
+        $this->asBrowserOfficer($this->headId)->get("{$base}/alerts?alert_type=adj_pending_approval")
+            ->assertOk()->assertJsonPath('data.0.record_id', $varianceAdjId);
+
         // Overlap fallback (ADD-AC-08): single actor holding CHAPTER_HEAD + FINANCE fills both -> needs independent_co_approver.
         $dualOfficerId = $this->seedOfficer($this->chapterId, ['CHAPTER_HEAD', 'FINANCE'], 'Dual Officer');
         // Custodian holding CHAPTER_HEAD must still be blocked with 403 independence_required.
@@ -741,6 +751,12 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertJsonPath('data.status', 'pending_second_approval')
             ->assertJsonPath('data.approval_route.requires_independent_co_approver', true);
         $this->assertContains('independent_co_approver', $overlapRes->json('data.approval_route.remaining_slots'));
+
+        $fallbackAlert = "{$base}/alerts?alert_type=adj_variance_pending_second_approval";
+        $this->asBrowserOfficer($this->reviewerId)->get($fallbackAlert)
+            ->assertOk()->assertJsonPath('data.0.responsible_duty', 'INDEPENDENT_REVIEWER');
+        $this->asBrowserOfficer($dualOfficerId)->get($fallbackAlert)->assertOk()->assertJsonCount(0, 'data');
+        $this->asBrowserOfficer($this->custodianId)->get($fallbackAlert)->assertOk()->assertJsonCount(0, 'data');
 
         // Posting before fallback slot is filled -> 409 dual_approval_incomplete.
         $postConflict = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
@@ -1055,6 +1071,10 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 'expected_booth_version' => $boothVer + 1,
                 'actual_counted_cash_php' => '2000.00',
             ])->assertCreated();
+        $remittanceAlert = "{$base}/alerts?alert_type=booth_remittance_discrepancy";
+        $this->asBrowserOfficer($this->financeId)->get($remittanceAlert)
+            ->assertOk()->assertJsonPath('data.0.record_id', $boothId);
+        $this->get("{$base}/alerts?alert_type=refund_approved_pending_execution")->assertOk()->assertJsonCount(0, 'data');
         $gcashEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->financeId, 'booth_remittance_proof', $boothId, withInk: true);
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/remittances", [
@@ -1062,6 +1082,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 'transfer_reference' => 'GCASH-VERIFIED-1', 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $gcashEv,
             ])->assertCreated();
 
+        $this->asBrowserOfficer($this->financeId)->get($remittanceAlert)->assertOk()->assertJsonCount(0, 'data');
         $beforeRejectedClose = DomainNotificationOutbox::count();
         $blocked = $this->asBrowserOfficer($this->headId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/close", ['expected_version' => $boothVer + 2])
@@ -1599,6 +1620,8 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertCreated()->assertHeader('X-Action-Replayed', 'false')->assertJsonPath('data.status', 'open');
         $this->assertSupplierContract($created, 'post', '', 'SupplierFollowup');
         $id = $created->json('data.id');
+        $this->asBrowserOfficer($actor)->get("$base/alerts?alert_type=supplier_followup_pending")
+            ->assertOk()->assertJsonPath('data.0.record_id', $id);
         $this->asBrowserOfficer($actor, (string) Str::uuid())->postJson($register, $input)
             ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
         $this->assertTrue($adj->refresh()->followups_json['supplier_pending']);

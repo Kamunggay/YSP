@@ -3,25 +3,42 @@
 namespace App\Services\Inventory;
 
 use App\Http\Resources\RepfResource;
+use App\Models\Adj;
+use App\Models\Booth;
 use App\Models\Donation;
+use App\Models\FinancialResolutionObligation;
+use App\Models\Payment;
 use App\Models\PurchaseOrder;
 use App\Models\ReceivingDiscrepancy;
 use App\Models\ReceivingHold;
 use App\Models\Repf;
+use App\Models\SalesOrder;
+use App\Models\SalesOrderLine;
+use App\Models\SupplierFollowup;
+use App\Services\Delivery\AdjSupport;
+use App\Services\Sales\BoothReconciliationReadService;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Shared\BcMath;
 use App\Services\Shared\Stage2ReportRecords as Records;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 final class OfficerAlerts
 {
     public const TYPES = [
         'low_stock_rop', 'repf_pending_approval', 'po_pending_approval', 'da_pending_acknowledgment',
         'demand_changed', 'open_receiving_discrepancy', 'active_missing_source_hold', 'open_rf_shortage',
+        'so_pending_review', 'so_backorder_cost_pending', 'so_backorder_cost_exceeded',
+        'so_payment_verification_pending', 'so_reservation_expired_notify_buyer', 'so_backorder_funding_lapsed',
+        'so_pickup_overdue', 'so_financial_resolution_pending', 'booth_pending_approval',
+        'booth_manual_or_reconciliation_pending', 'booth_open_variance_or_damage', 'booth_remittance_discrepancy',
+        'adj_pending_inspection_or_recount', 'adj_pending_approval', 'adj_variance_pending_second_approval',
+        'refund_approved_pending_execution', 'supplier_followup_pending',
     ];
 
-    public function __construct(private InventoryReport $inventory) {}
+    public function __construct(private InventoryReport $inventory, private BoothReconciliationReadService $reconciliation, private AdjAndFinanceHistoryReadService $adjHistory) {}
 
     public function build(ChapterAuthority $authority, array $duties, array $filters, CarbonImmutable $now): array
     {
@@ -38,11 +55,12 @@ final class OfficerAlerts
 
             foreach ($rows() as $row) {
                 [$id, $reference, $detectedAt] = $row;
-                $duty = collect($eligible)->first(fn (string $code) => $authority->allowsDuty($code, $row[3] ?? null));
+                $duty = collect($eligible)->first(fn (string $code) => (! isset($row['duties']) || in_array($code, $row['duties'], true))
+                    && ($authority->allowsDuty($code, $row['unit_id'] ?? null) || (($row['adj_approval'] ?? false) && $authority->adjAlternateGrant($id, [$code]) !== null)));
                 if ($duty === null) {
                     continue;
                 }
-                $path = str_replace('{id}', $id, $route);
+                $path = str_replace('{id}', $row['target_id'] ?? $id, $route);
                 $alerts[] = [
                     'alert_key' => "$type:$kind:$id", 'alert_type' => $type, 'severity' => $severity,
                     'record_kind' => $kind, 'record_id' => $id, 'record_reference' => $reference,
@@ -101,10 +119,217 @@ final class OfficerAlerts
             fn () => Records::rfLines($chapterId)->get()
                 ->filter(fn ($line) => $line->rf->status === 'approved' && BcMath::isPositive(Records::shortage($line)))
                 ->unique('rf_id')->sortBy('rf_id')->map(fn ($line) => [
-                    $line->rf_id, $line->rf->rf_number, RepfResource::instant($line->rf->approved_at), $line->rf->requesting_unit_id,
+                    $line->rf_id, $line->rf->rf_number, RepfResource::instant($line->rf->approved_at), 'unit_id' => $line->rf->requesting_unit_id,
                 ]));
 
+        $this->salesAlerts($authority, $now, $add);
+        $this->deliveryAlerts($authority, $now, $add);
+
         return $alerts;
+    }
+
+
+    private function salesAlerts(ChapterAuthority $authority, CarbonImmutable $now, callable $add): void
+    {
+        $chapter = $authority->chapter->id;
+        $orders = SalesOrder::where('chapter_id', $chapter)->orderBy('id');
+        $orderRow = fn ($order, $at = null) => [$order->id, $order->so_reference, self::timestamp($order, $at)];
+        $route = 'sales-orders/{id}';
+
+        if ($authority->allows('sales_orders.read')) {
+            $add('so_pending_review', 'warning', 'sales_order', ['SALES_REVIEWER', 'FINANCE'], $route,
+                'Sales Order is awaiting review.', fn () => (clone $orders)->where('status', 'pending_review')->get()->map(fn ($order) => $orderRow($order)));
+            $lines = SalesOrderLine::whereHas('salesOrder', fn ($query) => $query->where('chapter_id', $chapter)->whereNotIn('status', ['canceled', 'closed']))
+                ->with('salesOrder')->orderBy('id');
+            foreach ([
+                ['so_backorder_cost_pending', 'backorder_pending_cost', ['FINANCE'], 'Backorder is awaiting cost approval.'],
+                ['so_backorder_cost_exceeded', 'backorder_cost_review_required', ['SALES_REVIEWER', 'BUDGET_APPROVER', 'CHAPTER_HEAD'], 'Backorder cost exceeds its approved threshold.'],
+                ['so_backorder_funding_lapsed', 'backorder_unfunded_lapsed', ['SALES_OFFICER', 'FINANCE'], 'Backorder funding deadline has lapsed.'],
+            ] as [$type, $state, $duties, $summary]) {
+                $add($type, 'warning', 'sales_order_line', $duties, $route, $summary,
+                    fn () => (clone $lines)->where('demand_state', $state)->get()->map(fn ($line) => [
+                        $line->id, $line->salesOrder->so_reference, self::timestamp($line), 'target_id' => $line->so_id,
+                    ]));
+            }
+
+            $add('so_reservation_expired_notify_buyer', 'warning', 'sales_order', ['SALES_OFFICER'], $route,
+                'An unpaid reservation expired. Contact the buyer.',
+                fn () => (clone $orders)->whereHas('soReservations', fn ($query) => $query->whereNotNull('expired_at'))
+                    ->withMax('soReservations', 'expired_at')
+                    ->withMax(['communications as last_expiry_notice' => fn ($query) => $query->where('purpose', 'reservation_expiry_notice')], 'communicated_at')
+                    ->get()->filter(fn ($order) => $order->last_expiry_notice === null
+                        || $order->last_expiry_notice < $order->so_reservations_max_expired_at)
+                    ->map(fn ($order) => $orderRow($order, CarbonImmutable::parse($order->so_reservations_max_expired_at, 'UTC'))));
+
+            $add('so_pickup_overdue', 'warning', 'sales_order', ['SALES_OFFICER', 'DISPATCH'], $route,
+                'Protected goods are awaiting overdue pickup or delivery.',
+                fn () => (clone $orders)->whereIn('status', ['approved', 'partially_fulfilled'])
+                    ->where('pickup_deadline_at', '<=', $now)
+                    ->whereHas('soReservations', fn ($query) => $query->whereIn('status', ['reserved_paid_protected', 'backorder_replenished_protected'])
+                        ->where('quantity_active', '>', 0))
+                    ->get()->map(fn ($order) => $orderRow($order, $order->pickup_deadline_at)));
+
+            $add('so_financial_resolution_pending', 'warning', 'financial_resolution_obligation', ['FINANCE', 'SALES_REVIEWER', 'CHAPTER_HEAD'], $route,
+                'Sales Order has an unresolved financial obligation.',
+                fn () => FinancialResolutionObligation::where('chapter_id', $chapter)->where('status', 'pending_stage4_resolution')
+                    ->with('salesOrder')->orderBy('id')->get()->map(fn ($obligation) => [
+                        $obligation->id, $obligation->salesOrder->so_reference, self::timestamp($obligation), 'target_id' => $obligation->so_id,
+                    ]));
+        }
+
+        if ($authority->allows('payments.read')) {
+            $add('so_payment_verification_pending', 'warning', 'payment', ['FINANCE'], 'payments/{id}',
+                'Payment is awaiting verification.', fn () => Payment::where('chapter_id', $chapter)
+                    ->where('status', 'pending_verification')->orderBy('id')->get()
+                    ->map(fn ($payment) => [$payment->id, null, self::timestamp($payment, $payment->submitted_at)]));
+        }
+    }
+
+    private function deliveryAlerts(ChapterAuthority $authority, CarbonImmutable $now, callable $add): void
+    {
+        $chapter = $authority->chapter->id;
+        $actor = $authority->membership->user_id;
+        $booths = Booth::where('chapter_id', $chapter)->orderBy('id');
+        $add('booth_pending_approval', 'warning', 'booth', ['CHAPTER_HEAD', 'FINANCE'], 'booths/{id}',
+            'Booth setup is awaiting an independent approval.',
+            fn () => (clone $booths)->whereIn('status', ['pending_approval', 'operational_approved', 'financial_approved'])
+                ->get()->filter(fn ($booth) => $authority->canReadBooth($booth) && ! in_array($actor, [$booth->prepared_by, $booth->custodian_id], true))
+                ->map(fn ($booth) => [
+                    $booth->id, $booth->reference, self::timestamp($booth),
+                    'duties' => array_keys(array_filter([
+                        'CHAPTER_HEAD' => $booth->status !== 'operational_approved' && $actor !== ($booth->financial_approval_json['actor_id'] ?? null),
+                        'FINANCE' => $booth->status !== 'financial_approved' && $actor !== ($booth->operational_approval_json['actor_id'] ?? null),
+                    ])),
+                ]));
+
+        $projections = [];
+        foreach ([
+            ['booth_manual_or_reconciliation_pending', ['FINANCE', 'INDEPENDENT_REVIEWER'], 'Manual OR booklet reconciliation is incomplete.', ['manual_or_unreconciled', 'manual_or_missing_numbers']],
+            ['booth_open_variance_or_damage', ['INVENTORY', 'CHAPTER_HEAD', 'FINANCE'], 'Booth has unresolved damage or count variance.', ['unresolved_damage_adj', 'unresolved_count_variance_adj']],
+            ['booth_remittance_discrepancy', ['FINANCE'], 'Booth has an unresolved remittance discrepancy.', []],
+        ] as [$type, $duties, $summary, $codes]) {
+            $add($type, 'warning', 'booth', $duties, 'booths/{id}', $summary, function () use ($booths, $authority, $codes, &$projections) {
+                return (clone $booths)->whereNotIn('status', ['closed', 'canceled'])->withExists('closeoutReviews')->get()
+                    ->filter(function (Booth $booth) use ($authority, $codes, &$projections): bool {
+                        if (! $authority->canReadBooth($booth) || ($codes === [] && ! $booth->closeout_reviews_exists)) {
+                            return false;
+                        }
+                        $projection = $projections[$booth->id] ??= $this->reconciliation->projectBooth($booth);
+                        if ($codes !== []) {
+                            return array_intersect($codes, array_column($projection['closure_blockers'], 'code')) !== [];
+                        }
+                        $cash = $projection['cash_reconciliation'];
+
+                        return $cash['cash_difference_php'] !== '0.00' || $cash['gcash_difference_php'] !== '0.00';
+                    })->map(fn ($booth) => [$booth->id, $booth->reference, self::timestamp($booth)]);
+            });
+        }
+
+        $policy = Records::policy($chapter, 'adj_operational_policy', 'CHAPTER_HEAD', 'AdjOperationalPolicyValue', $now) ?? [];
+        $approvers = ['INVENTORY', 'FINANCE', 'CHAPTER_HEAD', 'SALES_OFFICER', 'SALES_REVIEWER', 'DISPATCH', 'BOOTH_CUSTODIAN', 'INDEPENDENT_REVIEWER'];
+        foreach ([
+            ['adj_pending_inspection_or_recount', ['INVENTORY', 'INDEPENDENT_REVIEWER'], ['pending_inspection', 'pending_recount'], 'Adjustment is awaiting inspection or recount.'],
+            ['adj_pending_approval', $approvers, ['pending_approval'], 'Adjustment is awaiting independent approval.'],
+            ['adj_variance_pending_second_approval', ['CHAPTER_HEAD', 'FINANCE', 'INDEPENDENT_REVIEWER', 'SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'DISPATCH', 'BOOTH_CUSTODIAN'], ['pending_second_approval'], 'Variance adjustment requires a remaining independent approval.'],
+        ] as [$type, $duties, $statuses, $summary]) {
+            $add($type, 'warning', 'adj', $duties, 'adjs/{id}', $summary, function () use ($authority, $chapter, $actor, $policy, $statuses) {
+                $adjs = Adj::where('chapter_id', $chapter)->whereIn('status', $statuses)->with('approvals')->orderBy('id')->get();
+                $linkedBooths = Booth::where('chapter_id', $chapter)->whereIn('id', $adjs->pluck('booth_id')->filter())->get()->keyBy('id');
+
+                return $adjs->map(function (Adj $adj) use ($authority, $actor, $policy, $linkedBooths) {
+                    $booth = $linkedBooths->get($adj->booth_id);
+                    $variance = in_array($adj->adj_kind, [...AdjSupport::VARIANCE_KINDS, 'stockroom_count_variance'], true);
+                    $alternate = $variance && $authority->adjAlternateGrant($adj->id, ChapterAuthority::varianceApprovalDuties($policy));
+                    $canRead = $authority->allows('adjs.read') && ($adj->booth_id === null || ($booth && $authority->canReadBooth($booth, 'adjs.read')));
+                    if (! $canRead && ! $alternate) {
+                        return null;
+                    }
+                    $excluded = AdjSupport::excludedVarianceActors($adj, $booth);
+                    if (in_array($actor, $excluded, true)) {
+                        return null;
+                    }
+                    $eligible = match ($adj->status) {
+                        'pending_inspection' => ['INVENTORY'],
+                        'pending_recount' => ['INVENTORY', 'INDEPENDENT_REVIEWER'],
+                        default => $this->adjApprovalDuties($adj, $authority, $policy, $excluded, $variance),
+                    };
+                    if ($booth === null || $booth->custodian_id !== $actor) {
+                        $eligible = array_diff($eligible, ['BOOTH_CUSTODIAN']);
+                    }
+
+                    return [$adj->id, $adj->reference_number, self::timestamp($adj), 'duties' => $eligible, 'adj_approval' => in_array($adj->status, ['pending_approval', 'pending_second_approval'], true)];
+                })->filter();
+            });
+        }
+
+        if ($authority->allows('financial_resolutions.read') && $authority->allows('financial_resolutions.execute')) {
+            $add('refund_approved_pending_execution', 'warning', 'financial_resolution', ['FINANCE'], 'financial-resolutions/{id}',
+                'Approved refund awaits independent execution.', function () use ($chapter, $actor) {
+                    if (! Schema::hasTable('financial_resolutions')) {
+                        return [];
+                    }
+
+                    return DB::table('financial_resolutions')->where('chapter_id', $chapter)
+                        ->where('status', 'approved_pending_execution')->where('resolution_mode', 'refund_disbursement')
+                        ->orderBy('id')->get()->filter(fn ($resolution) => ! in_array($actor, [
+                            $resolution->prepared_by ?? null, $resolution->approved_by ?? null,
+                        ], true))->map(fn ($resolution) => [
+                            $resolution->id, null, RepfResource::instant(CarbonImmutable::parse($resolution->updated_at, 'UTC')),
+                        ]);
+                });
+        }
+
+        if ($authority->allows('supplier_followups.read')) {
+            $add('supplier_followup_pending', 'warning', 'supplier_followup', ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
+                'supplier-followups/{id}', 'Supplier follow-up remains unresolved.',
+                fn () => SupplierFollowup::where('chapter_id', $chapter)->where('status', '!=', 'resolved')->orderBy('id')->get()
+                    ->map(fn ($followup) => [$followup->id, null, self::timestamp($followup)]));
+        }
+    }
+
+    private function adjApprovalDuties(Adj $adj, ChapterAuthority $authority, array $policy, array $excluded, bool $variance): array
+    {
+        $approvals = $adj->approvals->map(function ($approval) {
+            $data = $approval->getAttributes();
+            if ($data['slot'] === 'claim_finance') {
+                $data['slot'] = 'finance';
+            }
+
+            return $data;
+        })->all();
+        $route = $this->adjHistory->projectApprovalRoute($authority, [
+            'id' => $adj->id,
+            'adj_kind' => $adj->adj_kind,
+            'material_version' => $adj->material_version,
+            'affected_custodian_user_ids' => $excluded,
+            'recount' => $adj->recount_json,
+            'inspection' => $adj->inspection_json,
+        ], $approvals, $policy);
+
+        if (array_intersect($route['blockers'], ['inspection_required', 'recount_required']) !== []) {
+            return [];
+        }
+
+        $duties = [];
+        foreach ($route['slot_authority'] as $slot) {
+            if (! in_array($slot['slot'], $route['eligible_slots_for_actor'], true)) {
+                continue;
+            }
+            $slotDuties = $slot['allowed_duties'];
+            if ($slot['slot'] === 'independent_co_approver') {
+                $alternate = $authority->adjAlternateGrant($adj->id, ['CHAPTER_HEAD', 'FINANCE']);
+                if ($alternate) {
+                    $slotDuties[] = $alternate->duty_code;
+                }
+            }
+            foreach ($slotDuties as $duty) {
+                if ($authority->allowsDuty($duty) || ($variance && $authority->adjAlternateGrant($adj->id, [$duty]))) {
+                    $duties[] = $duty;
+                }
+            }
+        }
+
+        return $duties;
     }
 
     private function lowStock(string $chapterId, CarbonImmutable $now): Collection

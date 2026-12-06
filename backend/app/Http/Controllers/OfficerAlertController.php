@@ -11,6 +11,7 @@ use App\Services\Shared\SnapshotPage;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 final class OfficerAlertController
 {
@@ -27,12 +28,12 @@ final class OfficerAlertController
         }
         $limit = Stage2ReportInput::limit($selectors);
         $now = CarbonImmutable::now('UTC');
-        $rows = $alerts->build($authority, $duties, $filters, $now);
+        $rows = DB::transaction(fn () => $alerts->build($authority, $duties, $filters, $now));
 
         return response()->json([
             'caller_matched_duties' => $duties,
             'persisted_ack_supported' => false,
             'observed_at' => RepfResource::instant($now),
-        ] + SnapshotPage::sections($request, $chapterId, 'alerts', $filters, $limit, $selectors['cursor'] ?? null, ['data' => $rows]));
+        ] + SnapshotPage::sections($request, $chapterId, 'alerts', $filters, $limit, $selectors['cursor'] ?? null, ['data' => $rows]))->header('Cache-Control', 'no-store');
     }
 }
