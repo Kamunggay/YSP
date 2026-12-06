@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Delivery;
 
 use App\Exceptions\ContractException;
+use App\Http\Requests\OpeningDraftInput;
 use App\Http\Requests\RepfInput;
 use App\Models\ActionReceipt;
 use App\Models\Booth;
@@ -29,6 +30,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -82,7 +84,7 @@ final class BoothSaleService
         $snapshotVersion = max(1, (int) ($rows->max('version') ?? $booth->version));
         $items = $rows->map(fn (BoothSale $s) => $this->serialize($s))->all();
 
-        return SnapshotPage::response($request, $authority->chapter->id, 'booth_sales.list', $selectors + ['booth_id' => $booth->id], $limit, $selectors['cursor'] ?? null, $items, $snapshotVersion)
+        return SnapshotPage::response($request, $authority->chapter->id, 'booth_sales.list', Arr::except($selectors, ['cursor', 'limit']) + ['booth_id' => $booth->id], $limit, $selectors['cursor'] ?? null, $items, $snapshotVersion)
             ->header('Cache-Control', 'no-store');
     }
 
@@ -90,8 +92,8 @@ final class BoothSaleService
     {
         RepfInput::selectors($request);
         $authority = $request->attributes->get(ChapterAuthority::class);
+        $saleUuid = OpeningDraftInput::requireUuid($saleId, 'sale identifier');
         $booth = $this->findBooth($authority->chapter->id, $boothId);
-        $saleUuid = BoothSupport::requireUuid($saleId, '/sale_id', 'sale identifier');
         $sale = BoothSale::with('lines')->where('chapter_id', $booth->chapter_id)->where('booth_id', $booth->id)->whereKey($saleUuid)->sharedLock()->first();
         if (! $sale) {
             throw new ContractException(404, 'resource_not_found', 'Booth sale not found.');
@@ -104,8 +106,8 @@ final class BoothSaleService
     {
         RepfInput::selectors($request);
         $authority = $request->attributes->get(ChapterAuthority::class);
+        $saleUuid = OpeningDraftInput::requireUuid($saleId, 'sale identifier');
         $booth = $this->findBooth($authority->chapter->id, $boothId);
-        $saleUuid = BoothSupport::requireUuid($saleId, '/sale_id', 'sale identifier');
         $sale = BoothSale::with('lines')->where('chapter_id', $booth->chapter_id)->where('booth_id', $booth->id)->whereKey($saleUuid)->sharedLock()->first();
         if (! $sale) {
             throw new ContractException(404, 'resource_not_found', 'Booth sale not found.');
@@ -130,7 +132,7 @@ final class BoothSaleService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $boothUuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $boothUuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
 
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['lines', 'payment']);
@@ -144,14 +146,18 @@ final class BoothSaleService
         }
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $actor, $validated): JsonResponse {
-            ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_sales.record');
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
+            $authority = ChapterAuthority::forChapter($actor, $chapterId);
+            $authority->requireAction('booth_sales.record');
 
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
             if (! $booth) {
                 throw new ContractException(404, 'resource_not_found', 'Booth not found.');
+            }
+            if (! $authority->allowsDuty('FINANCE') && $actor->id !== $booth->cashier_id) {
+                throw new ContractException(403, 'duty_denied', 'Only the assigned booth cashier or Finance may record live booth sales.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
             if (! in_array($booth->status, ['checked_out', 'trading'], true)
                 || ($booth->operational_approval_json['material_version'] ?? null) !== (int) $booth->material_version
@@ -433,7 +439,7 @@ final class BoothSaleService
 
     private function findBooth(string $chapterId, string $boothId): Booth
     {
-        $uuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $booth = Booth::where('chapter_id', $chapterId)->whereKey($uuid)->sharedLock()->first();
         if (! $booth) {
             throw new ContractException(404, 'resource_not_found', 'Booth not found.');

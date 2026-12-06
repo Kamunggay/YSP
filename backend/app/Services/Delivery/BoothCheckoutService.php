@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Delivery;
 
 use App\Exceptions\ContractException;
+use App\Http\Requests\OpeningDraftInput;
 use App\Http\Requests\RepfInput;
 use App\Models\ActionReceipt;
 use App\Models\Booth;
@@ -60,7 +61,7 @@ final class BoothCheckoutService
         $snapshotVersion = max(1, (int) ($rows->max('version') ?? $booth->version));
         $items = $rows->map(fn (BoothCheckout $co) => $this->serialize($co))->all();
 
-        return SnapshotPage::response($request, $authority->chapter->id, 'booth_checkouts.list', $selectors + ['booth_id' => $booth->id], $limit, $selectors['cursor'] ?? null, $items, $snapshotVersion)
+        return SnapshotPage::response($request, $authority->chapter->id, 'booth_checkouts.list', ['booth_id' => $booth->id], $limit, $selectors['cursor'] ?? null, $items, $snapshotVersion)
             ->header('Cache-Control', 'no-store');
     }
 
@@ -68,8 +69,8 @@ final class BoothCheckoutService
     {
         RepfInput::selectors($request);
         $authority = $request->attributes->get(ChapterAuthority::class);
+        $coUuid = OpeningDraftInput::requireUuid($checkoutId, 'checkout identifier');
         $booth = $this->findBooth($authority->chapter->id, $boothId);
-        $coUuid = BoothSupport::requireUuid($checkoutId, '/checkout_id', 'checkout identifier');
         $co = BoothCheckout::where('chapter_id', $booth->chapter_id)->where('booth_id', $booth->id)->whereKey($coUuid)->sharedLock()->first();
         if (! $co) {
             throw new ContractException(404, 'resource_not_found', 'Booth checkout not found.');
@@ -83,7 +84,7 @@ final class BoothCheckoutService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $boothUuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $boothUuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['rf_id', 'expected_rf_version', 'expected_booth_version', 'lines']);
         $rfId = BoothSupport::requireUuid($raw['rf_id'] ?? null, '/rf_id', 'rf_id');
@@ -100,13 +101,13 @@ final class BoothCheckoutService
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $actor, $rfId, $expectedRfVersion, $expectedBoothVersion, $linesInput): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_checkouts.prepare');
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
             if (! $booth) {
                 throw new ContractException(404, 'resource_not_found', 'Booth not found.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
             if ((int) $booth->version !== $expectedBoothVersion) {
                 throw BoothSupport::conflict('version_conflict', 'Booth version mismatch.');
@@ -159,7 +160,7 @@ final class BoothCheckoutService
             $materialLines = [];
             $lineRows = [];
 
-            foreach ($linesInput as $lineIn) {
+            foreach ($linesInput as $lineIdx => $lineIn) {
                 $rfLine = $rfLines->get($lineIn['rf_line_id']);
                 /** @var StockReservation|null $res */
                 $res = $reservations->get($lineIn['reservation_id']);
@@ -182,10 +183,22 @@ final class BoothCheckoutService
 
                 $resAllocs = $allocations->where('reservation_id', $res->id);
                 $lineTotal = '0';
-                $rangesPayload = [];
+                $materialRangesPayload = [];
+                $storedRangesPayload = [];
                 $primaryLotId = null;
 
-                foreach ($lineIn['targets'] as $t) {
+                foreach ($lineIn['targets'] as $targetIdx => $t) {
+                    foreach (['offset_quantity', 'quantity'] as $qtyField) {
+                        $frac = explode('.', $t[$qtyField], 2)[1] ?? '';
+                        if (strlen($frac) > $scale) {
+                            throw BoothSupport::validationError(
+                                "/lines/{$lineIdx}/targets/{$targetIdx}/{$qtyField}",
+                                'invalid_format',
+                                "{$qtyField} precision exceeds variant quantity_scale.",
+                            );
+                        }
+                    }
+
                     $lot = $lots->get($t['stock_lot_id']);
                     if (! $lot || $lot->variant_id !== $rfLine->variant_id || $lot->unit_id !== $rfLine->unit_id
                         || strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
@@ -231,7 +244,13 @@ final class BoothCheckoutService
 
                     $primaryLotId ??= $lot->id;
                     $lineTotal = BcMath::add($lineTotal, $t['quantity'], $scale);
-                    $rangesPayload[] = $t;
+                    $materialRangesPayload[] = [
+                        'stock_lot_id' => $t['stock_lot_id'],
+                        'basis_segment_id' => $t['basis_segment_id'],
+                        'offset_quantity' => $t['offset_quantity'],
+                        'quantity' => $t['quantity'],
+                    ];
+                    $storedRangesPayload[] = $t;
                 }
 
                 $remainingResQty = BcMath::str((string) ($res->active_quantity ?? $res->quantity));
@@ -249,7 +268,7 @@ final class BoothCheckoutService
                     'variant_id' => $rfLine->variant_id,
                     'unit_id' => $rfLine->unit_id,
                     'reservation_material_version' => (int) $res->material_version,
-                    'ranges' => $rangesPayload,
+                    'ranges' => $materialRangesPayload,
                     'actual_quantity' => $formattedQty,
                     'price_php' => $pricePhp,
                 ];
@@ -263,7 +282,7 @@ final class BoothCheckoutService
                     'variant_id' => $rfLine->variant_id,
                     'unit_id' => $rfLine->unit_id,
                     'reservation_material_version' => (int) $res->material_version,
-                    'ranges_json' => $rangesPayload,
+                    'ranges_json' => $storedRangesPayload,
                     'actual_quantity' => $formattedQty,
                     'price_php' => $pricePhp,
                 ];
@@ -318,8 +337,8 @@ final class BoothCheckoutService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $boothUuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
-        $coUuid = BoothSupport::requireUuid($checkoutId, '/checkout_id', 'checkout identifier');
+        $boothUuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
+        $coUuid = OpeningDraftInput::requireUuid($checkoutId, 'checkout identifier');
 
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['expected_version', 'mode', 'recipient_id', 'acknowledged_at', 'snapshot', 'bytes']);
@@ -343,14 +362,17 @@ final class BoothCheckoutService
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $coUuid, $actor, $expectedVersion, $mode, $recipientId, $acknowledgedAt, $raw): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_checkouts.acknowledge');
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
             $checkout = $booth ? BoothCheckout::where('chapter_id', $chapterId)->where('booth_id', $booth->id)->whereKey($coUuid)->lockForUpdate()->first() : null;
             if (! $booth || ! $checkout) {
                 throw new ContractException(404, 'resource_not_found', 'Booth checkout not found.');
+            }
+            if ($actor->id !== $checkout->custodian_id) {
+                throw new ContractException(403, 'duty_denied', 'Only the assigned booth custodian may acknowledge this checkout.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
             if ((int) $checkout->version !== $expectedVersion) {
                 throw BoothSupport::conflict('version_conflict', 'Checkout version mismatch.', $this->serialize($checkout));
@@ -398,8 +420,8 @@ final class BoothCheckoutService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $boothUuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
-        $coUuid = BoothSupport::requireUuid($checkoutId, '/checkout_id', 'checkout identifier');
+        $boothUuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
+        $coUuid = OpeningDraftInput::requireUuid($checkoutId, 'checkout identifier');
 
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['expected_version']);
@@ -414,9 +436,6 @@ final class BoothCheckoutService
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $coUuid, $actor, $expectedVersion): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_checkouts.post');
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             // 1. Lock Booth
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
@@ -428,6 +447,9 @@ final class BoothCheckoutService
             $checkout = BoothCheckout::where('chapter_id', $chapterId)->where('booth_id', $booth->id)->whereKey($coUuid)->lockForUpdate()->first();
             if (! $checkout) {
                 throw new ContractException(404, 'resource_not_found', 'Booth checkout not found.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
             if ($checkout->status === 'posted' || $checkout->inventory_posting_id !== null) {
                 throw BoothSupport::conflict('already_posted', 'Booth checkout has already been posted.', $this->serialize($checkout));
@@ -490,8 +512,8 @@ final class BoothCheckoutService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $boothUuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
-        $coUuid = BoothSupport::requireUuid($checkoutId, '/checkout_id', 'checkout identifier');
+        $boothUuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
+        $coUuid = OpeningDraftInput::requireUuid($checkoutId, 'checkout identifier');
 
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['expected_version', 'reason']);
@@ -510,14 +532,14 @@ final class BoothCheckoutService
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $coUuid, $actor, $expectedVersion, $reason): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_checkouts.prepare');
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
             $checkout = $booth ? BoothCheckout::where('chapter_id', $chapterId)->where('booth_id', $booth->id)->whereKey($coUuid)->lockForUpdate()->first() : null;
             if (! $booth || ! $checkout) {
                 throw new ContractException(404, 'resource_not_found', 'Booth checkout not found.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
             if ((int) $checkout->version !== $expectedVersion) {
                 throw BoothSupport::conflict('version_conflict', 'Checkout version mismatch.', $this->serialize($checkout));
@@ -546,8 +568,8 @@ final class BoothCheckoutService
     {
         RepfInput::selectors($request);
         $authority = $request->attributes->get(ChapterAuthority::class);
+        $coUuid = OpeningDraftInput::requireUuid($checkoutId, 'checkout identifier');
         $booth = $this->findBooth($authority->chapter->id, $boothId);
-        $coUuid = BoothSupport::requireUuid($checkoutId, '/checkout_id', 'checkout identifier');
         $co = BoothCheckout::where('chapter_id', $booth->chapter_id)->where('booth_id', $booth->id)->whereKey($coUuid)->sharedLock()->first();
         if (! $co) {
             throw new ContractException(404, 'resource_not_found', 'Booth checkout not found.');
@@ -568,7 +590,7 @@ final class BoothCheckoutService
 
     private function findBooth(string $chapterId, string $boothId): Booth
     {
-        $uuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $booth = Booth::where('chapter_id', $chapterId)->whereKey($uuid)->sharedLock()->first();
         if (! $booth) {
             throw new ContractException(404, 'resource_not_found', 'Booth not found.');

@@ -29,7 +29,7 @@ final class BoothSupport
         'submitBooth' => 'booths.manage',
         'approveBoothOperational' => 'booths.approve_operational',
         'approveBoothFinancial' => 'booths.approve_financial',
-        'returnBoothForRevision' => 'booths.approve_operational',
+        'returnBoothForRevision' => ['booths.approve_operational', 'booths.approve_financial'],
         'reviseBooth' => 'booths.manage',
         'cancelBooth' => 'booths.manage',
         'prepareBoothCheckout' => 'booth_checkouts.prepare',
@@ -60,11 +60,23 @@ final class BoothSupport
 
     public const PRINT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
+    public static function allowsOperation(ChapterAuthority $authority, string $operation): bool
+    {
+        foreach ((array) (self::ACTIONS[$operation] ?? []) as $action) {
+            if ($authority->allows($action)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function requireActionKey(Request $request): string
     {
-        $raw = (string) $request->header('X-Action-Key', '');
+        $values = $request->headers->all('X-Action-Key');
+        $raw = count($values) === 1 && is_string($values[0]) ? $values[0] : '';
         if (! preg_match(AuthInput::UUID, $raw)) {
-            throw self::validationError('/X-Action-Key', 'invalid_format', 'X-Action-Key must be a lowercase UUID.');
+            throw new ContractException(400, 'malformed_request', 'X-Action-Key must be a lowercase UUID.');
         }
 
         return $raw;
@@ -150,20 +162,26 @@ final class BoothSupport
     public static function setupBlocked(array $blockers, string $message = 'Current approved setup is required for this action.'): ContractException
     {
         return new ContractException(409, 'setup_blocked', $message, [
-            'failed_intent_committed' => false,
-            'current' => null,
-            'setup_blockers' => $blockers,
+            'error' => [
+                'code' => 'setup_blocked',
+                'message' => $message,
+                'blockers' => array_values($blockers),
+            ],
         ]);
     }
 
     public static function validationError(string $pointer, string $code, string $message): ContractException
     {
         return new ContractException(422, 'invalid_input', $message, [
-            'fields' => [[
-                'pointer' => $pointer,
-                'code' => $code,
+            'error' => [
+                'code' => 'invalid_input',
                 'message' => $message,
-            ]],
+                'fields' => [[
+                    'pointer' => $pointer,
+                    'code' => $code,
+                    'message' => $message,
+                ]],
+            ],
         ]);
     }
 

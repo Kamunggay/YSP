@@ -46,7 +46,7 @@ final class BoothOperationController extends Controller
 
         if ($receipt === null
             || ($receipt->result['data']['outcome'] ?? null) !== 'committed'
-            || ! $authority->allows(BoothSupport::ACTIONS[$receipt->operation])) {
+            || ! BoothSupport::allowsOperation($authority, $receipt->operation)) {
             throw new ContractException(404, 'operation_not_found', 'Operation not found.');
         }
 

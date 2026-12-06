@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Delivery;
 
 use App\Exceptions\ContractException;
+use App\Http\Requests\OpeningDraftInput;
 use App\Http\Requests\RepfInput;
 use App\Models\ActionReceipt;
 use App\Models\Booth;
@@ -15,6 +16,7 @@ use App\Models\CatalogueLocation;
 use App\Models\CatalogueVariant;
 use App\Models\DutyGrant;
 use App\Models\InternalRf;
+use App\Models\PolicyRecord;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Notifications\DomainNotificationOutboxService;
@@ -27,6 +29,8 @@ use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -41,105 +45,28 @@ final class BoothService
 
     public function list(Request $request): JsonResponse
     {
-        $authority = $request->attributes->get(ChapterAuthority::class);
-        $selectors = RepfInput::selectors($request, ['limit', 'cursor', 'status', 'event_id', 'q', 'eligible_for']);
-        $limit = BoothSupport::parseLimit($selectors['limit'] ?? null);
-        $status = $selectors['status'] ?? null;
-        $eventId = $selectors['event_id'] ?? null;
-        $search = BoothSupport::parseSearch($selectors['q'] ?? null);
-        $eligibleFor = $selectors['eligible_for'] ?? null;
+        $filtered = $this->filteredBooths($request);
+        $items = $filtered['rows']->map(fn (Booth $booth) => BoothSupport::serializeBooth($booth))->all();
 
-        if ($status !== null && ! in_array($status, BoothSupport::SETUP_BOOTH_STATUSES, true)) {
-            throw new ContractException(400, 'invalid_selector', 'Unsupported booth status selector.');
-        }
-        if ($eventId !== null && preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $eventId) !== 1) {
-            throw new ContractException(400, 'invalid_selector', 'Invalid event_id selector.');
-        }
-        if ($eligibleFor !== null && ! in_array($eligibleFor, self::ELIGIBLE_FOR, true)) {
-            throw new ContractException(400, 'invalid_selector', 'Invalid eligible_for selector.');
-        }
-
-        $query = Booth::where('chapter_id', $authority->chapter->id)->orderBy('created_at')->orderBy('id');
-        if ($status !== null) {
-            $query->where('status', $status);
-        }
-        if ($eventId !== null) {
-            $query->where('event_id', $eventId);
-        }
-
-        $rows = $query->sharedLock()->get()->filter(function (Booth $booth) use ($search, $eligibleFor): bool {
-            if ($eligibleFor !== null && ! in_array($eligibleFor, $this->eligibleFor($booth), true)) {
-                return false;
-            }
-            if ($search !== null) {
-                $haystack = strtolower(($booth->name ?? '').' '.($booth->reference ?? ''));
-
-                return str_contains($haystack, $search);
-            }
-
-            return true;
-        })->values();
-
-        $snapshotVersion = max(1, (int) ($rows->max('version') ?? 1));
-        $items = $rows->map(fn (Booth $booth) => BoothSupport::serializeBooth($booth))->all();
-
-        return SnapshotPage::response($request, $authority->chapter->id, 'booths.list', $selectors, $limit, $selectors['cursor'] ?? null, $items, $snapshotVersion)
+        return SnapshotPage::response($request, $filtered['chapter_id'], 'booths.list', $filtered['filters'], $filtered['limit'], $filtered['cursor'], $items, $filtered['snapshot_version'])
             ->header('Cache-Control', 'no-store');
     }
 
     public function candidates(Request $request): JsonResponse
     {
-        $authority = $request->attributes->get(ChapterAuthority::class);
-        $selectors = RepfInput::selectors($request, ['limit', 'cursor', 'status', 'event_id', 'q', 'eligible_for']);
-        $limit = BoothSupport::parseLimit($selectors['limit'] ?? null);
-        $status = $selectors['status'] ?? null;
-        $eventId = $selectors['event_id'] ?? null;
-        $search = BoothSupport::parseSearch($selectors['q'] ?? null);
-        $eligibleFor = $selectors['eligible_for'] ?? null;
-
-        if ($status !== null && ! in_array($status, BoothSupport::SETUP_BOOTH_STATUSES, true)) {
-            throw new ContractException(400, 'invalid_selector', 'Unsupported booth status selector.');
-        }
-        if ($eventId !== null && preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $eventId) !== 1) {
-            throw new ContractException(400, 'invalid_selector', 'Invalid event_id selector.');
-        }
-        if ($eligibleFor !== null && ! in_array($eligibleFor, self::ELIGIBLE_FOR, true)) {
-            throw new ContractException(400, 'invalid_selector', 'Invalid eligible_for selector.');
-        }
-
-        $query = Booth::where('chapter_id', $authority->chapter->id)->orderBy('created_at')->orderBy('id');
-        if ($status !== null) {
-            $query->where('status', $status);
-        }
-        if ($eventId !== null) {
-            $query->where('event_id', $eventId);
-        }
-
-        $rows = $query->sharedLock()->get()->filter(function (Booth $booth) use ($search, $eligibleFor): bool {
-            if ($eligibleFor !== null && ! in_array($eligibleFor, $this->eligibleFor($booth), true)) {
-                return false;
-            }
-            if ($search !== null) {
-                $haystack = strtolower(($booth->name ?? '').' '.($booth->reference ?? ''));
-
-                return str_contains($haystack, $search);
-            }
-
-            return true;
-        })->values();
-
-        $snapshotVersion = max(1, (int) ($rows->max('version') ?? 1));
-        $items = $rows->map(fn (Booth $booth) => [
+        $filtered = $this->filteredBooths($request);
+        $eligibleMap = $filtered['eligible_map'];
+        $items = $filtered['rows']->map(fn (Booth $booth) => [
             'id' => $booth->id,
             'event_id' => $booth->event_id,
             'name' => $booth->name,
             'reference' => $booth->reference,
             'status' => $booth->status,
             'version' => (int) $booth->version,
-            'eligible_for' => $this->eligibleFor($booth),
+            'eligible_for' => $eligibleMap[$booth->id] ?? [],
         ])->all();
 
-        return SnapshotPage::response($request, $authority->chapter->id, 'booths.candidates', $selectors, $limit, $selectors['cursor'] ?? null, $items, $snapshotVersion)
+        return SnapshotPage::response($request, $filtered['chapter_id'], 'booths.candidates', $filtered['filters'], $filtered['limit'], $filtered['cursor'], $items, $filtered['snapshot_version'])
             ->header('Cache-Control', 'no-store');
     }
 
@@ -147,7 +74,7 @@ final class BoothService
     {
         RepfInput::selectors($request);
         $authority = $request->attributes->get(ChapterAuthority::class);
-        $uuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $booth = Booth::where('chapter_id', $authority->chapter->id)->whereKey($uuid)->sharedLock()->first();
         if (! $booth) {
             throw new ContractException(404, 'resource_not_found', 'Booth not found.');
@@ -215,7 +142,7 @@ final class BoothService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $uuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['expected_version', 'setup']);
         $expectedVersion = $this->requirePositiveInt($raw['expected_version'] ?? null, '/expected_version');
@@ -232,13 +159,13 @@ final class BoothService
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $uuid, $actor, $expectedVersion, $setup): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booths.manage');
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             $booth = $this->lockBooth($chapterId, $uuid);
             if ($booth->prepared_by !== $actor->id) {
                 throw new ContractException(403, 'independence_required', 'Only the booth preparer may edit the draft.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
             $this->assertVersion($booth, $expectedVersion);
             if ($booth->status !== 'draft') {
@@ -275,7 +202,7 @@ final class BoothService
 
     public function submit(Request $request, string $boothId): JsonResponse
     {
-        return $this->transition($request, $boothId, 'submitBooth', 'booths.manage', false, function (Booth $booth, string $chapterId, string $actorId): void {
+        return $this->transition($request, $boothId, 'submitBooth', false, function (Booth $booth, string $chapterId, string $actorId): void {
             if ($booth->status !== 'draft') {
                 throw BoothSupport::conflict('invalid_transition', 'Only draft booths can be submitted.', BoothSupport::serializeBooth($booth));
             }
@@ -290,7 +217,7 @@ final class BoothService
 
     public function approveOperational(Request $request, string $boothId): JsonResponse
     {
-        return $this->transition($request, $boothId, 'approveBoothOperational', 'booths.approve_operational', false, function (Booth $booth, string $chapterId, string $actorId, $now): void {
+        return $this->transition($request, $boothId, 'approveBoothOperational', false, function (Booth $booth, string $chapterId, string $actorId, $now): void {
             if (! in_array($booth->status, ['pending_approval', 'financial_approved'], true)) {
                 throw BoothSupport::conflict('invalid_transition', 'Booth is not awaiting operational approval.', BoothSupport::serializeBooth($booth));
             }
@@ -309,7 +236,7 @@ final class BoothService
 
     public function approveFinancial(Request $request, string $boothId): JsonResponse
     {
-        return $this->transition($request, $boothId, 'approveBoothFinancial', 'booths.approve_financial', false, function (Booth $booth, string $chapterId, string $actorId, $now): void {
+        return $this->transition($request, $boothId, 'approveBoothFinancial', false, function (Booth $booth, string $chapterId, string $actorId, $now): void {
             if (! in_array($booth->status, ['pending_approval', 'operational_approved'], true)) {
                 throw BoothSupport::conflict('invalid_transition', 'Booth is not awaiting financial approval.', BoothSupport::serializeBooth($booth));
             }
@@ -328,7 +255,7 @@ final class BoothService
 
     public function returnForRevision(Request $request, string $boothId): JsonResponse
     {
-        return $this->transition($request, $boothId, 'returnBoothForRevision', 'booths.approve_operational', true, function (Booth $booth, string $chapterId, string $actorId, $now, ?string $reason): void {
+        return $this->transition($request, $boothId, 'returnBoothForRevision', true, function (Booth $booth, string $chapterId, string $actorId, $now, ?string $reason): void {
             if (! in_array($booth->status, ['pending_approval', 'operational_approved', 'financial_approved'], true)) {
                 throw BoothSupport::conflict('invalid_transition', 'Booth cannot be returned in its current state.', BoothSupport::serializeBooth($booth));
             }
@@ -341,7 +268,7 @@ final class BoothService
 
     public function revise(Request $request, string $boothId): JsonResponse
     {
-        return $this->transition($request, $boothId, 'reviseBooth', 'booths.manage', false, function (Booth $booth, string $chapterId, string $actorId): void {
+        return $this->transition($request, $boothId, 'reviseBooth', false, function (Booth $booth, string $chapterId, string $actorId): void {
             if ($booth->status !== 'returned_for_revision') {
                 throw BoothSupport::conflict('invalid_transition', 'Only returned booths can be revised.', BoothSupport::serializeBooth($booth));
             }
@@ -354,7 +281,7 @@ final class BoothService
 
     public function cancel(Request $request, string $boothId): JsonResponse
     {
-        return $this->transition($request, $boothId, 'cancelBooth', 'booths.manage', true, function (Booth $booth, string $chapterId, string $actorId, $now, ?string $reason): void {
+        return $this->transition($request, $boothId, 'cancelBooth', true, function (Booth $booth, string $chapterId, string $actorId, $now, ?string $reason): void {
             if (! in_array($booth->status, ['draft', 'pending_approval', 'operational_approved', 'financial_approved', 'returned_for_revision', 'approved'], true)) {
                 throw BoothSupport::conflict('invalid_transition', 'Booth cannot be canceled after checkout or trading.', BoothSupport::serializeBooth($booth));
             }
@@ -387,7 +314,7 @@ final class BoothService
             'reason' => $row->reason,
         ])->all();
 
-        return SnapshotPage::response($request, $authority->chapter->id, 'booths.history', $selectors, $limit, $selectors['cursor'] ?? null, $items, (int) $booth->version)
+        return SnapshotPage::response($request, $authority->chapter->id, 'booths.history', ['booth_id' => $booth->id], $limit, $selectors['cursor'] ?? null, $items, (int) $booth->version)
             ->header('Cache-Control', 'no-store');
     }
 
@@ -398,22 +325,29 @@ final class BoothService
         $limit = BoothSupport::parseLimit($selectors['limit'] ?? null);
         $booth = $this->findBoothForRead($authority->chapter->id, $boothId);
 
-        $rfs = InternalRf::where('chapter_id', $booth->chapter_id)
-            ->where('booth_id', $booth->id)
-            ->orderBy('id')
-            ->sharedLock()
-            ->get()
-            ->map(fn (InternalRf $rf) => ['id' => $rf->id, 'reference' => $rf->rf_number, 'kind' => 'internal_rf']);
+        $rfs = $authority->allows('rf.read')
+            ? InternalRf::where('chapter_id', $booth->chapter_id)
+                ->where('booth_id', $booth->id)
+                ->orderBy('id')
+                ->sharedLock()
+                ->get()
+                ->filter(fn (InternalRf $rf) => $authority->canReadRf($rf))
+                ->map(fn (InternalRf $rf) => ['id' => $rf->id, 'reference' => $rf->rf_number, 'kind' => 'internal_rf'])
+            : collect();
 
-        $checkouts = BoothCheckout::where('booth_id', $booth->id)->orderBy('created_at')->orderBy('id')->sharedLock()->get()
-            ->map(fn (BoothCheckout $co) => ['id' => $co->id, 'reference' => $co->reference, 'kind' => 'booth_checkout']);
+        $checkouts = $authority->allows('booth_checkouts.read')
+            ? BoothCheckout::where('booth_id', $booth->id)->orderBy('created_at')->orderBy('id')->sharedLock()->get()
+                ->map(fn (BoothCheckout $co) => ['id' => $co->id, 'reference' => $co->reference, 'kind' => 'booth_checkout'])
+            : collect();
 
-        $floats = BoothFloatMovement::where('booth_id', $booth->id)->orderBy('created_at')->orderBy('id')->sharedLock()->get()
-            ->map(fn (BoothFloatMovement $fl) => ['id' => $fl->id, 'reference' => null, 'kind' => 'booth_float_movement']);
+        $floats = $authority->allows('booth_remittances.read')
+            ? BoothFloatMovement::where('booth_id', $booth->id)->orderBy('created_at')->orderBy('id')->sharedLock()->get()
+                ->map(fn (BoothFloatMovement $fl) => ['id' => $fl->id, 'reference' => null, 'kind' => 'booth_float_movement'])
+            : collect();
 
         $items = $rfs->concat($checkouts)->concat($floats)->values()->all();
 
-        return SnapshotPage::response($request, $authority->chapter->id, 'booths.related', $selectors, $limit, $selectors['cursor'] ?? null, $items, (int) $booth->version)
+        return SnapshotPage::response($request, $authority->chapter->id, 'booths.related', ['booth_id' => $booth->id], $limit, $selectors['cursor'] ?? null, $items, (int) $booth->version)
             ->header('Cache-Control', 'no-store');
     }
 
@@ -450,7 +384,7 @@ final class BoothService
         $rows = BoothFloatMovement::where('booth_id', $booth->id)->orderBy('created_at')->orderBy('id')->sharedLock()->get();
         $items = $rows->map(fn (BoothFloatMovement $row) => $this->serializeFloat($row))->all();
 
-        return SnapshotPage::response($request, $authority->chapter->id, 'booths.floats', $selectors, $limit, $selectors['cursor'] ?? null, $items, (int) $booth->version)
+        return SnapshotPage::response($request, $authority->chapter->id, 'booths.floats', ['booth_id' => $booth->id], $limit, $selectors['cursor'] ?? null, $items, (int) $booth->version)
             ->header('Cache-Control', 'no-store');
     }
 
@@ -459,7 +393,7 @@ final class BoothService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $uuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['expected_booth_version', 'direction', 'amount_php', 'transferred_at']);
         $expectedVersion = $this->requirePositiveInt($raw['expected_booth_version'] ?? null, '/expected_booth_version');
@@ -486,11 +420,11 @@ final class BoothService
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $uuid, $actor, $expectedVersion, $direction, $amountPhp, $transferredAt): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_remittances.manage');
+
+            $booth = $this->lockBooth($chapterId, $uuid);
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);
             }
-
-            $booth = $this->lockBooth($chapterId, $uuid);
             $this->assertVersion($booth, $expectedVersion);
             if (! in_array($booth->status, ['approved', 'checked_out', 'trading', 'closing_in_progress'], true)) {
                 throw BoothSupport::conflict('invalid_transition', 'Booth cannot record float movements in its current state.', BoothSupport::serializeBooth($booth));
@@ -542,12 +476,12 @@ final class BoothService
     }
 
     /** @param callable(Booth, string, string, CarbonInterface, ?string): void $apply */
-    private function transition(Request $request, string $boothId, string $operation, string $dutyAction, bool $requiresReason, callable $apply): JsonResponse
+    private function transition(Request $request, string $boothId, string $operation, bool $requiresReason, callable $apply): JsonResponse
     {
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $uuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, $requiresReason ? ['expected_version', 'reason'] : ['expected_version']);
         $expectedVersion = $this->requirePositiveInt($raw['expected_version'] ?? null, '/expected_version');
@@ -560,13 +494,16 @@ final class BoothService
             return BoothSupport::replay($existing, $fingerprint);
         }
 
-        return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $uuid, $actor, $dutyAction, $expectedVersion, $reason, $apply): JsonResponse {
-            ChapterAuthority::forChapter($actor, $chapterId)->requireAction($dutyAction);
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
+        return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $uuid, $actor, $operation, $expectedVersion, $reason, $apply): JsonResponse {
+            $freshAuthority = ChapterAuthority::forChapter($actor, $chapterId);
+            if (! BoothSupport::allowsOperation($freshAuthority, $operation)) {
+                throw new ContractException(403, 'duty_denied', 'Current duty does not permit this action.');
             }
 
             $booth = $this->lockBooth($chapterId, $uuid);
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
+            }
             $this->assertVersion($booth, $expectedVersion);
             $now = now('UTC');
             $apply($booth, $chapterId, $actor->id, $now, $reason);
@@ -770,7 +707,7 @@ final class BoothService
 
     private function findBoothForRead(string $chapterId, string $boothId): Booth
     {
-        $uuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $booth = Booth::where('chapter_id', $chapterId)->whereKey($uuid)->sharedLock()->first();
         if (! $booth) {
             throw new ContractException(404, 'resource_not_found', 'Booth not found.');
@@ -840,13 +777,135 @@ final class BoothService
         ];
     }
 
-    /** @return list<string> */
-    private function eligibleFor(Booth $booth): array
+    /** @return array{chapter_id: string, filters: array<string, mixed>, limit: int, cursor: ?string, rows: Collection<int, Booth>, eligible_map: array<string, list<string>>, snapshot_version: int} */
+    private function filteredBooths(Request $request): array
     {
-        return match ($booth->status) {
-            'approved' => ['rf', 'checkout'],
-            'checked_out', 'trading' => ['rf', 'trading'],
-            default => [],
-        };
+        $authority = $request->attributes->get(ChapterAuthority::class);
+        $selectors = RepfInput::selectors($request, ['limit', 'cursor', 'status', 'event_id', 'q', 'eligible_for']);
+        $limit = BoothSupport::parseLimit($selectors['limit'] ?? null);
+        $status = $selectors['status'] ?? null;
+        $eventId = $selectors['event_id'] ?? null;
+        $search = BoothSupport::parseSearch($selectors['q'] ?? null);
+        $eligibleFor = $selectors['eligible_for'] ?? null;
+
+        if ($status !== null && ! in_array($status, BoothSupport::SETUP_BOOTH_STATUSES, true)) {
+            throw new ContractException(400, 'invalid_selector', 'Unsupported booth status selector.');
+        }
+        if ($eventId !== null && preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $eventId) !== 1) {
+            throw new ContractException(400, 'invalid_selector', 'Invalid event_id selector.');
+        }
+        if ($eligibleFor !== null && ! in_array($eligibleFor, self::ELIGIBLE_FOR, true)) {
+            throw new ContractException(400, 'invalid_selector', 'Invalid eligible_for selector.');
+        }
+
+        $chapterId = $authority->chapter->id;
+        $query = Booth::where('chapter_id', $chapterId)->orderBy('created_at')->orderBy('id');
+        if ($status !== null) {
+            $query->where('status', $status);
+        }
+        if ($eventId !== null) {
+            $query->where('event_id', $eventId);
+        }
+
+        $booths = $query->sharedLock()->get();
+        $events = DB::table('chapter_events')
+            ->where('chapter_id', $chapterId)
+            ->orderBy('id')
+            ->sharedLock()
+            ->get()
+            ->keyBy('id');
+        $postedCheckoutBoothIds = array_flip(
+            BoothCheckout::where('chapter_id', $chapterId)
+                ->where('status', 'posted')
+                ->orderBy('id')
+                ->sharedLock()
+                ->pluck('booth_id')
+                ->all(),
+        );
+        $now = now('UTC');
+        $policies = PolicyRecord::where('chapter_id', $chapterId)
+            ->whereIn('policy_code', ['booth_policy', 'reference_series', 'payment_accounts'])
+            ->orderBy('id')
+            ->sharedLock()
+            ->get()
+            ->sortByDesc('policy_version');
+        $gates = [
+            'booth_policy' => ChapterAuthority::policyBlocker($policies, 'booth_policy', 'FINANCE', 'BoothPolicyValue', at: $now) === null,
+            'issue_series' => ChapterAuthority::policyBlocker($policies, 'reference_series', 'CHAPTER_HEAD', 'IssueReferenceSeriesPolicyValue', at: $now) === null,
+            'or_series' => ChapterAuthority::policyBlocker($policies, 'reference_series', 'FINANCE', 'OrReferenceSeriesPolicyValue', at: $now) === null,
+            'payment_accounts' => ChapterAuthority::policyBlocker($policies, 'payment_accounts', 'FINANCE', 'PaymentAccountsPolicyValue', at: $now) === null,
+        ];
+
+        $actorId = $request->user()->id;
+        $eligibleMap = [];
+        $rows = $booths->filter(function (Booth $booth) use ($authority, $actorId, $events, $gates, $postedCheckoutBoothIds, $search, $eligibleFor, &$eligibleMap): bool {
+            $event = $events->get($booth->event_id);
+            $eligible = $this->eligibleFor($booth, $authority, $actorId, $event, $gates, $postedCheckoutBoothIds);
+            if ($eligibleFor !== null && ! in_array($eligibleFor, $eligible, true)) {
+                return false;
+            }
+            if ($search !== null) {
+                $haystack = strtolower(($booth->name ?? '').' '.($booth->reference ?? '').' '.($event->name ?? '').' '.($event->code ?? ''));
+                if (! str_contains($haystack, $search)) {
+                    return false;
+                }
+            }
+            $eligibleMap[$booth->id] = $eligible;
+
+            return true;
+        })->values();
+
+        return [
+            'chapter_id' => $chapterId,
+            'filters' => Arr::except($selectors, ['cursor', 'limit']),
+            'limit' => $limit,
+            'cursor' => $selectors['cursor'] ?? null,
+            'rows' => $rows,
+            'eligible_map' => $eligibleMap,
+            'snapshot_version' => max(1, (int) ($rows->max('version') ?? 1)),
+        ];
+    }
+
+    /**
+     * @param  array{booth_policy: bool, issue_series: bool, or_series: bool, payment_accounts: bool}  $gates
+     * @param  array<string, int>  $postedCheckoutBoothIds
+     * @return list<string>
+     */
+    private function eligibleFor(Booth $booth, ChapterAuthority $authority, string $actorId, ?object $event, array $gates, array $postedCheckoutBoothIds): array
+    {
+        if (! $event || ! in_array($event->status, ['planned', 'active'], true)) {
+            return [];
+        }
+        $matVersion = (int) $booth->material_version;
+        if (($booth->operational_approval_json['material_version'] ?? null) !== $matVersion
+            || ($booth->financial_approval_json['material_version'] ?? null) !== $matVersion) {
+            return [];
+        }
+
+        $out = [];
+        if (in_array($booth->status, ['approved', 'checked_out', 'trading'], true)
+            && $gates['booth_policy']
+            && ($authority->allows('rf.draft') || ($authority->allows('booths.manage') && $actorId === $booth->custodian_id))) {
+            $out[] = 'rf';
+        }
+        if ($booth->status === 'approved'
+            && $gates['booth_policy']
+            && $gates['issue_series']
+            && ($authority->allows('booth_checkouts.prepare')
+                || $authority->allows('booth_checkouts.post')
+                || ($authority->allows('booth_checkouts.acknowledge') && $actorId === $booth->custodian_id))) {
+            $out[] = 'checkout';
+        }
+        if (in_array($booth->status, ['checked_out', 'trading'], true)
+            && isset($postedCheckoutBoothIds[$booth->id])
+            && $gates['booth_policy']
+            && $gates['payment_accounts']
+            && $gates['or_series']
+            && $authority->allows('booth_sales.record')
+            && ($authority->allowsDuty('FINANCE') || $actorId === $booth->cashier_id)) {
+            $out[] = 'trading';
+        }
+
+        return $out;
     }
 }

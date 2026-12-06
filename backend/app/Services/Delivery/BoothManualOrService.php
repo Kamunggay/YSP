@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Delivery;
 
 use App\Exceptions\ContractException;
+use App\Http\Requests\OpeningDraftInput;
 use App\Http\Requests\RepfInput;
 use App\Models\ActionReceipt;
 use App\Models\Booth;
@@ -13,6 +14,7 @@ use App\Models\BoothManualOrBook;
 use App\Models\BoothManualOrSlip;
 use App\Models\BoothSale;
 use App\Models\BoothSaleLine;
+use App\Models\DutyGrant;
 use App\Models\EvidenceRecord;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
@@ -47,7 +49,7 @@ final class BoothManualOrService
         $books = BoothManualOrBook::with('slips')
             ->where('chapter_id', $booth->chapter_id)
             ->where('booth_id', $booth->id)
-            ->orderBy('allocated_at')
+            ->orderByDesc('allocated_at')
             ->orderBy('id')
             ->sharedLock()
             ->get();
@@ -55,7 +57,7 @@ final class BoothManualOrService
         $snapshotVersion = max(1, (int) ($books->max('version') ?? $booth->version));
         $items = $books->map(fn (BoothManualOrBook $b) => $this->serializeBook($b))->all();
 
-        return SnapshotPage::response($request, $authority->chapter->id, 'booth_manual_or_books.list', $selectors + ['booth_id' => $booth->id], $limit, $selectors['cursor'] ?? null, $items, $snapshotVersion)
+        return SnapshotPage::response($request, $authority->chapter->id, 'booth_manual_or_books.list', ['booth_id' => $booth->id], $limit, $selectors['cursor'] ?? null, $items, $snapshotVersion)
             ->header('Cache-Control', 'no-store');
     }
 
@@ -64,7 +66,7 @@ final class BoothManualOrService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $boothUuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $boothUuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
 
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['series_prefix', 'start_number', 'end_number', 'issued_to_user_id']);
@@ -95,13 +97,13 @@ final class BoothManualOrService
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $actor, $prefix, $start, $end, $issuedTo): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_manual_or.allocate');
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
             if (! $booth) {
                 throw new ContractException(404, 'resource_not_found', 'Booth not found.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
             if (! in_array($booth->status, ['approved', 'checked_out', 'trading', 'closing_in_progress'], true)) {
                 throw BoothSupport::conflict('invalid_transition', 'Booth cannot allocate manual OR booklets in its current status.');
@@ -120,6 +122,20 @@ final class BoothManualOrService
             $membership = $assignee?->memberships()->where('chapter_id', $chapterId)->current()->sharedLock()->first();
             if (! $assignee || ! in_array($assignee->status, ['active', 'enabled'], true) || ! $membership) {
                 throw BoothSupport::validationError('/issued_to_user_id', 'invalid_format', 'issued_to_user_id must hold an active chapter membership.');
+            }
+            $now = now('UTC');
+            $hasBoothDuty = DutyGrant::where('chapter_id', $chapterId)
+                ->where('user_id', $issuedTo)
+                ->whereIn('duty_code', ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE'])
+                ->where('status', 'active')
+                ->where('is_alternate', false)
+                ->orderBy('id')
+                ->sharedLock()
+                ->get()
+                ->contains(fn (DutyGrant $g): bool => ($g->valid_from === null || $g->valid_from <= $now)
+                    && ($g->valid_until === null || $g->valid_until > $now));
+            if (! $hasBoothDuty) {
+                throw BoothSupport::validationError('/issued_to_user_id', 'invalid_format', 'issued_to_user_id must hold an active BOOTH_CUSTODIAN, BOOTH_CASHIER, or FINANCE duty.');
             }
 
             // Serialize range checks by (chapter_id, series_prefix)
@@ -178,8 +194,8 @@ final class BoothManualOrService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $boothUuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
-        $bookUuid = BoothSupport::requireUuid($bookId, '/book_id', 'book identifier');
+        $boothUuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
+        $bookUuid = OpeningDraftInput::requireUuid($bookId, 'book identifier');
 
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['expected_version', 'manual_or_number', 'reason', 'evidence']);
@@ -200,26 +216,26 @@ final class BoothManualOrService
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $bookUuid, $actor, $expectedVersion, $slipNum, $reason, $evidenceBytes): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_manual_or.manage');
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
             $book = $booth ? BoothManualOrBook::where('chapter_id', $chapterId)->where('booth_id', $booth->id)->whereKey($bookUuid)->lockForUpdate()->first() : null;
             if (! $booth || ! $book) {
                 throw new ContractException(404, 'resource_not_found', 'Booth manual OR booklet not found.');
             }
-            $currentBook = $this->serializeBook($book->fresh('slips'));
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
+            }
+            $book->load('slips');
             if ((int) $book->version !== $expectedVersion) {
-                throw BoothSupport::conflict('version_conflict', 'Manual OR booklet version mismatch.', $currentBook);
+                throw BoothSupport::conflict('version_conflict', 'Manual OR booklet version mismatch.');
             }
             if (! in_array($book->status, ['open', 'missing_slips'], true)) {
-                throw BoothSupport::conflict('invalid_transition', 'Manual OR booklet is already reconciled.', $currentBook);
+                throw BoothSupport::conflict('invalid_transition', 'Manual OR booklet is already reconciled.');
             }
-            $this->assertSlipClaimable($book, $slipNum, $evidenceBytes, $currentBook);
+            $this->assertSlipClaimable($book, $slipNum, $evidenceBytes);
 
             $now = now('UTC');
-            $confirmationId = $this->bindManualOrSlipEvidence($chapterId, $booth, $book, $slipNum, $evidenceBytes, $actor->id, $now, $currentBook);
+            $confirmationId = $this->bindManualOrSlipEvidence($chapterId, $booth, $book, $slipNum, $evidenceBytes, $actor->id, $now);
 
             try {
                 BoothManualOrSlip::create([
@@ -239,7 +255,7 @@ final class BoothManualOrService
                     'recorded_at' => $now,
                 ]);
             } catch (UniqueConstraintViolationException) {
-                throw BoothSupport::conflict('duplicate_manual_or_reference', 'Manual OR slip or evidence version was already claimed.', $currentBook);
+                throw BoothSupport::conflict('duplicate_manual_or_reference', 'Manual OR slip or evidence version was already claimed.');
             }
 
             $book->version += 1;
@@ -265,8 +281,8 @@ final class BoothManualOrService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $boothUuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
-        $bookUuid = BoothSupport::requireUuid($bookId, '/book_id', 'book identifier');
+        $boothUuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
+        $bookUuid = OpeningDraftInput::requireUuid($bookId, 'book identifier');
 
         $raw = $request->all();
         $action = $raw['action'] ?? null;
@@ -315,26 +331,25 @@ final class BoothManualOrService
             if ($action === 'resolve_missing' && ! $authority->allowsDuty('FINANCE')) {
                 throw new ContractException(403, 'duty_denied', 'Only Finance may resolve missing manual OR numbers.');
             }
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
             $book = $booth ? BoothManualOrBook::where('chapter_id', $chapterId)->where('booth_id', $booth->id)->whereKey($bookUuid)->lockForUpdate()->first() : null;
             if (! $booth || ! $book) {
                 throw new ContractException(404, 'resource_not_found', 'Booth manual OR booklet not found.');
             }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
+            }
             $book->load('slips');
-            $currentBook = $this->serializeBook($book);
             if ((int) $book->version !== (int) $raw['expected_version']) {
-                throw BoothSupport::conflict('version_conflict', 'Manual OR booklet version mismatch.', $currentBook);
+                throw BoothSupport::conflict('version_conflict', 'Manual OR booklet version mismatch.');
             }
 
             $now = now('UTC');
 
             if ($action === 'verify_tail') {
                 if ($book->status !== 'open') {
-                    throw BoothSupport::conflict('invalid_transition', 'Tail verification is only permitted on open booklets.', $currentBook);
+                    throw BoothSupport::conflict('invalid_transition', 'Tail verification is only permitted on open booklets.');
                 }
                 $involvedActors = array_merge([$book->allocated_by, $book->issued_to_user_id], $book->slips->pluck('actor_id')->all());
                 if (in_array($actor->id, $involvedActors, true)) {
@@ -345,12 +360,12 @@ final class BoothManualOrService
                 $allUsed = (bool) $tail['all_used'];
                 $firstUnused = $tail['first_unused_number'];
                 if (! $allUsed && ($firstUnused < $book->start_number || $firstUnused > $book->end_number)) {
-                    throw BoothSupport::conflict('manual_or_out_of_range', 'first_unused_number is outside booklet bounds.', $currentBook);
+                    throw BoothSupport::conflict('manual_or_out_of_range', 'first_unused_number is outside booklet bounds.');
                 }
                 if (! $allUsed) {
                     $tailClaimed = $book->slips->contains(fn (BoothManualOrSlip $s) => (int) $s->manual_or_number >= $firstUnused);
                     if ($tailClaimed) {
-                        throw BoothSupport::conflict('duplicate_manual_or_reference', 'Returned unused tail contains already used or voided receipts.', $currentBook);
+                        throw BoothSupport::conflict('duplicate_manual_or_reference', 'Returned unused tail contains already used or voided receipts.');
                     }
                 }
 
@@ -365,18 +380,18 @@ final class BoothManualOrService
                 $book->save();
             } else {
                 if ($book->status !== 'missing_slips') {
-                    throw BoothSupport::conflict('invalid_transition', 'resolve_missing is only permitted when missing slips exist.', $currentBook);
+                    throw BoothSupport::conflict('invalid_transition', 'resolve_missing is only permitted when missing slips exist.');
                 }
                 $slipNum = (int) $raw['manual_or_number'];
                 $missing = $this->computeMissingNumbers($book);
                 if (! in_array($slipNum, $missing, true)) {
-                    throw BoothSupport::conflict('invalid_transition', 'Requested manual OR number is not in missing_numbers.', $currentBook);
+                    throw BoothSupport::conflict('invalid_transition', 'Requested manual OR number is not in missing_numbers.');
                 }
                 $evidenceBytes = $raw['evidence'];
                 if (BoothManualOrSlip::where('evidence_version_id', $evidenceBytes['version_id'])->lockForUpdate()->exists()) {
-                    throw BoothSupport::conflict('evidence_mismatch', 'Evidence version has already been bound to another slip.', $currentBook);
+                    throw BoothSupport::conflict('evidence_mismatch', 'Evidence version has already been bound to another slip.');
                 }
-                $confirmationId = $this->bindManualOrSlipEvidence($chapterId, $booth, $book, $slipNum, $evidenceBytes, $actor->id, $now, $currentBook);
+                $confirmationId = $this->bindManualOrSlipEvidence($chapterId, $booth, $book, $slipNum, $evidenceBytes, $actor->id, $now);
 
                 try {
                     BoothManualOrSlip::create([
@@ -396,7 +411,7 @@ final class BoothManualOrService
                         'recorded_at' => $now,
                     ]);
                 } catch (UniqueConstraintViolationException) {
-                    throw BoothSupport::conflict('duplicate_manual_or_reference', 'Manual OR slip or evidence version was already claimed.', $currentBook);
+                    throw BoothSupport::conflict('duplicate_manual_or_reference', 'Manual OR slip or evidence version was already claimed.');
                 }
 
                 $book->load('slips');
@@ -421,7 +436,7 @@ final class BoothManualOrService
         $actionKey = BoothSupport::requireActionKey($request);
         $actor = $request->user();
         $chapterId = $request->attributes->get(ChapterAuthority::class)->chapter->id;
-        $boothUuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $boothUuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
 
         $raw = $request->all();
         BoothSupport::rejectUnexpectedFields($raw, ['lines', 'payment', 'manual_or_book_id', 'manual_or_number', 'original_sold_at', 'evidence']);
@@ -440,14 +455,14 @@ final class BoothManualOrService
 
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $bookId, $actor, $salePayload, $slipNum, $originalSoldAt, $evidenceBytes): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_manual_or.record_sale');
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
             $book = $booth ? BoothManualOrBook::where('chapter_id', $chapterId)->where('booth_id', $booth->id)->whereKey($bookId)->lockForUpdate()->first() : null;
             if (! $booth || ! $book) {
                 throw new ContractException(404, 'resource_not_found', 'Booth or manual OR booklet not found.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
             if (! in_array($booth->status, ['checked_out', 'trading', 'closing_in_progress'], true)
                 || ($booth->operational_approval_json['material_version'] ?? null) !== (int) $booth->material_version
@@ -462,6 +477,9 @@ final class BoothManualOrService
             if ($originalSoldAt > $now) {
                 throw BoothSupport::validationError('/original_sold_at', 'invalid_format', 'original_sold_at cannot be in the future.');
             }
+            if ($originalSoldAt->lt($booth->opens_at) || $originalSoldAt->gt($booth->closes_at)) {
+                throw BoothSupport::validationError('/original_sold_at', 'invalid_format', 'original_sold_at must fall within the booth trading window.');
+            }
 
             BoothSupport::requireBoothPolicy($chapterId);
             $accountsPolicy = BoothSupport::requirePaymentAccountsPolicy($chapterId);
@@ -470,13 +488,13 @@ final class BoothManualOrService
                 throw BoothSupport::conflict('invalid_transition', 'Manual OR booklet cannot record sales after reconciliation.');
             }
             $book->load('slips');
-            $this->assertSlipClaimable($book, $slipNum, $evidenceBytes, null);
+            $this->assertSlipClaimable($book, $slipNum, $evidenceBytes);
 
             $priced = $this->sales->priceAndValidateLines($chapterId, $booth, $salePayload['lines']);
             $saleId = (string) Str::uuid();
             $paymentJson = $this->sales->verifyAndClaimPayment($chapterId, $saleId, $salePayload['payment'], $priced['total_php'], $accountsPolicy, $actor->id, $now);
 
-            $confirmationId = $this->bindManualOrSlipEvidence($chapterId, $booth, $book, $slipNum, $evidenceBytes, $actor->id, $now, null);
+            $confirmationId = $this->bindManualOrSlipEvidence($chapterId, $booth, $book, $slipNum, $evidenceBytes, $actor->id, $now);
             $receiptRef = "{$book->series_prefix}-{$slipNum}";
             $invResult = $this->inventory->execute($booth, $saleId, $priced['lines'], $actor->id, $now, $receiptRef);
 
@@ -539,6 +557,10 @@ final class BoothManualOrService
             }
 
             $book->version += 1;
+            $book->load('slips');
+            if ($book->status === 'missing_slips' && $this->computeMissingNumbers($book) === []) {
+                $book->status = 'reconciled';
+            }
             $book->save();
 
             if ($booth->status === 'checked_out') {
@@ -557,24 +579,24 @@ final class BoothManualOrService
         });
     }
 
-    private function assertSlipClaimable(BoothManualOrBook $book, int $slipNum, array $evidenceBytes, ?array $current): void
+    private function assertSlipClaimable(BoothManualOrBook $book, int $slipNum, array $evidenceBytes): void
     {
         if ($slipNum < (int) $book->start_number || $slipNum > (int) $book->end_number) {
-            throw BoothSupport::conflict('manual_or_out_of_range', 'Manual OR number is outside booklet bounds.', $current);
+            throw BoothSupport::conflict('manual_or_out_of_range', 'Manual OR number is outside booklet bounds.');
         }
 
         $tail = $book->reconciliation_json['tail'] ?? null;
         if (is_array($tail) && ($tail['all_used'] === false) && is_int($tail['first_unused_number'] ?? null) && $slipNum >= $tail['first_unused_number']) {
-            throw BoothSupport::conflict('duplicate_manual_or_reference', 'Manual OR number lies within the verified unused tail.', $current);
+            throw BoothSupport::conflict('duplicate_manual_or_reference', 'Manual OR number lies within the verified unused tail.');
         }
 
         $exists = $book->slips->contains(fn (BoothManualOrSlip $s) => (int) $s->manual_or_number === $slipNum);
         if ($exists) {
-            throw BoothSupport::conflict('duplicate_manual_or_reference', 'Manual OR number has already been claimed.', $current);
+            throw BoothSupport::conflict('duplicate_manual_or_reference', 'Manual OR number has already been claimed.');
         }
 
         if (BoothManualOrSlip::where('evidence_version_id', $evidenceBytes['version_id'])->lockForUpdate()->exists()) {
-            throw BoothSupport::conflict('evidence_mismatch', 'Evidence version has already been bound to another slip.', $current);
+            throw BoothSupport::conflict('evidence_mismatch', 'Evidence version has already been bound to another slip.');
         }
     }
 
@@ -586,14 +608,20 @@ final class BoothManualOrService
         array $evidenceBytes,
         string $actorId,
         CarbonInterface $now,
-        ?array $current,
     ): string {
-        $this->evidence->verifyCurrentBytes(
-            $chapterId,
-            $evidenceBytes,
-            'booth_manual_or',
-            fn (EvidenceRecord $r): bool => $r->record_id === $book->id,
-        );
+        try {
+            $this->evidence->verifyCurrentBytes(
+                $chapterId,
+                $evidenceBytes,
+                'booth_manual_or',
+                fn (EvidenceRecord $r): bool => $r->record_id === $book->id,
+            );
+        } catch (ContractException $e) {
+            if ($e->statusCode === 409) {
+                throw BoothSupport::conflict($e->errorCode, $e->getMessage());
+            }
+            throw $e;
+        }
 
         $material = [
             'chapter_id' => $chapterId,
@@ -616,7 +644,7 @@ final class BoothManualOrService
             null,
             $actorId,
             BoothSupport::formatUtc($now),
-            $current,
+            null,
         );
 
         return $binding->id;
@@ -715,7 +743,7 @@ final class BoothManualOrService
 
     private function findBooth(string $chapterId, string $boothId): Booth
     {
-        $uuid = BoothSupport::requireUuid($boothId, '/booth_id', 'booth identifier');
+        $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $booth = Booth::where('chapter_id', $chapterId)->whereKey($uuid)->sharedLock()->first();
         if (! $booth) {
             throw new ContractException(404, 'resource_not_found', 'Booth not found.');

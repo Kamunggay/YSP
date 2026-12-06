@@ -98,8 +98,20 @@ final class PrepareBoothCheckoutInventoryParticipant
             ->lockForUpdate()
             ->get();
 
-        // 5. Lock STOCKROOM USABLE lots & active holds
-        $lotIds = $checkoutLines->pluck('lot_id')->unique()->sort()->values()->all();
+        // 5. Lock STOCKROOM USABLE lots & active holds across all target ranges
+        $lotIds = [];
+        foreach ($checkoutLines as $line) {
+            if ($line->lot_id) {
+                $lotIds[] = (string) $line->lot_id;
+            }
+            foreach (is_array($line->ranges_json) ? $line->ranges_json : [] as $range) {
+                if (is_string($range['stock_lot_id'] ?? null)) {
+                    $lotIds[] = $range['stock_lot_id'];
+                }
+            }
+        }
+        $lotIds = array_values(array_unique($lotIds));
+        sort($lotIds);
         StockHold::where('chapter_id', $chapterId)->where('status', 'active')->orderBy('id')->lockForUpdate()->get();
         $activeHoldRanges = StockHoldRange::where('chapter_id', $chapterId)
             ->whereIn('lot_id', $lotIds)
@@ -116,7 +128,7 @@ final class PrepareBoothCheckoutInventoryParticipant
         $consumedByRfLine = [];
         $postingMovements = [];
         $sourceMetadataByDestLotCode = [];
-        $materialLines = collect($checkout->material_json['lines'] ?? []);
+        $movementRecords = [];
 
         foreach ($checkoutLines as $line) {
             /** @var StockReservation|null $res */
@@ -126,46 +138,52 @@ final class PrepareBoothCheckoutInventoryParticipant
                 throw BoothSupport::conflict('reservation_conflict', 'RF reservation changed before booth checkout posting.');
             }
 
-            /** @var InventoryLot|null $lot */
-            $lot = $lots->get($line->lot_id);
-            if (! $lot || strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
-                throw BoothSupport::conflict('reservation_ineligible', 'Source stockroom lot is no longer usable.');
-            }
-
-            $restrictionState = $this->eligibility->restrictionState(
-                $lot,
-                $lot->restrictions_json,
-                false,
-                'booth_custody',
-                $now,
-                $rf,
-                $rf->requesting_unit_id,
-                $booth->event_id,
-                $rf->needed_at,
-            );
-            if (! in_array($restrictionState, ['unrestricted', 'bounded'], true)) {
-                throw BoothSupport::conflict('reservation_ineligible', 'Source stock lot restrictions exclude this booth event.');
-            }
-
             $resAllocs = $allocations->where('reservation_id', $res->id);
             $qtyTotal = BcMath::str((string) $line->actual_quantity);
             $ranges = is_array($line->ranges_json) ? $line->ranges_json : [];
-            $matLine = $materialLines->firstWhere('reservation_id', $line->reservation_id);
-            $matRanges = is_array($matLine['ranges'] ?? null) ? $matLine['ranges'] : [];
+            $variant = CatalogueVariant::whereKey($line->variant_id)->first();
+            $qtyByLot = [];
+            $cleanRangesByLot = [];
+            $validatedLotIds = [];
 
-            foreach ($ranges as $idx => $range) {
+            foreach ($ranges as $range) {
+                $targetLotId = (string) ($range['stock_lot_id'] ?? $line->lot_id);
+                /** @var InventoryLot|null $lot */
+                $lot = $lots->get($targetLotId);
+                if (! $lot || strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
+                    throw BoothSupport::conflict('reservation_ineligible', 'Source stockroom lot is no longer usable.');
+                }
+
+                if (! isset($validatedLotIds[$lot->id])) {
+                    $restrictionState = $this->eligibility->restrictionState(
+                        $lot,
+                        $lot->restrictions_json,
+                        false,
+                        'booth_custody',
+                        $now,
+                        $rf,
+                        $rf->requesting_unit_id,
+                        $booth->event_id,
+                        $rf->needed_at,
+                    );
+                    if (! in_array($restrictionState, ['unrestricted', 'bounded'], true)) {
+                        throw BoothSupport::conflict('reservation_ineligible', 'Source stock lot restrictions exclude this booth event.');
+                    }
+                    $validatedLotIds[$lot->id] = true;
+                }
+
+                if (isset($range['expected_stock_version'])
+                    && (int) $range['expected_stock_version'] !== (int) $lot->stock_version) {
+                    throw BoothSupport::conflict('version_conflict', 'Source stock lot version changed since checkout preparation.');
+                }
+                if (isset($range['expected_lot_material_version'])
+                    && (int) $range['expected_lot_material_version'] !== (int) $lot->material_version) {
+                    throw BoothSupport::conflict('material_version_conflict', 'Source stock lot material version changed since checkout preparation.');
+                }
+
                 $segId = (string) ($range['basis_segment_id'] ?? $lot->basis_segment_id ?? $lot->id);
                 $offset = BcMath::str((string) ($range['offset_quantity'] ?? '0'));
                 $qty = BcMath::str((string) ($range['quantity'] ?? '0'));
-
-                if (isset($matRanges[$idx]['expected_stock_version'])
-                    && (int) $matRanges[$idx]['expected_stock_version'] !== (int) $lot->stock_version) {
-                    throw BoothSupport::conflict('version_conflict', 'Source stock lot version changed since checkout preparation.');
-                }
-                if (isset($matRanges[$idx]['expected_lot_material_version'])
-                    && (int) $matRanges[$idx]['expected_lot_material_version'] !== (int) $lot->material_version) {
-                    throw BoothSupport::conflict('material_version_conflict', 'Source stock lot material version changed since checkout preparation.');
-                }
 
                 foreach ($activeHoldRanges->where('lot_id', $lot->id) as $hr) {
                     if (BcMath::intervalsOverlap($offset, $qty, $hr->offset_quantity, $hr->quantity)) {
@@ -186,6 +204,15 @@ final class PrepareBoothCheckoutInventoryParticipant
                         throw BoothSupport::conflict('reservation_conflict', 'Checkout range is no longer held by active RF reservation.');
                     }
                 }
+
+                $qtyScale = (int) ($variant?->quantity_scale ?? $lot->quantity_scale ?? 0);
+                $qtyByLot[$lot->id] = BcMath::add($qtyByLot[$lot->id] ?? '0', $qty, $qtyScale);
+                $cleanRangesByLot[$lot->id][] = [
+                    'stock_lot_id' => $lot->id,
+                    'basis_segment_id' => $segId,
+                    'offset_quantity' => $offset,
+                    'quantity' => $qty,
+                ];
             }
 
             $res->active_quantity = BcMath::sub($res->active_quantity ?? $res->quantity, $qtyTotal);
@@ -211,42 +238,53 @@ final class PrepareBoothCheckoutInventoryParticipant
 
             $consumedByRfLine[$line->rf_line_id] = BcMath::add($consumedByRfLine[$line->rf_line_id] ?? '0', $qtyTotal);
 
-            $variant = CatalogueVariant::whereKey($line->variant_id)->first();
-            $qtyScale = (int) ($variant?->quantity_scale ?? $lot->quantity_scale ?? 0);
-            $destLotCode = substr($lot->lot_code ?: 'DEFAULT', 0, 32).'#BTH-'.substr($checkout->id, 0, 8).'-'.substr($lot->id, 0, 8);
+            foreach ($qtyByLot as $targetLotId => $lotQty) {
+                /** @var InventoryLot $targetLot */
+                $targetLot = $lots->get($targetLotId);
+                $qtyScale = (int) ($variant?->quantity_scale ?? $targetLot->quantity_scale ?? 0);
+                $formattedLotQty = BcMath::format($lotQty, $qtyScale);
+                $destLotCode = substr($targetLot->lot_code ?: 'DEFAULT', 0, 32).'#BTH-'.substr($checkout->id, 0, 8).'-'.substr($targetLot->id, 0, 8);
 
-            $postingMovements[] = [
-                'lot_id' => $lot->id,
-                'variant_id' => $line->variant_id,
-                'unit_id' => $line->unit_id,
-                'location_id' => $lot->location_id,
-                'condition' => 'USABLE',
-                'custody' => 'STOCKROOM',
-                'lot_code' => $lot->lot_code,
-                'quantity' => '-'.BcMath::format($qtyTotal, $qtyScale),
-            ];
-            $postingMovements[] = [
-                'variant_id' => $line->variant_id,
-                'unit_id' => $line->unit_id,
-                'location_id' => $booth->location_id,
-                'condition' => 'USABLE',
-                'custody' => 'BOOTH',
-                'custodian_user_id' => $booth->custodian_id,
-                'lot_code' => $destLotCode,
-                'basis_segment_id' => $lot->basis_segment_id ?? $lot->id,
-                'quantity_scale' => $qtyScale,
-                'segments' => [[
-                    'basis_segment_id' => $lot->basis_segment_id ?? $lot->id,
-                    'offset_quantity' => '0',
-                    'quantity' => BcMath::format($qtyTotal, $qtyScale),
-                    'restrictions' => $lot->restrictions_json,
-                ]],
-                'source_type' => 'BOOTH_CHECKOUT',
-                'source_id' => $checkout->id,
-                'source_reference' => $checkout->reference,
-                'quantity' => BcMath::format($qtyTotal, $qtyScale),
-            ];
-            $sourceMetadataByDestLotCode[$destLotCode] = $lot;
+                $postingMovements[] = [
+                    'lot_id' => $targetLot->id,
+                    'variant_id' => $line->variant_id,
+                    'unit_id' => $line->unit_id,
+                    'location_id' => $targetLot->location_id,
+                    'condition' => 'USABLE',
+                    'custody' => 'STOCKROOM',
+                    'lot_code' => $targetLot->lot_code,
+                    'quantity' => '-'.$formattedLotQty,
+                ];
+                $postingMovements[] = [
+                    'variant_id' => $line->variant_id,
+                    'unit_id' => $line->unit_id,
+                    'location_id' => $booth->location_id,
+                    'condition' => 'USABLE',
+                    'custody' => 'BOOTH',
+                    'custodian_user_id' => $booth->custodian_id,
+                    'lot_code' => $destLotCode,
+                    'basis_segment_id' => $targetLot->basis_segment_id ?? $targetLot->id,
+                    'quantity_scale' => $qtyScale,
+                    'segments' => [[
+                        'basis_segment_id' => $targetLot->basis_segment_id ?? $targetLot->id,
+                        'offset_quantity' => '0',
+                        'quantity' => $formattedLotQty,
+                        'restrictions' => $targetLot->restrictions_json,
+                    ]],
+                    'source_type' => 'BOOTH_CHECKOUT',
+                    'source_id' => $checkout->id,
+                    'source_reference' => $checkout->reference,
+                    'quantity' => $formattedLotQty,
+                ];
+                $sourceMetadataByDestLotCode[$destLotCode] = $targetLot;
+                $movementRecords[] = [
+                    'line' => $line,
+                    'lot' => $targetLot,
+                    'dest_lot_code' => $destLotCode,
+                    'qty' => $formattedLotQty,
+                    'ranges' => $cleanRangesByLot[$targetLotId],
+                ];
+            }
         }
 
         // Update RF demand progress
@@ -321,11 +359,12 @@ final class PrepareBoothCheckoutInventoryParticipant
             }
         }
 
-        foreach ($checkoutLines as $line) {
-            $sourceLot = $lots->get($line->lot_id);
-            $destLotCode = substr($sourceLot->lot_code ?: 'DEFAULT', 0, 32).'#BTH-'.substr($checkout->id, 0, 8).'-'.substr($sourceLot->id, 0, 8);
-            $destLot = $destLots->get($destLotCode);
-            $qtyFormatted = BcMath::format((string) $line->actual_quantity, (int) ($sourceLot->quantity_scale ?? 0));
+        foreach ($movementRecords as $rec) {
+            $line = $rec['line'];
+            $sourceLot = $rec['lot'];
+            $destLot = $destLots->get($rec['dest_lot_code']);
+            $qtyFormatted = $rec['qty'];
+            $cleanRanges = $rec['ranges'];
 
             BoothCheckoutMovement::create([
                 'id' => (string) Str::uuid(),
@@ -333,10 +372,10 @@ final class PrepareBoothCheckoutInventoryParticipant
                 'checkout_id' => $checkout->id,
                 'booth_id' => $booth->id,
                 'reservation_id' => $line->reservation_id,
-                'lot_id' => $line->lot_id,
-                'target_lot_id' => $destLot?->id ?? $line->lot_id,
+                'lot_id' => $sourceLot->id,
+                'target_lot_id' => $destLot?->id ?? $sourceLot->id,
                 'reservation_material_version' => (int) $line->reservation_material_version,
-                'ranges_json' => $line->ranges_json,
+                'ranges_json' => $cleanRanges,
                 'actual_quantity' => $qtyFormatted,
                 'from_custody' => 'STOCKROOM',
                 'to_custody' => 'BOOTH',
@@ -347,9 +386,9 @@ final class PrepareBoothCheckoutInventoryParticipant
 
             $movementsOut[] = [
                 'reservation_id' => $line->reservation_id,
-                'lot_id' => $line->lot_id,
+                'lot_id' => $sourceLot->id,
                 'reservation_material_version' => (int) $line->reservation_material_version,
-                'ranges' => $line->ranges_json,
+                'ranges' => $cleanRanges,
                 'actual_quantity' => $qtyFormatted,
                 'from_custody' => 'STOCKROOM',
                 'to_custody' => 'BOOTH',

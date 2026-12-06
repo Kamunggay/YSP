@@ -20,6 +20,7 @@ class InternalRf extends Model
         'requester_user_id',
         'requesting_unit_id',
         'event_id',
+        'booth_id',
         'purpose',
         'justification',
         'needed_at',

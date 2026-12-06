@@ -21,15 +21,22 @@ class EnforceStageOneAction
     public function handle(Request $request, Closure $next, string ...$actions): Response
     {
         $authority = $request->attributes->get(ChapterAuthority::class);
+        $flatActions = [];
         foreach ($actions as $action) {
-            if (! array_intersect($authority->duties(), ChapterAuthority::dutiesForAction($action))) {
+            $alts = explode('|', $action);
+            $allowedDuties = [];
+            foreach ($alts as $alt) {
+                $allowedDuties = array_merge($allowedDuties, ChapterAuthority::dutiesForAction($alt));
+                $flatActions[] = $alt;
+            }
+            if (! array_intersect($authority->duties(), $allowedDuties)) {
                 throw new ContractException(403, 'duty_denied', 'Current duty does not permit this action.');
             }
         }
 
         $authority->lockPoliciesFor($request->isMethodSafe()
-            ? array_intersect($actions, ['replenishment.read', 'allocation_queue.read', 'payment_accounts.read'])
-            : $actions);
+            ? array_intersect($flatActions, ['replenishment.read', 'allocation_queue.read', 'payment_accounts.read'])
+            : $flatActions);
 
         if ($request->routeIs('paper-evidence.*')) {
             $this->authorizeEvidenceTarget($request, $authority, $actions);
@@ -67,6 +74,15 @@ class EnforceStageOneAction
         $receipt = $request->isMethod('GET') && $request->is('*/internal-rfs/operation-results', '*/internal-rfs/operation-results/*', '*/actual-issue-operations/*', '*/reservation-operations/*', '*/opening-actions/*');
         if (! $rfList && ! $candidateList && ! $receipt) {
             foreach ($actions as $action) {
+                if (str_contains($action, '|')) {
+                    $permitted = collect(explode('|', $action))
+                        ->contains(fn (string $alt): bool => $authority->allows($alt, $rf?->requesting_unit_id));
+                    if (! $permitted) {
+                        throw new ContractException(403, 'duty_denied', 'Current duty does not permit this action.');
+                    }
+
+                    continue;
+                }
                 if (in_array($action, ['ipc.authorize', 'alerts.read', 'allocation_queue.read'], true) || ($action === 'rf.draft' && ! $rf) || ($action === 'rf.read' && $rf)) {
                     continue;
                 }

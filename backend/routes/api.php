@@ -496,7 +496,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/booths/{booth_id}/submit', [BoothController::class, 'submit'])->name('submitBooth')->middleware('stage-one.action:booths.manage');
     Route::post('/booths/{booth_id}/approve-operational', [BoothController::class, 'approveOperational'])->name('approveBoothOperational')->middleware('stage-one.action:booths.approve_operational');
     Route::post('/booths/{booth_id}/approve-financial', [BoothController::class, 'approveFinancial'])->name('approveBoothFinancial')->middleware('stage-one.action:booths.approve_financial');
-    Route::post('/booths/{booth_id}/return', [BoothController::class, 'returnForRevision'])->name('returnBoothForRevision')->middleware('stage-one.action:booths.approve_operational');
+    Route::post('/booths/{booth_id}/return', [BoothController::class, 'returnForRevision'])->name('returnBoothForRevision')->middleware('stage-one.action:booths.approve_operational|booths.approve_financial');
     Route::post('/booths/{booth_id}/revise', [BoothController::class, 'revise'])->name('reviseBooth')->middleware('stage-one.action:booths.manage');
     Route::post('/booths/{booth_id}/cancel', [BoothController::class, 'cancel'])->name('cancelBooth')->middleware('stage-one.action:booths.manage');
     Route::post('/booths/{booth_id}/float-movements', [BoothController::class, 'recordFloatMovement'])->name('recordBoothFloatMovement')->middleware('stage-one.action:booth_remittances.manage');
