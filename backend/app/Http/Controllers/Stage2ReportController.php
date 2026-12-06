@@ -8,6 +8,7 @@ use App\Services\Authority\ChapterAuthority;
 use App\Services\Inventory\InventoryReport;
 use App\Services\Procurement\ProcurementReport;
 use App\Services\Receiving\ControlReport;
+use App\Services\Shared\PrintableHtmlResponse;
 use App\Services\Shared\SnapshotPage;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -25,7 +26,7 @@ final class Stage2ReportController
         [$sections, $totals, $labels] = match ($kind) {
             'inventory' => app(InventoryReport::class)->build($chapterId, $filters, $now),
             'procurement' => app(ProcurementReport::class)->build($chapterId, $filters, $now),
-            'control' => app(ControlReport::class)->build($chapterId, $filters, $now),
+            'control' => app(ControlReport::class)->build($chapterId, $filters, $now, $authority),
         };
         $metadata = [
             'report_kind' => $kind,
@@ -37,11 +38,9 @@ final class Stage2ReportController
             'filters' => $filters,
         ];
         if ($print) {
-            return response()->view('reports.stage2', compact('metadata', 'sections', 'totals', 'labels'), 200, [
-                'Cache-Control' => 'no-store',
-                'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-                'X-Content-Type-Options' => 'nosniff',
-            ]);
+            return $kind === 'control'
+                ? PrintableHtmlResponse::report($metadata, $sections, $totals, $labels)
+                : PrintableHtmlResponse::view('reports.stage2', compact('metadata', 'sections', 'totals', 'labels'));
         }
 
         return response()->json(['metadata' => $metadata, ...$labels, 'totals' => $totals]
