@@ -39,14 +39,14 @@ final class AdjSupport
         ?ChapterAuthority $authority = null,
         array $adjOperationalPolicy = [],
     ): array {
-        $preparer = User::whereKey($adj->prepared_by)->first(['id', 'display_name']);
+        $preparer = User::whereKey($adj->prepared_by)->first(['id', 'name']);
         $approvals = $adj->approvals()->orderBy('approved_at')->orderBy('id')->get()->map(function ($app): array {
-            $actor = User::whereKey($app->actor_user_id)->first(['id', 'display_name']);
+            $actor = User::whereKey($app->actor_user_id)->first(['id', 'name']);
 
             return [
                 'slot' => $app->slot,
                 'actor_user_id' => $app->actor_user_id,
-                'actor_display_name' => $actor?->display_name ?? 'Officer',
+                'actor_display_name' => $actor?->name ?? 'Officer',
                 'duty' => $app->duty,
                 'material_version' => (int) $app->material_version,
                 'approved_at' => BoothSupport::formatUtc($app->approved_at),
@@ -91,7 +91,7 @@ final class AdjSupport
             'material_version' => (int) $adj->material_version,
             'prepared_by' => [
                 'user_id' => $adj->prepared_by,
-                'display_name' => $preparer?->display_name ?? 'Officer',
+                'display_name' => $preparer?->name ?? 'Officer',
             ],
             'affected_custodian_user_ids' => array_values($adj->affected_custodian_user_ids_json ?? []),
             'approval_route' => $route,

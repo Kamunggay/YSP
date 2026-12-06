@@ -283,7 +283,7 @@ final class BoothReturnService
             }
 
             $returnId = (string) Str::uuid();
-            $reference = $this->sequences->nextReference($chapterId, 'IS_AR', $actor->id);
+            $reference = $this->sequences->nextReference($chapterId, 'IS_AR', requireApprovedPolicy: true)['reference'];
             $material = [
                 'chapter_id' => $chapterId,
                 'booth_id' => $booth->id,
@@ -587,8 +587,8 @@ final class BoothReturnService
         $now = now();
         $member = ChapterMembership::where('chapter_id', $chapterId)
             ->where('user_id', $userId)
-            ->where('status', 'active')
-            ->whereHas('user', fn ($q) => $q->where('status', 'active'))
+            ->current()
+            ->whereHas('user', fn ($q) => $q->whereIn('status', ['active', 'enabled']))
             ->sharedLock()
             ->first();
         if (! $member) {

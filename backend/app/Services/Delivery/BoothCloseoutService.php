@@ -387,10 +387,14 @@ final class BoothCloseoutService
                 if ($rf->closed_at === null) {
                     $totalCanceled = '0';
                     foreach ($rf->lines as $rfLine) {
-                        $rem = BcMath::str((string) $rfLine->remaining_quantity);
+                        $rem = BcMath::sub(
+                            BcMath::sub((string) $rfLine->approved_quantity, (string) $rfLine->issued_quantity),
+                            (string) $rfLine->canceled_quantity,
+                        );
                         if (BcMath::isPositive($rem)) {
                             $rfLine->canceled_quantity = BcMath::add((string) $rfLine->canceled_quantity, $rem);
-                            $rfLine->remaining_quantity = '0';
+                            $rfLine->reserved_quantity = '0';
+                            $rfLine->blocked_reserved_quantity = '0';
                             $rfLine->save();
                         }
                         $totalCanceled = BcMath::add($totalCanceled, (string) $rfLine->canceled_quantity);

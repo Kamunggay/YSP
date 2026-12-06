@@ -295,7 +295,7 @@ final class Stage3FinanceInput
         }
     }
 
-    private static function parseManilaDate(string $value): ?CarbonImmutable
+    public static function parseManilaDate(string $value): ?CarbonImmutable
     {
         if (! preg_match('/\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/', $value, $parts)
             || ! checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {

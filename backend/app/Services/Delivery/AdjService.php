@@ -9,6 +9,7 @@ use App\Http\Requests\OpeningDraftInput;
 use App\Http\Requests\RepfInput;
 use App\Models\ActionReceipt;
 use App\Models\Adj;
+use App\Models\AdjApproval;
 use App\Models\AdjHistory;
 use App\Models\Booth;
 use App\Models\BoothCount;
@@ -293,7 +294,7 @@ final class AdjService
 
             $now = now('UTC');
             if ($adj->reference_number === null) {
-                $adj->reference_number = $this->sequences->nextReference($chapterId, 'ADJ', $actor->id);
+                $adj->reference_number = $this->sequences->nextReference($chapterId, 'ADJ', requireApprovedPolicy: true)['reference'];
             }
             $adj->status = 'pending_recount';
             $adj->version += 1;
@@ -448,7 +449,7 @@ final class AdjService
 
             $actorSummary = [
                 'user_id' => $actor->id,
-                'display_name' => $actor->display_name ?? 'Officer',
+                'display_name' => $actor->name ?? 'Officer',
             ];
             $adj->recount_json = [
                 'actor' => $actorSummary,

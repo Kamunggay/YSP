@@ -21,6 +21,7 @@ use App\Services\Inventory\StockEligibilityEvaluator;
 use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -333,8 +334,9 @@ final class PrepareBoothReturnInventoryParticipant
      */
     private function refreshRopSnapshots(string $chapterId, array $variantIds, CarbonInterface $now): array
     {
+        $observedAt = $now instanceof CarbonImmutable ? $now : CarbonImmutable::instance($now->toDateTime())->utc();
         $variants = CatalogueVariant::where('chapter_id', $chapterId)->whereIn('id', $variantIds)->orderBy('id')->get()->keyBy('id');
-        $thresholds = $this->inventoryReport->thresholds($chapterId, $now, $variants);
+        $thresholds = $this->inventoryReport->thresholds($chapterId, $observedAt, $variants);
         $lots = InventoryLot::where('chapter_id', $chapterId)
             ->whereIn('variant_id', $variantIds)
             ->whereIn('condition', ['USABLE', 'usable'])
@@ -342,7 +344,7 @@ final class PrepareBoothReturnInventoryParticipant
             ->withExists('restrictions')
             ->orderBy('id')
             ->get();
-        $ranges = $this->stockView->loadLotRanges($lots, protectSales: false, lock: false, observedAt: $now);
+        $ranges = $this->stockView->loadLotRanges($lots, protectSales: false, lock: false, observedAt: $observedAt);
         $lotsByVariant = $lots->groupBy('variant_id');
 
         $snapshots = [];
@@ -352,7 +354,7 @@ final class PrepareBoothReturnInventoryParticipant
             $available = '0';
             foreach ($lotsByVariant->get($vid, collect()) as $lot) {
                 $onHand = BcMath::add($onHand, (string) $lot->quantity_on_hand);
-                $proj = $this->stockView->getLotAvailability($lot, $now, null, null, null, null, null, $ranges[$lot->id] ?? null);
+                $proj = $this->stockView->getLotAvailability($lot, $observedAt, null, null, null, null, null, $ranges[$lot->id] ?? null);
                 $available = BcMath::add($available, (string) ($proj['eligible_free_quantity'] ?? '0'));
             }
             $ropRaw = $thresholds[$vid]['rop']['quantity'] ?? null;
