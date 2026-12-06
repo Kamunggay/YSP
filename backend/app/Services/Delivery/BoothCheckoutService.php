@@ -163,7 +163,7 @@ final class BoothCheckoutService
                 $rfLine = $rfLines->get($lineIn['rf_line_id']);
                 /** @var StockReservation|null $res */
                 $res = $reservations->get($lineIn['reservation_id']);
-                if (! $rfLine || ! $res || $res->rf_id !== $rf->id || $res->rf_line_id !== $rfLine->id || $res->status !== 'ACTIVE') {
+                if (! $rfLine || ! $res || $res->source_id !== $rf->id || $res->rf_line_id !== $rfLine->id || $res->status !== 'ACTIVE') {
                     throw BoothSupport::conflict('reservation_ineligible', 'Selected reservation does not match an active RF line reservation.');
                 }
                 if ((int) $res->version !== $lineIn['expected_reservation_version']) {
@@ -217,9 +217,13 @@ final class BoothCheckoutService
                         }
                     }
                     if ($resAllocs->isNotEmpty()) {
-                        $covered = $resAllocs->contains(fn (RfReservationAllocation $al) => $al->lot_id === $lot->id
-                            && ($al->basis_segment_id ?? $lot->id) === $t['basis_segment_id']
-                            && BcMath::intervalContains($al->offset_quantity, $al->remaining_quantity ?? $al->quantity, $t['offset_quantity'], $t['quantity']));
+                        $covered = $resAllocs->contains(function (RfReservationAllocation $al) use ($lot, $t): bool {
+                            $rem = BcMath::sub((string) $al->quantity, BcMath::add((string) $al->consumed_quantity, (string) $al->released_quantity));
+
+                            return $al->lot_id === $lot->id
+                                && ($al->basis_segment_id ?? $lot->id) === $t['basis_segment_id']
+                                && BcMath::intervalContains($al->offset_quantity, $rem, $t['offset_quantity'], $t['quantity']);
+                        });
                         if (! $covered) {
                             throw BoothSupport::conflict('reservation_conflict', 'Target range is not covered by active RF reservation allocation.');
                         }

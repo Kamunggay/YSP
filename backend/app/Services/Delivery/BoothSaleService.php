@@ -12,6 +12,7 @@ use App\Models\BoothCheckout;
 use App\Models\BoothSale;
 use App\Models\BoothSaleLine;
 use App\Models\CatalogueVariant;
+use App\Models\PolicyRecord;
 use App\Models\VerifiedPaymentReference;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Inventory\Participants\PostBoothSaleInventoryParticipant;
@@ -344,7 +345,7 @@ final class BoothSaleService
         string $saleId,
         array $payment,
         string $expectedTotalPhp,
-        array $accountsPolicy,
+        PolicyRecord $accountsPolicy,
         string $actorId,
         CarbonInterface $now,
     ): array {
