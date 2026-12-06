@@ -534,8 +534,11 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/adjs', [AdjController::class, 'store'])->name('createAdj')->middleware('stage-one.action:adjs.manage');
     Route::put('/adjs/{adj_id}', [AdjController::class, 'replace'])->name('replaceAdj')->middleware('stage-one.action:adjs.manage');
     Route::post('/adjs/{adj_id}/submit', [AdjController::class, 'submit'])->name('submitAdj')->middleware('stage-one.action:adjs.manage');
+    Route::post('/adjs/{adj_id}/recount', [AdjController::class, 'recount'])->name('recordAdjRecount')->middleware('stage-one.action:adjs.recount');
+    Route::post('/adjs/{adj_id}/approvals', [AdjController::class, 'approve'])->name('approveAdj')->middleware('stage-one.action:adjs.approve');
     Route::post('/adjs/{adj_id}/return', [AdjController::class, 'returnForRevision'])->name('returnAdjForRevision')->middleware('stage-one.action:adjs.approve');
     Route::post('/adjs/{adj_id}/reject', [AdjController::class, 'reject'])->name('rejectAdj')->middleware('stage-one.action:adjs.approve');
     Route::post('/adjs/{adj_id}/revise', [AdjController::class, 'revise'])->name('reviseAdj')->middleware('stage-one.action:adjs.manage');
     Route::post('/adjs/{adj_id}/cancel', [AdjController::class, 'cancel'])->name('cancelAdj')->middleware('stage-one.action:adjs.manage');
+    Route::post('/adjs/{adj_id}/post', [AdjController::class, 'post'])->name('postAdj')->middleware('stage-one.action:adjs.post');
 });

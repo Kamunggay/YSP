@@ -58,6 +58,21 @@ final class AdjController extends Controller
         return $this->service->submit($request, $chapterId, $adjId);
     }
 
+    public function recount(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        return $this->service->recordRecount($request, $chapterId, $adjId);
+    }
+
+    public function approve(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        return $this->service->approve($request, $chapterId, $adjId);
+    }
+
+    public function post(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        return $this->service->post($request, $chapterId, $adjId);
+    }
+
     public function returnForRevision(Request $request, string $chapterId, string $adjId): JsonResponse
     {
         return $this->service->returnForRevision($request, $chapterId, $adjId);
