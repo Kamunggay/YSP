@@ -8,7 +8,8 @@ use Illuminate\Support\Str;
 
 trait UploadsStage4Evidence
 {
-    private function storePngEvidence(string $chapterId, string $actorId, string $purpose, string $recordId, bool $withInk): array
+    /** @return array{evidence_id: string, version_id: string, attachments: list<array{attachment_id: string, sha256: string}>} */
+    private function uploadAndPickPngEvidence(string $chapterId, string $actorId, string $purpose, string $recordId, bool $withInk): array
     {
         $image = imagecreatetruecolor(64, 32);
         if ($withInk) {

@@ -356,10 +356,6 @@ final class BoothCheckoutService
         $fingerprint = CanonicalJson::sha256(['op' => 'matchBoothCheckoutAcknowledgment', 'booth_id' => $boothUuid, 'checkout_id' => $coUuid, 'body' => $raw]);
         $scope = BoothSupport::actionScope($chapterId, $actor->id, 'matchBoothCheckoutAcknowledgment', $actionKey);
 
-        if ($existing = ActionReceipt::where($scope)->first()) {
-            return BoothSupport::replay($existing, $fingerprint);
-        }
-
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $coUuid, $actor, $expectedVersion, $mode, $recipientId, $acknowledgedAt, $raw): JsonResponse {
             ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_checkouts.acknowledge');
 
@@ -368,7 +364,7 @@ final class BoothCheckoutService
             if (! $booth || ! $checkout) {
                 throw new ContractException(404, 'resource_not_found', 'Booth checkout not found.');
             }
-            if ($actor->id !== $checkout->custodian_id) {
+            if ($actor->id !== $checkout->custodian_id || $actor->id !== $booth->custodian_id) {
                 throw new ContractException(403, 'duty_denied', 'Only the assigned booth custodian may acknowledge this checkout.');
             }
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {

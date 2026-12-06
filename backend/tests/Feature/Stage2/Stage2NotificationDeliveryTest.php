@@ -22,26 +22,20 @@ use App\Models\User;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Notifications\NotificationSubjectRead;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
-use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use OTPHP\TOTP;
-use Ratchet\RFC6455\Messaging\Frame;
+use Tests\Feature\Concerns\ConnectsToNotificationGateway;
 use Tests\TestCase;
 
 class Stage2NotificationDeliveryTest extends TestCase
 {
+    use ConnectsToNotificationGateway;
     use DatabaseTruncation;
 
     private const PASSWORD = 'synthetic stage2 notification password';
-
-    private string $gateway;
-
-    private string $origin;
 
     protected function setUp(): void
     {
@@ -50,8 +44,7 @@ class Stage2NotificationDeliveryTest extends TestCase
         }
 
         parent::setUp();
-        $this->gateway = rtrim(getenv('NOTIFICATION_TEST_GATEWAY'), '/');
-        $this->origin = rtrim(config('app.url'), '/');
+        $this->useNotificationGateway();
     }
 
     public function test_stage2_outbox_delivers_all_events_with_closed_envelopes_and_revocation_fencing(): void
@@ -281,299 +274,6 @@ class Stage2NotificationDeliveryTest extends TestCase
         $this->assertQuiet($deniedSocket);
         fclose($readerSocket);
         fclose($deniedSocket);
-    }
-
-    public function test_stage4_committed_subjects_reach_only_current_authorized_subscribers(): void
-    {
-        $chapter = Chapter::create(['id' => (string) Str::uuid(), 'code' => 'SYN-S4WS', 'name' => 'Stage 4 Reverb Chapter', 'status' => 'live']);
-        $custodian = $this->officer($chapter, ['BOOTH_CUSTODIAN']);
-        $unassigned = $this->officer($chapter, ['BOOTH_CUSTODIAN']);
-        $denied = $this->officer($chapter, ['COMMITTEE_REQUESTER']);
-        $reader = $this->officer($chapter, ['CHAPTER_HEAD']);
-        $member = $this->officer($chapter, ['CHAPTER_HEAD']);
-        $account = $this->officer($chapter, ['CHAPTER_HEAD']);
-
-        $boothId = (string) Str::uuid();
-        $saleId = (string) Str::uuid();
-        $adjId = (string) Str::uuid();
-        $eventId = (string) Str::uuid();
-        $scope = ['chapter_id' => $chapter->id, 'booth_id' => $boothId];
-        DB::table('booths')->insert([
-            'id' => $boothId, 'chapter_id' => $chapter->id, 'event_id' => $eventId,
-            'name' => 'Reverb booth', 'location_id' => (string) Str::uuid(), 'status' => 'trading',
-            'prepared_by' => $custodian->id, 'custodian_id' => $custodian->id, 'cashier_id' => $custodian->id,
-            'opens_at' => now(), 'closes_at' => now()->addHour(), 'remittance_due_at' => now()->addDay(),
-            'prices_json' => '[]',
-        ]);
-        DB::table('booth_sales')->insert($scope + [
-            'id' => $saleId, 'event_id' => $eventId, 'entry_mode' => 'live', 'recorded_by' => $custodian->id,
-            'original_sold_at' => now(), 'entered_at' => now(), 'receipt_reference' => 'OR-REVERB',
-            'electronic_or_issued' => true, 'payment_json' => '{}', 'total_php' => '5.00',
-        ]);
-        DB::table('adjs')->insert($scope + [
-            'id' => $adjId, 'adj_kind' => 'booth_count_variance', 'status' => 'pending_recount',
-            'prepared_by' => $reader->id, 'affected_custodian_user_ids_json' => json_encode([$custodian->id]),
-            'source_json' => '{}', 'lines_json' => '[]', 'reason' => 'Variance', 'movement_ids_json' => '[]', 'followups_json' => '[]',
-        ]);
-
-        $base = "/api/v1/chapters/{$chapter->id}";
-        $specs = [
-            'stage4.booth.changed.v1' => ['booth', $boothId, "booths/{$boothId}"],
-            'stage4.booth-sale.changed.v1' => ['booth_sale', $saleId, "booths/{$boothId}/sales/{$saleId}"],
-            'stage4.adj.changed.v1' => ['adj', $adjId, "adjs/{$adjId}"],
-        ];
-        $sockets = [];
-        foreach ([$reader, $member, $account, $unassigned, $denied] as $officer) {
-            $cookies = $this->signIn($officer);
-            [$socket, $socketId] = $this->connect($cookies);
-            $channel = "private-stage1.chapter.{$chapter->id}.user.{$officer->id}";
-            $this->subscribe($socket, "{$base}/notification-subscriptions/authorize", [
-                'socket_id' => $socketId, 'channel_name' => $channel,
-            ], $cookies);
-            $sockets[$officer->id] = [$socket, $channel];
-            foreach ($specs as [, , $path]) {
-                $response = $this->http($cookies)->get("{$base}/{$path}");
-                $this->assertSame(! in_array($officer, [$unassigned, $denied], true), $response->successful(), $response->body());
-            }
-        }
-
-        $outbox = app(DomainNotificationOutboxService::class);
-        $record = function (int $version) use ($outbox, $chapter, $specs): array {
-            $events = [];
-            foreach ($specs as $name => [, $id]) {
-                $events[$name] = $outbox->recordIntent($name, $chapter->id, $id, $version, 1);
-            }
-
-            return $events;
-        };
-
-        DB::beginTransaction();
-        $record(1);
-        DB::rollBack();
-        $this->assertDatabaseCount('domain_notification_outbox', 0);
-        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
-        $this->assertQuiet($sockets[$reader->id][0]);
-
-        $events = DB::transaction(fn () => $record(1));
-        $subjectRead = app(NotificationSubjectRead::class);
-        foreach ($events as $event) {
-            $this->assertTrue($subjectRead->allows($reader, $event));
-            $this->assertFalse($subjectRead->allows($unassigned, $event));
-            $this->assertFalse($subjectRead->allows($denied, $event));
-        }
-
-        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
-        foreach ([$reader, $member, $account] as $recipient) {
-            [$socket, $channel] = $sockets[$recipient->id];
-            $seen = [];
-            foreach ($specs as $_) {
-                $wire = $this->receive($socket);
-                $this->assertNotNull($wire);
-                $this->assertSame($channel, $wire['channel']);
-                $notice = json_decode($wire['data'], true, flags: JSON_THROW_ON_ERROR);
-                $event = $events[$wire['event']];
-                $this->assertSame($event->id, $notice['event_id']);
-                $this->assertSame($event->resource_id, $notice['resource_id']);
-                $this->assertSame($chapter->id, $notice['chapter_id']);
-                $this->assertSame($specs[$wire['event']][0], $notice['resource_kind']);
-                $seen[] = $wire['event'];
-            }
-            $this->assertEqualsCanonicalizing(array_keys($specs), $seen);
-        }
-        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
-        foreach ($sockets as [$socket]) {
-            $this->assertQuiet($socket);
-        }
-
-        $writer = $this->officer($chapter, ['INVENTORY', 'CHAPTER_HEAD']);
-        $cookies = $this->signIn($writer);
-        $cancel = fn (int $version, string $key) => $this->http($cookies, ['X-Action-Key' => $key])
-            ->post("{$base}/adjs/{$adjId}/cancel", ['expected_version' => $version, 'reason' => 'Duplicate variance']);
-        $failed = $cancel(2, (string) Str::uuid());
-        $this->assertSame(409, $failed->status(), $failed->body());
-        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
-        $this->assertQuiet($sockets[$reader->id][0]);
-
-        $key = (string) Str::uuid();
-        $canceled = $cancel(1, $key);
-        $this->assertSame(200, $canceled->status(), $canceled->body());
-        $this->assertSame('canceled', $canceled->json('data.status'));
-        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
-        foreach ([$reader, $member, $account] as $recipient) {
-            $wire = $this->receive($sockets[$recipient->id][0]);
-            $this->assertSame('stage4.adj.changed.v1', $wire['event'] ?? null);
-        }
-        $replayed = $cancel(1, $key);
-        $this->assertSame('true', $replayed->header('X-Action-Replayed'));
-        $this->assertSame($canceled->json(), $replayed->json());
-        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
-        foreach ($sockets as [$socket]) {
-            $this->assertQuiet($socket);
-        }
-
-        $reader->dutyGrants()->update(['status' => 'revoked', 'version' => 2]);
-        $member->memberships()->update(['membership_status' => 'revoked', 'version' => 2]);
-        $account->update(['status' => 'disabled', 'version' => 2]);
-        [$control, $controlId] = $this->connect($cookies);
-        $this->subscribe($control, "{$base}/notification-subscriptions/authorize", [
-            'socket_id' => $controlId, 'channel_name' => "private-stage1.chapter.{$chapter->id}.user.{$writer->id}",
-        ], $cookies);
-        DB::transaction(fn () => $record(3));
-        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
-        $seen = [];
-        foreach ($specs as $_) {
-            $seen[] = $this->receive($control)['event'] ?? null;
-        }
-        $this->assertEqualsCanonicalizing(array_keys($specs), $seen);
-        fclose($control);
-        foreach ([$reader, $member, $account] as $revoked) {
-            $this->assertFenced($sockets[$revoked->id][0]);
-        }
-        foreach ([$unassigned, $denied] as $unauthorized) {
-            $this->assertQuiet($sockets[$unauthorized->id][0]);
-        }
-        foreach ($sockets as [$socket]) {
-            fclose($socket);
-        }
-    }
-
-    private function signIn(User $user): array
-    {
-        $anonymous = $this->http()->get('/api/v1/auth/csrf');
-        $this->assertSame(204, $anonymous->status(), $anonymous->body());
-        $signed = $this->http($this->cookies($anonymous), ['X-Action-Key' => (string) Str::uuid()])
-            ->post('/api/v1/auth/sign-in', ['login' => $user->email, 'password' => self::PASSWORD]);
-        $this->assertSame(200, $signed->status(), $signed->body());
-        if ($signed->json('data.next_step') === 'challenge_authenticator') {
-            $seed = (string) $user->mfaCredential()->where('is_confirmed', true)->value('encrypted_seed');
-            $signed = $this->http($this->cookies($signed), ['X-Action-Key' => (string) Str::uuid()])
-                ->post('/api/v1/auth/authenticator/challenge', ['authenticator_code' => TOTP::createFromSecret($seed)->at(now()->timestamp)]);
-            $this->assertSame(200, $signed->status(), $signed->body());
-        }
-        $this->assertNull($signed->json('data.next_step'), $signed->body());
-
-        return $this->cookies($signed);
-    }
-
-    private function cookies(Response $response): array
-    {
-        $result = [];
-        foreach ($response->toPsrResponse()->getHeader('Set-Cookie') as $header) {
-            [$name, $value] = explode('=', explode(';', $header, 2)[0], 2);
-            $result[$name] = rawurldecode($value);
-        }
-
-        return $result;
-    }
-
-    private function http(array $cookies = [], array $headers = []): PendingRequest
-    {
-        $header = $headers + [
-            'Host' => $this->authority(), 'Origin' => $this->origin, 'Sec-Fetch-Site' => 'same-origin',
-            'X-XSRF-TOKEN' => $cookies['XSRF-TOKEN'] ?? '',
-        ];
-        if ($cookies !== []) {
-            $header['Cookie'] = 'ysp_session='.$cookies['ysp_session'].'; XSRF-TOKEN='.$cookies['XSRF-TOKEN'];
-        }
-
-        return Http::baseUrl($this->gateway)->withOptions(['verify' => false])->timeout(10)->acceptJson()->withHeaders($header);
-    }
-
-    private function authority(): string
-    {
-        return substr($this->origin, strpos($this->origin, '://') + 3);
-    }
-
-    private function connect(array $cookies): array
-    {
-        $secure = str_starts_with($this->gateway, 'https://');
-        $host = parse_url($this->gateway, PHP_URL_HOST);
-        $port = parse_url($this->gateway, PHP_URL_PORT) ?: ($secure ? 443 : 80);
-        $socket = stream_socket_client(($secure ? 'tls://' : 'tcp://')."{$host}:{$port}", timeout: 4,
-            context: stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]));
-        $this->assertIsResource($socket);
-        stream_set_timeout($socket, 4);
-        $key = base64_encode(random_bytes(16));
-        $app = config('notifications.app_key');
-        fwrite($socket, "GET /app/{$app}?protocol=7 HTTP/1.1\r\nHost: ".$this->authority()
-            ."\r\nOrigin: {$this->origin}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
-            ."Sec-WebSocket-Key: {$key}\r\nCookie: ysp_session={$cookies['ysp_session']}\r\n\r\n");
-        $this->assertStringContainsString('101', fgets($socket));
-        while (($line = fgets($socket)) !== false && $line !== "\r\n") {
-        }
-        $established = $this->receive($socket);
-        $this->assertSame('pusher:connection_established', $established['event'] ?? null, json_encode($established));
-
-        return [$socket, json_decode($established['data'], true, flags: JSON_THROW_ON_ERROR)['socket_id']];
-    }
-
-    private function subscribe($socket, string $path, array $body, array $cookies): void
-    {
-        $response = $this->http($cookies)->post($path, $body);
-        $this->assertSame(200, $response->status(), $response->body());
-        $signature = $response->json();
-        $this->send($socket, 'pusher:subscribe', ['channel' => $body['channel_name'], ...$signature]);
-        $this->assertSame('pusher_internal:subscription_succeeded', $this->receive($socket)['event']);
-    }
-
-    private function send($socket, string $event, array $data): void
-    {
-        fwrite($socket, (new Frame(json_encode(['event' => $event, 'data' => $data], JSON_THROW_ON_ERROR)))->maskPayload()->getContents());
-    }
-
-    private function receive($socket): ?array
-    {
-        $header = stream_get_contents($socket, 2);
-        if (! $header || strlen($header) !== 2 || (ord($header[0]) & 0xF) === 8) {
-            return null;
-        }
-
-        $length = ord($header[1]) & 0x7F;
-        if ($length === 126) {
-            $length = unpack('n', stream_get_contents($socket, 2))[1];
-        }
-
-        return json_decode(stream_get_contents($socket, $length), true, flags: JSON_THROW_ON_ERROR);
-    }
-
-    private function assertQuiet($socket): void
-    {
-        $read = [$socket];
-        $write = $except = [];
-        $ready = stream_select($read, $write, $except, 0, 250000);
-        if ($ready !== 0) {
-            $this->assertSame(0, $ready, 'Unexpected frame: '.json_encode($this->receive($socket)));
-        }
-        $this->assertSame(0, $ready);
-    }
-
-    private function assertFenced($socket): void
-    {
-        $read = [$socket];
-        $write = $except = [];
-        $ready = stream_select($read, $write, $except, 0, 250000);
-        if ($ready === 0) {
-            return;
-        }
-        $frame = $this->receive($socket);
-        $this->assertNull($frame, 'Unexpected frame on fenced socket: '.json_encode($frame));
-        $this->assertFalse(stream_get_meta_data($socket)['timed_out']);
-    }
-
-    private function drainFrames($socket): int
-    {
-        $count = 0;
-        while (true) {
-            $read = [$socket];
-            $write = $except = [];
-            if (stream_select($read, $write, $except, 0, 250000) !== 1) {
-                break;
-            }
-            $this->assertNotNull($this->receive($socket));
-            $count++;
-        }
-
-        return $count;
     }
 
     private function officer(Chapter $chapter, array $duties): User

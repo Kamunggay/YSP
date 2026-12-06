@@ -392,7 +392,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
         $checkoutId = $prep->json('data.id');
         $snapshot = $prep->json('data.snapshot');
 
-        $blankBinding = $this->storePngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: false);
+        $blankBinding = $this->uploadAndPickPngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: false);
 
         // Reject wrong recipient or mismatched snapshot on checkout acknowledgment
         $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
@@ -420,7 +420,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'evidence_invalid');
 
-        $inkBinding = $this->storePngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: true);
+        $inkBinding = $this->uploadAndPickPngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: true);
         $pageUrl = "{$base}/candidates/evidence?purpose=booth_checkout_acknowledgment&record_id={$checkoutId}&limit=1";
         $page = $this->asBrowserOfficer($this->custodianId)->get($pageUrl)->assertOk()->assertJsonCount(1, 'data');
         $cursor = $page->json('page.next_cursor');
@@ -445,6 +445,14 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
         $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())->postJson($matchUrl, $match)
             ->assertForbidden()->assertJsonPath('error.code', 'duty_denied');
         $grant->update(['status' => 'active']);
+
+        $replacementCustodian = $this->seedOfficer($this->chapterId, ['BOOTH_CUSTODIAN'], 'Replacement Custodian');
+        Booth::whereKey($booth['id'])->update(['custodian_id' => $replacementCustodian]);
+        $this->asBrowserOfficer($this->custodianId)->get($pageUrl.'&cursor='.urlencode($cursor))
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())->postJson($matchUrl, $match)
+            ->assertForbidden()->assertJsonPath('error.code', 'duty_denied');
+        Booth::whereKey($booth['id'])->update(['custodian_id' => $this->custodianId]);
 
         $this->sendRawMultipartPaper(
             "{$base}/evidence/{$blankBinding['evidence_id']}/versions",
@@ -637,23 +645,30 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'manual_or_range_overlap');
 
-        $slip101Ev = $this->storePngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
-        $manSale = $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
-            ->postJson("{$base}/booths/{$booth['id']}/manual-sales", [
-                'lines' => [['variant_id' => $this->variantId, 'quantity' => '5']],
-                'payment' => [
-                    'channel' => 'gcash',
-                    'amount_php' => '250.00',
-                    'payment_account_id' => $this->gcashAccountId,
-                    'channel_transaction_reference' => 'GCASH-130417',
-                    'payer_name' => 'Outage buyer',
-                    'received_at' => $this->utc($this->boothClose),
-                ],
-                'manual_or_book_id' => $bookId,
-                'manual_or_number' => 101,
-                'original_sold_at' => $this->utc($this->boothClose),
-                'evidence' => $slip101Ev,
-            ])
+        $slip101Ev = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
+        $saleUrl = "{$base}/booths/{$booth['id']}/manual-sales";
+        $manualSale = [
+            'lines' => [['variant_id' => $this->variantId, 'quantity' => '5']],
+            'payment' => [
+                'channel' => 'gcash',
+                'amount_php' => '250.00',
+                'payment_account_id' => $this->gcashAccountId,
+                'channel_transaction_reference' => 'GCASH-130417',
+                'payer_name' => 'Outage buyer',
+                'received_at' => $this->utc($this->boothClose),
+            ],
+            'manual_or_book_id' => $bookId,
+            'manual_or_number' => 101,
+            'original_sold_at' => $this->utc($this->boothClose),
+            'evidence' => $slip101Ev,
+        ];
+        $replacementCashier = $this->seedOfficer($this->chapterId, ['BOOTH_CASHIER'], 'Replacement Cashier');
+        Booth::whereKey($booth['id'])->update(['cashier_id' => $replacementCashier]);
+        $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())->postJson($saleUrl, $manualSale)
+            ->assertForbidden()->assertJsonPath('error.code', 'duty_denied');
+        Booth::whereKey($booth['id'])->update(['cashier_id' => $this->cashierId]);
+
+        $manSale = $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())->postJson($saleUrl, $manualSale)
             ->assertCreated()
             ->assertJsonPath('data.entry_mode', 'manual_outage')
             ->assertJsonPath('data.electronic_or_issued', false)
@@ -661,7 +676,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
         $this->assertNotSame($manSale->json('data.original_sold_at'), $manSale->json('data.entered_at'));
 
         // Duplicate GCash reference across chapters/sales -> 409 duplicate_payment_reference
-        $slip102Ev = $this->storePngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
+        $slip102Ev = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/manual-sales", [
                 'lines' => [['variant_id' => $this->variantId, 'quantity' => '5']],
@@ -682,7 +697,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertJsonPath('error.code', 'duplicate_payment_reference');
 
         // Reject duplicate slip 101 and out-of-range slip 106
-        $extraEv = $this->storePngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
+        $extraEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/manual-sales", [
                 'lines' => [['variant_id' => $this->variantId, 'quantity' => '1']],
@@ -750,7 +765,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertJsonPath('data.missing_numbers', [103]);
 
         // Reject claims inside verified unused tail (104)
-        $tailEv = $this->storePngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
+        $tailEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/manual-sales", [
                 'lines' => [['variant_id' => $this->variantId, 'quantity' => '1']],
@@ -770,7 +785,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'duplicate_manual_or_reference');
 
-        $slip103Ev = $this->storePngEvidence($this->chapterId, $this->financeId, 'booth_manual_or', $bookId, withInk: true);
+        $slip103Ev = $this->uploadAndPickPngEvidence($this->chapterId, $this->financeId, 'booth_manual_or', $bookId, withInk: true);
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/manual-or-books/{$bookId}/reconcile", [
                 'expected_version' => 4,
@@ -861,7 +876,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
                 ]],
             ])->assertCreated();
         $checkoutId = $prep->json('data.id');
-        $inkBinding = $this->storePngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: true);
+        $inkBinding = $this->uploadAndPickPngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: true);
         $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/checkouts/{$checkoutId}/acknowledgments", [
                 'expected_version' => 1,
@@ -1175,7 +1190,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
         $this->assertSame(CanonicalJson::sha256($prep->json('data.material')), $prep->json('data.snapshot.sha256'));
 
         $checkoutId = $prep->json('data.id');
-        $ackEv = $this->storePngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: true);
+        $ackEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: true);
         $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/checkouts/{$checkoutId}/acknowledgments", [
                 'expected_version' => 1,
@@ -1251,7 +1266,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
     {
         $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
         $booth = $this->createApprovedBooth($base);
-        ['evidence' => $wrongTargetEv] = $this->seedPostedCheckout($base, $booth, '20');
+        $this->seedPostedCheckout($base, $booth, '20');
 
         $boothLot = InventoryLot::where('location_id', $this->boothLocationId)->where('custody', 'BOOTH')->firstOrFail();
 
@@ -1316,7 +1331,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->json('data');
         $bookId = $book['id'];
 
-        $ev101 = $this->storePngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
+        $ev101 = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
 
         // Out-of-window original_sold_at (< opens_at and > closes_at) -> 422 invalid_input
         foreach ([$this->boothOpen->subMinute(), $this->boothClose->addMinute()] as $badSoldAt) {
@@ -1375,7 +1390,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertJsonPath('setup_blockers', []);
 
         // voidBoothManualOrReceipt 409 conflict (version_conflict and wrapped verifyCurrentBytes) returns current: null
-        $evVoid = $this->storePngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
+        $evVoid = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/manual-or-books/{$bookId}/void-receipt", [
                 'expected_version' => 1,
@@ -1389,6 +1404,11 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertJsonPath('current', null)
             ->assertJsonPath('setup_blockers', []);
 
+        $otherBookId = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$booth['id']}/manual-or-books", [
+                'series_prefix' => 'MAN', 'start_number' => 104, 'end_number' => 105, 'issued_to_user_id' => $this->cashierId,
+            ])->assertCreated()->json('data.id');
+        $wrongTargetEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $otherBookId, withInk: true);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/manual-or-books/{$bookId}/void-receipt", [
                 'expected_version' => 2,
@@ -1438,7 +1458,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.missing_numbers', [103]);
 
-        $ev103 = $this->storePngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
+        $ev103 = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/manual-sales", [
                 'lines' => [['variant_id' => $this->variantId, 'quantity' => '1']],
@@ -1501,7 +1521,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
                 ]],
             ])->assertCreated()->json('data');
 
-        $otherAckEv = $this->storePngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $prep2['id'], withInk: true);
+        $otherAckEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $prep2['id'], withInk: true);
         $this->asBrowserOfficer($otherCustodian, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth1['id']}/checkouts/{$prep2['id']}/acknowledgments", [
                 'expected_version' => 1,
@@ -1689,7 +1709,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
         return $lot->refresh();
     }
 
-    /** @return array{rf: InternalRf, checkout_id: string, evidence: array} */
+    /** @return array{rf: InternalRf, checkout_id: string} */
     private function seedPostedCheckout(string $base, array $booth, string $qty): array
     {
         ['rf' => $rf, 'line' => $rfLine, 'reservation' => $res, 'lot' => $lot] = $this->seedBoothRfAndStock($booth['id'], $qty);
@@ -1714,7 +1734,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
                 ]],
             ])->assertCreated();
         $checkoutId = $prep->json('data.id');
-        $ev = $this->storePngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: true);
+        $ev = $this->uploadAndPickPngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $checkoutId, withInk: true);
         $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/checkouts/{$checkoutId}/acknowledgments", [
                 'expected_version' => 1,
@@ -1728,7 +1748,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->postJson("{$base}/booths/{$booth['id']}/checkouts/{$checkoutId}/post", ['expected_version' => 2])
             ->assertOk();
 
-        return ['rf' => $rf, 'checkout_id' => $checkoutId, 'evidence' => $ev];
+        return ['rf' => $rf, 'checkout_id' => $checkoutId];
     }
 
     private function createApprovedBooth(string $base): array

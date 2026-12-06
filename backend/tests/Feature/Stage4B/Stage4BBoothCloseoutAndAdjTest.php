@@ -33,7 +33,10 @@ use App\Services\Shared\CanonicalJson;
 use App\Services\Stage4\BoothReconciliationDataSourceInterface;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -42,14 +45,20 @@ use OTPHP\TOTP;
 use RuntimeException;
 use Symfony\Component\Yaml\Yaml;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
+use Tests\Feature\Concerns\ConnectsToNotificationGateway;
 use Tests\Feature\Concerns\UploadsStage4Evidence;
 use Tests\TestCase;
 
 final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 {
     use AuthenticatesBrowserOfficer;
-    use RefreshDatabase;
+    use ConnectsToNotificationGateway;
+    use RefreshDatabase { connectionsToTransact as private transactionalTestConnections; }
     use UploadsStage4Evidence;
+
+    private const PASSWORD = 'synthetic stage4 notification password';
+
+    private bool $liveNotifications = false;
 
     private string $chapterId;
 
@@ -91,7 +100,15 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 
     protected function setUp(): void
     {
+        $this->liveNotifications = $this->name() === 'test_stage4_committed_subjects_reach_only_current_authorized_subscribers';
+        if ($this->liveNotifications && ! getenv('NOTIFICATION_TEST_GATEWAY')) {
+            $this->markTestSkipped('Requires the isolated gateway, Reverb and MySQL test services.');
+        }
         parent::setUp();
+        if ($this->liveNotifications) {
+            RefreshDatabaseState::$migrated = false;
+            $this->useNotificationGateway();
+        }
 
         Storage::fake('evidence');
         $this->browserOrigin = 'https://stage4b.example.invalid';
@@ -179,6 +196,12 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->seedEffectivePolicies();
     }
 
+    protected function connectionsToTransact(): array
+    {
+        // Reverb and the gateway must see committed rows for this test.
+        return $this->liveNotifications ? [] : $this->transactionalTestConnections();
+    }
+
     public function test_ac05_exact_100_30_70_reconciliation_and_clean_closure(): void
     {
         $base = "/api/v1/chapters/{$this->chapterId}";
@@ -215,7 +238,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             'duty_code' => 'INVENTORY', 'status' => 'active', 'is_alternate' => false,
             'valid_from' => now('UTC')->subDay(), 'valid_until' => null,
         ]);
-        $countEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
+        $countEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
         $countPayload = [
             'expected_booth_version' => $boothVer,
             'counted_at' => $this->utc($this->boothOpen->addHours(2)),
@@ -289,7 +312,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->assertNotSame($ret1Ref, $ret2->json('data.material.reference'));
 
         // Reject blank canvas and wrong receiver before matching with valid canvas signature.
-        $blankCanvas = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $ret2Id, withInk: false);
+        $blankCanvas = $this->uploadAndPickPngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $ret2Id, withInk: false);
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/acknowledgments", [
                 'expected_version' => 1,
@@ -301,7 +324,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ])->assertStatus(409)
             ->assertJsonPath('error.code', 'evidence_invalid');
 
-        $inkCanvas = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $ret2Id, withInk: true);
+        $inkCanvas = $this->uploadAndPickPngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $ret2Id, withInk: true);
         $acknowledgment = [
             'expected_version' => 1,
             'mode' => 'canvas_signature',
@@ -377,7 +400,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 'transferred_at' => $this->utc($this->boothOpen->addHours(3)),
             ])->assertCreated();
 
-        $remEv = $this->storePngEvidence($this->chapterId, $this->financeId, 'booth_remittance_proof', $boothId, withInk: true);
+        $remEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->financeId, 'booth_remittance_proof', $boothId, withInk: true);
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/remittances", [
                 'expected_booth_version' => $boothVer + 1,
@@ -427,7 +450,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ])->assertCreated();
         $bookId = $bookRes->json('data.id');
 
-        $slipEv = $this->storePngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
+        $slipEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/manual-sales", [
                 'lines' => [['variant_id' => $this->variantId, 'quantity' => '1']],
@@ -483,7 +506,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertOk()->assertSee($reportSale['original_sold_at'])->assertSee($this->utc($entry));
 
         $boothVerAfterBook = (int) Booth::findOrFail($boothId)->version;
-        $countEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
+        $countEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
         $countRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/counts", [
                 'expected_booth_version' => $boothVerAfterBook,
@@ -552,7 +575,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 ]],
             ])->assertCreated();
         $retId = $retRes->json('data.id');
-        $scanEv = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $retId, withInk: true);
+        $scanEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $retId, withInk: true);
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/returns/{$retId}/acknowledgments", [
                 'expected_version' => 1,
@@ -605,7 +628,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $booth = $this->createCheckedOutBooth($base, '20');
         $boothId = $booth['id'];
 
-        $countEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
+        $countEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
         $countRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/counts", [
                 'expected_booth_version' => (int) $booth['version'],
@@ -662,7 +685,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->travel(61)->seconds();
 
         // Preparer (inventoryId) and custodian/cashier blocked on recount (403 independence_required).
-        $recountEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $varianceAdjId, withInk: true);
+        $recountEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $varianceAdjId, withInk: true);
         $recountLines = [['source_line_id' => $subRes->json('data.lines.0.source_line_id'), 'recounted_quantity' => '17']];
         $recountSnapshot = [
             'target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $varianceAdjId],
@@ -742,7 +765,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->postJson("{$base}/adjs/{$varianceAdjId}/submit", ['expected_version' => 7])
             ->assertOk()->assertJsonPath('data.reference_number', $adjRef);
 
-        $recountEv2 = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $varianceAdjId, withInk: true);
+        $recountEv2 = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $varianceAdjId, withInk: true);
         $recountSnapshot2 = [
             'target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $varianceAdjId],
             'material_version' => 2,
@@ -804,7 +827,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $originalLines = Adj::findOrFail($damageAdjId)->lines_json;
         $damageRecount = function (int $version, int $materialVersion, string $quantity) use ($base, $damageAdjId, $originalLines) {
             $lines = [['source_line_id' => $originalLines[0]['source_line_id'], 'recounted_quantity' => $quantity]];
-            $evidence = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $damageAdjId, withInk: true);
+            $evidence = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $damageAdjId, withInk: true);
 
             return $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
                 ->postJson("{$base}/adjs/{$damageAdjId}/recount", [
@@ -944,7 +967,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ])->assertCreated();
 
         $boothVer = (int) Booth::findOrFail($boothId)->version;
-        $remEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_remittance_proof', $boothId, withInk: true);
+        $remEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'booth_remittance_proof', $boothId, withInk: true);
 
         // Excess cash over sales_cash_still_due_php rejected; custodian (even holding FINANCE) rejected 403 independence_required.
         DutyGrant::create([
@@ -971,10 +994,10 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 'transfer_reference' => 'CASH-1', 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $remEv,
             ])->assertCreated();
 
-        $outboxAfterRemittance = DomainNotificationOutbox::where('event_name', 'like', 'stage4.%')->count();
+        $newProof = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'booth_remittance_proof', $boothId, withInk: true);
+        $outboxAfterRemittance = DomainNotificationOutbox::count();
         $this->assertSame('stage4.booth.changed.v1', DomainNotificationOutbox::where('resource_id', $boothId)
             ->where('resource_version', $boothVer + 1)->sole()->event_name);
-        $newProof = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_remittance_proof', $boothId, withInk: true);
         foreach ([
             ['CASH-1', $newProof, 'duplicate_payment_reference'],
             ['CASH-REUSED-PROOF', $remEv, 'evidence_mismatch'],
@@ -1004,9 +1027,9 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->get("{$base}/booth-operations/by-key?operation_name=recordBoothRemittance&action_key={$remKey}")
             ->assertStatus(404)->assertJsonPath('error.code', 'operation_not_found');
 
-        $this->assertSame($outboxAfterRemittance, DomainNotificationOutbox::where('event_name', 'like', 'stage4.%')->count());
+        $this->assertSame($outboxAfterRemittance, DomainNotificationOutbox::count());
 
-        $countProof = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
+        $countProof = $this->uploadAndPickPngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/counts", [
                 'expected_booth_version' => $boothVer + 1,
@@ -1025,7 +1048,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 'expected_booth_version' => $boothVer + 1,
                 'actual_counted_cash_php' => '2000.00',
             ])->assertCreated();
-        $gcashEv = $this->storePngEvidence($this->chapterId, $this->financeId, 'booth_remittance_proof', $boothId, withInk: true);
+        $gcashEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->financeId, 'booth_remittance_proof', $boothId, withInk: true);
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/remittances", [
                 'expected_booth_version' => $boothVer + 1, 'channel' => 'gcash', 'amount_php' => '500.00',
@@ -1085,7 +1108,8 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 
         // Fault-injected late outbox rollback leaves zero booth_counts / adjs / outbox / action_receipt committed.
         $countBefore = BoothCount::count();
-        $outboxBefore = DomainNotificationOutbox::where('event_name', 'like', 'stage4.%')->count();
+        $faultEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
+        $outboxBefore = DomainNotificationOutbox::count();
         $faultKey = (string) Str::uuid();
         $this->app->instance(DomainNotificationOutboxService::class, new class extends DomainNotificationOutboxService
         {
@@ -1098,7 +1122,6 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 return parent::recordIntent($eventName, $chapterId, $resourceId, $resourceVersion, $materialVersion, $targetUserId, $committedAt);
             }
         });
-        $faultEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
         Route::getRoutes()->getByName('recordBoothClosingCount')->flushController();
         $this->asBrowserOfficer($this->reviewerId, $faultKey)
             ->postJson("{$base}/booths/{$boothId}/counts", [
@@ -1108,7 +1131,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 'evidence' => $faultEv,
             ])->assertInternalServerError();
         $this->assertSame($countBefore, BoothCount::count());
-        $this->assertSame($outboxBefore, DomainNotificationOutbox::where('event_name', 'like', 'stage4.%')->count());
+        $this->assertSame($outboxBefore, DomainNotificationOutbox::count());
     }
 
     public function test_adj_crud_reject_cancel_list_routes_and_midflow_revocations(): void
@@ -1117,7 +1140,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $booth = $this->createCheckedOutBooth($base, '10');
         $boothId = $booth['id'];
 
-        $countEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
+        $countEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
         $countRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/counts", [
                 'expected_booth_version' => (int) $booth['version'],
@@ -1218,7 +1241,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         // Submit -> recount -> rejectAdj (final negative state).
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 2])->assertOk();
         $recLines = [['source_line_id' => $countLineId, 'recounted_quantity' => '8']];
-        $recEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $adjId, withInk: true);
+        $recEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $adjId, withInk: true);
         $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$adjId}/recount", [
                 'expected_version' => 3,
@@ -1249,7 +1272,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ])->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
 
         // Fresh count & draft ADJ canceled by cancelAdj.
-        $count2Ev = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
+        $count2Ev = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
         $count2Key = (string) Str::uuid();
         $count2Res = $this->asBrowserOfficer($this->reviewerId, $count2Key)
             ->postJson("{$base}/booths/{$boothId}/counts", [
@@ -1281,6 +1304,164 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->asBrowserOfficer($this->reviewerId)
             ->get("{$base}/booth-operations/by-key?operation_name=recordBoothClosingCount&action_key={$count2Key}")
             ->assertStatus(404)->assertJsonPath('error.code', 'chapter_not_found');
+    }
+
+    public function test_stage4_committed_subjects_reach_only_current_authorized_subscribers(): void
+    {
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $booth = $this->createCheckedOutBooth($base, '10');
+        $boothId = $booth['id'];
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+
+        $unassigned = User::findOrFail($this->seedOfficer($this->chapterId, ['BOOTH_CUSTODIAN'], 'Unassigned'));
+        $denied = User::findOrFail($this->requesterId);
+        $reader = User::findOrFail($this->headId);
+        $member = User::findOrFail($this->financeId);
+        $account = User::findOrFail($this->reviewerId);
+
+        $sockets = [];
+        foreach ([$reader, $member, $account, $unassigned, $denied] as $officer) {
+            $officer->update(['password_hash' => Hash::make(self::PASSWORD)]);
+            $cookies = $this->signIn($officer);
+            [$socket, $socketId] = $this->connect($cookies);
+            $channel = "private-stage1.chapter.{$this->chapterId}.user.{$officer->id}";
+            $this->subscribe($socket, "{$base}/notification-subscriptions/authorize", [
+                'socket_id' => $socketId, 'channel_name' => $channel,
+            ], $cookies);
+            $sockets[$officer->id] = [$socket, $channel];
+        }
+
+        $sale = $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/sales", [
+                'lines' => [['variant_id' => $this->variantId, 'quantity' => '1']],
+                'payment' => [
+                    'channel' => 'cash', 'amount_php' => '50.00', 'payer_name' => 'Booth buyer',
+                    'received_at' => $this->utc($this->boothOpen->addMinutes(5)),
+                    'payment_account_id' => null, 'channel_transaction_reference' => null,
+                ],
+            ])->assertCreated();
+        $saleId = $sale->json('data.id');
+        $proof = $this->uploadAndPickPngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
+        $count = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => Booth::findOrFail($boothId)->version,
+                'counted_at' => $this->utc($this->boothOpen->addHours(2)),
+                'lines' => [['variant_id' => $this->variantId, 'usable_quantity' => '8', 'damaged_quantity' => '0', 'unexplained_quantity' => '1', 'condition' => 'One missing']],
+                'evidence' => $proof,
+            ])->assertCreated();
+        $adjId = $count->json('data.lines.0.variance_adj_id');
+        $specs = [
+            'stage4.booth.changed.v1' => ['booth', $boothId],
+            'stage4.booth-sale.changed.v1' => ['booth_sale', $saleId],
+            'stage4.adj.changed.v1' => ['adj', $adjId],
+        ];
+
+        foreach (["{$base}/booths/{$boothId}", "{$base}/booths/{$boothId}/sales/{$saleId}"] as $subjectUrl) {
+            $this->asBrowserOfficer($unassigned->id)->get($subjectUrl)
+                ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        }
+
+        $pending = DomainNotificationOutbox::whereNull('dispatched_at')->get();
+        $events = $pending->whereIn('event_name', array_keys($specs));
+        $this->assertEqualsCanonicalizing(array_keys($specs), $events->pluck('event_name')->unique()->values()->all());
+        $subjectRead = app(NotificationSubjectRead::class);
+        $canRead = fn (User $user, DomainNotificationOutbox $event): bool => DB::transaction(fn () => $subjectRead->allows($user, $event));
+        foreach ($events as $event) {
+            $this->assertTrue($canRead($reader, $event));
+            $this->assertFalse($canRead($unassigned, $event));
+            $this->assertFalse($canRead($denied, $event));
+        }
+
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+        foreach ([$reader, $member, $account, $unassigned, $denied] as $recipient) {
+            [$socket, $channel] = $sockets[$recipient->id];
+            $expected = $pending->filter(fn (DomainNotificationOutbox $event) => $canRead($recipient, $event));
+            $seen = [];
+            foreach ($expected as $_) {
+                $wire = $this->receive($socket);
+                $this->assertNotNull($wire);
+                $this->assertSame($channel, $wire['channel']);
+                $notice = json_decode($wire['data'], true, flags: JSON_THROW_ON_ERROR);
+                $this->assertSame($this->chapterId, $notice['chapter_id']);
+                if (isset($specs[$wire['event']])) {
+                    $this->assertSame($specs[$wire['event']][0], $notice['resource_kind']);
+                    $this->assertSame($specs[$wire['event']][1], $notice['resource_id']);
+                }
+                $seen[] = $notice['event_id'];
+            }
+            $this->assertEqualsCanonicalizing($expected->values()->modelKeys(), $seen);
+            $this->assertQuiet($socket);
+        }
+
+        $outbox = app(DomainNotificationOutboxService::class);
+        $record = function (int $version) use ($outbox, $specs): void {
+            foreach ($specs as $name => [, $id]) {
+                $outbox->recordIntent($name, $this->chapterId, $id, $version, 1);
+            }
+        };
+        DB::beginTransaction();
+        $record(2);
+        DB::rollBack();
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+        foreach ($sockets as [$socket]) {
+            $this->assertQuiet($socket);
+        }
+
+        $writer = User::findOrFail($this->seedOfficer($this->chapterId, ['INVENTORY', 'CHAPTER_HEAD'], 'Control'));
+        $writer->update(['password_hash' => Hash::make(self::PASSWORD)]);
+        $cookies = $this->signIn($writer);
+        $cancel = fn (int $version, string $key) => $this->http($cookies, ['X-Action-Key' => $key])
+            ->post("{$base}/adjs/{$adjId}/cancel", ['expected_version' => $version, 'reason' => 'Duplicate variance']);
+        $failed = $cancel(2, (string) Str::uuid());
+        $this->assertSame(409, $failed->status(), $failed->body());
+        $this->assertSame('version_conflict', $failed->json('error.code'));
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+        foreach ($sockets as [$socket]) {
+            $this->assertQuiet($socket);
+        }
+
+        $key = (string) Str::uuid();
+        $canceled = $cancel(1, $key);
+        $this->assertSame(200, $canceled->status(), $canceled->body());
+        $this->assertSame('canceled', $canceled->json('data.status'));
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+        foreach ([$reader, $member, $account] as $recipient) {
+            $wire = $this->receive($sockets[$recipient->id][0]);
+            $this->assertSame('stage4.adj.changed.v1', $wire['event'] ?? null);
+        }
+        $replayed = $cancel(1, $key);
+        $this->assertSame('true', $replayed->header('X-Action-Replayed'));
+        $this->assertSame(200, $replayed->status(), $replayed->body());
+        $this->assertEquals($canceled->json(), $replayed->json());
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+        foreach ($sockets as [$socket]) {
+            $this->assertQuiet($socket);
+        }
+
+        $reader->dutyGrants()->update(['status' => 'revoked', 'version' => 2]);
+        $member->memberships()->update(['membership_status' => 'revoked', 'version' => 2]);
+        $account->update(['status' => 'disabled', 'version' => 2]);
+        [$control, $controlId] = $this->connect($cookies);
+        $this->subscribe($control, "{$base}/notification-subscriptions/authorize", [
+            'socket_id' => $controlId, 'channel_name' => "private-stage1.chapter.{$this->chapterId}.user.{$writer->id}",
+        ], $cookies);
+        DB::transaction(fn () => $record(3));
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+        $seen = [];
+        foreach ($specs as $_) {
+            $seen[] = $this->receive($control)['event'] ?? null;
+        }
+        $this->assertEqualsCanonicalizing(array_keys($specs), $seen);
+        fclose($control);
+        foreach ([$reader, $member, $account] as $revoked) {
+            $this->assertFenced($sockets[$revoked->id][0]);
+        }
+        foreach ([$unassigned, $denied] as $unauthorized) {
+            $this->assertQuiet($sockets[$unauthorized->id][0]);
+        }
+        foreach ($sockets as [$socket]) {
+            fclose($socket);
+        }
     }
 
     /** @return array<string, mixed> */
@@ -1342,7 +1523,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 ]],
             ])->assertCreated();
         $coId = $prep->json('data.id');
-        $ev = $this->storePngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $coId, withInk: true);
+        $ev = $this->uploadAndPickPngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $coId, withInk: true);
         $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/checkouts/{$coId}/acknowledgments", [
                 'expected_version' => 1, 'mode' => 'signed_paper_scan', 'recipient_id' => $this->custodianId,
