@@ -86,6 +86,9 @@ class DeliveryDay1BoundaryTest extends TestCase
                 if ($fragment === '/adj' && str_contains($uri, '/sales-invoices/{si_id}/adjustments')) {
                     continue;
                 }
+                if ($fragment === '/booths' && str_ends_with($uri, '/booths/{booth_id}/eligible-stock')) {
+                    continue;
+                }
                 $this->assertStringNotContainsString(
                     $fragment,
                     $uri,

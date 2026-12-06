@@ -3,9 +3,11 @@
 namespace App\Services\Inventory;
 
 use App\Exceptions\ContractException;
+use App\Http\Requests\AuthInput;
 use App\Http\Resources\PurchaseOrderResource;
 use App\Http\Resources\RepfResource;
 use App\Models\ActualIssue;
+use App\Models\Booth;
 use App\Models\CatalogueUnit;
 use App\Models\CatalogueVariant;
 use App\Models\DutyGrant;
@@ -42,20 +44,18 @@ class InternalRfService
 
     public function createDraft(string $chapterId, string $actorId, array $input, ?string $actionKey = null): array
     {
-        $purpose = strtolower((string) ($input['purpose'] ?? 'internal_use'));
-        if ($purpose !== 'internal_use') {
-            throw new ContractException(422, 'invalid_input', 'Only internal_use purpose is permitted for Internal RF.');
-        }
-
         return DB::transaction(function () use ($chapterId, $actorId, $input, $actionKey) {
+            [$storedPurpose, $boothId, $eventId] = $this->resolvePurposeAndBoothLink($chapterId, $input);
+
             $rf = InternalRf::create([
                 'id' => (string) Str::uuid(),
                 'chapter_id' => $chapterId,
                 'rf_number' => null,
                 'requester_user_id' => $actorId,
                 'requesting_unit_id' => $input['requesting_unit_id'] ?? null,
-                'event_id' => $input['event_id'] ?? null,
-                'purpose' => 'INTERNAL_USE',
+                'event_id' => $eventId,
+                'booth_id' => $boothId,
+                'purpose' => $storedPurpose,
                 'justification' => $input['justification'] ?? null,
                 'needed_at' => $input['needed_at'] ?? null,
                 'status' => 'draft',
@@ -87,11 +87,6 @@ class InternalRfService
 
     public function replaceDraft(string $chapterId, string $rfId, string $actorId, array $input, ?string $actionKey = null): array
     {
-        $purpose = strtolower((string) ($input['purpose'] ?? 'internal_use'));
-        if ($purpose !== 'internal_use') {
-            throw new ContractException(422, 'invalid_input', 'Only internal_use purpose is permitted for Internal RF.');
-        }
-
         return DB::transaction(function () use ($chapterId, $rfId, $actorId, $input, $actionKey) {
             $rf = $this->lockRfOrFail($chapterId, $rfId);
 
@@ -102,9 +97,12 @@ class InternalRfService
             }
 
             $this->assertExpectedVersions($rf, $input, checkProgress: false);
+            [$storedPurpose, $boothId, $eventId] = $this->resolvePurposeAndBoothLink($chapterId, $input, $rf);
 
             $rf->requesting_unit_id = array_key_exists('requesting_unit_id', $input) ? $input['requesting_unit_id'] : $rf->requesting_unit_id;
-            $rf->event_id = array_key_exists('event_id', $input) ? $input['event_id'] : $rf->event_id;
+            $rf->purpose = $storedPurpose;
+            $rf->booth_id = $boothId;
+            $rf->event_id = $eventId;
             $rf->needed_at = array_key_exists('needed_at', $input) ? $input['needed_at'] : $rf->needed_at;
             $rf->justification = array_key_exists('justification', $input) ? $input['justification'] : $rf->justification;
             $rf->version += 1;
@@ -305,11 +303,6 @@ class InternalRfService
             throw new ContractException(422, 'invalid_input', 'A non-empty reason is required to revise an RF.');
         }
 
-        $purpose = strtolower((string) ($input['purpose'] ?? 'internal_use'));
-        if ($purpose !== 'internal_use') {
-            throw new ContractException(422, 'invalid_input', 'Only internal_use purpose is permitted for Internal RF.');
-        }
-
         return DB::transaction(function () use ($chapterId, $rfId, $actorId, $input, $reason, $actionKey) {
             $rf = $this->lockRfOrFail($chapterId, $rfId);
 
@@ -320,6 +313,7 @@ class InternalRfService
             }
 
             $this->assertExpectedVersions($rf, $input, checkProgress: true);
+            [$storedPurpose, $boothId, $eventId] = $this->resolvePurposeAndBoothLink($chapterId, $input, $rf);
 
             if ($rf->status === 'approved') {
                 $this->assertNoActiveCommitmentsOrIssues($rf, allowIssuedLines: false);
@@ -332,7 +326,9 @@ class InternalRfService
             }
 
             $rf->requesting_unit_id = array_key_exists('requesting_unit_id', $input) ? $input['requesting_unit_id'] : $rf->requesting_unit_id;
-            $rf->event_id = array_key_exists('event_id', $input) ? $input['event_id'] : $rf->event_id;
+            $rf->purpose = $storedPurpose;
+            $rf->booth_id = $boothId;
+            $rf->event_id = $eventId;
             $rf->needed_at = array_key_exists('needed_at', $input) ? $input['needed_at'] : $rf->needed_at;
             $rf->justification = array_key_exists('justification', $input) ? $input['justification'] : $rf->justification;
             $rf->status = 'draft';
@@ -523,7 +519,9 @@ class InternalRfService
             ];
         }
 
-        return [
+        $purpose = strtolower((string) ($rf->purpose ?: 'internal_use'));
+
+        $formatted = [
             'id' => $rf->id,
             'chapter_id' => $rf->chapter_id,
             'reference' => $rf->rf_number,
@@ -532,7 +530,7 @@ class InternalRfService
             'material_version' => (int) $rf->material_version,
             'progress_version' => (int) $rf->progress_version,
             'requester_id' => $rf->requester_user_id,
-            'purpose' => 'internal_use',
+            'purpose' => $purpose,
             'requesting_unit_id' => $rf->requesting_unit_id,
             'event_id' => $rf->event_id,
             'needed_at' => $rf->needed_at?->format('Y-m-d\TH:i:s.u\Z'),
@@ -553,6 +551,63 @@ class InternalRfService
             'setup_blockers' => [],
             'advancement_blockers' => [],
         ];
+
+        if ($purpose === 'booth_checkout') {
+            $formatted['booth_id'] = $rf->booth_id;
+        }
+
+        return $formatted;
+    }
+
+    /**
+     * Enforce OpenAPI BoothRfExtension invariants for booth_checkout vs internal_use RFs.
+     *
+     * @return array{0: string, 1: string|null, 2: string|null}
+     */
+    private function resolvePurposeAndBoothLink(string $chapterId, array $input, ?InternalRf $existing = null): array
+    {
+        $purpose = strtolower((string) ($input['purpose'] ?? ($existing?->purpose ?? 'internal_use')));
+        if (! in_array($purpose, ['internal_use', 'booth_checkout'], true)) {
+            throw new ContractException(422, 'invalid_input', 'RF purpose must be internal_use or booth_checkout.');
+        }
+
+        if ($purpose === 'internal_use') {
+            if (array_key_exists('booth_id', $input)) {
+                throw new ContractException(422, 'invalid_input', 'booth_id is only allowed when purpose is booth_checkout.');
+            }
+            $eventId = array_key_exists('event_id', $input) ? $input['event_id'] : $existing?->event_id;
+
+            return ['INTERNAL_USE', null, is_string($eventId) ? $eventId : null];
+        }
+
+        $boothId = array_key_exists('booth_id', $input) ? $input['booth_id'] : $existing?->booth_id;
+        $eventId = array_key_exists('event_id', $input) ? $input['event_id'] : $existing?->event_id;
+        if (! is_string($boothId) || preg_match(AuthInput::UUID, $boothId) !== 1) {
+            throw new ContractException(422, 'invalid_input', 'booth_id must be a valid UUID when purpose is booth_checkout.');
+        }
+        if (! is_string($eventId) || preg_match(AuthInput::UUID, $eventId) !== 1) {
+            throw new ContractException(422, 'invalid_input', 'event_id must be a valid UUID when purpose is booth_checkout.');
+        }
+
+        $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothId)->sharedLock()->first();
+        if (! $booth) {
+            throw new ContractException(404, 'resource_not_found', 'Booth not found.');
+        }
+        if ($booth->event_id !== $eventId || ! $booth->isDualApprovedAtCurrentVersion()
+            || ! in_array($booth->status, ['approved', 'checked_out', 'trading'], true)
+            || (Schema::hasTable('chapter_events') && ! DB::table('chapter_events')
+                ->where('chapter_id', $chapterId)
+                ->where('id', $booth->event_id)
+                ->whereIn('status', ['planned', 'active'])
+                ->lock('for share')
+                ->exists())) {
+            throw new ContractException(409, 'state_conflict', 'Booth checkout RF requires an approved same-chapter booth matching event_id.', [
+                'current' => $existing ? $this->formatRf($existing) : null,
+                'setup_blockers' => [],
+            ]);
+        }
+
+        return ['BOOTH_CHECKOUT', $booth->id, $booth->event_id];
     }
 
     public function lockRfOrFail(string $chapterId, string $rfId): InternalRf
@@ -596,6 +651,22 @@ class InternalRfService
     {
         if (! $rf->requesting_unit_id || ! $rf->needed_at || ! $rf->justification || trim($rf->justification) === '') {
             throw new ContractException(422, 'rf_incomplete', 'requesting_unit_id, needed_at, and justification are required before submission.');
+        }
+        if (strtolower((string) $rf->purpose) === 'booth_checkout') {
+            $booth = $rf->booth_id ? Booth::where('chapter_id', $rf->chapter_id)->whereKey($rf->booth_id)->sharedLock()->first() : null;
+            if (! $booth || $booth->event_id !== $rf->event_id || ! $booth->isDualApprovedAtCurrentVersion()
+                || ! in_array($booth->status, ['approved', 'checked_out', 'trading'], true)
+                || (Schema::hasTable('chapter_events') && ! DB::table('chapter_events')
+                    ->where('chapter_id', $rf->chapter_id)
+                    ->where('id', $booth->event_id)
+                    ->whereIn('status', ['planned', 'active'])
+                    ->lock('for share')
+                    ->exists())) {
+                throw new ContractException(409, 'state_conflict', 'Booth checkout RF requires an approved same-chapter booth matching event_id.', [
+                    'current' => $this->formatRf($rf),
+                    'setup_blockers' => [],
+                ]);
+            }
         }
 
         if ($rf->lines->isEmpty()) {

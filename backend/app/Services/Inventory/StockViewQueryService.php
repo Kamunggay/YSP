@@ -16,6 +16,7 @@ use App\Services\Inventory\Participants\OpenProcurementSupplyProvider;
 use App\Services\Shared\BcMath;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class StockViewQueryService
@@ -186,6 +187,8 @@ class StockViewQueryService
 
         $usableOnHand = BcMath::str('0');
         $boothCustody = BcMath::str('0');
+        $boothUsableCustody = BcMath::str('0');
+        $boothDamagedCustody = BcMath::str('0');
         $quarantinedRejected = BcMath::str('0');
         $quarantineOnly = BcMath::str('0');
         $rejectedOnly = BcMath::str('0');
@@ -199,10 +202,15 @@ class StockViewQueryService
 
             if ($cust === 'BOOTH') {
                 $boothCustody = BcMath::add($boothCustody, $qty);
+                if ($cond === 'USABLE') {
+                    $boothUsableCustody = BcMath::add($boothUsableCustody, $qty);
+                } else {
+                    $boothDamagedCustody = BcMath::add($boothDamagedCustody, $qty);
+                }
             } elseif ($cond === 'USABLE' && $cust === 'STOCKROOM') {
                 $usableOnHand = BcMath::add($usableOnHand, $qty);
                 $usableLots[$lot->id] = $lot;
-            } elseif ($cond === 'QUARANTINE') {
+            } elseif (in_array($cond, ['QUARANTINE', 'DAMAGED'], true)) {
                 $quarantinedRejected = BcMath::add($quarantinedRejected, $qty);
                 $quarantineOnly = BcMath::add($quarantineOnly, $qty);
             } elseif ($cond === 'REJECTED') {
@@ -299,6 +307,8 @@ class StockViewQueryService
             'so_reserved' => (float) $soReserved,
             'blocked_reserved' => (float) $blockedReserved,
             'booth_custody' => (float) $boothCustody,
+            'booth_usable_custody' => (float) $boothUsableCustody,
+            'booth_damaged_custody' => (float) $boothDamagedCustody,
             'quarantine_or_rejected' => (float) $quarantinedRejected,
             'quarantined_rejected' => (float) $quarantinedRejected,
             'quarantine' => (float) $quarantineOnly,
@@ -314,9 +324,208 @@ class StockViewQueryService
             'so_reserved_str' => $soReserved,
             'blocked_reserved_str' => $blockedReserved,
             'booth_custody_str' => $boothCustody,
+            'booth_usable_custody_str' => $boothUsableCustody,
+            'booth_damaged_custody_str' => $boothDamagedCustody,
             'quarantined_rejected_str' => $quarantinedRejected,
             'total_physical_balance_str' => $totalPhysicalStr,
         ];
+    }
+
+    /**
+     * Compute pending return and hold ranges plus reconciled consumed intervals for BOOTH lots.
+     *
+     * @param  Collection<int, InventoryLot>  $lots
+     * @param  array<string, string|null>  $eventIdsByLot
+     * @return array<string, array{
+     *   consumed: list<array{offset: string, quantity: string}>,
+     *   holds: list<array{hold_id: string, offset: string, quantity: string}>,
+     *   pending_returns: list<array{offset: string, quantity: string}>
+     * }>
+     */
+    public function loadBoothLotRanges(
+        Collection $lots,
+        bool $lock = false,
+        ?CarbonInterface $at = null,
+        array $eventIdsByLot = [],
+    ): array {
+        if ($lots->isEmpty()) {
+            return [];
+        }
+
+        $chapterId = $lots->first()->chapter_id;
+        $lotIds = $lots->pluck('id')->all();
+        $holds = StockHoldRange::where('chapter_id', $chapterId)
+            ->whereIn('lot_id', $lotIds)
+            ->whereHas('hold', fn ($query) => $query->where('status', 'active'))
+            ->orderBy('id')
+            ->when($lock, fn ($query) => $query->sharedLock())
+            ->get()
+            ->groupBy('lot_id');
+        $returnRanges = $this->loadBoothReturnRanges($chapterId, $lotIds, $lock);
+        $recordedSales = $this->loadRecordedBoothSaleIntervals($chapterId, $lotIds, $lock);
+        $observedAt = $at ?? now('UTC');
+
+        $ranges = [];
+        foreach ($lots as $lot) {
+            $basisTotal = BcMath::str($lot->original_quantity ?? $lot->quantity_on_hand);
+            if ($lot->original_quantity === null && is_array($lot->segments) && $lot->segments !== []) {
+                $segSum = array_reduce(
+                    $lot->segments,
+                    fn (string $sum, array $seg): string => BcMath::add($sum, BcMath::str((string) ($seg['quantity'] ?? '0'))),
+                    BcMath::str('0'),
+                );
+                if (BcMath::comp($segSum, $basisTotal) > 0) {
+                    $basisTotal = $segSum;
+                }
+            }
+            $lotHolds = $holds->get($lot->id, collect())->map(fn (StockHoldRange $range) => [
+                'hold_id' => $range->hold_id,
+                'offset' => BcMath::str($range->offset_quantity),
+                'quantity' => BcMath::str($range->quantity),
+            ])->all();
+            $lotPendingReturns = $returnRanges['pending'][$lot->id] ?? [];
+            $explicitConsumed = [
+                ...($returnRanges['posted'][$lot->id] ?? []),
+                ...($recordedSales[$lot->id] ?? []),
+            ];
+            $consumed = $explicitConsumed;
+
+            $onHand = BcMath::str($lot->quantity_on_hand);
+            $totalConsumed = BcMath::max('0', BcMath::sub($basisTotal, $onHand));
+            $unindexedConsumed = BcMath::max('0', BcMath::sub($totalConsumed, BcMath::intervalUnionLength($explicitConsumed)));
+
+            if (BcMath::isPositive($unindexedConsumed)) {
+                $eventId = $eventIdsByLot[$lot->id] ?? null;
+                $legacyRestriction = (bool) ($lot->restrictions_exists ?? $lot->restrictions()->exists());
+                $eligibleSegments = [];
+                foreach ($this->eligibility->segments($lot) as $segment) {
+                    $state = $this->eligibility->restrictionState(
+                        $lot,
+                        $segment['restrictions'],
+                        $legacyRestriction,
+                        'sale',
+                        $observedAt,
+                        null,
+                        null,
+                        $eventId,
+                        null,
+                    );
+                    if (in_array($state, ['unrestricted', 'bounded'], true)) {
+                        $eligibleSegments[] = [
+                            'offset' => BcMath::str($segment['offset']),
+                            'quantity' => BcMath::str($segment['quantity']),
+                        ];
+                    }
+                }
+
+                // Unindexed booth consumption can only come from unheld, non-pending-return, sale-eligible ranges.
+                $freeEligible = BcMath::subtractIntervals(
+                    $eligibleSegments,
+                    [...$explicitConsumed, ...$lotHolds, ...$lotPendingReturns],
+                );
+                usort($freeEligible, fn (array $a, array $b): int => BcMath::comp($a['offset'], $b['offset']));
+
+                $remaining = $unindexedConsumed;
+                foreach ($freeEligible as $interval) {
+                    if (! BcMath::isPositive($remaining)) {
+                        break;
+                    }
+                    $take = BcMath::min($remaining, $interval['quantity']);
+                    $consumed[] = ['offset' => $interval['offset'], 'quantity' => $take];
+                    $remaining = BcMath::sub($remaining, $take);
+                }
+            }
+
+            $ranges[$lot->id] = [
+                'consumed' => $consumed,
+                'holds' => $lotHolds,
+                'pending_returns' => $lotPendingReturns,
+            ];
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * Project pending and posted booth return ranges per lot when Efren 4B tables exist.
+     *
+     * @param  list<string>  $lotIds
+     * @return array{
+     *   pending: array<string, list<array{offset: string, quantity: string}>>,
+     *   posted: array<string, list<array{offset: string, quantity: string}>>
+     * }
+     */
+    private function loadBoothReturnRanges(string $chapterId, array $lotIds, bool $lock): array
+    {
+        if (! Schema::hasTable('booth_returns') || ! Schema::hasTable('booth_return_lines')) {
+            return ['pending' => [], 'posted' => []];
+        }
+
+        $query = DB::table('booth_return_lines as brl')
+            ->join('booth_returns as br', 'br.id', '=', 'brl.booth_return_id')
+            ->where('br.chapter_id', $chapterId)
+            ->whereIn('br.status', ['prepared', 'acknowledgment_matched', 'posted'])
+            ->whereIn('brl.lot_id', $lotIds)
+            ->orderBy('brl.id');
+        if ($lock) {
+            $query->lock('for share');
+        }
+
+        $out = ['pending' => [], 'posted' => []];
+        foreach ($query->get(['brl.lot_id', 'br.status', 'brl.ranges_json']) as $row) {
+            $ranges = is_string($row->ranges_json ?? null)
+                ? json_decode($row->ranges_json, true)
+                : ($row->ranges_json ?? []);
+            if (! is_array($ranges)) {
+                continue;
+            }
+            $bucket = $row->status === 'posted' ? 'posted' : 'pending';
+            foreach ($ranges as $r) {
+                $qty = BcMath::str((string) ($r['quantity'] ?? '0'));
+                if (BcMath::isPositive($qty)) {
+                    $out[$bucket][(string) $row->lot_id][] = [
+                        'offset' => BcMath::str((string) ($r['offset_quantity'] ?? '0')),
+                        'quantity' => $qty,
+                    ];
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Load recorded booth sale consumption intervals per lot when Efren 4A interval tables exist.
+     *
+     * @param  list<string>  $lotIds
+     * @return array<string, list<array{offset: string, quantity: string}>>
+     */
+    private function loadRecordedBoothSaleIntervals(string $chapterId, array $lotIds, bool $lock): array
+    {
+        if (! Schema::hasTable('booth_sale_lot_intervals')) {
+            return [];
+        }
+
+        $query = DB::table('booth_sale_lot_intervals')
+            ->where('chapter_id', $chapterId)
+            ->whereIn('lot_id', $lotIds)
+            ->orderBy('id');
+        if ($lock) {
+            $query->lock('for share');
+        }
+
+        $out = [];
+        foreach ($query->get(['lot_id', 'offset_quantity', 'quantity']) as $row) {
+            $qty = BcMath::str((string) ($row->quantity ?? '0'));
+            if (BcMath::isPositive($qty)) {
+                $out[(string) $row->lot_id][] = [
+                    'offset' => BcMath::str((string) ($row->offset_quantity ?? '0')),
+                    'quantity' => $qty,
+                ];
+            }
+        }
+
+        return $out;
     }
 
     /**

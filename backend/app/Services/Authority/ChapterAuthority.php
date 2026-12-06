@@ -3,6 +3,7 @@
 namespace App\Services\Authority;
 
 use App\Exceptions\ContractException;
+use App\Models\Booth;
 use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DutyGrant;
@@ -108,6 +109,18 @@ final class ChapterAuthority
         'customer_releases.post' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
         'customer_releases.reconcile' => ['DISPATCH', 'INVENTORY', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'customer_release_operations.read' => ['DISPATCH', 'INVENTORY', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'booths.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'booth_checkouts.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'booth_sales.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'booth_manual_or.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'booth_counts.read' => ['INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'FINANCE'],
+        'booth_returns.read' => ['INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'FINANCE', 'BOOTH_CUSTODIAN'],
+        'booth_remittances.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'adjs.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'BOOTH_CUSTODIAN', 'INDEPENDENT_REVIEWER'],
+        'adjs.manage' => ['SALES_OFFICER', 'INVENTORY', 'BOOTH_CUSTODIAN'],
+        'financial_resolutions.read' => ['FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'supplier_followups.read' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'reports.booths.read' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
     ];
 
@@ -467,6 +480,39 @@ final class ChapterAuthority
             $limit = $grant->scope['limit_php'] ?? null;
 
             return $amount === null || $limit === null || BigDecimal::of($amount)->compareTo($limit) <= 0;
+        });
+    }
+
+    public function canReadBooth(Booth $booth, string $action = 'booths.read'): bool
+    {
+        if ($booth->chapter_id !== $this->chapter->id) {
+            return false;
+        }
+
+        $actionDuties = self::dutiesForAction($action);
+        if ($actionDuties === []) {
+            return false;
+        }
+
+        $userId = $this->membership->user_id;
+        $isCurrentAssignee = $booth->custodian_id === $userId
+            || $booth->cashier_id === $userId;
+        $isDraftStatus = in_array($booth->status, ['draft', 'returned_for_revision'], true);
+        $isDraftPreparer = $action === 'booths.read'
+            && $isDraftStatus
+            && $booth->prepared_by === $userId;
+
+        return $this->grants->contains(function (DutyGrant $grant) use ($actionDuties, $isCurrentAssignee, $isDraftStatus, $isDraftPreparer): bool {
+            if (! in_array($grant->duty_code, $actionDuties, true) || ! self::covers($grant, null)) {
+                return false;
+            }
+
+            if (in_array($grant->duty_code, ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER'], true)) {
+                return $isCurrentAssignee || $isDraftPreparer;
+            }
+
+            // Draft or returned booths remain private to assigned booth actors unless oversight is reviewing.
+            return ! $isDraftStatus || $isCurrentAssignee || $isDraftPreparer;
         });
     }
 

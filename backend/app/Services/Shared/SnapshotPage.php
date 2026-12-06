@@ -21,8 +21,28 @@ final class SnapshotPage
         ?string $rawCursor,
         array $items,
         int $snapshotVersion,
+        array $snapshotContext = [],
     ): JsonResponse {
-        return response()->json(self::paginate($request, $chapterId, $scope, $filters, $limit, $rawCursor, ['data' => $items], $snapshotVersion));
+        $digest = $snapshotContext === []
+            ? null
+            : CanonicalJson::sha256([$snapshotVersion, $items, $snapshotContext]);
+        $effectiveVersion = $snapshotContext === []
+            ? $snapshotVersion
+            : 1 + ((int) hexdec(substr((string) $digest, 0, 8)) % 2147483647);
+
+        return response()
+            ->json(self::paginate(
+                $request,
+                $chapterId,
+                $scope,
+                $filters,
+                $limit,
+                $rawCursor,
+                ['data' => $items],
+                $effectiveVersion,
+                $digest,
+            ))
+            ->header('Cache-Control', 'no-store');
     }
 
     public static function sections(
@@ -39,7 +59,7 @@ final class SnapshotPage
         $digest = CanonicalJson::sha256([$sections, $snapshotContext]);
         $version = 1 + ((int) hexdec(substr($digest, 0, 8)) % 2147483647);
 
-        return self::paginate($request, $chapterId, $scope, [CanonicalJson::sha256($filters)], $limit, $rawCursor, $sections, $version, $digest, $observedAt);
+        return self::paginate($request, $chapterId, $scope, $filters, $limit, $rawCursor, $sections, $version, $digest, $observedAt);
     }
 
     public static function observedAt(?string $cursor): CarbonImmutable
@@ -68,6 +88,7 @@ final class SnapshotPage
     ): array {
         $authority = $request->attributes->get(ChapterAuthority::class);
         $userId = $request->user()->id;
+        $filtersHash = CanonicalJson::sha256($filters);
         $grantsHash = hash('sha256', CanonicalJson::encode($authority->grants->map(fn ($grant) => [
             $grant->id, $grant->duty_code, (int) $grant->version, $grant->scope,
         ])->all()));
@@ -81,7 +102,7 @@ final class SnapshotPage
                 || ($decoded['user'] ?? null) !== $userId
                 || ($decoded['chapter'] ?? null) !== $chapterId
                 || ($decoded['limit'] ?? null) !== $limit
-                || ($decoded['filters'] ?? null) !== $filters) {
+                || ($decoded['filters'] ?? null) !== $filtersHash) {
                 throw new ContractException(400, 'invalid_selector', 'Cursor does not match request selectors.');
             }
             if (($decoded['expires'] ?? 0) <= now('UTC')->timestamp
@@ -90,7 +111,11 @@ final class SnapshotPage
                 || ($decoded['snapshot'] ?? null) !== $snapshotHash) {
                 throw new ContractException(409, 'snapshot_stale', 'List snapshot is stale; restart pagination.');
             }
+            $maxCount = max(array_map(count(...), $sections));
             $offset = (int) $decoded['offset'];
+            if ($offset <= 0 || ($maxCount > 0 && $offset >= $maxCount) || ($maxCount === 0 && $offset > 0)) {
+                throw new ContractException(400, 'invalid_selector', 'Invalid pagination cursor offset.');
+            }
             $expires = (int) $decoded['expires'];
         }
 
@@ -102,7 +127,7 @@ final class SnapshotPage
                 'chapter' => $chapterId,
                 'authority_version' => $authority->version,
                 'grants' => $grantsHash,
-                'filters' => $filters,
+                'filters' => $filtersHash,
                 'limit' => $limit,
                 'snapshot' => $snapshotHash,
                 'offset' => $offset + $limit,
@@ -121,7 +146,7 @@ final class SnapshotPage
 
     private static function decode(string $cursor): array
     {
-        if (strlen($cursor) > 1024) {
+        if (strlen($cursor) > 1024 || trim($cursor) === '') {
             throw new ContractException(400, 'invalid_selector', 'Invalid cursor.');
         }
         try {
@@ -129,7 +154,10 @@ final class SnapshotPage
         } catch (DecryptException|\JsonException) {
             throw new ContractException(400, 'invalid_selector', 'Invalid cursor.');
         }
+        if (! is_array($value) || ! is_int($value['offset'] ?? null)) {
+            throw new ContractException(400, 'invalid_selector', 'Invalid cursor.');
+        }
 
-        return is_array($value) ? $value : [];
+        return $value;
     }
 }

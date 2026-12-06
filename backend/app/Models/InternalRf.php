@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class InternalRf extends Model
@@ -20,6 +21,7 @@ class InternalRf extends Model
         'requester_user_id',
         'requesting_unit_id',
         'event_id',
+        'booth_id',
         'purpose',
         'justification',
         'needed_at',
@@ -72,5 +74,10 @@ class InternalRf extends Model
     public function actualIssues(): HasMany
     {
         return $this->hasMany(ActualIssue::class, 'requisition_id');
+    }
+
+    public function booth(): BelongsTo
+    {
+        return $this->belongsTo(Booth::class, 'booth_id');
     }
 }
