@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason, isActionPermitted } from '../api/access.ts';
 import { formatManilaTime } from '../api/client.ts';
 import { currentManilaIsoDate, openSandboxedPrintableHtml } from '../api/stage2Client.ts';
@@ -8,21 +8,28 @@ import type {
   OfficerAlertSeverity,
   OfficerAlertType,
 } from '../api/stage2Types.ts';
-import type { SalesOrderStatus } from '../api/stage3Types.ts';
+import type { PaymentAccountCandidate, PaymentChannel, SalesOrderStatus } from '../api/stage3Types.ts';
 import {
+  listAllBoothCandidates,
+  listAllBooths,
+  listAllStage4Officers,
   listStage4OfficerAlerts,
+  listStage4PaymentAccountCandidates,
   printBoothsReport,
   printStage4ControlReport,
   printStage4FinanceReport,
   readBoothsReport,
   readStage4ControlReport,
   readStage4FinanceReport,
+  sumPhpAmounts,
   validateStage4ReportDateRange,
 } from '../api/stage4Client.ts';
 import type { Stage4FinanceReport } from '../api/stage4Client.ts';
 import type {
+  BoothCandidate,
   BoothsReport,
   ControlReportStage4Response,
+  OfficerCandidate,
   Stage4Duty,
 } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
@@ -38,6 +45,7 @@ interface Stage4AlertsReportsWorkspaceProps {
   refreshSignal: number;
   domainSignal?: number;
   realtimeStatus?: RealtimeStatus;
+  onResyncRealtime?: () => void;
   chapterAccess: ChapterAccessSnapshot | null;
   onNavigateTab: (
     tab: WorkspaceTab,
@@ -60,6 +68,7 @@ export function Stage4AlertsReportsWorkspace({
   refreshSignal,
   domainSignal = 0,
   realtimeStatus = 'connected',
+  onResyncRealtime,
   chapterAccess,
   onNavigateTab,
   onBackToDashboard,
@@ -69,10 +78,17 @@ export function Stage4AlertsReportsWorkspace({
   const canReadBoothsReport = isActionPermitted(chapterAccess, 'reports.booths.read');
   const canReadFinanceReport = isActionPermitted(chapterAccess, 'reports.finance.read');
   const canReadControlReport = isActionPermitted(chapterAccess, 'reports.control.read');
+  const canReadBooths = isActionPermitted(chapterAccess, 'booths.read');
+  const canReadPaymentAccounts = isActionPermitted(chapterAccess, 'payment_accounts.read');
 
   const [subTab, setSubTab] = useState<'alerts' | 'booths' | 'finance' | 'control'>('alerts');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+
+  // Picker candidates
+  const [boothCandidates, setBoothCandidates] = useState<BoothCandidate[]>([]);
+  const [paymentAccounts, setPaymentAccounts] = useState<PaymentAccountCandidate[]>([]);
+  const [officers, setOfficers] = useState<OfficerCandidate[]>([]);
 
   // Alerts
   const [alertTypeFilter, setAlertTypeFilter] = useState<OfficerAlertType | ''>('');
@@ -93,6 +109,8 @@ export function Stage4AlertsReportsWorkspace({
 
   // Extended Finance Report
   const [soStatusFilter, setSoStatusFilter] = useState<SalesOrderStatus | ''>('');
+  const [finChannelFilter, setFinChannelFilter] = useState<'all' | PaymentChannel>('all');
+  const [finPaymentAccountId, setFinPaymentAccountId] = useState('');
   const [financeReport, setFinanceReport] = useState<Stage4FinanceReport | null>(null);
 
   // Extended Control Report
@@ -109,6 +127,93 @@ export function Stage4AlertsReportsWorkspace({
     finance: false,
     control: false,
   });
+
+  useEffect(() => {
+    if (!chapterId) {
+      return;
+    }
+    let active = true;
+    void (async () => {
+      const [bRes, acctRes, offRes] = await Promise.allSettled([
+        canReadBooths
+          ? listAllBoothCandidates(chapterId).catch(() =>
+              listAllBooths(chapterId).then((rows) =>
+                rows.map((r) => ({
+                  id: r.id,
+                  event_id: r.setup.event_id,
+                  name: r.setup.name,
+                  reference: r.reference,
+                  status: r.status,
+                  version: r.version,
+                  eligible_for: [],
+                })),
+              ),
+            )
+          : Promise.resolve([] as BoothCandidate[]),
+        canReadPaymentAccounts
+          ? listStage4PaymentAccountCandidates(chapterId, finChannelFilter).catch(
+              () => [] as PaymentAccountCandidate[],
+            )
+          : Promise.resolve([] as PaymentAccountCandidate[]),
+        listAllStage4Officers(chapterId).catch(() => [] as OfficerCandidate[]),
+      ]);
+      if (!active) {
+        return;
+      }
+      if (bRes.status === 'fulfilled') setBoothCandidates(bRes.value);
+      if (acctRes.status === 'fulfilled') setPaymentAccounts(acctRes.value);
+      if (offRes.status === 'fulfilled') setOfficers(offRes.value);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [canReadBooths, canReadPaymentAccounts, chapterId, finChannelFilter, refreshSignal, domainSignal]);
+
+  const boothOptions = useMemo(
+    () =>
+      boothCandidates.map((b) => ({
+        id: b.id,
+        primaryLabel: `${b.name} (${b.reference ?? 'Draft'})`,
+        secondaryLabel: `${b.status} · v${b.version}`,
+        badge: b.status,
+        badgeTone: 'neutral' as const,
+        searchText: `${b.name} ${b.reference ?? ''} ${b.status}`,
+        meta: b,
+      })),
+    [boothCandidates],
+  );
+
+  const paymentAccountOptions = useMemo(
+    () =>
+      paymentAccounts.map((acc) => ({
+        id: acc.payment_account_id,
+        primaryLabel: `${acc.account_code} — ${acc.label}`,
+        secondaryLabel: `${acc.channel.toUpperCase()} · ${acc.treasury_or_account_holder}`,
+        badge: acc.channel,
+        badgeTone: 'ready' as const,
+        searchText: `${acc.account_code} ${acc.label} ${acc.channel} ${acc.treasury_or_account_holder}`,
+        meta: acc,
+      })),
+    [paymentAccounts],
+  );
+
+  const describeActor = useCallback(
+    (actorId: string | null | undefined) => {
+      if (!actorId) return '—';
+      const found = officers.find((o) => o.user_id === actorId);
+      return found ? found.display_name : 'Authorized Officer';
+    },
+    [officers],
+  );
+
+  const describeBooth = useCallback(
+    (boothId: string | null | undefined) => {
+      if (!boothId) return '—';
+      const found = boothCandidates.find((b) => b.id === boothId);
+      return found ? `${found.name} (${found.reference ?? 'Booth'})` : 'Chapter Booth';
+    },
+    [boothCandidates],
+  );
 
   const loadAlerts = useCallback(
     async (cursor?: string) => {
@@ -127,9 +232,10 @@ export function Stage4AlertsReportsWorkspace({
         if (loadGenRef.current !== gen) {
           return;
         }
-        setAlerts((prev) => (cursor ? [...prev, ...res.data] : res.data));
-        setMatchedDuties(res.caller_matched_duties);
-        setObservedAt(res.observed_at);
+        const rows = Array.isArray(res.data) ? res.data : [];
+        setAlerts((prev) => (cursor ? [...prev, ...rows] : rows));
+        setMatchedDuties(Array.isArray(res.caller_matched_duties) ? res.caller_matched_duties : []);
+        setObservedAt(res.observed_at ?? null);
         setAlertsCursor(res.page?.next_cursor ?? null);
       } catch (err) {
         if (loadGenRef.current === gen) {
@@ -163,6 +269,8 @@ export function Stage4AlertsReportsWorkspace({
           date_from: dateFrom,
           date_to: dateTo,
           status: soStatusFilter || undefined,
+          channel: finChannelFilter,
+          payment_account_id: finPaymentAccountId || undefined,
         }).then((rpt) => {
           if (reportGenRef.current === gen) setFinanceReport(rpt);
         }),
@@ -197,6 +305,8 @@ export function Stage4AlertsReportsWorkspace({
     ctrlVariantId,
     dateFrom,
     dateTo,
+    finChannelFilter,
+    finPaymentAccountId,
     soStatusFilter,
   ]);
 
@@ -253,6 +363,8 @@ export function Stage4AlertsReportsWorkspace({
         date_from: dateFrom,
         date_to: dateTo,
         status: soStatusFilter || undefined,
+        channel: finChannelFilter,
+        payment_account_id: finPaymentAccountId || undefined,
       });
       loadedReportsRef.current.finance = true;
       setFinanceReport(rpt);
@@ -350,7 +462,7 @@ export function Stage4AlertsReportsWorkspace({
 
         <OperationBanner error={error} />
 
-        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} />
+        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} onResync={onResyncRealtime} />
 
         <section className="p03-card surface-card form-stack">
           <div className="p03-filter-pill-bar" role="tablist" aria-label="Stage 4 Alerts and Reports tabs">
@@ -379,7 +491,7 @@ export function Stage4AlertsReportsWorkspace({
                 <div>
                   <h3 className="s2-panel-title">Live Server-Authorized Officer Alerts</h3>
                   <p className="s2-panel-sub">
-                    Derived dynamically (no dismissal API). Matched duties: {matchedDuties.join(', ') || 'None'} ·
+                    Derived dynamically (no dismissal API). Matched duties: {(matchedDuties ?? []).join(', ') || 'None'} ·
                     Observed: {observedAt ? formatManilaTime(observedAt) : '—'}
                   </p>
                 </div>
@@ -428,13 +540,24 @@ export function Stage4AlertsReportsWorkspace({
                   </label>
                   <label className="form-group">
                     <span className="form-label">Responsible Duty</span>
-                    <input
-                      type="text"
+                    <select
                       className="form-control"
                       value={dutyFilter}
-                      onChange={(e) => setDutyFilter((e.target.value.trim() || '') as Stage4Duty | '')}
-                      placeholder="e.g. FINANCE"
-                    />
+                      onChange={(e) => setDutyFilter((e.target.value || '') as Stage4Duty | '')}
+                    >
+                      <option value="">All duties</option>
+                      <option value="FINANCE">FINANCE</option>
+                      <option value="CHAPTER_HEAD">CHAPTER_HEAD</option>
+                      <option value="INDEPENDENT_REVIEWER">INDEPENDENT_REVIEWER</option>
+                      <option value="INVENTORY">INVENTORY</option>
+                      <option value="PURCHASING">PURCHASING</option>
+                      <option value="DISPATCH">DISPATCH</option>
+                      <option value="BOOTH_CUSTODIAN">BOOTH_CUSTODIAN</option>
+                      <option value="BOOTH_CASHIER">BOOTH_CASHIER</option>
+                      <option value="SALES_INTAKE">SALES_INTAKE</option>
+                      <option value="FINANCE_RECEIPT">FINANCE_RECEIPT</option>
+                      <option value="RELEASE">RELEASE</option>
+                    </select>
                   </label>
                 </div>
               </div>
@@ -495,10 +618,14 @@ export function Stage4AlertsReportsWorkspace({
 
           {subTab === 'booths' && (
             <div className="form-stack">
-              <label className="form-group">
-                <span className="form-label">Booth Filter (UUID optional)</span>
-                <input type="text" className="form-control" value={boothFilterId} onChange={(e) => setBoothFilterId(e.target.value)} />
-              </label>
+              <SearchableRecordPicker
+                id="stage4-booths-report-booth"
+                label="Booth Filter (optional)"
+                options={boothOptions}
+                valueId={boothFilterId}
+                onSelect={(opt) => setBoothFilterId(opt?.id ?? '')}
+                placeholder="All booths or search by name / reference"
+              />
               <div className="s2-btn-row">
                 <button
                   type="button"
@@ -535,7 +662,7 @@ export function Stage4AlertsReportsWorkspace({
                   {boothsReport.booths.map((row) => (
                     <article key={row.booth_id} className="p03-history-card">
                       <div className="p03-history-head">
-                        <strong>Booth {row.booth_id.slice(0, 8)}…</strong>
+                        <strong>{describeBooth(row.booth_id)}</strong>
                         <span className="s2-badge is-neutral">{row.status}</span>
                         <span className="s2-mono-pill">Gross ₱{row.sales_totals.gross_sales_php}</span>
                         <span className={`s2-badge ${row.closure_ready ? 'is-ready' : 'is-warning'}`}>
@@ -580,21 +707,46 @@ export function Stage4AlertsReportsWorkspace({
 
           {subTab === 'finance' && (
             <div className="form-stack">
-              <label className="form-group">
-                <span className="form-label">SO Status Filter (optional)</span>
-                <select
-                  className="form-control"
-                  value={soStatusFilter}
-                  onChange={(e) => setSoStatusFilter((e.target.value || '') as SalesOrderStatus | '')}
-                >
-                  <option value="">All SO statuses</option>
-                  <option value="approved">approved</option>
-                  <option value="partially_fulfilled">partially_fulfilled</option>
-                  <option value="fulfilled">fulfilled</option>
-                  <option value="canceled">canceled</option>
-                  <option value="closed">closed</option>
-                </select>
-              </label>
+              <div className="p03-two-col">
+                <label className="form-group">
+                  <span className="form-label">SO Status Filter (optional)</span>
+                  <select
+                    className="form-control"
+                    value={soStatusFilter}
+                    onChange={(e) => setSoStatusFilter((e.target.value || '') as SalesOrderStatus | '')}
+                  >
+                    <option value="">All SO statuses</option>
+                    <option value="approved">approved</option>
+                    <option value="partially_fulfilled">partially_fulfilled</option>
+                    <option value="fulfilled">fulfilled</option>
+                    <option value="canceled">canceled</option>
+                    <option value="closed">closed</option>
+                  </select>
+                </label>
+                <label className="form-group">
+                  <span className="form-label">Payment Channel Filter</span>
+                  <select
+                    className="form-control"
+                    value={finChannelFilter}
+                    onChange={(e) => {
+                      setFinChannelFilter(e.target.value as 'all' | PaymentChannel);
+                      setFinPaymentAccountId('');
+                    }}
+                  >
+                    <option value="all">All channels</option>
+                    <option value="cash">Cash</option>
+                    <option value="gcash">GCash</option>
+                  </select>
+                </label>
+              </div>
+              <SearchableRecordPicker
+                id="stage4-finance-payment-account"
+                label="Payment Account Filter (optional)"
+                options={paymentAccountOptions}
+                valueId={finPaymentAccountId}
+                onSelect={(opt) => setFinPaymentAccountId(opt?.id ?? '')}
+                placeholder="Filter verified collections by chapter account..."
+              />
               <div className="s2-btn-row">
                 <button
                   type="button"
@@ -615,6 +767,8 @@ export function Stage4AlertsReportsWorkspace({
                         date_from: dateFrom,
                         date_to: dateTo,
                         status: soStatusFilter || undefined,
+                        channel: finChannelFilter,
+                        payment_account_id: finPaymentAccountId || undefined,
                       }),
                     )
                   }
@@ -623,22 +777,152 @@ export function Stage4AlertsReportsWorkspace({
                 </button>
               </div>
               {financeReport && (
-                <div className="s3-metric-strip">
-                  <div className="s2-panel">
-                    <span className="form-label">Booth Gross Sales</span>
-                    <strong className="s2-mono-pill">₱{financeReport.booth_sales_totals?.gross_sales_php ?? '0.00'}</strong>
+                <div className="form-stack">
+                  <div className="s3-metric-strip">
+                    <div className="s2-panel">
+                      <span className="form-label">Booth Gross Sales</span>
+                      <strong className="s2-mono-pill">
+                        ₱{financeReport.booth_sales_totals?.gross_sales_php ?? '0.00'}
+                      </strong>
+                    </div>
+                    <div className="s2-panel">
+                      <span className="form-label">Approved Pending Refund Exec</span>
+                      <strong className="s2-mono-pill">
+                        ₱
+                        {sumPhpAmounts(
+                          (financeReport.financial_resolutions ?? [])
+                            .filter(
+                              (r) =>
+                                r.resolution_mode === 'refund_disbursement' &&
+                                r.status === 'approved_pending_execution',
+                            )
+                            .map((r) => r.amount_php),
+                        )}
+                      </strong>
+                    </div>
+                    <div className="s2-panel">
+                      <span className="form-label">Executed Booth Refunds</span>
+                      <strong className="s2-mono-pill">
+                        ₱{financeReport.booth_executed_refunds_php ?? '0.00'}
+                      </strong>
+                    </div>
+                    <div className="s2-panel">
+                      <span className="form-label">Verified Booth Cash Remittances</span>
+                      <strong className="s2-mono-pill">
+                        ₱{financeReport.booth_verified_cash_remittances_php ?? '0.00'}
+                      </strong>
+                    </div>
+                    <div className="s2-panel">
+                      <span className="form-label">Verified Booth GCash Remittances</span>
+                      <strong className="s2-mono-pill">
+                        ₱{financeReport.booth_verified_gcash_remittances_php ?? '0.00'}
+                      </strong>
+                    </div>
                   </div>
-                  <div className="s2-panel">
-                    <span className="form-label">Executed Booth Refunds</span>
-                    <strong className="s2-mono-pill">₱{financeReport.booth_executed_refunds_php ?? '0.00'}</strong>
+
+                  <div className="s2-panel form-stack">
+                    <h4 className="s2-panel-title">
+                      Financial Resolutions ({(financeReport.financial_resolutions ?? []).length})
+                    </h4>
+                    {(financeReport.financial_resolutions ?? []).length === 0 ? (
+                      <p className="p03-muted-copy">No financial resolutions in selected range.</p>
+                    ) : (
+                      <div className="s2-table-wrap">
+                        <table className="s2-table">
+                          <thead>
+                            <tr>
+                              <th>Mode</th>
+                              <th>Status</th>
+                              <th>Amount</th>
+                              <th>Source / Booth</th>
+                              <th>Approved At (Manila)</th>
+                              <th>Executed At (Manila)</th>
+                              <th>Settlement &amp; Coverage</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(financeReport.financial_resolutions ?? []).map((res) => (
+                              <tr key={res.id}>
+                                <td>{res.resolution_mode}</td>
+                                <td>
+                                  <span
+                                    className={`s2-badge ${
+                                      res.status === 'executed'
+                                        ? 'is-ready'
+                                        : res.status === 'approved_pending_execution'
+                                          ? 'is-warning'
+                                          : 'is-neutral'
+                                    }`}
+                                  >
+                                    {res.status}
+                                  </span>
+                                </td>
+                                <td className="s2-mono-pill">₱{res.amount_php}</td>
+                                <td>
+                                  {res.source_kind}
+                                  {res.booth_id ? ` · ${describeBooth(res.booth_id)}` : ''}
+                                </td>
+                                <td>{formatManilaTime(res.approved_at)}</td>
+                                <td>{formatManilaTime(res.executed_at)}</td>
+                                <td>
+                                  {res.refund
+                                    ? `${res.refund.refund_reference} (${res.refund.material.disbursement_source}/${res.refund.material.disbursement_channel})${
+                                        res.refund_coverage_adjustment
+                                          ? ` · Adjusted ₱${res.refund_coverage_adjustment.adjusted_amount_php} (Rem credit ₱${res.refund_coverage_adjustment.remaining_unconsumed_credit_php})`
+                                          : ''
+                                      }`
+                                    : res.payment
+                                      ? `Unequal Exchange OR ${res.payment.official_receipt_reference}`
+                                      : res.credit
+                                        ? `Credit reapplied to SO`
+                                        : 'Pending execution'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
-                  <div className="s2-panel">
-                    <span className="form-label">Verified Booth Cash Remittances</span>
-                    <strong className="s2-mono-pill">₱{financeReport.booth_verified_cash_remittances_php ?? '0.00'}</strong>
-                  </div>
-                  <div className="s2-panel">
-                    <span className="form-label">Verified Booth GCash Remittances</span>
-                    <strong className="s2-mono-pill">₱{financeReport.booth_verified_gcash_remittances_php ?? '0.00'}</strong>
+
+                  <div className="s2-panel form-stack">
+                    <h4 className="s2-panel-title">
+                      Financial Resolution Obligations ({(financeReport.financial_obligations ?? []).length})
+                    </h4>
+                    {(financeReport.financial_obligations ?? []).length === 0 ? (
+                      <p className="p03-muted-copy">No retained Stage 3 obligations in selected range.</p>
+                    ) : (
+                      <div className="s2-table-wrap">
+                        <table className="s2-table">
+                          <thead>
+                            <tr>
+                              <th>Obligation</th>
+                              <th>Status</th>
+                              <th>Blocks SO Closure</th>
+                              <th>Financial Resolution</th>
+                              <th>Supplier Follow-ups</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(financeReport.financial_obligations ?? []).map((ob) => (
+                              <tr key={ob.obligation_id}>
+                                <td>Stage 3 SO Obligation</td>
+                                <td>
+                                  <span
+                                    className={`s2-badge ${ob.status === 'resolved' ? 'is-ready' : 'is-warning'}`}
+                                  >
+                                    {ob.status}
+                                  </span>
+                                </td>
+                                <td>{ob.blocks_so_closure ? 'Yes (Blocked)' : 'Cleared'}</td>
+                                <td>{ob.financial_resolution_id ? 'Linked' : 'None yet'}</td>
+                                <td>{(ob.supplier_followup_ids ?? []).length} linked</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -712,40 +996,219 @@ export function Stage4AlertsReportsWorkspace({
               </div>
 
               {controlReport && (
-                <div className="s2-panel form-stack">
-                  <div className="s2-muted-sm">
-                    ADJs: {(controlReport.adjs ?? []).length} · GOV-06 Approvals:{' '}
-                    {(controlReport.gov06_approvals ?? []).length} · Physical Booth Counts:{' '}
-                    {(controlReport.physical_counts ?? []).length} · IPC Counts:{' '}
-                    {(controlReport.ipc_count_history ?? []).length} · Supplier Follow-ups:{' '}
-                    {(controlReport.supplier_followups ?? []).length}
+                <div className="form-stack">
+                  <div className="s2-panel form-stack">
+                    <div className="s2-muted-sm">
+                      ADJs: {(controlReport.adjs ?? []).length} · GOV-06 Approvals:{' '}
+                      {(controlReport.gov06_approvals ?? []).length} · Physical Booth Counts:{' '}
+                      {(controlReport.physical_counts ?? []).length} · IPC Counts:{' '}
+                      {(controlReport.ipc_count_history ?? []).length} · Supplier Follow-ups:{' '}
+                      {(controlReport.supplier_followups ?? []).length}
+                    </div>
                   </div>
-                  {(controlReport.gov06_approvals ?? []).length > 0 && (
-                    <div className="s2-table-wrap">
-                      <table className="s2-table">
-                        <thead>
-                          <tr>
-                            <th>ADJ ID</th>
-                            <th>GOV-06 Slot</th>
-                            <th>Actor</th>
-                            <th>Material Ver</th>
-                            <th>Approved At (Manila)</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(controlReport.gov06_approvals ?? []).map((g, i) => (
-                            <tr key={`${g.adj_id}-${g.slot}-${i}`}>
-                              <td className="s2-mono-pill">{g.adj_id.slice(0, 8)}…</td>
-                              <td>{g.slot}</td>
-                              <td className="s2-mono-pill">{g.actor_id.slice(0, 8)}…</td>
-                              <td>v{g.material_version}</td>
-                              <td>{formatManilaTime(g.approved_at)}</td>
+
+                  <div className="s2-panel form-stack">
+                    <h4 className="s2-panel-title">ADJ Register ({(controlReport.adjs ?? []).length})</h4>
+                    {(controlReport.adjs ?? []).length === 0 ? (
+                      <p className="p03-muted-copy">No ADJ records in selected range.</p>
+                    ) : (
+                      <div className="s2-table-wrap">
+                        <table className="s2-table">
+                          <thead>
+                            <tr>
+                              <th>Ref / Kind</th>
+                              <th>Status</th>
+                              <th>Preparer</th>
+                              <th>GOV-06 Remaining</th>
+                              <th>Quarantine Disp</th>
+                              <th>Updated (Manila)</th>
+                              <th>Reason</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {(controlReport.adjs ?? []).map((a) => (
+                              <tr key={a.id}>
+                                <td>
+                                  <strong>{a.reference_number ?? 'Draft'}</strong> · {a.adj_kind}
+                                </td>
+                                <td>
+                                  <span className="s2-badge is-neutral">{a.status}</span>
+                                </td>
+                                <td>{a.prepared_by?.display_name ?? '—'}</td>
+                                <td>{(a.approval_route?.remaining_slots ?? []).join(', ') || 'Complete'}</td>
+                                <td>{(a.quarantine_dispositions ?? []).length}</td>
+                                <td>{formatManilaTime(a.updated_at)}</td>
+                                <td>{a.reason}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  {(controlReport.gov06_approvals ?? []).length > 0 && (
+                    <div className="s2-panel form-stack">
+                      <h4 className="s2-panel-title">
+                        GOV-06 Approvals ({(controlReport.gov06_approvals ?? []).length})
+                      </h4>
+                      <div className="s2-table-wrap">
+                        <table className="s2-table">
+                          <thead>
+                            <tr>
+                              <th>ADJ</th>
+                              <th>GOV-06 Slot</th>
+                              <th>Actor</th>
+                              <th>Material Ver</th>
+                              <th>Approved At (Manila)</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(controlReport.gov06_approvals ?? []).map((g, i) => {
+                              const matchedAdj = (controlReport.adjs ?? []).find((a) => a.id === g.adj_id);
+                              return (
+                                <tr key={`${g.adj_id}-${g.slot}-${i}`}>
+                                  <td>{matchedAdj?.reference_number ?? `${g.adj_id.slice(0, 8)}…`}</td>
+                                  <td>{g.slot}</td>
+                                  <td>{describeActor(g.actor_id)}</td>
+                                  <td>v{g.material_version}</td>
+                                  <td>{formatManilaTime(g.approved_at)}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   )}
+
+                  <div className="s2-panel form-stack">
+                    <h4 className="s2-panel-title">
+                      Physical Booth Counts ({(controlReport.physical_counts ?? []).length})
+                    </h4>
+                    {(controlReport.physical_counts ?? []).length === 0 ? (
+                      <p className="p03-muted-copy">No booth physical counts in selected range.</p>
+                    ) : (
+                      <div className="s2-table-wrap">
+                        <table className="s2-table">
+                          <thead>
+                            <tr>
+                              <th>Booth</th>
+                              <th>Counted At (Manila)</th>
+                              <th>Counter</th>
+                              <th>Variant</th>
+                              <th>Expected</th>
+                              <th>Usable</th>
+                              <th>Damaged</th>
+                              <th>Unexplained</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(controlReport.physical_counts ?? []).flatMap((pc) =>
+                              (pc.lines ?? []).map((line, lIdx) => (
+                                <tr key={`${pc.id}-${line.variant_id}-${lIdx}`}>
+                                  <td>{describeBooth(pc.booth_id)}</td>
+                                  <td>{formatManilaTime(pc.counted_at)}</td>
+                                  <td>{describeActor(pc.recorded_by)}</td>
+                                  <td>{candidates.describeVariant(line.variant_id)}</td>
+                                  <td>{line.expected_quantity}</td>
+                                  <td>{line.usable_quantity}</td>
+                                  <td>{line.damaged_quantity}</td>
+                                  <td>{line.unexplained_quantity}</td>
+                                </tr>
+                              )),
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="s2-panel form-stack">
+                    <h4 className="s2-panel-title">
+                      Opening IPC Count History ({(controlReport.ipc_count_history ?? []).length})
+                    </h4>
+                    {(controlReport.ipc_count_history ?? []).length === 0 ? (
+                      <p className="p03-muted-copy">No IPC count history records in selected range.</p>
+                    ) : (
+                      <div className="s2-table-wrap">
+                        <table className="s2-table">
+                          <thead>
+                            <tr>
+                              <th>IPC Ref</th>
+                              <th>State</th>
+                              <th>Revision / Mat</th>
+                              <th>Count Submissions</th>
+                              <th>Counted Lines</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(controlReport.ipc_count_history ?? []).map((ipc) => (
+                              <tr key={ipc.id}>
+                                <td>
+                                  <strong>{ipc.reference ?? 'Draft IPC'}</strong>
+                                </td>
+                                <td>
+                                  <span className="s2-badge is-neutral">{ipc.state}</span>
+                                </td>
+                                <td>
+                                  rev {ipc.revision} / m{ipc.material_version}
+                                </td>
+                                <td>
+                                  {(ipc.counts ?? []).filter((c) => c.completed).length} of {(ipc.counts ?? []).length} signed
+                                </td>
+                                <td>
+                                  {(ipc.lines ?? []).map((l) => `${l.historical_variant_label} (${l.unit})`).join(', ')}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="s2-panel form-stack">
+                    <h4 className="s2-panel-title">
+                      Supplier Follow-ups ({(controlReport.supplier_followups ?? []).length})
+                    </h4>
+                    {(controlReport.supplier_followups ?? []).length === 0 ? (
+                      <p className="p03-muted-copy">No supplier follow-ups in selected range.</p>
+                    ) : (
+                      <div className="s2-table-wrap">
+                        <table className="s2-table">
+                          <thead>
+                            <tr>
+                              <th>Kind</th>
+                              <th>Status</th>
+                              <th>Preparer</th>
+                              <th>Last Contact</th>
+                              <th>Disposition</th>
+                              <th>Updated (Manila)</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(controlReport.supplier_followups ?? []).map((sf) => (
+                              <tr key={sf.id}>
+                                <td>{sf.kind}</td>
+                                <td>
+                                  <span
+                                    className={`s2-badge ${sf.status === 'resolved' ? 'is-ready' : 'is-warning'}`}
+                                  >
+                                    {sf.status}
+                                  </span>
+                                </td>
+                                <td>{describeActor(sf.prepared_by)}</td>
+                                <td>{sf.last_contact ?? '—'}</td>
+                                <td>{sf.resolution?.material.disposition ?? 'Open'}</td>
+                                <td>{formatManilaTime(sf.updated_at)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

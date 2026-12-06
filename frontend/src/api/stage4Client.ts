@@ -99,7 +99,12 @@ import type {
   ResolveSupplierFollowupInput,
   Stage4ConflictPayload,
   Stage4FinanceReportExtension,
+  Stage4IpcSummary,
+  Stage4OpeningRmSummary,
   Stage4PagedResult,
+  Stage4RequestingUnitCandidate,
+  Stage4StockLotEligibility,
+  Stage4StockLotSummary,
   SupplierFollowup,
   SupplierFollowupHistoryEntry,
   SupplierFollowupKind,
@@ -401,7 +406,11 @@ export function evaluateAdjActorIndependence(
 } {
   const isPreparer = adj.prepared_by.user_id === actorUserId;
   const isAffectedCustodian = adj.affected_custodian_user_ids.includes(actorUserId);
-  const alreadyApproved = adj.approval_route.approvals.some((a) => a.actor.user_id === actorUserId);
+  const alreadyApproved = adj.approval_route.approvals.some((a) => {
+    const approverId =
+      a.actor?.user_id ?? (a as unknown as { actor_user_id?: string }).actor_user_id;
+    return approverId === actorUserId;
+  });
 
   const eligible =
     isPreparer || isAffectedCustodian || alreadyApproved
@@ -2101,6 +2110,78 @@ export async function listStage4PaymentAccountCandidates(
     s4Get<Stage4PagedResult<PaymentAccountCandidate>>(
       `/chapters/${chapterId}/candidates/payment-accounts`,
       { channel, q, limit: 100, cursor },
+    ),
+  );
+  return items;
+}
+
+export async function listStage4StockLots(
+  chapterId: string,
+  params: { variant_id?: string; location_id?: string } = {},
+): Promise<Stage4StockLotSummary[]> {
+  const { items } = await listAllStage4Pages((cursor) =>
+    s4Get<Stage4PagedResult<Stage4StockLotSummary>>(
+      `/chapters/${chapterId}/stock/lots`,
+      { ...params, limit: 100, cursor },
+    ),
+  );
+  return items;
+}
+
+export async function readStage4StockLot(
+  chapterId: string,
+  stockLotId: string,
+): Promise<Stage4StockLotSummary> {
+  const res = await s4Get<{ data: Stage4StockLotSummary }>(
+    `/chapters/${chapterId}/stock/lots/${stockLotId}`,
+  );
+  return res.data;
+}
+
+export async function readStage4StockLotEligibility(
+  chapterId: string,
+  stockLotId: string,
+  params: {
+    intended_use?: 'internal_use' | 'sale' | 'booth_custody';
+    unit_id?: string;
+    quantity?: string;
+  } = {},
+): Promise<Stage4StockLotEligibility> {
+  const res = await s4Get<{ data: Stage4StockLotEligibility }>(
+    `/chapters/${chapterId}/stock/lots/${stockLotId}/eligibility`,
+    params,
+  );
+  return res.data;
+}
+
+export async function listStage4Ipcs(chapterId: string): Promise<Stage4IpcSummary[]> {
+  const { items } = await listAllStage4Pages((cursor) =>
+    s4Get<Stage4PagedResult<Stage4IpcSummary>>(`/chapters/${chapterId}/ipcs`, {
+      limit: 100,
+      cursor,
+    }),
+  );
+  return items;
+}
+
+export async function listStage4OpeningRms(chapterId: string): Promise<Stage4OpeningRmSummary[]> {
+  const { items } = await listAllStage4Pages((cursor) =>
+    s4Get<Stage4PagedResult<Stage4OpeningRmSummary>>(`/chapters/${chapterId}/opening-rms`, {
+      limit: 100,
+      cursor,
+    }),
+  );
+  return items;
+}
+
+export async function listStage4RequestingUnits(
+  chapterId: string,
+  q?: string,
+): Promise<Stage4RequestingUnitCandidate[]> {
+  const { items } = await listAllStage4Pages((cursor) =>
+    s4Get<Stage4PagedResult<Stage4RequestingUnitCandidate>>(
+      `/chapters/${chapterId}/candidates/requesting-units`,
+      { q, limit: 100, cursor },
     ),
   );
   return items;

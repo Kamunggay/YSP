@@ -24,6 +24,9 @@ import type {
 } from '../api/stage4Types.ts';
 import type { WorkspaceTab } from '../api/types.ts';
 import type { RealtimeStatus } from '../realtime/reverbClient.ts';
+import { isStage4WriteHeld, stage4WriteHoldReason } from '../workspaces/stage4CloseoutHelpers.ts';
+
+export { isStage4WriteHeld, stage4WriteHoldReason };
 
 export type Stage4RecoveryDomain = 'booth' | 'adj' | 'finance' | 'procurement';
 
@@ -253,8 +256,12 @@ export function Gov06ApprovalRouteCard({
                   <td>
                     {recorded ? (
                       <span>
-                        {recorded.actor.display_name} ({formatDutyName(recorded.duty)}) · v
-                        {recorded.material_version} · {formatManilaTime(recorded.approved_at)}
+                        {recorded.actor?.display_name ??
+                          (recorded as unknown as { actor_display_name?: string })
+                            .actor_display_name ??
+                          'Officer'}{' '}
+                        ({formatDutyName(recorded.duty)}) · v{recorded.material_version} ·{' '}
+                        {formatManilaTime(recorded.approved_at)}
                         {recorded.alternate_authorization_id
                           ? ` · Alt Auth ${recorded.alternate_authorization_id.slice(0, 8)}…`
                           : ''}
@@ -431,14 +438,14 @@ export function Stage4OperationRecoveryPanel({
           </select>
         </label>
         <label className="form-group">
-          <span className="form-label">Action Key (UUID)</span>
+          <span className="form-label">Last Submission Reference</span>
           <div className="s2-btn-row">
             <input
               type="text"
               className="form-control"
               value={actionKey}
               onChange={(e) => setKeyDraft({ prop: lastActionKey, value: e.target.value })}
-              placeholder={lastActionKey ?? 'Action key UUID'}
+              placeholder={lastActionKey ? 'Auto-filled from recent submission' : 'Optional submission reference'}
             />
             <button
               type="button"
@@ -453,14 +460,14 @@ export function Stage4OperationRecoveryPanel({
       </div>
       <div className="s2-grid-2">
         <label className="form-group">
-          <span className="form-label">Operation ID (UUID)</span>
+          <span className="form-label">Saved Receipt Reference</span>
           <div className="s2-btn-row">
             <input
               type="text"
               className="form-control"
               value={operationId}
               onChange={(e) => setIdDraft({ prop: lastOperationId, value: e.target.value })}
-              placeholder={lastOperationId ?? 'Operation receipt UUID'}
+              placeholder={lastOperationId ? 'Auto-filled from receipt' : 'Optional receipt reference'}
             />
             <button
               type="button"
@@ -506,22 +513,37 @@ export function Stage4RouteJumpNote({
 
 export function Stage4RealtimeStatusBanner({
   realtimeStatus = 'connected',
+  onResync,
 }: {
   realtimeStatus?: RealtimeStatus;
+  onResync?: () => void;
 }) {
-  if (realtimeStatus === 'connected') {
+  const holdReason = stage4WriteHoldReason(realtimeStatus);
+  if (!holdReason) {
     return null;
   }
   const tone = realtimeStatus === 'denied' ? 'is-danger' : 'is-warning';
-  const label =
-    realtimeStatus === 'denied'
-      ? 'Live channel subscription denied: refresh session or verify chapter access before committing consequential actions.'
-      : realtimeStatus === 'stale_reconnect'
-        ? 'Live connection dropped (stale_reconnect): resyncing HTTP state before new commits.'
-        : 'Live updates connecting or offline: verify latest server versions before committing changes.';
   return (
-    <div className={`s2-inline-alert ${tone}`} role="status">
-      <strong>Realtime Notice ({realtimeStatus}):</strong> {label}
+    <div
+      className={`s2-inline-alert ${tone}`}
+      role="status"
+      data-stage4-write-held="true"
+    >
+      <div className="p03-card-header-row">
+        <div>
+          <strong>Realtime Notice ({realtimeStatus}) — Consequential Writes Held:</strong>{' '}
+          {holdReason}
+        </div>
+        {onResync && (
+          <button
+            type="button"
+            className="btn-batcave-secondary p02-compact-btn"
+            onClick={onResync}
+          >
+            Resync HTTP State
+          </button>
+        )}
+      </div>
     </div>
   );
 }

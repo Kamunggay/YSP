@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { actionBlockReason, formatActionName, formatSettingKey } from '../src/api/access.ts';
+import { actionBlockReason, formatActionName, formatSettingKey, isActionPermitted } from '../src/api/access.ts';
+import { ContractApiError } from '../src/api/client.ts';
 import type { ChapterAccessSnapshot } from '../src/api/types.ts';
+import type { Adj, Booth, BoothCount, BoothCountLine, Stage4StockLotSummary } from '../src/api/stage4Types.ts';
 import {
   allocateBoothManualOrBook,
   approveAdj,
@@ -79,7 +81,22 @@ import {
   parseStage4RealtimeEnvelope,
   Stage4NoticeTracker,
 } from '../src/realtime/stage4NoticeRouter.ts';
+import { createSelectionGuardController } from '../src/state/useSelectionGuard.ts';
 import { memoryDraftStore } from '../src/state/memoryDraftStore.ts';
+import {
+  BTH06_RECONCILIATION_METRICS,
+  buildPrepareBoothReturnPayload,
+  createSelectionGuardController as createCloseoutSelectionGuard,
+  deriveInitialClaimLineDrafts,
+  deriveInitialInspectionDrafts,
+  deriveInitialRecountDrafts,
+  deriveReturnAllocationsFromCount,
+  isStage4WriteHeld,
+  pickDefaultApprovalSlot,
+  pickEffectiveApprovalSlot,
+  resolveClosureBlockerTarget,
+  stage4WriteHoldReason,
+} from '../src/workspaces/stage4CloseoutHelpers.ts';
 import {
   createStage4FixtureAdapter,
   makeStage4BoundEvidenceRecord,
@@ -889,4 +906,501 @@ test('End-to-end Stage 4 workflow via Stage4PreviewAdapter: S-14 through S-20, c
   } finally {
     registerStage4PreviewAdapter(null);
   }
+});
+
+test('useSelectionGuard race cancellation prevents stale async projection overwrites', async () => {
+  const guard = createSelectionGuardController();
+  const aliasGuard = createCloseoutSelectionGuard();
+  assert.equal(typeof aliasGuard.capture, 'function');
+
+  // Start load for Booth A, then rapidly switch to Booth B before Booth A resolves
+  const isBoothAStillActive = guard.capture();
+  let boothAResolved = false;
+  let visibleBoothId = 'booth-a';
+
+  const pendingBoothA = new Promise<void>((resolve) => {
+    setTimeout(() => {
+      if (isBoothAStillActive()) {
+        boothAResolved = true;
+        visibleBoothId = 'stale-booth-a-overwrite';
+      }
+      resolve();
+    }, 15);
+  });
+
+  // Switching booth invalidates Booth A's captured generation token
+  guard.invalidate();
+  const isBoothBStillActive = guard.capture();
+  visibleBoothId = 'booth-b-fresh';
+  assert.equal(isBoothAStillActive(), false);
+  assert.equal(isBoothBStillActive(), true);
+
+  await pendingBoothA;
+  assert.equal(boothAResolved, false);
+  assert.equal(visibleBoothId, 'booth-b-fresh');
+});
+
+test('Dirty draft preservation across live updates and chapter/user purge isolation', () => {
+  const tracker = new Stage4NoticeTracker();
+  tracker.setContext(STAGE4_TEST_IDS.userPreparer, STAGE4_TEST_IDS.chapterId);
+  memoryDraftStore.purgeAll();
+
+  const formKey = `booth:${STAGE4_TEST_IDS.boothId}`;
+  memoryDraftStore.saveDraft({
+    userId: STAGE4_TEST_IDS.userPreparer,
+    chapterId: STAGE4_TEST_IDS.chapterId,
+    formKey,
+    label: 'Main Booth Setup',
+    baseVersion: 1,
+    payloadJson: JSON.stringify({ name: 'Local Unsaved Booth Edit' }),
+    pendingActionKey: null,
+  });
+
+  // Incoming live update bumps material_version from 1 -> 2
+  const incomingNotice = validStage4Envelope('stage4.booth.changed.v1', 'booth', {
+    resource_version: 2,
+    material_version: 2,
+  });
+  const evalResult = tracker.evaluate(incomingNotice, STAGE4_TEST_IDS.chapterId, STAGE4_TEST_IDS.userPreparer);
+  assert.equal(evalResult.accepted, true);
+  if (evalResult.accepted) {
+    assert.ok(evalResult.domains.includes('booths'));
+    assert.equal(
+      detectStage4DirtyMaterialConflict(
+        memoryDraftStore.getDraft(STAGE4_TEST_IDS.userPreparer, STAGE4_TEST_IDS.chapterId, formKey)?.baseVersion ?? 0,
+        evalResult.notice.material_version ?? 0,
+      ),
+      true,
+    );
+  }
+
+  // Dirty draft remains preserved locally across live projection resync (not overwritten)
+  const preserved = memoryDraftStore.getDraft(
+    STAGE4_TEST_IDS.userPreparer,
+    STAGE4_TEST_IDS.chapterId,
+    formKey,
+  );
+  assert.ok(preserved);
+  assert.equal(preserved.baseVersion, 1);
+  assert.equal(preserved.payloadJson, JSON.stringify({ name: 'Local Unsaved Booth Edit' }));
+
+  // Isolated per chapter, and purgeUser removes all buffered drafts cleanly
+  assert.equal(
+    memoryDraftStore.listForUserChapter(STAGE4_TEST_IDS.userPreparer, STAGE4_TEST_IDS.otherChapterId).length,
+    0,
+  );
+  memoryDraftStore.purgeUser(STAGE4_TEST_IDS.userPreparer);
+  assert.equal(
+    memoryDraftStore.getDraft(STAGE4_TEST_IDS.userPreparer, STAGE4_TEST_IDS.chapterId, formKey),
+    null,
+  );
+});
+
+test('HTTP 403 independence_required and 422 invalid_input RFC 6901 field pointers parse into ContractApiError', async () => {
+  const originalFetch = globalThis.fetch;
+  registerStage4PreviewAdapter(null);
+  try {
+    let scenario: 'independence' | 'validation' = 'independence';
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/auth/csrf')) {
+        return new Response(null, { status: 204 });
+      }
+      if (scenario === 'independence') {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 'independence_required',
+              message: 'Preparer or affected custodian cannot independently approve or co-approve this ADJ.',
+              fields: [
+                {
+                  pointer: '/slot',
+                  code: 'independence_required',
+                  message: 'Independent officer required for independent_co_approver slot.',
+                },
+              ],
+            },
+            request_id: 'req-403-indep',
+          }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'invalid_input',
+            message: 'Submitted manual OR sale payload failed contract validation.',
+            fields: [
+              {
+                pointer: '/channel_transaction_reference',
+                code: 'duplicate_gcash_reference',
+                message: 'This GCash transaction reference was already used on another verified OR.',
+              },
+              {
+                pointer: '/lines/0/claimed_quantity',
+                code: 'exceeds_remaining_claimable',
+                message: 'Claimed quantity exceeds remaining claimable quantity.',
+              },
+            ],
+          },
+          request_id: 'req-422-fields',
+        }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof globalThis.fetch;
+
+    await assert.rejects(
+      approveAdj(STAGE4_TEST_IDS.chapterId, STAGE4_TEST_IDS.adjId, {
+        expected_version: 1,
+        slot: 'independent_co_approver',
+        reason: 'Self approval attempt',
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof ContractApiError);
+        assert.equal(err.status, 403);
+        assert.equal(err.code, 'independence_required');
+        assert.equal(err.requestId, 'req-403-indep');
+        assert.equal(err.fields[0]?.pointer, '/slot');
+        return true;
+      },
+    );
+
+    scenario = 'validation';
+    await assert.rejects(
+      recordBoothManualSale(STAGE4_TEST_IDS.chapterId, STAGE4_TEST_IDS.boothId, {
+        expected_booth_version: 1,
+        manual_or_book_id: STAGE4_TEST_IDS.manualBookId,
+        manual_or_number: 1001,
+        channel: 'gcash',
+        amount_paid_php: '150.00',
+        sold_at: '2026-12-06T12:05:00Z',
+        payer_label: 'Walk-in',
+        payment_account_id: STAGE4_TEST_IDS.paymentAccountGcashId,
+        channel_transaction_reference: 'DUP-GCASH-999',
+        lines: [{ variant_id: STAGE4_TEST_IDS.variantWholeId, quantity: '1' }],
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof ContractApiError);
+        assert.equal(err.status, 422);
+        assert.equal(err.code, 'invalid_input');
+        assert.equal(err.requestId, 'req-422-fields');
+        assert.deepEqual(
+          err.fields.map((f) => f.pointer),
+          ['/channel_transaction_reference', '/lines/0/claimed_quantity'],
+        );
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Consequential writes held on WebSocket disconnect and reconnect hints buffer & drain once synced', () => {
+  for (const state of ['disconnected', 'connecting', 'stale_reconnect', 'denied'] as const) {
+    assert.equal(isStage4WriteHeld(state), true, `${state} should hold writes`);
+    assert.ok(stage4WriteHoldReason(state));
+  }
+  assert.equal(isStage4WriteHeld('connected'), false);
+  assert.equal(stage4WriteHoldReason('connected'), null);
+
+  const tracker = new Stage4NoticeTracker();
+  tracker.setContext(STAGE4_TEST_IDS.userPreparer, STAGE4_TEST_IDS.chapterId);
+
+  const n1 = parseStage4RealtimeEnvelope(
+    validStage4Envelope('stage4.booth-sale.changed.v1', 'booth_sale', {
+      event_id: '11111111-1111-4111-8111-111111111181',
+      resource_id: STAGE4_TEST_IDS.liveSaleId,
+    }),
+  );
+  const n2 = parseStage4RealtimeEnvelope(
+    validStage4Envelope('stage4.adj.changed.v1', 'adj', {
+      event_id: '11111111-1111-4111-8111-111111111182',
+      resource_id: STAGE4_TEST_IDS.adjId,
+    }),
+  );
+  assert.ok(n1 && n2);
+  tracker.bufferReconnectHint(n1);
+  tracker.bufferReconnectHint(n2);
+
+  const drained = tracker.drainReconnectHints();
+  assert.ok(drained.includes('booth_sales'));
+  assert.ok(drained.includes('adjs'));
+  assert.deepEqual(tracker.drainReconnectHints(), []);
+});
+
+test('PR #59 blocker regressions: return derivation, GOV-06 slot sync, 9 blockers, BTH-06 fields, multi-line ADJ, independent remittance', () => {
+  // 1. booth_remittances.independent_verify permitted when booth_remittances.manage is absent
+  const verifierAccess: ChapterAccessSnapshot = {
+    chapter_id: STAGE4_TEST_IDS.chapterId,
+    user_id: STAGE4_TEST_IDS.userCoApprover,
+    authority_version: 1,
+    setup_version: 1,
+    checked_at: '2026-12-06T12:00:00Z',
+    actions: [
+      {
+        action: 'booth_remittances.manage',
+        state: 'duty_denied',
+        required_duties: ['finance'],
+        blockers: [],
+      },
+      {
+        action: 'booth_remittances.independent_verify',
+        state: 'allowed',
+        required_duties: ['independent_reviewer'],
+        blockers: [],
+      },
+    ],
+  };
+  assert.equal(isActionPermitted(verifierAccess, 'booth_remittances.manage'), false);
+  assert.equal(
+    isActionPermitted(verifierAccess, 'booth_remittances.manage') ||
+      isActionPermitted(verifierAccess, 'booth_remittances.independent_verify'),
+    true,
+  );
+
+  // 2. prepareBoothReturn derivation refuses empty variant_id and derives lines from BoothCount
+  const booth: Booth = {
+    id: STAGE4_TEST_IDS.boothId,
+    chapter_id: STAGE4_TEST_IDS.chapterId,
+    reference: 'BTH-001',
+    status: 'closing_in_progress',
+    version: 3,
+    material_version: 2,
+    prepared_by: STAGE4_TEST_IDS.userPreparer,
+    setup: {
+      event_id: STAGE4_TEST_IDS.eventId,
+      name: 'Main Booth',
+      location_id: STAGE4_TEST_IDS.locationId,
+      opens_at: '2026-12-06T00:00:00Z',
+      closes_at: '2026-12-06T10:00:00Z',
+      custodian_id: STAGE4_TEST_IDS.userCustodian,
+      cashier_id: STAGE4_TEST_IDS.userCashier,
+      prices: [],
+      authorized_float_php: '1000.00',
+      remittance_due_at: '2026-12-06T11:00:00Z',
+    },
+    operational_approval: null,
+    financial_approval: null,
+  };
+  const countLines: BoothCountLine[] = [
+    {
+      id: 'line-a',
+      variant_id: STAGE4_TEST_IDS.variantWholeId,
+      usable_quantity: '15',
+      damaged_quantity: '1',
+      unexplained_quantity: '0',
+      condition: 'Good',
+      expected_quantity: '16',
+      damage_adj_id: null,
+      variance_adj_id: null,
+    },
+  ];
+  const closingCount: BoothCount = {
+    id: STAGE4_TEST_IDS.closingCountId,
+    booth_id: booth.id,
+    version: 1,
+    material_version: 1,
+    counted_at: '2026-12-06T09:00:00Z',
+    recorded_by: STAGE4_TEST_IDS.userCoApprover,
+    lines: countLines,
+    evidence: makeStage4EvidenceBinding(),
+    snapshot: {
+      target: { purpose: 'booth_count_sheet', record_id: booth.id },
+      material_version: 1,
+      sha256: 'c'.repeat(64),
+    },
+    evidence_confirmation_id: STAGE4_TEST_IDS.evidenceId,
+  };
+  const lots: Stage4StockLotSummary[] = [
+    {
+      id: STAGE4_TEST_IDS.lotId,
+      variant_id: STAGE4_TEST_IDS.variantWholeId,
+      location_id: STAGE4_TEST_IDS.locationId,
+      custody: 'booth',
+      condition: 'usable',
+      basis_segment_id: STAGE4_TEST_IDS.basisSegmentId,
+      available_quantity: '15',
+    },
+  ];
+  const allocs = deriveReturnAllocationsFromCount({
+    count: closingCount,
+    checkouts: [],
+    stockLots: lots,
+    lotDetailsById: { [STAGE4_TEST_IDS.lotId]: lots[0] },
+    lotEligibilityById: {},
+  });
+  assert.equal(allocs.length, 1);
+  assert.equal(allocs[0].variantId, STAGE4_TEST_IDS.variantWholeId);
+  const builtReturn = buildPrepareBoothReturnPayload({
+    booth,
+    selectedCount: closingCount,
+    stockroomReceiverId: STAGE4_TEST_IDS.userCustodian,
+    allocations: allocs,
+  });
+  assert.equal(builtReturn.ok, true);
+  if (builtReturn.ok) {
+    assert.equal(builtReturn.payload.lines[0]?.variant_id, STAGE4_TEST_IDS.variantWholeId);
+    assert.equal(builtReturn.payload.lines[0]?.lot_id, STAGE4_TEST_IDS.lotId);
+    assert.equal(builtReturn.payload.lines[0]?.ranges[0]?.basis_segment_id, STAGE4_TEST_IDS.basisSegmentId);
+  }
+  const missingVariantGuard = buildPrepareBoothReturnPayload({
+    booth,
+    selectedCount: closingCount,
+    stockroomReceiverId: STAGE4_TEST_IDS.userCustodian,
+    allocations: [{ variantId: '', lotId: STAGE4_TEST_IDS.lotId, basisSegmentId: STAGE4_TEST_IDS.basisSegmentId, offsetQuantity: '0', quantity: '5' }],
+  });
+  assert.equal(missingVariantGuard.ok, false);
+
+  // 3. GOV-06 slot sync prevents ordinary_claim submission on variance/damage ADJ
+  const varianceRoute = {
+    required_slots: ['chapter_head', 'finance'] as const,
+    slot_authority: [],
+    approvals: [],
+    remaining_slots: ['chapter_head', 'finance'] as const,
+    requires_independent_co_approver: false,
+    blockers: [],
+    eligible_slots_for_actor: ['finance'] as const,
+  };
+  assert.equal(
+    pickDefaultApprovalSlot({
+      required_slots: [...varianceRoute.required_slots],
+      slot_authority: [],
+      approvals: [],
+      remaining_slots: [...varianceRoute.remaining_slots],
+      requires_independent_co_approver: false,
+      blockers: [],
+      eligible_slots_for_actor: [...varianceRoute.eligible_slots_for_actor],
+    }),
+    'finance',
+  );
+  assert.equal(
+    pickEffectiveApprovalSlot(
+      {
+        required_slots: [...varianceRoute.required_slots],
+        slot_authority: [],
+        approvals: [],
+        remaining_slots: [...varianceRoute.remaining_slots],
+        requires_independent_co_approver: false,
+        blockers: [],
+        eligible_slots_for_actor: [],
+      },
+      'ordinary_claim',
+    ),
+    'chapter_head',
+  );
+
+  // 4. All 9 BoothClosureBlockerCode values route to concrete UI targets (zero silent no-ops)
+  const variantsSet = new Set([STAGE4_TEST_IDS.variantWholeId]);
+  assert.deepEqual(
+    resolveClosureBlockerTarget({ code: 'unresolved_damage_adj', resource_id: 'a1', message: '' }, variantsSet),
+    { kind: 'adj', adjId: 'a1' },
+  );
+  assert.deepEqual(
+    resolveClosureBlockerTarget({ code: 'unresolved_count_variance_adj', resource_id: 'a2', message: '' }, variantsSet),
+    { kind: 'adj', adjId: 'a2' },
+  );
+  assert.deepEqual(
+    resolveClosureBlockerTarget({ code: 'manual_or_unreconciled', resource_id: 'b1', message: '' }, variantsSet),
+    { kind: 'tab', tab: 'booth_pos_manual', posSection: 'manual_or' },
+  );
+  assert.deepEqual(
+    resolveClosureBlockerTarget({ code: 'manual_or_missing_numbers', resource_id: 'b1', message: '' }, variantsSet),
+    { kind: 'tab', tab: 'booth_pos_manual', posSection: 'manual_or' },
+  );
+  assert.deepEqual(
+    resolveClosureBlockerTarget({ code: 'float_unreconciled', resource_id: 'b1', message: '' }, variantsSet),
+    { kind: 'tab', tab: 'booth_setup_checkout', boothSection: 'float' },
+  );
+  assert.deepEqual(
+    resolveClosureBlockerTarget({ code: 'remaining_custody', resource_id: STAGE4_TEST_IDS.variantWholeId, message: '' }, variantsSet),
+    { kind: 'closeout_panel', panel: 'return', variantId: STAGE4_TEST_IDS.variantWholeId },
+  );
+  assert.deepEqual(
+    resolveClosureBlockerTarget({ code: 'cash_unreconciled', resource_id: 'b1', message: '' }, variantsSet),
+    { kind: 'closeout_panel', panel: 'remittance_cash' },
+  );
+  assert.deepEqual(
+    resolveClosureBlockerTarget({ code: 'gcash_unreconciled', resource_id: 'b1', message: '' }, variantsSet),
+    { kind: 'closeout_panel', panel: 'remittance_gcash' },
+  );
+  assert.deepEqual(
+    resolveClosureBlockerTarget({ code: 'independent_review_missing', resource_id: 'b1', message: '' }, variantsSet),
+    { kind: 'closeout_panel', panel: 'closeout_review' },
+  );
+
+  // 5. All 13 BTH-06 reconciliation fields are surfaced uniformly
+  assert.equal(BTH06_RECONCILIATION_METRICS.length, 13);
+  for (const requiredKey of [
+    'float_issued_php',
+    'prior_verified_float_returns_php',
+    'verified_cash_sales_php',
+    'executed_booth_cash_refunds_php',
+    'prior_verified_sales_remittances_php',
+    'actual_counted_cash_php',
+    'cash_difference_php',
+  ] as const) {
+    assert.ok(BTH06_RECONCILIATION_METRICS.some((m) => m.key === requiredKey), `Missing BTH-06 metric ${requiredKey}`);
+  }
+
+  // 6. Multi-line ADJ claims, inspections, and recounts preserve independent per-line quantities
+  const claimDrafts = deriveInitialClaimLineDrafts({
+    source_track: 'track2',
+    booth_id: booth.id,
+    booth_sale_id: STAGE4_TEST_IDS.liveSaleId,
+    receipt_reference: 'BOR-001',
+    customer_dr_reference: null,
+    buyer_id: null,
+    buyer_label: null,
+    sold_or_handed_over_at: '2026-12-06T03:00:00Z',
+    claim_deadline_at: '2026-12-13T03:00:00Z',
+    lines: [
+      {
+        source_line_id: 'src-line-1',
+        variant_id: STAGE4_TEST_IDS.variantWholeId,
+        variant_code: 'TEE-M',
+        variant_label: 'Shirt Medium',
+        quantity_scale: 0,
+        original_actual_quantity: '5',
+        remaining_claimable_quantity: '3',
+      },
+      {
+        source_line_id: 'src-line-2',
+        variant_id: STAGE4_TEST_IDS.variantKgId,
+        variant_code: 'TEE-L',
+        variant_label: 'Shirt Large',
+        quantity_scale: 0,
+        original_actual_quantity: '4',
+        remaining_claimable_quantity: '2',
+      },
+    ],
+  });
+  assert.equal(claimDrafts['src-line-1']?.quantity, '3');
+  assert.equal(claimDrafts['src-line-2']?.quantity, '2');
+
+  const multiLineClaimAdj = {
+    id: STAGE4_TEST_IDS.adjId,
+    adj_kind: 'claim_defective_replacement',
+    lines: [
+      { source_line_id: 'src-line-1', claimed_quantity: '3' },
+      { source_line_id: 'src-line-2', claimed_quantity: '1' },
+    ],
+    inspection: null,
+  } as unknown as Adj;
+  const insp = deriveInitialInspectionDrafts(multiLineClaimAdj);
+  assert.equal(insp['src-line-1']?.defective_quantity, '3');
+  assert.equal(insp['src-line-2']?.defective_quantity, '1');
+
+  const multiLineVarAdj = {
+    id: STAGE4_TEST_IDS.adjId,
+    adj_kind: 'booth_count_variance',
+    lines: [
+      { source_line_id: 'var-1', variant_id: STAGE4_TEST_IDS.variantWholeId, stock_lot_id: null, expected_quantity: '10', counted_quantity: '8' },
+      { source_line_id: 'var-2', variant_id: STAGE4_TEST_IDS.variantKgId, stock_lot_id: null, expected_quantity: '5', counted_quantity: '4' },
+    ],
+    recount: null,
+  } as unknown as Adj;
+  const recount = deriveInitialRecountDrafts(multiLineVarAdj);
+  assert.equal(recount['var-1'], '8');
+  assert.equal(recount['var-2'], '4');
 });

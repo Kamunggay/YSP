@@ -449,9 +449,100 @@ export interface BoothCountLineInput {
 }
 
 export interface BoothCountLine extends BoothCountLineInput {
+  id?: string;
+  line_id?: string;
   expected_quantity: string;
   damage_adj_id: string | null;
   variance_adj_id: string | null;
+}
+
+export interface Stage4StockLotSegment {
+  basis_segment_id: string;
+  offset_quantity: string;
+  quantity: string;
+}
+
+export interface Stage4StockLotSummary {
+  id: string;
+  chapter_id?: string;
+  basis_segment_id?: string;
+  material_version?: number;
+  stock_version?: number;
+  variant_id: string;
+  unit_id?: string;
+  location_id: string;
+  condition?: string;
+  custody?: string;
+  restriction_state?: 'unrestricted' | 'bounded' | 'uninterpreted';
+  quantity?: string;
+  available_quantity?: string;
+  original_quantity?: string;
+  historical_variant_label?: string;
+  source?: {
+    type?: string;
+    id?: string | null;
+    reference?: string | null;
+  };
+  source_reference?: string | null;
+  segments?: Stage4StockLotSegment[];
+}
+
+export interface Stage4StockLotEligibility {
+  stock_lot_id: string;
+  stock_version?: number;
+  lot_material_version?: number;
+  eligible?: boolean;
+  eligible_free_quantity?: string;
+  free_intervals?: Array<{
+    basis_segment_id: string;
+    offset_quantity: string;
+    quantity: string;
+  }>;
+  blockers?: string[];
+}
+
+export interface Stage4IpcSummary {
+  id: string;
+  reference: string | null;
+  state?: string;
+  status?: string;
+  revision?: number;
+  material_version?: number;
+  lines?: Array<{
+    id?: string;
+    line_id?: string;
+    variant_id: string;
+    historical_variant_label?: string;
+    location_id?: string;
+    counted_quantity?: string;
+    expected_quantity?: string;
+  }>;
+}
+
+export interface Stage4OpeningRmSummary {
+  id: string;
+  reference: string | null;
+  ipc_id?: string;
+  state?: string;
+  status?: string;
+  revision?: number;
+}
+
+export interface Stage4RequestingUnitCandidate {
+  id: string;
+  chapter_id?: string;
+  code: string;
+  name: string;
+}
+
+export interface Stage4ToSoHandoff {
+  boothId?: string;
+  boothName?: string;
+  searchQuery?: string;
+  items: Array<{
+    variantId: string;
+    quantity: string;
+  }>;
 }
 
 export interface RecordBoothClosingCountInput {

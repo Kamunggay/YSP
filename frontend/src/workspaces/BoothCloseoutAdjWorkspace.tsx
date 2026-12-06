@@ -2,13 +2,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason, isActionPermitted } from '../api/access.ts';
 import { formatManilaTime, newActionKey } from '../api/client.ts';
 import {
+  listAllStage2Pages,
+  listPurchaseOrders,
+  listReceivingReports,
+  listRepfs,
   localDateTimeToUtcInstant,
   nowUtcInstant,
   openSandboxedPrintableHtml,
   utcInstantToLocalDateTimeInput,
 } from '../api/stage2Client.ts';
-import type { Stage2EvidenceByteBinding } from '../api/stage2Types.ts';
-import type { PaymentChannel } from '../api/stage3Types.ts';
+import type {
+  PurchaseOrder,
+  ReceivingReport,
+  Repf,
+  Stage2EvidenceByteBinding,
+} from '../api/stage2Types.ts';
+import { listAllSalesOrders } from '../api/stage3Client.ts';
+import type { PaymentChannel, SalesOrder } from '../api/stage3Types.ts';
 import {
   approveAdj,
   approveFinancialResolution,
@@ -22,6 +32,8 @@ import {
   createFinancialResolution,
   createSupplierFollowup,
   extractStage4Conflict,
+  listAdjHistory,
+  listAdjRelatedRecords,
   listAllAdjs,
   listAllBooths,
   listAllStage4Officers,
@@ -31,8 +43,14 @@ import {
   listBoothReturns,
   listClaimSourceCandidates,
   listFinancialObligationCandidates,
+  listFinancialResolutionHistory,
+  listFinancialResolutionRelatedRecords,
   listFinancialResolutions,
+  listStage4Ipcs,
+  listStage4OpeningRms,
   listStage4PaymentAccountCandidates,
+  listStage4StockLots,
+  listSupplierFollowupHistory,
   listSupplierFollowups,
   matchAdjReplacementAcknowledgment,
   matchBoothReturnAcknowledgment,
@@ -46,6 +64,9 @@ import {
   printFinancialResolution,
   readAdj,
   readBooth,
+  readStage4ControlReport,
+  readStage4StockLot,
+  readStage4StockLotEligibility,
   recordAdjInspection,
   recordAdjQuarantineDisposition,
   recordAdjRecount,
@@ -55,6 +76,7 @@ import {
   recordSupplierFollowupContact,
   rejectAdj,
   rejectFinancialResolution,
+  replaceAdj,
   resolveSupplierFollowup,
   returnAdjForRevision,
   reviseAdj,
@@ -66,23 +88,34 @@ import type {
   AdjApprovalSlot,
   AdjClaimKind,
   AdjClaimSourceCandidate,
+  AdjHistoryEntry,
   AdjKind,
+  AdjRelatedRecord,
   AdjStatus,
   Booth,
+  BoothCashReconciliationSummary,
+  BoothCheckout,
   BoothClosureBlocker,
   BoothCount,
   BoothRemittance,
   BoothReturn,
-  BoothCashReconciliationSummary,
+  ControlReportStage4Response,
   FinancialResolution,
+  FinancialResolutionHistoryEntry,
   FinancialResolutionMode,
   FinancialResolutionObligationCandidate,
+  FinancialResolutionRelatedRecord,
   FinancialResolutionSourceKind,
   OfficerCandidate,
   QuarantineDispositionKind,
   Stage4ConflictPayload,
+  Stage4IpcSummary,
+  Stage4OpeningRmSummary,
+  Stage4StockLotEligibility,
+  Stage4StockLotSummary,
   SupplierFollowup,
   SupplierFollowupDisposition,
+  SupplierFollowupHistoryEntry,
   SupplierFollowupKind,
 } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
@@ -98,8 +131,31 @@ import {
   Stage4ConflictAlert,
   Stage4OperationRecoveryPanel,
   Stage4RealtimeStatusBanner,
+  isStage4WriteHeld,
+  stage4WriteHoldReason,
 } from '../components/Stage4SharedComponents.tsx';
 import type { RealtimeStatus } from '../realtime/reverbClient.ts';
+import {
+  BTH06_RECONCILIATION_METRICS,
+  buildLotPickerOptions,
+  buildPrepareBoothReturnPayload,
+  buildSegmentPickerOptions,
+  deriveInitialClaimLineDrafts,
+  deriveInitialInspectionDrafts,
+  deriveInitialRecountDrafts,
+  deriveReplacementAllocationDrafts,
+  deriveReturnAllocationsFromCount,
+  deriveVarianceDraftsFromBoothCount,
+  deriveVarianceDraftsFromIpc,
+  pickDefaultApprovalSlot,
+  pickEffectiveApprovalSlot,
+  resolveClosureBlockerTarget,
+  type ClaimLineDraft,
+  type InspectionLineDraft,
+  type ReplacementAllocationDraft,
+  type ReturnLineAllocationDraft,
+  type VarianceLineDraft,
+} from './stage4CloseoutHelpers.ts';
 
 interface BoothCloseoutAdjWorkspaceProps {
   userId: string;
@@ -114,9 +170,15 @@ interface BoothCloseoutAdjWorkspaceProps {
   initialAdjId?: string | null;
   initialResolutionId?: string | null;
   initialFollowupId?: string | null;
+  onResyncRealtime?: () => void;
   onNavigateTab?: (
     tab: WorkspaceTab,
-    opts?: { boothId?: string; soId?: string; posSection?: 'pos' | 'manual_or' | 'sales' },
+    opts?: {
+      boothId?: string;
+      soId?: string;
+      posSection?: 'pos' | 'manual_or' | 'sales';
+      boothSection?: 'setup' | 'checkout' | 'float' | 'history';
+    },
   ) => void;
   onBackToDashboard: () => void;
 }
@@ -143,6 +205,7 @@ export function BoothCloseoutAdjWorkspace({
   initialAdjId = null,
   initialResolutionId = null,
   initialFollowupId = null,
+  onResyncRealtime,
   onNavigateTab,
   onBackToDashboard,
 }: BoothCloseoutAdjWorkspaceProps) {
@@ -150,6 +213,13 @@ export function BoothCloseoutAdjWorkspace({
   const canPostReturn = isActionPermitted(chapterAccess, 'booth_returns.post');
   const canPrepareReturn = isActionPermitted(chapterAccess, 'booth_returns.prepare');
   const canManageRemit = isActionPermitted(chapterAccess, 'booth_remittances.manage');
+  const canVerifyRemitIndep = isActionPermitted(chapterAccess, 'booth_remittances.independent_verify');
+  const canRecordRemit = canManageRemit || canVerifyRemitIndep;
+  const remitBlockReason = canRecordRemit
+    ? undefined
+    : (actionBlockReason(chapterAccess, 'booth_remittances.manage') ??
+        actionBlockReason(chapterAccess, 'booth_remittances.independent_verify') ??
+        undefined);
   const canManageAdj = isActionPermitted(chapterAccess, 'adjs.manage');
   const canInspectAdj = isActionPermitted(chapterAccess, 'adjs.inspect');
   const canRecountAdj = isActionPermitted(chapterAccess, 'adjs.recount');
@@ -194,9 +264,8 @@ export function BoothCloseoutAdjWorkspace({
   const [selectedCountId, setSelectedCountId] = useState('');
   const [officers, setOfficers] = useState<OfficerCandidate[]>([]);
   const [returnReceiverId, setReturnReceiverId] = useState(userId);
-  const [returnLotId, setReturnLotId] = useState('');
-  const [returnBasisSegmentId, setReturnBasisSegmentId] = useState('');
-  const [returnQty, setReturnQty] = useState('70');
+  const [returnLineAllocations, setReturnLineAllocations] = useState<ReturnLineAllocationDraft[]>([]);
+  const [returnCancelReason, setReturnCancelReason] = useState('');
   const [selectedReturnId, setSelectedReturnId] = useState('');
   const [returnAckMode, setReturnAckMode] = useState<'canvas_signature' | 'signed_paper_scan'>('canvas_signature');
   const [returnAckBinding, setReturnAckBinding] = useState<Stage2EvidenceByteBinding | null>(null);
@@ -208,34 +277,47 @@ export function BoothCloseoutAdjWorkspace({
   const [remitEvidence, setRemitEvidence] = useState<Stage2EvidenceByteBinding | null>(null);
   const [actualCountedCashPhp, setActualCountedCashPhp] = useState('3000.00');
 
+  // Shared Stage 2/3/4 lookup caches for picker-only UI (zero raw internal ID inputs)
+  const [boothCheckouts, setBoothCheckouts] = useState<BoothCheckout[]>([]);
+  const [stockLots, setStockLots] = useState<Stage4StockLotSummary[]>([]);
+  const [lotDetailsById, setLotDetailsById] = useState<Record<string, Stage4StockLotSummary>>({});
+  const [lotEligibilityById, setLotEligibilityById] = useState<Record<string, Stage4StockLotEligibility>>({});
+  const [ipcs, setIpcs] = useState<Stage4IpcSummary[]>([]);
+  const [openingRms, setOpeningRms] = useState<Stage4OpeningRmSummary[]>([]);
+  const [controlReport, setControlReport] = useState<ControlReportStage4Response | null>(null);
+  const [salesOrders, setSalesOrders] = useState<SalesOrder[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [repfs, setRepfs] = useState<Repf[]>([]);
+  const [receivingReports, setReceivingReports] = useState<ReceivingReport[]>([]);
+
   // ADJ state
   const [adjs, setAdjs] = useState<Adj[]>([]);
   const [selectedAdjId, setSelectedAdjId] = useState(initialAdjId ?? '');
   const [selectedAdj, setSelectedAdj] = useState<Adj | null>(null);
+  const [editingAdjId, setEditingAdjId] = useState<string | null>(null);
+  const [editingAdjVersion, setEditingAdjVersion] = useState<number | null>(null);
   const [adjStatusFilter, setAdjStatusFilter] = useState<AdjStatus | ''>('');
   const [claimSources, setClaimSources] = useState<AdjClaimSourceCandidate[]>([]);
   const [selectedSourceKey, setSelectedSourceKey] = useState('');
   const [adjKind, setAdjKind] = useState<AdjKind>('claim_even_exchange');
   const [adjReason, setAdjReason] = useState('');
-  const [claimLineQty, setClaimLineQty] = useState('1');
+  const [claimLineDrafts, setClaimLineDrafts] = useState<Record<string, ClaimLineDraft>>({});
   const [claimEvidence, setClaimEvidence] = useState<Stage2EvidenceByteBinding | null>(null);
   const [varianceBoothId, setVarianceBoothId] = useState(initialBoothId ?? '');
+  const [varianceBoothCounts, setVarianceBoothCounts] = useState<BoothCount[]>([]);
   const [varianceClosingCountId, setVarianceClosingCountId] = useState('');
+  const [varianceCountKind, setVarianceCountKind] = useState<'routine_count' | 'later_found_after_opening_ipc'>('routine_count');
   const [varianceCountRecordId, setVarianceCountRecordId] = useState('');
   const [varianceOpeningIpcId, setVarianceOpeningIpcId] = useState('');
-  const [varianceExpectedQty, setVarianceExpectedQty] = useState('0');
-  const [varianceCountedQty, setVarianceCountedQty] = useState('1');
-  const [inspResalable, setInspResalable] = useState('0');
-  const [inspUnsalable, setInspUnsalable] = useState('0');
-  const [inspDefective, setInspDefective] = useState('1');
+  const [varianceLineDrafts, setVarianceLineDrafts] = useState<VarianceLineDraft[]>([]);
+  const [inspDrafts, setInspDrafts] = useState<Record<string, InspectionLineDraft>>({});
   const [inspEvidence, setInspEvidence] = useState<Stage2EvidenceByteBinding | null>(null);
-  const [recountQty, setRecountQty] = useState('1');
+  const [recountDrafts, setRecountDrafts] = useState<Record<string, string>>({});
   const [recountEvidence, setRecountEvidence] = useState<Stage2EvidenceByteBinding | null>(null);
   const [approvalSlot, setApprovalSlot] = useState<AdjApprovalSlot>('ordinary_claim');
   const [approvalReason, setApprovalReason] = useState('');
   const [replRecipientId, setReplRecipientId] = useState(userId);
-  const [replLotId, setReplLotId] = useState('');
-  const [replBasisSegmentId, setReplBasisSegmentId] = useState('');
+  const [replAllocations, setReplAllocations] = useState<Record<string, ReplacementAllocationDraft>>({});
   const [replAckMode, setReplAckMode] = useState<'canvas_signature' | 'signed_paper_scan'>('canvas_signature');
   const [replAckBinding, setReplAckBinding] = useState<Stage2EvidenceByteBinding | null>(null);
   const [quarantineLotId, setQuarantineLotId] = useState('');
@@ -243,6 +325,18 @@ export function BoothCloseoutAdjWorkspace({
   const [quarantineDisp, setQuarantineDisp] = useState<QuarantineDispositionKind>('returned_to_supplier');
   const [quarantineReason, setQuarantineReason] = useState('');
   const [quarantineEvidence, setQuarantineEvidence] = useState<Stage2EvidenceByteBinding | null>(null);
+  const [adjHistory, setAdjHistory] = useState<AdjHistoryEntry[]>([]);
+  const [adjRelated, setAdjRelated] = useState<AdjRelatedRecord[]>([]);
+  const [finHistory, setFinHistory] = useState<FinancialResolutionHistoryEntry[]>([]);
+  const [finRelated, setFinRelated] = useState<FinancialResolutionRelatedRecord[]>([]);
+  const [supHistory, setSupHistory] = useState<SupplierFollowupHistoryEntry[]>([]);
+
+  const returnPanelRef = useRef<HTMLDivElement | null>(null);
+  const remittancePanelRef = useRef<HTMLDivElement | null>(null);
+  const closeoutReviewPanelRef = useRef<HTMLDivElement | null>(null);
+
+  const writeHeld = isStage4WriteHeld(realtimeStatus);
+  const writeHoldReason = stage4WriteHoldReason(realtimeStatus);
 
   // Finance Resolutions state
   const [resolutions, setResolutions] = useState<FinancialResolution[]>([]);
@@ -281,6 +375,39 @@ export function BoothCloseoutAdjWorkspace({
   const [supResolveReason, setSupResolveReason] = useState('');
   const [supEvidence, setSupEvidence] = useState<Stage2EvidenceByteBinding | null>(null);
 
+  const attemptedLotFetchRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    attemptedLotFetchRef.current.clear();
+  }, [chapterId, refreshSignal]);
+
+  const ensureLotInspectDetails = useCallback(
+    async (lotId: string, intendedUse: 'sale' | 'booth_custody') => {
+      if (!chapterId || !lotId || !isActionPermitted(chapterAccess, 'stock.read')) {
+        return;
+      }
+      const cacheKey = `${lotId}:${intendedUse}`;
+      if (attemptedLotFetchRef.current.has(cacheKey)) {
+        return;
+      }
+      attemptedLotFetchRef.current.add(cacheKey);
+      const [detail, eligibility] = await Promise.all([
+        lotDetailsById[lotId]
+          ? Promise.resolve(lotDetailsById[lotId])
+          : readStage4StockLot(chapterId, lotId).catch(() => null),
+        lotEligibilityById[lotId]
+          ? Promise.resolve(lotEligibilityById[lotId])
+          : readStage4StockLotEligibility(chapterId, lotId, { intended_use: intendedUse }).catch(() => null),
+      ]);
+      if (detail) {
+        setLotDetailsById((prev) => ({ ...prev, [lotId]: detail }));
+      }
+      if (eligibility) {
+        setLotEligibilityById((prev) => ({ ...prev, [lotId]: eligibility }));
+      }
+    },
+    [chapterAccess, chapterId, lotDetailsById, lotEligibilityById],
+  );
+
   const loadGenRef = useRef(0);
 
   const loadWorkspaceData = useCallback(async () => {
@@ -288,8 +415,28 @@ export function BoothCloseoutAdjWorkspace({
       return;
     }
     const gen = ++loadGenRef.current;
+    const nowMs = Date.now();
+    const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+    const from360Iso = new Date(nowMs - 360 * 86_400_000).toISOString().slice(0, 10);
     try {
-      const [boothRows, adjRows, finRows, obRows, supRows, acctRows, csRows, officerRows] = await Promise.all([
+      const [
+        boothRows,
+        adjRows,
+        finRows,
+        obRows,
+        supRows,
+        acctRows,
+        csRows,
+        officerRows,
+        lotRows,
+        ipcRows,
+        openingRmRows,
+        ctrlReport,
+        soRows,
+        poRows,
+        repfRows,
+        rmRows,
+      ] = await Promise.all([
         isActionPermitted(chapterAccess, 'booths.read')
           ? listAllBooths(chapterId).catch(() => [])
           : Promise.resolve([]),
@@ -312,6 +459,34 @@ export function BoothCloseoutAdjWorkspace({
           ? listClaimSourceCandidates(chapterId).then((r) => r.data).catch(() => [])
           : Promise.resolve([]),
         listAllStage4Officers(chapterId).catch(() => [] as OfficerCandidate[]),
+        isActionPermitted(chapterAccess, 'stock.read')
+          ? listStage4StockLots(chapterId).catch(() => [] as Stage4StockLotSummary[])
+          : Promise.resolve([] as Stage4StockLotSummary[]),
+        isActionPermitted(chapterAccess, 'ipc.read') || isActionPermitted(chapterAccess, 'opening.read')
+          ? listStage4Ipcs(chapterId).catch(() => [] as Stage4IpcSummary[])
+          : Promise.resolve([] as Stage4IpcSummary[]),
+        isActionPermitted(chapterAccess, 'opening_rm.read') || isActionPermitted(chapterAccess, 'opening.read')
+          ? listStage4OpeningRms(chapterId).catch(() => [] as Stage4OpeningRmSummary[])
+          : Promise.resolve([] as Stage4OpeningRmSummary[]),
+        isActionPermitted(chapterAccess, 'reports.control.read')
+          ? readStage4ControlReport(chapterId, { date_from: from360Iso, date_to: todayIso, status: 'all' }).catch(
+              () => null,
+            )
+          : Promise.resolve(null),
+        isActionPermitted(chapterAccess, 'sales_orders.read')
+          ? listAllSalesOrders(chapterId).catch(() => [] as SalesOrder[])
+          : Promise.resolve([] as SalesOrder[]),
+        isActionPermitted(chapterAccess, 'po.read')
+          ? listAllStage2Pages((opts) => listPurchaseOrders(chapterId, opts)).catch(() => [] as PurchaseOrder[])
+          : Promise.resolve([] as PurchaseOrder[]),
+        isActionPermitted(chapterAccess, 'repf.read')
+          ? listAllStage2Pages((opts) => listRepfs(chapterId, opts)).catch(() => [] as Repf[])
+          : Promise.resolve([] as Repf[]),
+        isActionPermitted(chapterAccess, 'receiving.read')
+          ? listAllStage2Pages((opts) => listReceivingReports(chapterId, opts)).catch(
+              () => [] as ReceivingReport[],
+            )
+          : Promise.resolve([] as ReceivingReport[]),
       ]);
       if (loadGenRef.current !== gen) {
         return;
@@ -324,6 +499,14 @@ export function BoothCloseoutAdjWorkspace({
       setGcashAccounts(acctRows);
       setClaimSources(csRows);
       setOfficers(officerRows);
+      setStockLots(lotRows);
+      setIpcs(ipcRows);
+      setOpeningRms(openingRmRows);
+      setControlReport(ctrlReport);
+      setSalesOrders(soRows);
+      setPurchaseOrders(poRows);
+      setRepfs(repfRows);
+      setReceivingReports(rmRows);
 
       const activeBoothId = selectedBoothId || boothRows[0]?.id || '';
       if (!selectedBoothId && activeBoothId) {
@@ -350,9 +533,15 @@ export function BoothCloseoutAdjWorkspace({
         }
         setSelectedBooth(bDetail);
         setCounts(cList);
-        if (cList.length > 0 && (!selectedCountId || !cList.some((c) => c.id === selectedCountId))) {
-          setSelectedCountId(cList[0].id);
+        setBoothCheckouts(coList);
+        const resolvedCountId =
+          selectedCountId && cList.some((c) => c.id === selectedCountId)
+            ? selectedCountId
+            : (cList[0]?.id ?? '');
+        if (resolvedCountId && resolvedCountId !== selectedCountId) {
+          setSelectedCountId(resolvedCountId);
         }
+        const activeCount = cList.find((c) => c.id === resolvedCountId) ?? cList[0] ?? null;
         setReturnsList(rList);
         if (rList.length > 0 && (!selectedReturnId || !rList.some((r) => r.id === selectedReturnId))) {
           setSelectedReturnId(rList[0].id);
@@ -364,13 +553,21 @@ export function BoothCloseoutAdjWorkspace({
           setRemittances([]);
           setRemittanceSummary(null);
         }
-        const firstPostedLine = coList.find((c) => c.status === 'posted')?.material.lines[0];
-        if (firstPostedLine) {
-          setReturnLotId((prev) => prev || firstPostedLine.lot_id);
-          const firstSegId = firstPostedLine.ranges[0]?.basis_segment_id;
-          if (firstSegId) {
-            setReturnBasisSegmentId((prev) => prev || firstSegId);
-          }
+        if (activeCount) {
+          setReturnLineAllocations((prev) => {
+            if (prev.length > 0 && prev.every((row) => activeCount.lines.some((l) => l.variant_id === row.variantId))) {
+              return prev;
+            }
+            return deriveReturnAllocationsFromCount({
+              count: activeCount,
+              checkouts: coList,
+              stockLots: lotRows,
+              lotDetailsById,
+              lotEligibilityById,
+            });
+          });
+        } else {
+          setReturnLineAllocations([]);
         }
       }
     } catch (err) {
@@ -382,6 +579,8 @@ export function BoothCloseoutAdjWorkspace({
     adjStatusFilter,
     chapterAccess,
     chapterId,
+    lotDetailsById,
+    lotEligibilityById,
     selectedBoothId,
     selectedCountId,
     selectedReturnId,
@@ -439,11 +638,311 @@ export function BoothCloseoutAdjWorkspace({
     [claimSources, selectedSourceKey],
   );
 
+  const selectedCloseoutCount = useMemo(
+    () => counts.find((c) => c.id === selectedCountId) ?? counts[0] ?? null,
+    [counts, selectedCountId],
+  );
+
+  const knownVariantIds = useMemo(
+    () => new Set(candidates.variants.map((v) => v.id)),
+    [candidates.variants],
+  );
+
+  const describeOfficer = useCallback(
+    (id: string | null | undefined) => {
+      if (!id) {
+        return 'Unassigned';
+      }
+      const officer = officers.find((o) => o.user_id === id);
+      return officer ? `${officer.display_name} (${officer.public_id})` : 'Authorized Officer';
+    },
+    [officers],
+  );
+
+  const describeBooth = useCallback(
+    (boothId: string | null | undefined) => {
+      if (!boothId) {
+        return '—';
+      }
+      const found = booths.find((b) => b.id === boothId);
+      return found ? `${found.setup.name} (${found.reference ?? 'Draft'})` : 'Selected Booth';
+    },
+    [booths],
+  );
+
+  const describeAdj = useCallback(
+    (adjId: string | null | undefined) => {
+      if (!adjId) {
+        return '—';
+      }
+      const found = adjs.find((a) => a.id === adjId);
+      return found ? `${found.reference_number ?? 'ADJ Draft'} (${found.adj_kind})` : 'Linked ADJ';
+    },
+    [adjs],
+  );
+
+  const describeLot = useCallback(
+    (lotId: string | null | undefined) => {
+      if (!lotId) {
+        return '—';
+      }
+      const fromStage4 = stockLots.find((l) => l.id === lotId);
+      if (fromStage4) {
+        return `${candidates.describeVariant(fromStage4.variant_id)} · ${fromStage4.custody ?? 'stockroom'} (${fromStage4.condition ?? 'usable'})`;
+      }
+      const fromCand = candidates.lots.find((l) => l.id === lotId);
+      if (fromCand) {
+        return `${candidates.describeVariant(fromCand.variant_id)} · ${fromCand.condition}`;
+      }
+      return 'Selected Stock Lot';
+    },
+    [candidates, stockLots],
+  );
+
+  const describeSo = useCallback(
+    (soId: string | null | undefined) => {
+      if (!soId) {
+        return '—';
+      }
+      const found = salesOrders.find((so) => so.id === soId);
+      return found ? `${found.so_reference ?? 'Draft SO'} — ${found.buyer_snapshot.display_name}` : 'Linked Sales Order';
+    },
+    [salesOrders],
+  );
+
+  const describePo = useCallback(
+    (poId: string | null | undefined) => {
+      if (!poId) {
+        return '—';
+      }
+      const found = purchaseOrders.find((po) => po.id === poId);
+      return found ? `${found.po_reference ?? 'Draft PO'} — ${found.supplier.supplier_name}` : 'Linked Purchase Order';
+    },
+    [purchaseOrders],
+  );
+
+  const describeRepf = useCallback(
+    (repfId: string | null | undefined) => {
+      if (!repfId) {
+        return '—';
+      }
+      const found = repfs.find((r) => r.id === repfId);
+      return found ? `${found.repf_reference ?? 'Draft RepF'} (${found.urgency})` : 'Linked RepF';
+    },
+    [repfs],
+  );
+
+  const describeRm = useCallback(
+    (rmId: string | null | undefined) => {
+      if (!rmId) {
+        return '—';
+      }
+      const found = receivingReports.find((r) => r.id === rmId);
+      return found ? `${found.rm_reference ?? 'Draft RM'} (${found.source_reference})` : 'Linked Receiving Report';
+    },
+    [receivingReports],
+  );
+
+  const activeAdj =
+    (selectedAdj?.id === selectedAdjId ? selectedAdj : null) ??
+    adjs.find((a) => a.id === selectedAdjId) ??
+    (selectedAdjId ? null : (adjs[0] ?? null));
+
+  // Load booth counts for S-18 Booth Variance / Damage picker when selected booth changes
+  useEffect(() => {
+    const targetBoothId = (varianceBoothId || selectedBoothId).trim();
+    if (!chapterId || !targetBoothId || !isActionPermitted(chapterAccess, 'booth_counts.read')) {
+      setVarianceBoothCounts([]);
+      return;
+    }
+    let active = true;
+    void listBoothCounts(chapterId, targetBoothId)
+      .then((res) => {
+        if (active) {
+          setVarianceBoothCounts(res.data);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setVarianceBoothCounts([]);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [chapterAccess, chapterId, refreshSignal, domainSignal, selectedBoothId, varianceBoothId]);
+
+  const activeAdjId = activeAdj?.id ?? '';
+  const activeAdjMatVersion = activeAdj?.material_version ?? 0;
+  const activeAdjStatus = activeAdj?.status ?? '';
+
+  // Sync per-ADJ inspection/recount/replacement/slot state & fetch ADJ history/related records
+  useEffect(() => {
+    if (!activeAdj || !activeAdjId) {
+      setAdjHistory([]);
+      setAdjRelated([]);
+      return;
+    }
+    setApprovalSlot(pickDefaultApprovalSlot(activeAdj.approval_route));
+    setInspDrafts(deriveInitialInspectionDrafts(activeAdj));
+    setRecountDrafts(deriveInitialRecountDrafts(activeAdj));
+    setReplAllocations(
+      deriveReplacementAllocationDrafts({
+        adj: activeAdj,
+        stockLots,
+        lotDetailsById,
+        lotEligibilityById,
+      }),
+    );
+
+    if (!chapterId || !isActionPermitted(chapterAccess, 'adjs.read')) {
+      return;
+    }
+    let active = true;
+    void Promise.all([
+      listAdjHistory(chapterId, activeAdjId).then((r) => r.data).catch(() => []),
+      listAdjRelatedRecords(chapterId, activeAdjId).then((r) => r.data).catch(() => []),
+    ]).then(([hist, rel]) => {
+      if (active) {
+        setAdjHistory(hist);
+        setAdjRelated(rel);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeAdjId, activeAdjMatVersion, activeAdjStatus, chapterAccess, chapterId, refreshSignal, domainSignal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Trigger lot details/eligibility inspection and backfill blank segment IDs once loaded
+  useEffect(() => {
+    for (const row of returnLineAllocations) {
+      if (row.lotId) {
+        void ensureLotInspectDetails(row.lotId, 'booth_custody');
+      }
+    }
+    setReturnLineAllocations((prev) => {
+      let changed = false;
+      const next = prev.map((row) => {
+        if (!row.lotId || row.basisSegmentId) {
+          return row;
+        }
+        const segOpts = buildSegmentPickerOptions({
+          lotId: row.lotId,
+          checkouts: boothCheckouts,
+          lotDetailsById,
+          lotEligibilityById,
+        });
+        if (!segOpts[0]) {
+          return row;
+        }
+        changed = true;
+        return {
+          ...row,
+          basisSegmentId: segOpts[0].meta.basis_segment_id,
+          offsetQuantity: segOpts[0].meta.offset_quantity,
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, [boothCheckouts, ensureLotInspectDetails, lotDetailsById, lotEligibilityById, returnLineAllocations]);
+
+  useEffect(() => {
+    for (const row of Object.values(replAllocations)) {
+      if (row.stock_lot_id) {
+        void ensureLotInspectDetails(row.stock_lot_id, 'sale');
+      }
+    }
+    setReplAllocations((prev) => {
+      let changed = false;
+      const next: typeof prev = {};
+      for (const [key, row] of Object.entries(prev)) {
+        if (row.stock_lot_id && !row.basis_segment_id) {
+          const segOpts = buildSegmentPickerOptions({
+            lotId: row.stock_lot_id,
+            lotDetailsById,
+            lotEligibilityById,
+          });
+          if (segOpts[0]) {
+            changed = true;
+            next[key] = {
+              ...row,
+              basis_segment_id: segOpts[0].meta.basis_segment_id,
+              offset_quantity: segOpts[0].meta.offset_quantity,
+            };
+            continue;
+          }
+        }
+        next[key] = row;
+      }
+      return changed ? next : prev;
+    });
+  }, [ensureLotInspectDetails, lotDetailsById, lotEligibilityById, replAllocations]);
+
+  const selectedResolutionIdResolved = selectedResolution?.id ?? '';
+  const selectedResolutionVersionResolved = selectedResolution?.version ?? 0;
+
+  // Load Financial Resolution history & related records
+  useEffect(() => {
+    if (!chapterId || !selectedResolutionIdResolved || !isActionPermitted(chapterAccess, 'financial_resolutions.read')) {
+      setFinHistory([]);
+      setFinRelated([]);
+      return;
+    }
+    let active = true;
+    void Promise.all([
+      listFinancialResolutionHistory(chapterId, selectedResolutionIdResolved).then((r) => r.data).catch(() => []),
+      listFinancialResolutionRelatedRecords(chapterId, selectedResolutionIdResolved).then((r) => r.data).catch(() => []),
+    ]).then(([hist, rel]) => {
+      if (active) {
+        setFinHistory(hist);
+        setFinRelated(rel);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [chapterAccess, chapterId, refreshSignal, domainSignal, selectedResolutionIdResolved, selectedResolutionVersionResolved]);
+
+  const selectedFollowupIdResolved = selectedFollowup?.id ?? '';
+  const selectedFollowupVersionResolved = selectedFollowup?.version ?? 0;
+
+  // Load Supplier Follow-up history
+  useEffect(() => {
+    if (!chapterId || !selectedFollowupIdResolved || !isActionPermitted(chapterAccess, 'supplier_followups.read')) {
+      setSupHistory([]);
+      return;
+    }
+    let active = true;
+    void listSupplierFollowupHistory(chapterId, selectedFollowupIdResolved)
+      .then((r) => {
+        if (active) {
+          setSupHistory(r.data);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setSupHistory([]);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [chapterAccess, chapterId, refreshSignal, domainSignal, selectedFollowupIdResolved, selectedFollowupVersionResolved]);
+
   async function executeStage4Op<T>(
     op: (key: string) => Promise<{ data: T; actionKey: string; replayed: boolean }>,
     msg: string,
     after?: (data: T) => void,
   ) {
+    if (writeHeld) {
+      setError(
+        new Error(
+          writeHoldReason ??
+            'Live updates disconnected: consequential Stage 4 submissions are held until Reverb reconnects and resyncs.',
+        ),
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     setConflict(null);
@@ -500,21 +999,39 @@ export function BoothCloseoutAdjWorkspace({
   }
 
   function handleJumpToBlocker(blocker: BoothClosureBlocker) {
-    if (blocker.code === 'unresolved_damage_adj' || blocker.code === 'unresolved_count_variance_adj') {
-      setSelectedAdjId(blocker.resource_id);
+    const target = resolveClosureBlockerTarget(blocker, knownVariantIds);
+    if (target.kind === 'adj') {
+      setSelectedAdjId(target.adjId);
       setSection('adj');
       return;
     }
-    if (blocker.code === 'manual_or_unreconciled' || blocker.code === 'manual_or_missing_numbers') {
-      onNavigateTab?.('booth_pos_manual', { boothId: selectedBoothId, posSection: 'manual_or' });
+    if (target.kind === 'tab') {
+      onNavigateTab?.(target.tab, {
+        boothId: selectedBoothId,
+        posSection: target.posSection,
+        boothSection: target.boothSection,
+      });
       return;
     }
+    setSection('closeout');
+    if (target.panel === 'return') {
+      if (target.variantId) {
+        setCountVariantId(target.variantId);
+      }
+      requestAnimationFrame(() => returnPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      return;
+    }
+    if (target.panel === 'remittance_cash' || target.panel === 'remittance_gcash') {
+      setRemitChannel(target.panel === 'remittance_gcash' ? 'gcash' : 'cash');
+      requestAnimationFrame(() => remittancePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      return;
+    }
+    requestAnimationFrame(() => closeoutReviewPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
-  const activeAdj =
-    (selectedAdj?.id === selectedAdjId ? selectedAdj : null) ??
-    adjs.find((a) => a.id === selectedAdjId) ??
-    (selectedAdjId ? null : (adjs[0] ?? null));
+  const effectiveApprovalSlot = activeAdj
+    ? pickEffectiveApprovalSlot(activeAdj.approval_route, approvalSlot)
+    : approvalSlot;
 
   return (
     <main className="p03-workspace-shell" data-testid="booth-closeout-adj-workspace">
@@ -544,7 +1061,7 @@ export function BoothCloseoutAdjWorkspace({
           onDismiss={() => setStatusMessage(null)}
         />
 
-        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} />
+        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} onResync={onResyncRealtime} />
 
         <Stage4ConflictAlert
           conflict={conflict}
@@ -599,8 +1116,8 @@ export function BoothCloseoutAdjWorkspace({
                 setRemittanceSummary(null);
                 setSelectedCountId('');
                 setSelectedReturnId('');
-                setReturnLotId('');
-                setReturnBasisSegmentId('');
+                setReturnLineAllocations([]);
+                setReturnCancelReason('');
                 setCountEvidence(null);
                 setReturnAckBinding(null);
                 setRemitEvidence(null);
@@ -617,25 +1134,12 @@ export function BoothCloseoutAdjWorkspace({
                 />
 
                 <div className="s3-metric-strip">
-                  <div className="s2-panel">
-                    <span className="form-label">Float Still Due</span>
-                    <strong className="s2-mono-pill">₱{liveRecon.float_still_due_php}</strong>
-                  </div>
-                  <div className="s2-panel">
-                    <span className="form-label">Sales Cash Still Due</span>
-                    <strong className="s2-mono-pill">₱{liveRecon.sales_cash_still_due_php}</strong>
-                  </div>
-                  <div className="s2-panel">
-                    <span className="form-label">Expected Cash Due (Cash - Refunds - Transfers)</span>
-                    <strong className="s2-mono-pill">₱{liveRecon.expected_cash_due_php}</strong>
-                  </div>
-                  <div className="s2-panel">
-                    <span className="form-label">GCash Expected vs Verified (Diff)</span>
-                    <strong className="s2-mono-pill">
-                      ₱{liveRecon.gcash_verified_total_php} / ₱{liveRecon.gcash_expected_total_php} (₱
-                      {liveRecon.gcash_difference_php})
-                    </strong>
-                  </div>
+                  {BTH06_RECONCILIATION_METRICS.map((metric) => (
+                    <div key={metric.key} className="s2-panel">
+                      <span className="form-label">{metric.label}</span>
+                      <strong className="s2-mono-pill">₱{liveRecon[metric.key]}</strong>
+                    </div>
+                  ))}
                 </div>
 
                 <div className="p02-members-grid">
@@ -714,11 +1218,12 @@ export function BoothCloseoutAdjWorkspace({
                       className="btn-batcave-primary"
                       disabled={
                         busy ||
+                        writeHeld ||
                         !isActionPermitted(chapterAccess, 'booth_counts.record') ||
                         !countVariantId ||
                         !countEvidence
                       }
-                      title={actionBlockReason(chapterAccess, 'booth_counts.record') ?? undefined}
+                      title={actionBlockReason(chapterAccess, 'booth_counts.record') ?? writeHoldReason ?? undefined}
                       onClick={() =>
                         void executeStage4Op(
                           (key) =>
@@ -742,32 +1247,124 @@ export function BoothCloseoutAdjWorkspace({
                               key,
                             ),
                           'Independent closing count recorded. Any damaged/unexplained quantities routed to ADJ drafts.',
-                          (cnt) => setSelectedCountId(cnt.id),
+                          (cnt) => {
+                            setSelectedCountId(cnt.id);
+                            setReturnLineAllocations(
+                              deriveReturnAllocationsFromCount({
+                                count: cnt,
+                                checkouts: boothCheckouts,
+                                stockLots,
+                                lotDetailsById,
+                                lotEligibilityById,
+                              }),
+                            );
+                          },
                         )
                       }
                     >
                       Record Independent Closing Count
                     </button>
 
+                    {counts.length > 0 && (
+                      <div className="s2-table-scroll">
+                        <table className="s2-table">
+                          <thead>
+                            <tr>
+                              <th>Counted</th>
+                              <th>Counter</th>
+                              <th>Variant</th>
+                              <th>Expected</th>
+                              <th>Usable</th>
+                              <th>Damaged</th>
+                              <th>Unexplained</th>
+                              <th>Condition</th>
+                              <th>Linked ADJs</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {counts.flatMap((c) =>
+                              c.lines.map((line, idx) => (
+                                <tr key={`${c.id}-${line.variant_id}-${idx}`}>
+                                  <td>{formatManilaTime(c.counted_at)}</td>
+                                  <td>{describeOfficer(c.recorded_by)}</td>
+                                  <td>{candidates.describeVariant(line.variant_id)}</td>
+                                  <td>{line.expected_quantity}</td>
+                                  <td>{line.usable_quantity}</td>
+                                  <td>{line.damaged_quantity}</td>
+                                  <td>{line.unexplained_quantity}</td>
+                                  <td>{line.condition}</td>
+                                  <td>
+                                    <div className="p03-chip-wrap">
+                                      {line.damage_adj_id ? (
+                                        <button
+                                          type="button"
+                                          className="btn-batcave-secondary p02-compact-btn"
+                                          onClick={() => {
+                                            setSelectedAdjId(line.damage_adj_id!);
+                                            setSection('adj');
+                                          }}
+                                        >
+                                          Damage ADJ →
+                                        </button>
+                                      ) : null}
+                                      {line.variance_adj_id ? (
+                                        <button
+                                          type="button"
+                                          className="btn-batcave-secondary p02-compact-btn"
+                                          onClick={() => {
+                                            setSelectedAdjId(line.variance_adj_id!);
+                                            setSection('adj');
+                                          }}
+                                        >
+                                          Variance ADJ →
+                                        </button>
+                                      ) : null}
+                                      {!line.damage_adj_id && !line.variance_adj_id && (
+                                        <span className="s2-muted-sm">None</span>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              )),
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
                     <hr />
-                    <h3 className="s2-panel-title">2. Usable Booth-to-Stockroom Return ({returnsList.length})</h3>
-                    <div className="p03-two-col">
-                      <label className="form-group">
-                        <span className="form-label">Count Sheet Reference</span>
-                        <select
-                          className="form-control"
-                          value={selectedCountId}
-                          onChange={(e) => setSelectedCountId(e.target.value)}
-                        >
-                          <option value="">Select closing count</option>
-                          {counts.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              Count {c.id.slice(0, 8)}… · {formatManilaTime(c.counted_at)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {officers.length > 0 ? (
+                    <div ref={returnPanelRef} className="form-stack">
+                      <h3 className="s2-panel-title">2. Usable Booth-to-Stockroom Return ({returnsList.length})</h3>
+                      <div className="p03-two-col">
+                        <SearchableRecordPicker
+                          id="booth-return-count"
+                          label="Closing Count Sheet"
+                          options={counts.map((c) => ({
+                            id: c.id,
+                            primaryLabel: `Closing Count · ${formatManilaTime(c.counted_at)}`,
+                            secondaryLabel: `${c.lines.map((l) => `${candidates.describeVariant(l.variant_id)}: ${l.usable_quantity} usable`).join(' | ')} · by ${describeOfficer(c.recorded_by)}`,
+                            badge: `${c.lines.length} line(s)`,
+                            badgeTone: 'ready' as const,
+                            searchText: `${c.counted_at} ${describeOfficer(c.recorded_by)} ${c.lines.map((l) => candidates.describeVariant(l.variant_id)).join(' ')}`,
+                            meta: c,
+                          }))}
+                          valueId={selectedCloseoutCount?.id ?? ''}
+                          onSelect={(opt) => {
+                            const nextCount = opt?.meta ?? null;
+                            setSelectedCountId(nextCount?.id ?? '');
+                            setReturnLineAllocations(
+                              deriveReturnAllocationsFromCount({
+                                count: nextCount,
+                                checkouts: boothCheckouts,
+                                stockLots,
+                                lotDetailsById,
+                                lotEligibilityById,
+                              }),
+                            );
+                          }}
+                          emptyMessage="Record an independent closing count first."
+                          placeholder="Search closing count sheets..."
+                        />
                         <SearchableRecordPicker
                           id="return-receiver-officer"
                           label="Stockroom Receiver"
@@ -776,103 +1373,154 @@ export function BoothCloseoutAdjWorkspace({
                             primaryLabel: o.display_name,
                             secondaryLabel: `${o.public_id} · ${o.duties.join(', ')}`,
                             badge: 'Officer',
-                            badgeTone: 'ready',
-                            searchText: `${o.display_name} ${o.public_id} ${o.user_id}`,
+                            badgeTone: 'ready' as const,
+                            searchText: `${o.display_name} ${o.public_id}`,
                             meta: o,
                           }))}
                           valueId={returnReceiverId}
                           onSelect={(opt) => setReturnReceiverId(opt?.id ?? '')}
+                          emptyMessage="No authorized stockroom officers loaded for this chapter."
                           placeholder="Select stockroom receiver officer"
                         />
+                      </div>
+
+                      {returnLineAllocations.length === 0 ? (
+                        <p className="p03-muted-copy">
+                          Selected closing count has no positive usable quantity requiring booth-to-stockroom return.
+                        </p>
                       ) : (
-                        <label className="form-group">
-                          <span className="form-label">Stockroom Receiver User ID</span>
-                          <input
-                            type="text"
-                            className="form-control"
-                            value={returnReceiverId}
-                            onChange={(e) => setReturnReceiverId(e.target.value)}
-                          />
-                        </label>
+                        returnLineAllocations.map((alloc, idx) => {
+                          const lotOpts = buildLotPickerOptions({
+                            stockLots,
+                            candidateLots: candidates.lots,
+                            checkouts: boothCheckouts,
+                            lotDetailsById,
+                            describeVariant: candidates.describeVariant,
+                            describeLocation: candidates.describeLocation,
+                            variantIdFilter: alloc.variantId,
+                            custodyFilter: 'booth',
+                          });
+                          const segOpts = buildSegmentPickerOptions({
+                            lotId: alloc.lotId,
+                            checkouts: boothCheckouts,
+                            lotDetailsById,
+                            lotEligibilityById,
+                          });
+                          return (
+                            <div key={`${alloc.variantId}-${idx}`} className="s2-panel form-stack">
+                              <div className="p03-chip-wrap">
+                                <strong>{candidates.describeVariant(alloc.variantId)}</strong>
+                                <span className="s2-muted-sm">Derived from closing count</span>
+                              </div>
+                              <div className="p03-two-col">
+                                <SearchableRecordPicker
+                                  id={`return-lot-${idx}`}
+                                  label="Usable Booth Lot"
+                                  options={lotOpts}
+                                  valueId={alloc.lotId}
+                                  onSelect={(opt) => {
+                                    const nextLotId = opt?.id ?? '';
+                                    if (nextLotId) {
+                                      void ensureLotInspectDetails(nextLotId, 'booth_custody');
+                                    }
+                                    const nextSegs = nextLotId
+                                      ? buildSegmentPickerOptions({
+                                          lotId: nextLotId,
+                                          checkouts: boothCheckouts,
+                                          lotDetailsById,
+                                          lotEligibilityById,
+                                        })
+                                      : [];
+                                    setReturnLineAllocations((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx
+                                          ? {
+                                              ...row,
+                                              lotId: nextLotId,
+                                              basisSegmentId: nextSegs[0]?.meta.basis_segment_id ?? '',
+                                              offsetQuantity: nextSegs[0]?.meta.offset_quantity ?? '0',
+                                            }
+                                          : row,
+                                      ),
+                                    );
+                                  }}
+                                  emptyMessage="No booth-custody usable lots found for this variant."
+                                  placeholder="Search booth custody lot..."
+                                />
+                                <SearchableRecordPicker
+                                  id={`return-segment-${idx}`}
+                                  label="Stock Basis Segment"
+                                  options={segOpts}
+                                  valueId={alloc.basisSegmentId}
+                                  onSelect={(opt) =>
+                                    setReturnLineAllocations((prev) =>
+                                      prev.map((row, i) =>
+                                        i === idx
+                                          ? {
+                                              ...row,
+                                              basisSegmentId: opt?.meta.basis_segment_id ?? '',
+                                              offsetQuantity: opt?.meta.offset_quantity ?? '0',
+                                            }
+                                          : row,
+                                      ),
+                                    )
+                                  }
+                                  emptyMessage="Select a booth lot to view eligible stock segments."
+                                  placeholder="Select basis segment..."
+                                />
+                              </div>
+                              <label className="form-group">
+                                <span className="form-label">Verified Return Qty</span>
+                                <input
+                                  type="text"
+                                  className="form-control"
+                                  value={alloc.quantity}
+                                  onChange={(e) => {
+                                    const nextQty = e.target.value;
+                                    setReturnLineAllocations((prev) =>
+                                      prev.map((row, i) => (i === idx ? { ...row, quantity: nextQty } : row)),
+                                    );
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          );
+                        })
                       )}
+
+                      {(() => {
+                        const prep = buildPrepareBoothReturnPayload({
+                          booth: selectedBooth,
+                          selectedCount: selectedCloseoutCount,
+                          stockroomReceiverId: returnReceiverId,
+                          allocations: returnLineAllocations,
+                        });
+                        return (
+                          <button
+                            type="button"
+                            className="btn-batcave-secondary"
+                            disabled={busy || writeHeld || !canPrepareReturn || !prep.ok}
+                            title={
+                              actionBlockReason(chapterAccess, 'booth_returns.prepare') ??
+                              writeHoldReason ??
+                              (!prep.ok ? prep.reason : undefined)
+                            }
+                            onClick={() => {
+                              if (!prep.ok) {
+                                return;
+                              }
+                              void executeStage4Op(
+                                (key) => prepareBoothReturn(chapterId, selectedBooth.id, prep.payload, key),
+                                'Usable booth return IS_AR prepared.',
+                                (ret) => setSelectedReturnId(ret.id),
+                              );
+                            }}
+                          >
+                            Prepare Usable Return (IS_AR)
+                          </button>
+                        );
+                      })()}
                     </div>
-                    <div className="p03-two-col">
-                      <label className="form-group">
-                        <span className="form-label">Usable Booth Lot ID</span>
-                        <input
-                          type="text"
-                          className="form-control"
-                          value={returnLotId}
-                          onChange={(e) => setReturnLotId(e.target.value)}
-                          placeholder="Verified BOOTH USABLE lot UUID"
-                        />
-                      </label>
-                      <label className="form-group">
-                        <span className="form-label">Basis Segment ID</span>
-                        <input
-                          type="text"
-                          className="form-control"
-                          value={returnBasisSegmentId}
-                          onChange={(e) => setReturnBasisSegmentId(e.target.value)}
-                          placeholder="Verified StockRange basis_segment_id UUID"
-                        />
-                      </label>
-                    </div>
-                    <label className="form-group">
-                      <span className="form-label">Verified Return Qty</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={returnQty}
-                        onChange={(e) => setReturnQty(e.target.value)}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      className="btn-batcave-secondary"
-                      disabled={
-                        busy ||
-                        !isActionPermitted(chapterAccess, 'booth_returns.prepare') ||
-                        !selectedCountId ||
-                        !returnReceiverId.trim() ||
-                        !returnLotId.trim() ||
-                        !returnBasisSegmentId.trim()
-                      }
-                      onClick={() =>
-                        void executeStage4Op(
-                          (key) =>
-                            prepareBoothReturn(
-                              chapterId,
-                              selectedBooth.id,
-                              {
-                                expected_booth_version: selectedBooth.version,
-                                count_id: selectedCountId,
-                                stockroom_receiver_id: returnReceiverId.trim(),
-                                lines: [
-                                  {
-                                    variant_id: countVariantId,
-                                    lot_id: returnLotId.trim(),
-                                    quantity: returnQty.trim(),
-                                    ranges: [
-                                      {
-                                        stock_lot_id: returnLotId.trim(),
-                                        basis_segment_id: returnBasisSegmentId.trim(),
-                                        offset_quantity: '0',
-                                        quantity: returnQty.trim(),
-                                      },
-                                    ],
-                                  },
-                                ],
-                              },
-                              key,
-                            ),
-                          'Usable booth return IS_AR prepared.',
-                          (ret) => setSelectedReturnId(ret.id),
-                        )
-                      }
-                    >
-                      Prepare Usable Return (IS_AR)
-                    </button>
 
                     {selectedReturn && (
                       <div className="s2-panel form-stack">
@@ -931,8 +1579,8 @@ export function BoothCloseoutAdjWorkspace({
                             <button
                               type="button"
                               className="btn-batcave-primary p02-compact-btn"
-                              disabled={busy || !canAckReturn || !returnAckBinding}
-                              title={actionBlockReason(chapterAccess, 'booth_returns.acknowledge') ?? undefined}
+                              disabled={busy || writeHeld || !canAckReturn || !returnAckBinding}
+                              title={actionBlockReason(chapterAccess, 'booth_returns.acknowledge') ?? writeHoldReason ?? undefined}
                               onClick={() =>
                                 void executeStage4Op(
                                   (key) =>
@@ -962,8 +1610,8 @@ export function BoothCloseoutAdjWorkspace({
                           <button
                             type="button"
                             className="btn-batcave-primary p02-compact-btn"
-                            disabled={busy || !canPostReturn || selectedReturn.status !== 'acknowledgment_matched'}
-                            title={actionBlockReason(chapterAccess, 'booth_returns.post') ?? undefined}
+                            disabled={busy || writeHeld || !canPostReturn || selectedReturn.status !== 'acknowledgment_matched'}
+                            title={actionBlockReason(chapterAccess, 'booth_returns.post') ?? writeHoldReason ?? undefined}
                             onClick={() =>
                               void executeStage4Op(
                                 (key) =>
@@ -980,12 +1628,21 @@ export function BoothCloseoutAdjWorkspace({
                           >
                             Post Return
                           </button>
-                          {selectedReturn.status !== 'posted' && selectedReturn.status !== 'canceled' && (
+                        </div>
+                        {selectedReturn.status !== 'posted' && selectedReturn.status !== 'canceled' && (
+                          <div className="p03-two-col">
+                            <input
+                              type="text"
+                              className="form-control"
+                              placeholder="Reason for canceling unposted return..."
+                              value={returnCancelReason}
+                              onChange={(e) => setReturnCancelReason(e.target.value)}
+                            />
                             <button
                               type="button"
                               className="btn-batcave-secondary p02-compact-btn"
-                              disabled={busy || !canPrepareReturn}
-                              title={actionBlockReason(chapterAccess, 'booth_returns.prepare') ?? undefined}
+                              disabled={busy || writeHeld || !canPrepareReturn || !returnCancelReason.trim()}
+                              title={actionBlockReason(chapterAccess, 'booth_returns.prepare') ?? writeHoldReason ?? undefined}
                               onClick={() =>
                                 void executeStage4Op(
                                   (key) =>
@@ -994,24 +1651,42 @@ export function BoothCloseoutAdjWorkspace({
                                       selectedBooth.id,
                                       selectedReturn.id,
                                       selectedReturn.version,
-                                      'Canceled before post',
+                                      returnCancelReason.trim(),
                                       key,
                                     ),
                                   'Unposted return canceled.',
+                                  () => setReturnCancelReason(''),
                                 )
                               }
                             >
                               Cancel Return
                             </button>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
 
                   {/* Remittance + Review + Close */}
-                  <div className="s2-panel form-stack">
+                  <div ref={remittancePanelRef} className="s2-panel form-stack">
                     <h3 className="s2-panel-title">3. Sales Remittances &amp; Independent Closeout</h3>
+                    {remittances.length > 0 && (
+                      <div className="form-stack">
+                        {remittances.map((rem) => (
+                          <div key={rem.id} className="p03-history-card">
+                            <div className="p03-history-head">
+                              <span className="s2-badge is-ready">{rem.channel.toUpperCase()}</span>
+                              <strong className="s2-mono-pill">₱{rem.amount_php}</strong>
+                              <span>Ref: {rem.transfer_reference}</span>
+                            </div>
+                            <div className="p03-history-meta">
+                              <span>{formatManilaTime(rem.verified_at)}</span>
+                              <span>Verified by {describeOfficer(rem.verified_by)}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <div className="p03-two-col">
                       <label className="form-group">
                         <span className="form-label">Channel</span>
@@ -1066,8 +1741,8 @@ export function BoothCloseoutAdjWorkspace({
                     <button
                       type="button"
                       className="btn-batcave-primary"
-                      disabled={busy || !canManageRemit || !remitEvidence || !remitRef.trim()}
-                      title={actionBlockReason(chapterAccess, 'booth_remittances.manage') ?? undefined}
+                      disabled={busy || writeHeld || !canRecordRemit || !remitEvidence || !remitRef.trim()}
+                      title={remitBlockReason ?? writeHoldReason ?? undefined}
                       onClick={() =>
                         void executeStage4Op(
                           (key) =>
@@ -1092,52 +1767,56 @@ export function BoothCloseoutAdjWorkspace({
                     </button>
 
                     <hr />
-                    <label className="form-group">
-                      <span className="form-label">Independent Actual Counted Cash (PHP)</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={actualCountedCashPhp}
-                        onChange={(e) => setActualCountedCashPhp(e.target.value)}
-                      />
-                    </label>
-                    <div className="s2-btn-row">
-                      <button
-                        type="button"
-                        className="btn-batcave-secondary"
-                        disabled={busy || !isActionPermitted(chapterAccess, 'booth_remittances.review')}
-                        onClick={() =>
-                          void executeStage4Op(
-                            (key) =>
-                              recordBoothCloseoutReview(
-                                chapterId,
-                                selectedBooth.id,
-                                {
-                                  expected_booth_version: selectedBooth.version,
-                                  actual_counted_cash_php: actualCountedCashPhp.trim(),
-                                },
-                                key,
-                              ),
-                            'Independent closeout review signed.',
-                          )
-                        }
-                      >
-                        Record Closeout Review
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-batcave-primary"
-                        disabled={busy || !isActionPermitted(chapterAccess, 'booths.close')}
-                        onClick={() =>
-                          void executeStage4Op(
-                            (key) => closeBooth(chapterId, selectedBooth.id, selectedBooth.version, key),
-                            'Booth event closed cleanly! All custody, ADJ, and financial gates passed.',
-                            () => setClosureBlockers([]),
-                          )
-                        }
-                      >
-                        Close Booth Event
-                      </button>
+                    <div ref={closeoutReviewPanelRef} className="form-stack">
+                      <label className="form-group">
+                        <span className="form-label">Independent Actual Counted Cash (PHP)</span>
+                        <input
+                          type="text"
+                          className="form-control"
+                          value={actualCountedCashPhp}
+                          onChange={(e) => setActualCountedCashPhp(e.target.value)}
+                        />
+                      </label>
+                      <div className="s2-btn-row">
+                        <button
+                          type="button"
+                          className="btn-batcave-secondary"
+                          disabled={busy || writeHeld || !isActionPermitted(chapterAccess, 'booth_remittances.review')}
+                          title={actionBlockReason(chapterAccess, 'booth_remittances.review') ?? writeHoldReason ?? undefined}
+                          onClick={() =>
+                            void executeStage4Op(
+                              (key) =>
+                                recordBoothCloseoutReview(
+                                  chapterId,
+                                  selectedBooth.id,
+                                  {
+                                    expected_booth_version: selectedBooth.version,
+                                    actual_counted_cash_php: actualCountedCashPhp.trim(),
+                                  },
+                                  key,
+                                ),
+                              'Independent closeout review signed.',
+                            )
+                          }
+                        >
+                          Record Closeout Review
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-batcave-primary"
+                          disabled={busy || writeHeld || !isActionPermitted(chapterAccess, 'booths.close')}
+                          title={actionBlockReason(chapterAccess, 'booths.close') ?? writeHoldReason ?? undefined}
+                          onClick={() =>
+                            void executeStage4Op(
+                              (key) => closeBooth(chapterId, selectedBooth.id, selectedBooth.version, key),
+                              'Booth event closed cleanly! All custody, ADJ, and financial gates passed.',
+                              () => setClosureBlockers([]),
+                            )
+                          }
+                        >
+                          Close Booth Event
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1183,7 +1862,7 @@ export function BoothCloseoutAdjWorkspace({
                   >
                     <div className="p03-history-head">
                       <div className="p03-history-title-group">
-                        <strong>{a.reference_number ?? a.id.slice(0, 8)}</strong>
+                        <strong>{a.reference_number ?? 'ADJ Draft'}</strong>
                         <span className="s2-badge is-neutral">{a.adj_kind}</span>
                         <span className="s2-badge is-warning">{a.status}</span>
                       </div>
@@ -1209,12 +1888,29 @@ export function BoothCloseoutAdjWorkspace({
                 ))}
 
                 <hr />
-                <h4 className="s2-panel-title">Create Source-Linked ADJ Draft</h4>
+                <div className="p03-card-header-row">
+                  <h4 className="s2-panel-title">
+                    {editingAdjId ? 'Edit ADJ Draft Revision' : 'Create Source-Linked ADJ Draft'}
+                  </h4>
+                  {editingAdjId && (
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      onClick={() => {
+                        setEditingAdjId(null);
+                        setEditingAdjVersion(null);
+                      }}
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
                 <label className="form-group">
                   <span className="form-label">ADJ Kind</span>
                   <select
                     className="form-control"
                     value={adjKind}
+                    disabled={Boolean(editingAdjId)}
                     onChange={(e) => setAdjKind(e.target.value as AdjKind)}
                   >
                     <option value="claim_even_exchange">Claim — Even Exchange</option>
@@ -1253,112 +1949,380 @@ export function BoothCloseoutAdjWorkspace({
                       valueId={selectedSourceKey}
                       onSelect={(opt) => {
                         setSelectedSourceKey(opt?.id ?? '');
+                        setClaimLineDrafts(deriveInitialClaimLineDrafts(opt?.meta ?? null));
                         setClaimEvidence(null);
                       }}
+                      emptyMessage="No eligible Track 1 DR+OR or Track 2 booth OR claim sources available."
                       placeholder="Select verified Track 1 DR+OR or Track 2 booth OR"
                     />
-                    <label className="form-group">
-                      <span className="form-label">Claimed Quantity</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={claimLineQty}
-                        onChange={(e) => setClaimLineQty(e.target.value)}
-                      />
-                    </label>
                     {selectedClaimSource && (
-                      <Stage2EvidenceUploader
-                        chapterId={chapterId}
-                        purpose="adj_claim_evidence"
-                        recordId={
-                          selectedClaimSource.source_track === 'track1'
-                            ? selectedClaimSource.official_receipt_id
-                            : selectedClaimSource.booth_sale_id
-                        }
-                        recordLabel={`Claim Source ${selectedClaimSource.receipt_reference}`}
-                        selectedBinding={claimEvidence}
-                        onSelectBinding={setClaimEvidence}
-                        reloadToken={evidenceSignal}
-                      />
+                      <>
+                        <div className="form-stack">
+                          <span className="form-label">Claim Lines (keyed per source line)</span>
+                          {selectedClaimSource.lines.map((line) => {
+                            const draft = claimLineDrafts[line.source_line_id] ?? {
+                              sourceLineId: line.source_line_id,
+                              selected: Number(line.remaining_claimable_quantity) > 0,
+                              quantity: line.remaining_claimable_quantity,
+                            };
+                            return (
+                              <div key={line.source_line_id} className="s2-panel form-stack">
+                                <div className="p03-card-header-row">
+                                  <label className="p03-chip-wrap">
+                                    <input
+                                      type="checkbox"
+                                      checked={draft.selected}
+                                      onChange={(e) => {
+                                        const checked = e.target.checked;
+                                        setClaimLineDrafts((prev) => ({
+                                          ...prev,
+                                          [line.source_line_id]: {
+                                            sourceLineId: line.source_line_id,
+                                            selected: checked,
+                                            quantity: prev[line.source_line_id]?.quantity ?? line.remaining_claimable_quantity,
+                                          },
+                                        }));
+                                      }}
+                                    />
+                                    <strong>
+                                      {line.variant_code} — {line.variant_label}
+                                    </strong>
+                                  </label>
+                                  <span className="s2-muted-sm">
+                                    Original: {line.original_actual_quantity} · Remaining Claimable: {line.remaining_claimable_quantity}
+                                  </span>
+                                </div>
+                                <label className="form-group">
+                                  <span className="form-label">Claimed Quantity</span>
+                                  <input
+                                    type="text"
+                                    className="form-control"
+                                    disabled={!draft.selected}
+                                    value={draft.quantity}
+                                    onChange={(e) => {
+                                      const nextVal = e.target.value;
+                                      setClaimLineDrafts((prev) => ({
+                                        ...prev,
+                                        [line.source_line_id]: {
+                                          sourceLineId: line.source_line_id,
+                                          selected: prev[line.source_line_id]?.selected ?? true,
+                                          quantity: nextVal,
+                                        },
+                                      }));
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <Stage2EvidenceUploader
+                          chapterId={chapterId}
+                          purpose="adj_claim_evidence"
+                          recordId={
+                            selectedClaimSource.source_track === 'track1'
+                              ? selectedClaimSource.official_receipt_id
+                              : selectedClaimSource.booth_sale_id
+                          }
+                          recordLabel={`Claim Source ${selectedClaimSource.receipt_reference}`}
+                          selectedBinding={claimEvidence}
+                          onSelectBinding={setClaimEvidence}
+                          reloadToken={evidenceSignal}
+                        />
+                      </>
                     )}
                   </>
                 ) : adjKind === 'booth_count_variance' || adjKind === 'booth_damage' ? (
-                  <div className="p03-two-col">
-                    <label className="form-group">
-                      <span className="form-label">Booth ID</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={varianceBoothId || selectedBoothId}
-                        onChange={(e) => setVarianceBoothId(e.target.value)}
+                  <div className="form-stack">
+                    <div className="p03-two-col">
+                      <SearchableRecordPicker
+                        id="adj-variance-booth"
+                        label="Booth"
+                        options={booths.map((b) => ({
+                          id: b.id,
+                          primaryLabel: `${b.setup.name} (${b.reference ?? 'Draft'})`,
+                          secondaryLabel: `${b.status} · v${b.version}`,
+                          searchText: `${b.setup.name} ${b.reference ?? ''} ${b.status}`,
+                          meta: b,
+                        }))}
+                        valueId={varianceBoothId || selectedBoothId}
+                        onSelect={(opt) => {
+                          setVarianceBoothId(opt?.id ?? '');
+                          setVarianceClosingCountId('');
+                          setVarianceLineDrafts([]);
+                        }}
+                        emptyMessage="No booths found in this chapter."
+                        placeholder="Select booth..."
                       />
-                    </label>
-                    <label className="form-group">
-                      <span className="form-label">Booth Closing Count ID</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={varianceClosingCountId || selectedCountId}
-                        onChange={(e) => setVarianceClosingCountId(e.target.value)}
+                      <SearchableRecordPicker
+                        id="adj-variance-closing-count"
+                        label="Booth Closing Count"
+                        options={varianceBoothCounts.map((c) => ({
+                          id: c.id,
+                          primaryLabel: `Closing Count · ${formatManilaTime(c.counted_at)}`,
+                          secondaryLabel: `${c.lines.map((l) => candidates.describeVariant(l.variant_id)).join(', ')} · ${describeOfficer(c.recorded_by)}`,
+                          badge: `${c.lines.length} line(s)`,
+                          badgeTone: 'ready' as const,
+                          searchText: `${c.counted_at} ${c.lines.map((l) => candidates.describeVariant(l.variant_id)).join(' ')}`,
+                          meta: c,
+                        }))}
+                        valueId={varianceClosingCountId || selectedCountId}
+                        onSelect={(opt) => {
+                          setVarianceClosingCountId(opt?.id ?? '');
+                          if (opt?.meta) {
+                            setVarianceLineDrafts(
+                              deriveVarianceDraftsFromBoothCount(
+                                opt.meta,
+                                adjKind === 'booth_damage' ? 'booth_damage' : 'booth_count_variance',
+                              ),
+                            );
+                          }
+                        }}
+                        emptyMessage="No closing counts recorded for this booth yet."
+                        placeholder="Select closing count..."
                       />
-                    </label>
-                    <label className="form-group">
-                      <span className="form-label">Expected Qty</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={varianceExpectedQty}
-                        onChange={(e) => setVarianceExpectedQty(e.target.value)}
-                      />
-                    </label>
-                    <label className="form-group">
-                      <span className="form-label">Counted Qty</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={varianceCountedQty}
-                        onChange={(e) => setVarianceCountedQty(e.target.value)}
-                      />
-                    </label>
+                    </div>
                   </div>
                 ) : (
-                  <div className="p03-two-col">
-                    <label className="form-group">
-                      <span className="form-label">Count Record ID</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={varianceCountRecordId}
-                        onChange={(e) => setVarianceCountRecordId(e.target.value)}
+                  <div className="form-stack">
+                    <div className="p03-two-col">
+                      <label className="form-group">
+                        <span className="form-label">Stockroom Count Kind</span>
+                        <select
+                          className="form-control"
+                          value={varianceCountKind}
+                          onChange={(e) => {
+                            const nextKind = e.target.value as 'routine_count' | 'later_found_after_opening_ipc';
+                            setVarianceCountKind(nextKind);
+                            if (nextKind === 'routine_count') {
+                              setVarianceOpeningIpcId('');
+                            }
+                          }}
+                        >
+                          <option value="routine_count">Routine Stockroom Count</option>
+                          <option value="later_found_after_opening_ipc">Later Found After Opening IPC</option>
+                        </select>
+                      </label>
+                      <SearchableRecordPicker
+                        id="adj-stockroom-count-record"
+                        label="Stockroom Count / IPC Record"
+                        options={(() => {
+                            const opts: Array<{
+                              id: string;
+                              primaryLabel: string;
+                              secondaryLabel: string;
+                              badge: string;
+                              badgeTone: 'ready' | 'neutral';
+                              searchText: string;
+                              meta: {
+                                kind: 'ipc' | 'count' | 'rm';
+                                ipc?: Stage4IpcSummary;
+                                count?: Pick<BoothCount, 'id' | 'lines'>;
+                              };
+                            }> = [];
+                          const seen = new Set<string>();
+                          for (const ipc of ipcs) {
+                            seen.add(ipc.id);
+                            opts.push({
+                              id: ipc.id,
+                              primaryLabel: ipc.reference ?? `Opening IPC · rev ${ipc.revision ?? 1}`,
+                              secondaryLabel: `IPC (${ipc.state ?? ipc.status ?? 'posted'})`,
+                              badge: 'IPC',
+                              badgeTone: 'ready',
+                              searchText: `${ipc.reference ?? ''} ipc ${ipc.state ?? ''}`,
+                              meta: { kind: 'ipc', ipc },
+                            });
+                          }
+                          for (const rm of openingRms) {
+                            if (seen.has(rm.id)) continue;
+                            seen.add(rm.id);
+                            opts.push({
+                              id: rm.id,
+                              primaryLabel: rm.reference ?? `Opening RM · rev ${rm.revision ?? 1}`,
+                              secondaryLabel: `Opening RM (${rm.state ?? rm.status ?? 'posted'})`,
+                              badge: 'Opening RM',
+                              badgeTone: 'neutral',
+                              searchText: `${rm.reference ?? ''} opening rm`,
+                              meta: { kind: 'rm' },
+                            });
+                          }
+                          for (const pc of controlReport?.physical_counts ?? []) {
+                            if (seen.has(pc.id)) continue;
+                            seen.add(pc.id);
+                            opts.push({
+                              id: pc.id,
+                              primaryLabel: `Physical Count · ${formatManilaTime(pc.counted_at)}`,
+                              secondaryLabel: `${describeBooth(pc.booth_id)} · ${pc.lines.length} line(s)`,
+                              badge: 'Count',
+                              badgeTone: 'ready',
+                              searchText: `${pc.counted_at} ${describeBooth(pc.booth_id)}`,
+                              meta: { kind: 'count', count: { id: pc.id, lines: pc.lines } },
+                            });
+                          }
+                          return opts;
+                        })()}
+                        valueId={varianceCountRecordId}
+                        onSelect={(opt) => {
+                          const nextId = opt?.id ?? '';
+                          setVarianceCountRecordId(nextId);
+                          if (opt?.meta.kind === 'ipc' && opt.meta.ipc) {
+                            const derived = deriveVarianceDraftsFromIpc(opt.meta.ipc);
+                            setVarianceLineDrafts(
+                              derived.length > 0
+                                ? derived
+                                : [
+                                    {
+                                      source_line_id: nextId || 'line-1',
+                                      variant_id: candidates.variantOptions[0]?.id ?? '',
+                                      stock_lot_id: null,
+                                      expected_quantity: '0',
+                                      counted_quantity: '1',
+                                    },
+                                  ],
+                            );
+                          } else if (opt?.meta.kind === 'count' && opt.meta.count) {
+                            setVarianceLineDrafts(deriveVarianceDraftsFromBoothCount(opt.meta.count, 'booth_count_variance'));
+                          } else if (nextId) {
+                            setVarianceLineDrafts([
+                              {
+                                source_line_id: nextId,
+                                variant_id: candidates.variantOptions[0]?.id ?? '',
+                                stock_lot_id: null,
+                                expected_quantity: '0',
+                                counted_quantity: '1',
+                              },
+                            ]);
+                          }
+                        }}
+                        emptyMessage="No IPCs, opening RMs, or physical count records loaded."
+                        placeholder="Search stockroom count / IPC record..."
                       />
-                    </label>
-                    <label className="form-group">
-                      <span className="form-label">Opening IPC ID (for later-found stock)</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={varianceOpeningIpcId}
-                        onChange={(e) => setVarianceOpeningIpcId(e.target.value)}
+                    </div>
+                    {varianceCountKind === 'later_found_after_opening_ipc' && (
+                      <SearchableRecordPicker
+                        id="adj-stockroom-opening-ipc"
+                        label="Opening IPC Reference"
+                        options={ipcs.map((ipc) => ({
+                          id: ipc.id,
+                          primaryLabel: ipc.reference ?? `Opening IPC · rev ${ipc.revision ?? 1}`,
+                          secondaryLabel: `${ipc.state ?? ipc.status ?? 'posted'}`,
+                          badge: 'IPC',
+                          badgeTone: 'ready' as const,
+                          searchText: `${ipc.reference ?? ''} ${ipc.state ?? ''}`,
+                          meta: ipc,
+                        }))}
+                        valueId={varianceOpeningIpcId}
+                        onSelect={(opt) => setVarianceOpeningIpcId(opt?.id ?? '')}
+                        emptyMessage="No opening IPC records available."
+                        placeholder="Select opening IPC..."
                       />
-                    </label>
-                    <label className="form-group">
-                      <span className="form-label">Expected Qty</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={varianceExpectedQty}
-                        onChange={(e) => setVarianceExpectedQty(e.target.value)}
-                      />
-                    </label>
-                    <label className="form-group">
-                      <span className="form-label">Counted Qty</span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={varianceCountedQty}
-                        onChange={(e) => setVarianceCountedQty(e.target.value)}
-                      />
-                    </label>
+                    )}
+                  </div>
+                )}
+
+                {!adjKind.startsWith('claim_') && (
+                  <div className="form-stack">
+                    <div className="p03-card-header-row">
+                      <span className="form-label">Variance / Damage Lines ({varianceLineDrafts.length})</span>
+                      <button
+                        type="button"
+                        className="btn-batcave-secondary p02-compact-btn"
+                        onClick={() =>
+                          setVarianceLineDrafts((prev) => [
+                            ...prev,
+                            {
+                              source_line_id: `${varianceClosingCountId || varianceCountRecordId || 'line'}-${prev.length + 1}`,
+                              variant_id: candidates.variantOptions[0]?.id ?? '',
+                              stock_lot_id: null,
+                              expected_quantity: '0',
+                              counted_quantity: '1',
+                            },
+                          ])
+                        }
+                      >
+                        + Add Line
+                      </button>
+                    </div>
+                    {varianceLineDrafts.map((vLine, idx) => (
+                      <div key={`${vLine.source_line_id}-${idx}`} className="s2-panel form-stack">
+                        <div className="p03-two-col">
+                          <SearchableRecordPicker
+                            id={`variance-variant-${idx}`}
+                            label="Item Variant"
+                            options={candidates.variantOptions}
+                            valueId={vLine.variant_id}
+                            onSelect={(opt) =>
+                              setVarianceLineDrafts((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, variant_id: opt?.id ?? '' } : row)),
+                              )
+                            }
+                            placeholder="Select variant..."
+                          />
+                          <SearchableRecordPicker
+                            id={`variance-lot-${idx}`}
+                            label="Affected Stock Lot (optional)"
+                            options={buildLotPickerOptions({
+                              stockLots,
+                              candidateLots: candidates.lots,
+                              checkouts: boothCheckouts,
+                              lotDetailsById,
+                              describeVariant: candidates.describeVariant,
+                              describeLocation: candidates.describeLocation,
+                              variantIdFilter: vLine.variant_id || undefined,
+                            })}
+                            valueId={vLine.stock_lot_id ?? ''}
+                            onSelect={(opt) =>
+                              setVarianceLineDrafts((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, stock_lot_id: opt?.id ?? null } : row)),
+                              )
+                            }
+                            emptyMessage="Optional: select affected lot if applicable."
+                            placeholder="Optional stock lot..."
+                          />
+                        </div>
+                        <div className="p03-two-col">
+                          <label className="form-group">
+                            <span className="form-label">Expected Qty</span>
+                            <input
+                              type="text"
+                              className="form-control"
+                              value={vLine.expected_quantity}
+                              onChange={(e) => {
+                                const next = e.target.value;
+                                setVarianceLineDrafts((prev) =>
+                                  prev.map((row, i) => (i === idx ? { ...row, expected_quantity: next } : row)),
+                                );
+                              }}
+                            />
+                          </label>
+                          <label className="form-group">
+                            <span className="form-label">Counted Qty</span>
+                            <input
+                              type="text"
+                              className="form-control"
+                              value={vLine.counted_quantity}
+                              onChange={(e) => {
+                                const next = e.target.value;
+                                setVarianceLineDrafts((prev) =>
+                                  prev.map((row, i) => (i === idx ? { ...row, counted_quantity: next } : row)),
+                                );
+                              }}
+                            />
+                          </label>
+                        </div>
+                        {varianceLineDrafts.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn-batcave-secondary p02-compact-btn"
+                            onClick={() =>
+                              setVarianceLineDrafts((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                          >
+                            Remove Line
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 )}
 
@@ -1371,125 +2335,118 @@ export function BoothCloseoutAdjWorkspace({
                     onChange={(e) => setAdjReason(e.target.value)}
                   />
                 </label>
-                <button
-                  type="button"
-                  className="btn-batcave-primary"
-                  disabled={
-                    busy ||
-                    !canManageAdj ||
-                    !adjReason.trim() ||
-                    (adjKind.startsWith('claim_')
-                      ? !selectedClaimSource || !selectedClaimSource.lines[0] || !claimEvidence
-                      : adjKind === 'stockroom_count_variance'
-                        ? !varianceCountRecordId.trim() || !(countVariantId || candidates.variantOptions[0]?.id)
-                        : !(varianceBoothId || selectedBoothId).trim() ||
-                          !(varianceClosingCountId || selectedCountId).trim() ||
-                          !(countVariantId || candidates.variantOptions[0]?.id))
-                  }
-                  title={actionBlockReason(chapterAccess, 'adjs.manage') ?? undefined}
-                  onClick={() => {
-                    if (adjKind.startsWith('claim_') && selectedClaimSource && claimEvidence) {
-                      const firstLine = selectedClaimSource.lines[0];
-                      if (!firstLine) {
-                        return;
-                      }
-                      void executeStage4Op(
-                        (key) =>
-                          createAdj(
-                            chapterId,
-                            {
-                              adj_kind: adjKind as 'claim_even_exchange',
+                {(() => {
+                  const selectedClaimLines = selectedClaimSource
+                    ? selectedClaimSource.lines
+                        .map((line) => {
+                          const d = claimLineDrafts[line.source_line_id];
+                          return d && d.selected && Number(d.quantity.trim()) > 0
+                            ? { source_line_id: line.source_line_id, claimed_quantity: d.quantity.trim() }
+                            : null;
+                        })
+                        .filter((x): x is { source_line_id: string; claimed_quantity: string } => x !== null)
+                    : [];
+                  const validVarianceLines = varianceLineDrafts.filter(
+                    (l) => l.source_line_id.trim() !== '' && l.variant_id.trim() !== '',
+                  );
+                  const canSubmitAdjDraft = adjKind.startsWith('claim_')
+                    ? Boolean(selectedClaimSource && selectedClaimLines.length > 0 && claimEvidence)
+                    : adjKind === 'stockroom_count_variance'
+                      ? Boolean(
+                          varianceCountRecordId.trim() &&
+                            validVarianceLines.length > 0 &&
+                            (varianceCountKind !== 'later_found_after_opening_ipc' || varianceOpeningIpcId.trim()),
+                        )
+                      : Boolean(
+                          (varianceBoothId || selectedBoothId).trim() &&
+                            (varianceClosingCountId || selectedCountId).trim() &&
+                            validVarianceLines.length > 0,
+                        );
+                  return (
+                    <button
+                      type="button"
+                      className="btn-batcave-primary"
+                      disabled={busy || writeHeld || !canManageAdj || !adjReason.trim() || !canSubmitAdjDraft}
+                      title={actionBlockReason(chapterAccess, 'adjs.manage') ?? writeHoldReason ?? undefined}
+                      onClick={() => {
+                        const buildDraftInput = () => {
+                          if (adjKind.startsWith('claim_') && selectedClaimSource && claimEvidence) {
+                            return {
+                              adj_kind: adjKind as AdjClaimKind,
                               source:
                                 selectedClaimSource.source_track === 'track1'
                                   ? {
-                                      source_track: 'track1',
+                                      source_track: 'track1' as const,
                                       official_receipt_id: selectedClaimSource.official_receipt_id,
                                       customer_dr_id: selectedClaimSource.customer_dr_id,
                                       signed_customer_dr_evidence_id:
                                         selectedClaimSource.signed_customer_dr_evidence_id,
                                     }
                                   : {
-                                      source_track: 'track2',
+                                      source_track: 'track2' as const,
                                       booth_id: selectedClaimSource.booth_id,
                                       booth_sale_id: selectedClaimSource.booth_sale_id,
                                     },
                               reason: adjReason.trim(),
-                              lines: [{ source_line_id: firstLine.source_line_id, claimed_quantity: claimLineQty.trim() }],
+                              lines: selectedClaimLines,
                               claim_evidence: claimEvidence,
-                            },
-                            key,
-                          ),
-                        'Source-linked ADJ draft created.',
-                        (created) => setSelectedAdjId(created.id),
-                      );
-                    } else if (adjKind === 'booth_count_variance' || adjKind === 'booth_damage') {
-                      const bId = (varianceBoothId || selectedBoothId).trim();
-                      const cId = (varianceClosingCountId || selectedCountId).trim();
-                      const vId = countVariantId || candidates.variantOptions[0]?.id || '';
-                      if (!bId || !cId || !vId) {
-                        return;
-                      }
-                      void executeStage4Op(
-                        (key) =>
-                          createAdj(
-                            chapterId,
-                            {
+                            };
+                          }
+                          if (adjKind === 'booth_count_variance' || adjKind === 'booth_damage') {
+                            return {
                               adj_kind: adjKind,
                               source: {
-                                booth_id: bId,
-                                booth_closing_count_id: cId,
+                                booth_id: (varianceBoothId || selectedBoothId).trim(),
+                                booth_closing_count_id: (varianceClosingCountId || selectedCountId).trim(),
                               },
                               reason: adjReason.trim(),
-                              lines: [
-                                {
-                                  source_line_id: cId,
-                                  variant_id: vId,
-                                  stock_lot_id: null,
-                                  expected_quantity: varianceExpectedQty.trim(),
-                                  counted_quantity: varianceCountedQty.trim(),
-                                },
-                              ],
+                              lines: validVarianceLines,
+                            };
+                          }
+                          return {
+                            adj_kind: 'stockroom_count_variance' as const,
+                            source: {
+                              count_kind: varianceCountKind,
+                              count_record_id: varianceCountRecordId.trim(),
+                              opening_ipc_id:
+                                varianceCountKind === 'later_found_after_opening_ipc'
+                                  ? varianceOpeningIpcId.trim() || null
+                                  : null,
                             },
-                            key,
-                          ),
-                        `Booth ${adjKind} ADJ draft created.`,
-                        (created) => setSelectedAdjId(created.id),
-                      );
-                    } else if (adjKind === 'stockroom_count_variance' && varianceCountRecordId.trim()) {
-                      void executeStage4Op(
-                        (key) =>
-                          createAdj(
-                            chapterId,
-                            {
-                              adj_kind: 'stockroom_count_variance',
-                              source: {
-                                count_kind: varianceOpeningIpcId.trim()
-                                  ? 'later_found_after_opening_ipc'
-                                  : 'routine_count',
-                                count_record_id: varianceCountRecordId.trim(),
-                                opening_ipc_id: varianceOpeningIpcId.trim() || null,
-                              },
-                              reason: adjReason.trim(),
-                              lines: [
-                                {
-                                  source_line_id: varianceCountRecordId.trim(),
-                                  variant_id: countVariantId || candidates.variantOptions[0]?.id || '',
-                                  stock_lot_id: null,
-                                  expected_quantity: varianceExpectedQty.trim(),
-                                  counted_quantity: varianceCountedQty.trim(),
-                                },
-                              ],
+                            reason: adjReason.trim(),
+                            lines: validVarianceLines,
+                          };
+                        };
+                        const draftPayload = buildDraftInput();
+                        if (editingAdjId && editingAdjVersion !== null) {
+                          void executeStage4Op(
+                            (key) =>
+                              replaceAdj(
+                                chapterId,
+                                editingAdjId,
+                                { ...draftPayload, expected_version: editingAdjVersion },
+                                key,
+                              ),
+                            'ADJ draft updated.',
+                            (updated) => {
+                              setSelectedAdjId(updated.id);
+                              setEditingAdjId(null);
+                              setEditingAdjVersion(null);
                             },
-                            key,
-                          ),
-                        'Stockroom variance ADJ draft created.',
-                        (created) => setSelectedAdjId(created.id),
-                      );
-                    }
-                  }}
-                >
-                  Create ADJ Draft
-                </button>
+                          );
+                        } else {
+                          void executeStage4Op(
+                            (key) => createAdj(chapterId, draftPayload, key),
+                            'Source-linked ADJ draft created.',
+                            (created) => setSelectedAdjId(created.id),
+                          );
+                        }
+                      }}
+                    >
+                      {editingAdjId ? 'Save ADJ Draft Revision' : 'Create ADJ Draft'}
+                    </button>
+                  );
+                })()}
               </div>
 
               {/* ADJ Detail + GOV-06 */}
@@ -1501,7 +2458,7 @@ export function BoothCloseoutAdjWorkspace({
                     <div className="p03-card-header-row">
                       <div>
                         <h3 className="s2-panel-title">
-                          {activeAdj.reference_number ?? activeAdj.id} · {activeAdj.status}
+                          {activeAdj.reference_number ?? 'ADJ Draft'} · {activeAdj.status}
                         </h3>
                         <p className="s2-panel-sub">
                           Follow-ups pending: replacement={String(activeAdj.followups.replacement_pending)},
@@ -1520,11 +2477,53 @@ export function BoothCloseoutAdjWorkspace({
                     </div>
 
                     <div className="s2-btn-row">
+                      {(activeAdj.status === 'draft' || activeAdj.status === 'returned_for_revision') &&
+                        canManageAdj && (
+                          <button
+                            type="button"
+                            className="btn-batcave-secondary p02-compact-btn"
+                            onClick={() => {
+                              setEditingAdjId(activeAdj.id);
+                              setEditingAdjVersion(activeAdj.version);
+                              setAdjKind(activeAdj.adj_kind);
+                              setAdjReason(activeAdj.reason);
+                              if (isClaimAdj(activeAdj)) {
+                                const srcKey =
+                                  activeAdj.source.source_track === 'track1'
+                                    ? `t1:${activeAdj.source.customer_dr_id}`
+                                    : `t2:${activeAdj.source.booth_sale_id}`;
+                                setSelectedSourceKey(srcKey);
+                                const matchedSource =
+                                  claimSources.find((c) =>
+                                    c.source_track === 'track1'
+                                      ? `t1:${c.customer_dr_id}` === srcKey
+                                      : `t2:${c.booth_sale_id}` === srcKey,
+                                  ) ?? null;
+                                setClaimLineDrafts(deriveInitialClaimLineDrafts(matchedSource, activeAdj.lines));
+                                setClaimEvidence(activeAdj.claim_evidence);
+                              } else if (
+                                activeAdj.adj_kind === 'booth_count_variance' ||
+                                activeAdj.adj_kind === 'booth_damage'
+                              ) {
+                                setVarianceBoothId(activeAdj.source.booth_id);
+                                setVarianceClosingCountId(activeAdj.source.booth_closing_count_id);
+                                setVarianceLineDrafts(activeAdj.lines.map((l) => ({ ...l })));
+                              } else if (activeAdj.adj_kind === 'stockroom_count_variance') {
+                                setVarianceCountKind(activeAdj.source.count_kind);
+                                setVarianceCountRecordId(activeAdj.source.count_record_id);
+                                setVarianceOpeningIpcId(activeAdj.source.opening_ipc_id ?? '');
+                                setVarianceLineDrafts(activeAdj.lines.map((l) => ({ ...l })));
+                              }
+                            }}
+                          >
+                            Edit Draft
+                          </button>
+                        )}
                       <button
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
-                        disabled={busy || !canManageAdj}
-                        title={actionBlockReason(chapterAccess, 'adjs.manage') ?? undefined}
+                        disabled={busy || writeHeld || !canManageAdj}
+                        title={actionBlockReason(chapterAccess, 'adjs.manage') ?? writeHoldReason ?? undefined}
                         onClick={() =>
                           void executeStage4Op(
                             (key) => submitAdj(chapterId, activeAdj.id, activeAdj.version, key),
@@ -1537,8 +2536,8 @@ export function BoothCloseoutAdjWorkspace({
                       <button
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
-                        disabled={busy || !canPostAdj || activeAdj.status !== 'approved'}
-                        title={actionBlockReason(chapterAccess, 'adjs.post') ?? undefined}
+                        disabled={busy || writeHeld || !canPostAdj || activeAdj.status !== 'approved'}
+                        title={actionBlockReason(chapterAccess, 'adjs.post') ?? writeHoldReason ?? undefined}
                         onClick={() =>
                           void executeStage4Op(
                             (key) => postAdj(chapterId, activeAdj.id, activeAdj.version, key),
@@ -1551,28 +2550,77 @@ export function BoothCloseoutAdjWorkspace({
                     </div>
 
                     {/* Claim Inspection vs Variance Recount */}
-                    {activeAdj.adj_kind.startsWith('claim_') ? (
+                    {isClaimAdj(activeAdj) ? (
                       <div className="s2-panel form-stack">
                         <h4 className="s2-panel-title">Claim Inspection (resalable + unsalable + defective == claimed)</h4>
-                        <div className="p03-two-col">
-                          <label className="form-group">
-                            <span className="form-label">Resalable</span>
-                            <input type="text" className="form-control" value={inspResalable} onChange={(e) => setInspResalable(e.target.value)} />
-                          </label>
-                          <label className="form-group">
-                            <span className="form-label">Unsalable Nondefective</span>
-                            <input type="text" className="form-control" value={inspUnsalable} onChange={(e) => setInspUnsalable(e.target.value)} />
-                          </label>
-                        </div>
-                        <label className="form-group">
-                          <span className="form-label">Defective (Quarantine)</span>
-                          <input type="text" className="form-control" value={inspDefective} onChange={(e) => setInspDefective(e.target.value)} />
-                        </label>
+                        {activeAdj.lines.map((line, idx) => {
+                          const d = inspDrafts[line.source_line_id] ?? {
+                            source_line_id: line.source_line_id,
+                            resalable_quantity: '0',
+                            unsalable_nondefective_quantity: '0',
+                            defective_quantity: line.claimed_quantity,
+                          };
+                          return (
+                            <div key={line.source_line_id} className="s2-panel form-stack">
+                              <div className="p03-chip-wrap">
+                                <strong>Line {idx + 1}</strong>
+                                <span className="s2-muted-sm">Claimed Qty: {line.claimed_quantity}</span>
+                              </div>
+                              <div className="p03-two-col">
+                                <label className="form-group">
+                                  <span className="form-label">Resalable</span>
+                                  <input
+                                    type="text"
+                                    className="form-control"
+                                    value={d.resalable_quantity}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setInspDrafts((prev) => ({
+                                        ...prev,
+                                        [line.source_line_id]: { ...d, resalable_quantity: val },
+                                      }));
+                                    }}
+                                  />
+                                </label>
+                                <label className="form-group">
+                                  <span className="form-label">Unsalable Nondefective</span>
+                                  <input
+                                    type="text"
+                                    className="form-control"
+                                    value={d.unsalable_nondefective_quantity}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setInspDrafts((prev) => ({
+                                        ...prev,
+                                        [line.source_line_id]: { ...d, unsalable_nondefective_quantity: val },
+                                      }));
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                              <label className="form-group">
+                                <span className="form-label">Defective (Quarantine)</span>
+                                <input
+                                  type="text"
+                                  className="form-control"
+                                  value={d.defective_quantity}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setInspDrafts((prev) => ({
+                                      ...prev,
+                                      [line.source_line_id]: { ...d, defective_quantity: val },
+                                    }));
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          );
+                        })}
                         <Stage2EvidenceUploader
                           chapterId={chapterId}
                           purpose="adj_inspection_evidence"
                           recordId={activeAdj.id}
-                          recordLabel={`Inspection — ${activeAdj.reference_number ?? activeAdj.id}`}
+                          recordLabel={`Inspection — ${activeAdj.reference_number ?? 'ADJ Draft'}`}
                           selectedBinding={inspEvidence}
                           onSelectBinding={setInspEvidence}
                           reloadToken={evidenceSignal}
@@ -1580,16 +2628,19 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !canInspectAdj || !inspEvidence}
-                          title={actionBlockReason(chapterAccess, 'adjs.inspect') ?? undefined}
+                          disabled={busy || writeHeld || !canInspectAdj || !inspEvidence}
+                          title={actionBlockReason(chapterAccess, 'adjs.inspect') ?? writeHoldReason ?? undefined}
                           onClick={() => {
-                            if (activeAdj.adj_kind.startsWith('claim_')) {
-                              const lines = activeAdj.lines.map((l) => ({
-                                source_line_id: l.source_line_id,
-                                resalable_quantity: inspResalable.trim(),
-                                unsalable_nondefective_quantity: inspUnsalable.trim(),
-                                defective_quantity: inspDefective.trim(),
-                              }));
+                            if (isClaimAdj(activeAdj)) {
+                              const lines = activeAdj.lines.map((l) => {
+                                const d = inspDrafts[l.source_line_id];
+                                return {
+                                  source_line_id: l.source_line_id,
+                                  resalable_quantity: (d?.resalable_quantity ?? '0').trim(),
+                                  unsalable_nondefective_quantity: (d?.unsalable_nondefective_quantity ?? '0').trim(),
+                                  defective_quantity: (d?.defective_quantity ?? l.claimed_quantity).trim(),
+                                };
+                              });
                               void executeStage4Op(async (key) => {
                                 const sha256 = await computeCanonicalSnapshotSha256({
                                   adj_id: activeAdj.id,
@@ -1623,15 +2674,27 @@ export function BoothCloseoutAdjWorkspace({
                     ) : (
                       <div className="s2-panel form-stack">
                         <h4 className="s2-panel-title">Independent Recount (Variance / Damage)</h4>
-                        <label className="form-group">
-                          <span className="form-label">Recounted Quantity</span>
-                          <input type="text" className="form-control" value={recountQty} onChange={(e) => setRecountQty(e.target.value)} />
-                        </label>
+                        {activeAdj.lines.map((line) => (
+                          <label key={line.source_line_id} className="form-group">
+                            <span className="form-label">
+                              {candidates.describeVariant(line.variant_id)} (Expected {line.expected_quantity} · Prior {line.counted_quantity})
+                            </span>
+                            <input
+                              type="text"
+                              className="form-control"
+                              value={recountDrafts[line.source_line_id] ?? line.counted_quantity}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setRecountDrafts((prev) => ({ ...prev, [line.source_line_id]: val }));
+                              }}
+                            />
+                          </label>
+                        ))}
                         <Stage2EvidenceUploader
                           chapterId={chapterId}
                           purpose="adj_variance_count_sheet"
                           recordId={activeAdj.id}
-                          recordLabel={`Recount — ${activeAdj.reference_number ?? activeAdj.id}`}
+                          recordLabel={`Recount — ${activeAdj.reference_number ?? 'ADJ Draft'}`}
                           selectedBinding={recountEvidence}
                           onSelectBinding={setRecountEvidence}
                           reloadToken={evidenceSignal}
@@ -1639,12 +2702,12 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !canRecountAdj || !recountEvidence}
-                          title={actionBlockReason(chapterAccess, 'adjs.recount') ?? undefined}
+                          disabled={busy || writeHeld || !canRecountAdj || !recountEvidence}
+                          title={actionBlockReason(chapterAccess, 'adjs.recount') ?? writeHoldReason ?? undefined}
                           onClick={() => {
                             const lines = activeAdj.lines.map((l) => ({
                               source_line_id: l.source_line_id,
-                              recounted_quantity: recountQty.trim(),
+                              recounted_quantity: (recountDrafts[l.source_line_id] ?? l.counted_quantity).trim(),
                             }));
                             void executeStage4Op(async (key) => {
                               const sha256 = await computeCanonicalSnapshotSha256({
@@ -1689,12 +2752,13 @@ export function BoothCloseoutAdjWorkspace({
                           <span className="form-label">Approval Slot</span>
                           <select
                             className="form-control"
-                            value={approvalSlot}
+                            value={effectiveApprovalSlot}
                             onChange={(e) => setApprovalSlot(e.target.value as AdjApprovalSlot)}
                           >
                             {activeAdj.approval_route.required_slots.map((s) => (
                               <option key={s} value={s}>
                                 {s}
+                                {activeAdj.approval_route.remaining_slots.includes(s) ? ' (pending)' : ' (completed)'}
                               </option>
                             ))}
                           </select>
@@ -1713,8 +2777,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-primary p02-compact-btn"
-                          disabled={busy || !canApproveAdj || !approvalReason.trim()}
-                          title={actionBlockReason(chapterAccess, 'adjs.approve') ?? undefined}
+                          disabled={busy || writeHeld || !canApproveAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.approve') ?? writeHoldReason ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) =>
@@ -1723,12 +2787,12 @@ export function BoothCloseoutAdjWorkspace({
                                   activeAdj.id,
                                   {
                                     expected_version: activeAdj.version,
-                                    slot: approvalSlot,
+                                    slot: effectiveApprovalSlot,
                                     reason: approvalReason.trim(),
                                   },
                                   key,
                                 ),
-                              `Recorded ${approvalSlot} approval.`,
+                              `Recorded ${effectiveApprovalSlot} approval.`,
                             )
                           }
                         >
@@ -1737,8 +2801,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !canApproveAdj || !approvalReason.trim()}
-                          title={actionBlockReason(chapterAccess, 'adjs.approve') ?? undefined}
+                          disabled={busy || writeHeld || !canApproveAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.approve') ?? writeHoldReason ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) =>
@@ -1752,8 +2816,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !canApproveAdj || !approvalReason.trim()}
-                          title={actionBlockReason(chapterAccess, 'adjs.approve') ?? undefined}
+                          disabled={busy || writeHeld || !canApproveAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.approve') ?? writeHoldReason ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) => rejectAdj(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
@@ -1766,8 +2830,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !canManageAdj || !approvalReason.trim()}
-                          title={actionBlockReason(chapterAccess, 'adjs.manage') ?? undefined}
+                          disabled={busy || writeHeld || !canManageAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.manage') ?? writeHoldReason ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) => reviseAdj(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
@@ -1780,8 +2844,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !canManageAdj || !approvalReason.trim()}
-                          title={actionBlockReason(chapterAccess, 'adjs.manage') ?? undefined}
+                          disabled={busy || writeHeld || !canManageAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.manage') ?? writeHoldReason ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) => cancelAdj(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
@@ -1798,96 +2862,153 @@ export function BoothCloseoutAdjWorkspace({
                     {isClaimAdj(activeAdj) && activeAdj.replacement_entitlement.length > 0 && (
                       <div className="s2-panel form-stack">
                         <h4 className="s2-panel-title">Replacement Handover (Dual-Mode Acknowledgment)</h4>
-                        {officers.length > 0 ? (
-                          <SearchableRecordPicker
-                            id="adj-repl-recipient"
-                            label="Replacement Recipient"
-                            options={officers.map((o) => ({
-                              id: o.user_id,
-                              primaryLabel: o.display_name,
-                              secondaryLabel: `${o.public_id} · ${o.duties.join(', ')}`,
-                              badge: 'Officer',
-                              badgeTone: 'ready',
-                              searchText: `${o.display_name} ${o.public_id} ${o.user_id}`,
-                              meta: o,
-                            }))}
-                            valueId={replRecipientId}
-                            onSelect={(opt) => setReplRecipientId(opt?.id ?? '')}
-                            placeholder="Select officer/custodian recipient"
-                          />
-                        ) : (
-                          <label className="form-group">
-                            <span className="form-label">Recipient ID</span>
-                            <input
-                              type="text"
-                              className="form-control"
-                              value={replRecipientId}
-                              onChange={(e) => setReplRecipientId(e.target.value)}
-                            />
-                          </label>
-                        )}
+                        <SearchableRecordPicker
+                          id="adj-repl-recipient"
+                          label="Replacement Recipient"
+                          options={officers.map((o) => ({
+                            id: o.user_id,
+                            primaryLabel: o.display_name,
+                            secondaryLabel: `${o.public_id} · ${o.duties.join(', ')}`,
+                            badge: 'Officer',
+                            badgeTone: 'ready' as const,
+                            searchText: `${o.display_name} ${o.public_id}`,
+                            meta: o,
+                          }))}
+                          valueId={replRecipientId}
+                          onSelect={(opt) => setReplRecipientId(opt?.id ?? '')}
+                          emptyMessage="No authorized officers loaded for this chapter."
+                          placeholder="Select officer/custodian recipient"
+                        />
                         {!activeAdj.replacement_handover ? (
                           <>
-                            <div className="p03-two-col">
-                              <label className="form-group">
-                                <span className="form-label">Eligible Stockroom Lot ID</span>
-                                <input
-                                  type="text"
-                                  className="form-control"
-                                  value={replLotId}
-                                  onChange={(e) => setReplLotId(e.target.value)}
-                                  placeholder="Verified STOCKROOM USABLE lot UUID"
-                                />
-                              </label>
-                              <label className="form-group">
-                                <span className="form-label">Stock Basis Segment ID</span>
-                                <input
-                                  type="text"
-                                  className="form-control"
-                                  value={replBasisSegmentId}
-                                  onChange={(e) => setReplBasisSegmentId(e.target.value)}
-                                  placeholder="Verified StockRange basis_segment_id UUID"
-                                />
-                              </label>
-                            </div>
-                            <button
-                              type="button"
-                              className="btn-batcave-secondary p02-compact-btn"
-                              disabled={
-                                busy ||
-                                !canHandoverAdj ||
-                                !replRecipientId.trim() ||
-                                !replLotId.trim() ||
-                                !replBasisSegmentId.trim()
-                              }
-                              title={actionBlockReason(chapterAccess, 'adjs.handover') ?? undefined}
-                              onClick={() =>
-                                void executeStage4Op(
-                                  (key) =>
-                                    prepareAdjReplacementHandover(
-                                      chapterId,
-                                      activeAdj.id,
-                                      {
-                                        expected_version: activeAdj.version,
-                                        recipient_id: replRecipientId.trim(),
-                                        lines: activeAdj.replacement_entitlement.map((ent) => ({
-                                          source_line_id: ent.source_line_id,
-                                          variant_id: ent.variant_id,
-                                          stock_lot_id: replLotId.trim(),
-                                          basis_segment_id: replBasisSegmentId.trim(),
-                                          offset_quantity: '0',
-                                          quantity: ent.quantity,
-                                          unit_value_php: ent.unit_value_php,
-                                        })),
-                                      },
-                                      key,
-                                    ),
-                                  'Replacement handover prepared.',
-                                )
-                              }
-                            >
-                              Prepare Replacement Handover
-                            </button>
+                            {activeAdj.replacement_entitlement.map((ent) => {
+                              const alloc = replAllocations[ent.source_line_id] ?? {
+                                source_line_id: ent.source_line_id,
+                                variant_id: ent.variant_id,
+                                stock_lot_id: '',
+                                basis_segment_id: '',
+                                offset_quantity: '0',
+                                quantity: ent.quantity,
+                                unit_value_php: ent.unit_value_php,
+                              };
+                              const lotOpts = buildLotPickerOptions({
+                                stockLots,
+                                candidateLots: candidates.lots,
+                                lotDetailsById,
+                                describeVariant: candidates.describeVariant,
+                                describeLocation: candidates.describeLocation,
+                                variantIdFilter: ent.variant_id,
+                                custodyFilter: 'stockroom',
+                              });
+                              const segOpts = buildSegmentPickerOptions({
+                                lotId: alloc.stock_lot_id,
+                                lotDetailsById,
+                                lotEligibilityById,
+                              });
+                              return (
+                                <div key={ent.source_line_id} className="s2-panel form-stack">
+                                  <div className="p03-chip-wrap">
+                                    <strong>{candidates.describeVariant(ent.variant_id)}</strong>
+                                    <span className="s2-muted-sm">
+                                      Entitled Qty: {ent.quantity} · Unit ₱{ent.unit_value_php}
+                                    </span>
+                                  </div>
+                                  <div className="p03-two-col">
+                                    <SearchableRecordPicker
+                                      id={`adj-repl-lot-${ent.source_line_id}`}
+                                      label="Eligible Stockroom Lot"
+                                      options={lotOpts}
+                                      valueId={alloc.stock_lot_id}
+                                      onSelect={(opt) => {
+                                        const nextLotId = opt?.id ?? '';
+                                        if (nextLotId) {
+                                          void ensureLotInspectDetails(nextLotId, 'sale');
+                                        }
+                                        const nextSegs = nextLotId
+                                          ? buildSegmentPickerOptions({
+                                              lotId: nextLotId,
+                                              lotDetailsById,
+                                              lotEligibilityById,
+                                            })
+                                          : [];
+                                        setReplAllocations((prev) => ({
+                                          ...prev,
+                                          [ent.source_line_id]: {
+                                            ...alloc,
+                                            stock_lot_id: nextLotId,
+                                            basis_segment_id: nextSegs[0]?.meta.basis_segment_id ?? '',
+                                            offset_quantity: nextSegs[0]?.meta.offset_quantity ?? '0',
+                                          },
+                                        }));
+                                      }}
+                                      emptyMessage="No eligible usable stockroom lots found for this variant."
+                                      placeholder="Select usable stockroom lot..."
+                                    />
+                                    <SearchableRecordPicker
+                                      id={`adj-repl-seg-${ent.source_line_id}`}
+                                      label="Free Stock Basis Segment"
+                                      options={segOpts}
+                                      valueId={alloc.basis_segment_id}
+                                      onSelect={(opt) =>
+                                        setReplAllocations((prev) => ({
+                                          ...prev,
+                                          [ent.source_line_id]: {
+                                            ...alloc,
+                                            basis_segment_id: opt?.meta.basis_segment_id ?? '',
+                                            offset_quantity: opt?.meta.offset_quantity ?? '0',
+                                          },
+                                        }))
+                                      }
+                                      emptyMessage="Select an eligible stockroom lot first."
+                                      placeholder="Select stock basis segment..."
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                            {(() => {
+                              const replLines = activeAdj.replacement_entitlement.map((ent) => {
+                                const alloc = replAllocations[ent.source_line_id];
+                                return {
+                                  source_line_id: ent.source_line_id,
+                                  variant_id: ent.variant_id,
+                                  stock_lot_id: alloc?.stock_lot_id ?? '',
+                                  basis_segment_id: alloc?.basis_segment_id ?? '',
+                                  offset_quantity: alloc?.offset_quantity ?? '0',
+                                  quantity: ent.quantity,
+                                  unit_value_php: ent.unit_value_php,
+                                };
+                              });
+                              const allReady = replLines.every(
+                                (l) => l.stock_lot_id.trim() !== '' && l.basis_segment_id.trim() !== '',
+                              );
+                              return (
+                                <button
+                                  type="button"
+                                  className="btn-batcave-secondary p02-compact-btn"
+                                  disabled={busy || writeHeld || !canHandoverAdj || !replRecipientId.trim() || !allReady}
+                                  title={actionBlockReason(chapterAccess, 'adjs.handover') ?? writeHoldReason ?? undefined}
+                                  onClick={() =>
+                                    void executeStage4Op(
+                                      (key) =>
+                                        prepareAdjReplacementHandover(
+                                          chapterId,
+                                          activeAdj.id,
+                                          {
+                                            expected_version: activeAdj.version,
+                                            recipient_id: replRecipientId.trim(),
+                                            lines: replLines,
+                                          },
+                                          key,
+                                        ),
+                                      'Replacement handover prepared.',
+                                    )
+                                  }
+                                >
+                                  Prepare Replacement Handover
+                                </button>
+                              );
+                            })()}
                           </>
                         ) : (
                           <>
@@ -1913,7 +3034,7 @@ export function BoothCloseoutAdjWorkspace({
                                   <CustomerDrSignaturePad
                                     chapterId={chapterId}
                                     releaseId={activeAdj.replacement_handover.id}
-                                    recordLabel={`ADJ Replacement ${activeAdj.reference_number ?? activeAdj.id}`}
+                                    recordLabel={`ADJ Replacement ${activeAdj.reference_number ?? 'Draft'}`}
                                     purpose="adj_replacement_acknowledgment"
                                     onUploaded={(r) => setReplAckBinding(r.binding)}
                                   />
@@ -1922,7 +3043,7 @@ export function BoothCloseoutAdjWorkspace({
                                     chapterId={chapterId}
                                     purpose="adj_replacement_acknowledgment"
                                     recordId={activeAdj.replacement_handover.id}
-                                    recordLabel={`ADJ Replacement`}
+                                    recordLabel="ADJ Replacement"
                                     selectedBinding={replAckBinding}
                                     onSelectBinding={setReplAckBinding}
                                     reloadToken={evidenceSignal}
@@ -1933,6 +3054,7 @@ export function BoothCloseoutAdjWorkspace({
                                   className="btn-batcave-primary p02-compact-btn"
                                   disabled={
                                     busy ||
+                                    writeHeld ||
                                     !canHandoverAdj ||
                                     !replAckBinding ||
                                     !(
@@ -1940,7 +3062,7 @@ export function BoothCloseoutAdjWorkspace({
                                       replRecipientId.trim()
                                     )
                                   }
-                                  title={actionBlockReason(chapterAccess, 'adjs.handover') ?? undefined}
+                                  title={actionBlockReason(chapterAccess, 'adjs.handover') ?? writeHoldReason ?? undefined}
                                   onClick={() =>
                                     void executeStage4Op(
                                       (key) =>
@@ -1973,8 +3095,8 @@ export function BoothCloseoutAdjWorkspace({
                                 <button
                                   type="button"
                                   className="btn-batcave-primary p02-compact-btn"
-                                  disabled={busy || !canHandoverAdj}
-                                  title={actionBlockReason(chapterAccess, 'adjs.handover') ?? undefined}
+                                  disabled={busy || writeHeld || !canHandoverAdj}
+                                  title={actionBlockReason(chapterAccess, 'adjs.handover') ?? writeHoldReason ?? undefined}
                                   onClick={() =>
                                     void executeStage4Op(
                                       (key) =>
@@ -2005,10 +3127,33 @@ export function BoothCloseoutAdjWorkspace({
                       <summary className="s2-panel-title">Quarantine Disposition ({activeAdj.quarantine_dispositions.length})</summary>
                       <div className="form-stack">
                         <div className="p03-two-col">
-                          <label className="form-group">
-                            <span className="form-label">Quarantine Lot ID</span>
-                            <input type="text" className="form-control" value={quarantineLotId} onChange={(e) => setQuarantineLotId(e.target.value)} />
-                          </label>
+                          <SearchableRecordPicker
+                            id="adj-quarantine-lot"
+                            label="Quarantine Lot"
+                            options={(() => {
+                              const qLots = buildLotPickerOptions({
+                                stockLots,
+                                candidateLots: candidates.lots,
+                                lotDetailsById,
+                                describeVariant: candidates.describeVariant,
+                                describeLocation: candidates.describeLocation,
+                                custodyFilter: 'quarantine',
+                              });
+                              return qLots.length > 0
+                                ? qLots
+                                : buildLotPickerOptions({
+                                    stockLots,
+                                    candidateLots: candidates.lots,
+                                    lotDetailsById,
+                                    describeVariant: candidates.describeVariant,
+                                    describeLocation: candidates.describeLocation,
+                                  });
+                            })()}
+                            valueId={quarantineLotId}
+                            onSelect={(opt) => setQuarantineLotId(opt?.id ?? '')}
+                            emptyMessage="No quarantine or damaged lots available."
+                            placeholder="Search quarantine / damaged stock lot..."
+                          />
                           <label className="form-group">
                             <span className="form-label">Disposition</span>
                             <select
@@ -2036,7 +3181,7 @@ export function BoothCloseoutAdjWorkspace({
                           chapterId={chapterId}
                           purpose="adj_quarantine_disposition"
                           recordId={activeAdj.id}
-                          recordLabel={`Quarantine Disposition — ${activeAdj.reference_number ?? activeAdj.id}`}
+                          recordLabel={`Quarantine Disposition — ${activeAdj.reference_number ?? 'ADJ Draft'}`}
                           selectedBinding={quarantineEvidence}
                           onSelectBinding={setQuarantineEvidence}
                           reloadToken={evidenceSignal}
@@ -2046,13 +3191,14 @@ export function BoothCloseoutAdjWorkspace({
                           className="btn-batcave-primary p02-compact-btn"
                           disabled={
                             busy ||
+                            writeHeld ||
                             !canDisposeQuarantine ||
                             !quarantineEvidence ||
                             !quarantineLotId.trim() ||
                             !quarantineQty.trim() ||
                             !quarantineReason.trim()
                           }
-                          title={actionBlockReason(chapterAccess, 'adjs.dispose_quarantine') ?? undefined}
+                          title={actionBlockReason(chapterAccess, 'adjs.dispose_quarantine') ?? writeHoldReason ?? undefined}
                           onClick={() => {
                             void executeStage4Op(async (key) => {
                               const sha256 = await computeCanonicalSnapshotSha256({
@@ -2088,6 +3234,81 @@ export function BoothCloseoutAdjWorkspace({
                         >
                           Post Quarantine Disposition
                         </button>
+                      </div>
+                    </details>
+
+                    <details className="s2-panel">
+                      <summary className="s2-panel-title">ADJ History ({adjHistory.length}) &amp; Related Records ({adjRelated.length})</summary>
+                      <div className="form-stack">
+                        {adjHistory.length === 0 ? (
+                          <p className="p03-muted-copy">No audit transitions recorded yet.</p>
+                        ) : (
+                          <div className="form-stack">
+                            {adjHistory.map((h, i) => (
+                              <div key={`${h.version}-${i}`} className="p03-history-card">
+                                <div className="p03-history-head">
+                                  <strong>{h.operation_name}</strong>
+                                  <span className="s2-badge is-neutral">{h.status}</span>
+                                  <span className="s2-muted-sm">v{h.version}</span>
+                                </div>
+                                <div className="p03-history-meta">
+                                  <span>{h.actor.display_name}</span>
+                                  <span>{formatManilaTime(h.occurred_at)}</span>
+                                  {h.reason && <span>Reason: {h.reason}</span>}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {adjRelated.length > 0 && (
+                          <div className="form-stack">
+                            <span className="form-label">Related Linked Records</span>
+                            {adjRelated.map((rel) => (
+                              <div key={`${rel.kind}-${rel.id}`} className="p03-card-header-row">
+                                <span>
+                                  <span className="s2-badge is-neutral">{rel.kind}</span>{' '}
+                                  {rel.reference_number ?? rel.label}
+                                </span>
+                                {rel.kind === 'financial_resolution' && (
+                                  <button
+                                    type="button"
+                                    className="btn-batcave-secondary p02-compact-btn"
+                                    onClick={() => {
+                                      setSelectedResolutionId(rel.id);
+                                      setSection('finance');
+                                    }}
+                                  >
+                                    Open Finance →
+                                  </button>
+                                )}
+                                {rel.kind === 'supplier_followup' && (
+                                  <button
+                                    type="button"
+                                    className="btn-batcave-secondary p02-compact-btn"
+                                    onClick={() => {
+                                      setSelectedFollowupId(rel.id);
+                                      setSection('supplier');
+                                    }}
+                                  >
+                                    Open Follow-up →
+                                  </button>
+                                )}
+                                {rel.kind === 'booth_closing_count' && (
+                                  <button
+                                    type="button"
+                                    className="btn-batcave-secondary p02-compact-btn"
+                                    onClick={() => {
+                                      setSelectedCountId(rel.id);
+                                      setSection('closeout');
+                                    }}
+                                  >
+                                    Open Close-out →
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </details>
                   </>
@@ -2183,17 +3404,48 @@ export function BoothCloseoutAdjWorkspace({
                   </label>
                 </div>
                 <div className="p03-two-col">
-                  <label className="form-group">
-                    <span className="form-label">{finSourceKind === 'adj' ? 'ADJ ID' : 'Obligation ID'}</span>
-                    <input
-                      type="text"
-                      className="form-control"
-                      value={finSourceKind === 'adj' ? finAdjId : finObligationId}
-                      onChange={(e) =>
-                        finSourceKind === 'adj' ? setFinAdjId(e.target.value) : setFinObligationId(e.target.value)
-                      }
+                  {finSourceKind === 'adj' ? (
+                    <SearchableRecordPicker
+                      id="fin-source-adj"
+                      label="Source ADJ Claim"
+                      options={adjs.map((a) => ({
+                        id: a.id,
+                        primaryLabel: `${a.reference_number ?? 'ADJ Draft'} (${a.adj_kind})`,
+                        secondaryLabel: `${a.status} · ${a.prepared_by.display_name}`,
+                        badge: a.status,
+                        badgeTone: a.status === 'approved' ? ('ready' as const) : ('neutral' as const),
+                        searchText: `${a.reference_number ?? ''} ${a.adj_kind} ${a.status} ${a.reason}`,
+                        meta: a,
+                      }))}
+                      valueId={finAdjId}
+                      onSelect={(opt) => setFinAdjId(opt?.id ?? '')}
+                      emptyMessage="No ADJ claims available."
+                      placeholder="Select source ADJ..."
                     />
-                  </label>
+                  ) : (
+                    <SearchableRecordPicker
+                      id="fin-source-obligation"
+                      label="Stage 3 SO Financial Obligation"
+                      options={obligations.map((ob) => ({
+                        id: ob.obligation_id,
+                        primaryLabel: `${ob.so_reference} — ₱${ob.amount_php}`,
+                        secondaryLabel: `${ob.kind} · ${ob.buyer_label}`,
+                        badge: ob.kind,
+                        badgeTone: 'warning' as const,
+                        searchText: `${ob.so_reference} ${ob.kind} ${ob.buyer_label} ${ob.amount_php}`,
+                        meta: ob,
+                      }))}
+                      valueId={finObligationId}
+                      onSelect={(opt) => {
+                        setFinObligationId(opt?.id ?? '');
+                        if (opt?.meta.amount_php) {
+                          setFinAmountPhp(opt.meta.amount_php);
+                        }
+                      }}
+                      emptyMessage="No open financial obligations loaded."
+                      placeholder="Select SO financial obligation..."
+                    />
+                  )}
                   <label className="form-group">
                     <span className="form-label">Amount (PHP)</span>
                     <input type="text" className="form-control" value={finAmountPhp} onChange={(e) => setFinAmountPhp(e.target.value)} />
@@ -2208,12 +3460,13 @@ export function BoothCloseoutAdjWorkspace({
                   className="btn-batcave-primary"
                   disabled={
                     busy ||
+                    writeHeld ||
                     !canManageFin ||
                     !finReason.trim() ||
                     !finAmountPhp.trim() ||
                     (finSourceKind === 'adj' ? !finAdjId.trim() : !finObligationId.trim())
                   }
-                  title={actionBlockReason(chapterAccess, 'financial_resolutions.manage') ?? undefined}
+                  title={actionBlockReason(chapterAccess, 'financial_resolutions.manage') ?? writeHoldReason ?? undefined}
                   onClick={() =>
                     void executeStage4Op(
                       (key) =>
@@ -2266,16 +3519,13 @@ export function BoothCloseoutAdjWorkspace({
                     )}
                     {selectedResolution.credit && (
                       <div className="s2-inline-alert is-ready">
-                        <strong>Credit Reapplied:</strong> Allocation{' '}
-                        <code>{selectedResolution.credit.credit_allocation_id}</code> → SO{' '}
-                        <code>{selectedResolution.credit.target_so_id}</code>
+                        <strong>Credit Reapplied:</strong> Applied toward {describeSo(selectedResolution.credit.target_so_id)}
                       </div>
                     )}
                     {selectedResolution.payment && (
                       <div className="s2-inline-alert is-ready">
                         <strong>Additional Payment OR:</strong>{' '}
-                        <code>{selectedResolution.payment.official_receipt_reference}</code> (Payment{' '}
-                        <code>{selectedResolution.payment.payment_id.slice(0, 8)}…</code>)
+                        <code>{selectedResolution.payment.official_receipt_reference}</code> (Verified Payment)
                       </div>
                     )}
                     <div className="s2-btn-row">
@@ -2289,8 +3539,8 @@ export function BoothCloseoutAdjWorkspace({
                       <button
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
-                        disabled={busy || !canApproveFin || selectedResolution.status !== 'pending_finance_approval'}
-                        title={actionBlockReason(chapterAccess, 'financial_resolutions.approve') ?? undefined}
+                        disabled={busy || writeHeld || !canApproveFin || selectedResolution.status !== 'pending_finance_approval'}
+                        title={actionBlockReason(chapterAccess, 'financial_resolutions.approve') ?? writeHoldReason ?? undefined}
                         onClick={() =>
                           void executeStage4Op(
                             (key) => approveFinancialResolution(chapterId, selectedResolution.id, selectedResolution.version, key),
@@ -2303,8 +3553,14 @@ export function BoothCloseoutAdjWorkspace({
                       <button
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
-                        disabled={busy || !canApproveFin || selectedResolution.status !== 'pending_finance_approval' || !finReason.trim()}
-                        title={actionBlockReason(chapterAccess, 'financial_resolutions.approve') ?? undefined}
+                        disabled={
+                          busy ||
+                          writeHeld ||
+                          !canApproveFin ||
+                          selectedResolution.status !== 'pending_finance_approval' ||
+                          !finReason.trim()
+                        }
+                        title={actionBlockReason(chapterAccess, 'financial_resolutions.approve') ?? writeHoldReason ?? undefined}
                         onClick={() =>
                           void executeStage4Op(
                             (key) => rejectFinancialResolution(chapterId, selectedResolution.id, selectedResolution.version, finReason.trim(), key),
@@ -2353,16 +3609,40 @@ export function BoothCloseoutAdjWorkspace({
                             </label>
                           </div>
                           {execDisbSource === 'booth_cash' && (
-                            <label className="form-group">
-                              <span className="form-label">Open Booth ID</span>
-                              <input type="text" className="form-control" value={execBoothId} onChange={(e) => setExecBoothId(e.target.value)} />
-                            </label>
+                            <SearchableRecordPicker
+                              id="fin-exec-booth"
+                              label="Open Booth Drawer"
+                              options={[...booths]
+                                .sort((a, b) =>
+                                  a.status === 'trading' || a.status === 'closing_in_progress'
+                                    ? -1
+                                    : b.status === 'trading' || b.status === 'closing_in_progress'
+                                      ? 1
+                                      : 0,
+                                )
+                                .map((b) => ({
+                                  id: b.id,
+                                  primaryLabel: `${b.setup.name} (${b.reference ?? 'Draft'})`,
+                                  secondaryLabel: `Status: ${b.status}`,
+                                  badge: b.status,
+                                  badgeTone:
+                                    b.status === 'trading' || b.status === 'closing_in_progress'
+                                      ? ('ready' as const)
+                                      : ('neutral' as const),
+                                  searchText: `${b.setup.name} ${b.reference ?? ''} ${b.status}`,
+                                  meta: b,
+                                }))}
+                              valueId={execBoothId}
+                              onSelect={(opt) => setExecBoothId(opt?.id ?? '')}
+                              emptyMessage="No open booths available in this chapter."
+                              placeholder="Select open booth drawer..."
+                            />
                           )}
                           <Stage2EvidenceUploader
                             chapterId={chapterId}
                             purpose="refund_execution_proof"
                             recordId={selectedResolution.id}
-                            recordLabel={`Refund Proof`}
+                            recordLabel="Refund Proof"
                             selectedBinding={execProof}
                             onSelectBinding={setExecProof}
                             reloadToken={evidenceSignal}
@@ -2372,11 +3652,12 @@ export function BoothCloseoutAdjWorkspace({
                             className="btn-batcave-primary"
                             disabled={
                               busy ||
+                              writeHeld ||
                               !canExecuteFin ||
                               !execProof ||
                               (execDisbSource === 'booth_cash' && (!execBoothId.trim() || execChannel !== 'cash'))
                             }
-                            title={actionBlockReason(chapterAccess, 'financial_resolutions.execute') ?? undefined}
+                            title={actionBlockReason(chapterAccess, 'financial_resolutions.execute') ?? writeHoldReason ?? undefined}
                             onClick={() =>
                               void executeStage4Op(
                                 (key) =>
@@ -2405,15 +3686,28 @@ export function BoothCloseoutAdjWorkspace({
                     {selectedResolution.status === 'approved_pending_execution' &&
                       selectedResolution.resolution_mode === 'credit_reapplication' && (
                         <div className="s2-panel form-stack">
-                          <label className="form-group">
-                            <span className="form-label">Target Active SO ID</span>
-                            <input type="text" className="form-control" value={execTargetSoId} onChange={(e) => setExecTargetSoId(e.target.value)} />
-                          </label>
+                          <SearchableRecordPicker
+                            id="fin-exec-target-so"
+                            label="Target Active Sales Order"
+                            options={salesOrders.map((so) => ({
+                              id: so.id,
+                              primaryLabel: `${so.so_reference ?? 'Draft SO'} — ${so.buyer_snapshot.display_name}`,
+                              secondaryLabel: `${so.status} · ₱${so.net_total_php ?? '0.00'}`,
+                              badge: so.status,
+                              badgeTone: 'ready' as const,
+                              searchText: `${so.so_reference ?? ''} ${so.buyer_snapshot.display_name} ${so.status}`,
+                              meta: so,
+                            }))}
+                            valueId={execTargetSoId}
+                            onSelect={(opt) => setExecTargetSoId(opt?.id ?? '')}
+                            emptyMessage="No active sales orders available in this chapter."
+                            placeholder="Search target sales order..."
+                          />
                           <button
                             type="button"
                             className="btn-batcave-primary"
-                            disabled={busy || !canExecuteFin || !execTargetSoId.trim()}
-                            title={actionBlockReason(chapterAccess, 'financial_resolutions.execute') ?? undefined}
+                            disabled={busy || writeHeld || !canExecuteFin || !execTargetSoId.trim()}
+                            title={actionBlockReason(chapterAccess, 'financial_resolutions.execute') ?? writeHoldReason ?? undefined}
                             onClick={() =>
                               void executeStage4Op(
                                 (key) =>
@@ -2477,10 +3771,11 @@ export function BoothCloseoutAdjWorkspace({
                             className="btn-batcave-primary"
                             disabled={
                               busy ||
+                              writeHeld ||
                               !canExecuteFin ||
                               (extraPayChannel === 'gcash' && (!extraPayAcctId.trim() || !extraPayRef.trim()))
                             }
-                            title={actionBlockReason(chapterAccess, 'financial_resolutions.execute') ?? undefined}
+                            title={actionBlockReason(chapterAccess, 'financial_resolutions.execute') ?? writeHoldReason ?? undefined}
                             onClick={() =>
                               void executeStage4Op(
                                 (key) =>
@@ -2505,6 +3800,80 @@ export function BoothCloseoutAdjWorkspace({
                           </button>
                         </div>
                       )}
+
+                    <details className="s2-panel">
+                      <summary className="s2-panel-title">
+                        Resolution History ({finHistory.length}) &amp; Related Records ({finRelated.length})
+                      </summary>
+                      <div className="form-stack">
+                        {finHistory.length === 0 ? (
+                          <p className="p03-muted-copy">No financial transitions recorded yet.</p>
+                        ) : (
+                          finHistory.map((h, i) => (
+                            <div key={`${h.version}-${i}`} className="p03-history-card">
+                              <div className="p03-history-head">
+                                <strong>{h.action}</strong>
+                                <span className="s2-badge is-neutral">{h.status}</span>
+                                <span className="s2-muted-sm">v{h.version}</span>
+                              </div>
+                              <div className="p03-history-meta">
+                                <span>{describeOfficer(h.actor_id)}</span>
+                                <span>{formatManilaTime(h.recorded_at)}</span>
+                                {h.reason && <span>Reason: {h.reason}</span>}
+                              </div>
+                            </div>
+                          ))
+                        )}
+                        {finRelated.length > 0 && (
+                          <div className="form-stack">
+                            <span className="form-label">Related Linked Records</span>
+                            {finRelated.map((rel) => (
+                              <div key={`${rel.kind}-${rel.id}`} className="p03-card-header-row">
+                                <span>
+                                  <span className="s2-badge is-neutral">{rel.kind}</span> {rel.label}
+                                </span>
+                                {rel.kind === 'adj' && (
+                                  <button
+                                    type="button"
+                                    className="btn-batcave-secondary p02-compact-btn"
+                                    onClick={() => {
+                                      setSelectedAdjId(rel.id);
+                                      setSection('adj');
+                                    }}
+                                  >
+                                    Open ADJ →
+                                  </button>
+                                )}
+                                {rel.kind === 'booth' && (
+                                  <button
+                                    type="button"
+                                    className="btn-batcave-secondary p02-compact-btn"
+                                    onClick={() => {
+                                      setSelectedBoothId(rel.id);
+                                      setSection('closeout');
+                                    }}
+                                  >
+                                    Open Booth →
+                                  </button>
+                                )}
+                                {rel.kind === 'supplier_followup' && (
+                                  <button
+                                    type="button"
+                                    className="btn-batcave-secondary p02-compact-btn"
+                                    onClick={() => {
+                                      setSelectedFollowupId(rel.id);
+                                      setSection('supplier');
+                                    }}
+                                  >
+                                    Open Follow-up →
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </details>
                   </>
                 )}
               </div>
@@ -2543,6 +3912,9 @@ export function BoothCloseoutAdjWorkspace({
                         Open
                       </button>
                     </div>
+                    <div className="p03-history-meta">
+                      <span>{f.adj_id ? describeAdj(f.adj_id) : f.po_id ? describePo(f.po_id) : f.repf_id ? describeRepf(f.repf_id) : 'Supplier Commitment'}</span>
+                    </div>
                   </article>
                 ))}
                 <hr />
@@ -2559,14 +3931,106 @@ export function BoothCloseoutAdjWorkspace({
                 </label>
                 {supKind === 'defective_return_claim' ? (
                   <div className="p03-two-col">
-                    <input type="text" className="form-control" placeholder="ADJ ID" value={supAdjId} onChange={(e) => setSupAdjId(e.target.value)} />
-                    <input type="text" className="form-control" placeholder="Quarantine Lot ID" value={supLotId} onChange={(e) => setSupLotId(e.target.value)} />
+                    <SearchableRecordPicker
+                      id="sup-adj-picker"
+                      label="Linked Claim ADJ"
+                      options={adjs.map((a) => ({
+                        id: a.id,
+                        primaryLabel: `${a.reference_number ?? 'ADJ Draft'} (${a.adj_kind})`,
+                        secondaryLabel: `${a.status} · ${a.prepared_by.display_name}`,
+                        badge: a.status,
+                        badgeTone: 'neutral' as const,
+                        searchText: `${a.reference_number ?? ''} ${a.adj_kind} ${a.reason}`,
+                        meta: a,
+                      }))}
+                      valueId={supAdjId}
+                      onSelect={(opt) => setSupAdjId(opt?.id ?? '')}
+                      emptyMessage="No ADJ claims available."
+                      placeholder="Select claim ADJ..."
+                    />
+                    <SearchableRecordPicker
+                      id="sup-lot-picker"
+                      label="Quarantine Stock Lot"
+                      options={(() => {
+                        const qLots = buildLotPickerOptions({
+                          stockLots,
+                          candidateLots: candidates.lots,
+                          lotDetailsById,
+                          describeVariant: candidates.describeVariant,
+                          describeLocation: candidates.describeLocation,
+                          custodyFilter: 'quarantine',
+                        });
+                        return qLots.length > 0
+                          ? qLots
+                          : buildLotPickerOptions({
+                              stockLots,
+                              candidateLots: candidates.lots,
+                              lotDetailsById,
+                              describeVariant: candidates.describeVariant,
+                              describeLocation: candidates.describeLocation,
+                            });
+                      })()}
+                      valueId={supLotId}
+                      onSelect={(opt) => setSupLotId(opt?.id ?? '')}
+                      emptyMessage="No quarantine lots available."
+                      placeholder="Select quarantine stock lot..."
+                    />
                   </div>
                 ) : (
-                  <div className="p03-two-col">
-                    <input type="text" className="form-control" placeholder="Obligation ID" value={supObligationId} onChange={(e) => setSupObligationId(e.target.value)} />
-                    <input type="text" className="form-control" placeholder="PO ID (or RepF)" value={supPoId} onChange={(e) => setSupPoId(e.target.value)} />
-                    <input type="text" className="form-control" placeholder="RepF ID (optional)" value={supRepfId} onChange={(e) => setSupRepfId(e.target.value)} />
+                  <div className="form-stack">
+                    <SearchableRecordPicker
+                      id="sup-obligation-picker"
+                      label="Stage 3 SO Financial Obligation"
+                      options={obligations.map((ob) => ({
+                        id: ob.obligation_id,
+                        primaryLabel: `${ob.so_reference} — ₱${ob.amount_php}`,
+                        secondaryLabel: `${ob.kind} · ${ob.buyer_label}`,
+                        badge: ob.kind,
+                        badgeTone: 'warning' as const,
+                        searchText: `${ob.so_reference} ${ob.kind} ${ob.buyer_label}`,
+                        meta: ob,
+                      }))}
+                      valueId={supObligationId}
+                      onSelect={(opt) => setSupObligationId(opt?.id ?? '')}
+                      emptyMessage="No open obligations available."
+                      placeholder="Select SO financial obligation..."
+                    />
+                    <div className="p03-two-col">
+                      <SearchableRecordPicker
+                        id="sup-po-picker"
+                        label="Linked Purchase Order (PO)"
+                        options={purchaseOrders.map((po) => ({
+                          id: po.id,
+                          primaryLabel: `${po.po_reference ?? 'Draft PO'} — ${po.supplier.supplier_name}`,
+                          secondaryLabel: `${po.status} · ₱${po.total_amount_php}`,
+                          badge: po.status,
+                          badgeTone: 'neutral' as const,
+                          searchText: `${po.po_reference ?? ''} ${po.supplier.supplier_name} ${po.status}`,
+                          meta: po,
+                        }))}
+                        valueId={supPoId}
+                        onSelect={(opt) => setSupPoId(opt?.id ?? '')}
+                        emptyMessage="No purchase orders loaded."
+                        placeholder="Select Purchase Order..."
+                      />
+                      <SearchableRecordPicker
+                        id="sup-repf-picker"
+                        label="Linked RepF (optional)"
+                        options={repfs.map((r) => ({
+                          id: r.id,
+                          primaryLabel: `${r.repf_reference ?? 'Draft RepF'} (${r.urgency})`,
+                          secondaryLabel: `${r.status} · est ₱${r.estimated_total_php}`,
+                          badge: r.status,
+                          badgeTone: 'neutral' as const,
+                          searchText: `${r.repf_reference ?? ''} ${r.justification} ${r.status}`,
+                          meta: r,
+                        }))}
+                        valueId={supRepfId}
+                        onSelect={(opt) => setSupRepfId(opt?.id ?? '')}
+                        emptyMessage="No RepF forms loaded."
+                        placeholder="Optional RepF..."
+                      />
+                    </div>
                   </div>
                 )}
                 <input type="text" className="form-control" placeholder="Reason" value={supReason} onChange={(e) => setSupReason(e.target.value)} />
@@ -2575,13 +4039,14 @@ export function BoothCloseoutAdjWorkspace({
                   className="btn-batcave-primary"
                   disabled={
                     busy ||
+                    writeHeld ||
                     !canManageSup ||
                     !supReason.trim() ||
                     (supKind === 'defective_return_claim'
                       ? !supAdjId.trim() || !supLotId.trim()
                       : !supObligationId.trim() || (!supPoId.trim() && !supRepfId.trim()))
                   }
-                  title={actionBlockReason(chapterAccess, 'supplier_followups.manage') ?? undefined}
+                  title={actionBlockReason(chapterAccess, 'supplier_followups.manage') ?? writeHoldReason ?? undefined}
                   onClick={() =>
                     void executeStage4Op(
                       (key) =>
@@ -2611,6 +4076,17 @@ export function BoothCloseoutAdjWorkspace({
                 {selectedFollowup && (
                   <>
                     <h4 className="s2-panel-title">Contact &amp; Resolution ({selectedFollowup.status})</h4>
+                    <div className="s2-muted-sm">
+                      Linked:{' '}
+                      {[
+                        selectedFollowup.adj_id ? `ADJ ${describeAdj(selectedFollowup.adj_id)}` : null,
+                        selectedFollowup.quarantine_lot_id ? `Lot ${describeLot(selectedFollowup.quarantine_lot_id)}` : null,
+                        selectedFollowup.po_id ? `PO ${describePo(selectedFollowup.po_id)}` : null,
+                        selectedFollowup.repf_id ? `RepF ${describeRepf(selectedFollowup.repf_id)}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || selectedFollowup.reason}
+                    </div>
                     {selectedFollowup.last_contact && (
                       <div className="s2-muted-sm">
                         Last contact note: {selectedFollowup.last_contact}
@@ -2621,6 +4097,9 @@ export function BoothCloseoutAdjWorkspace({
                         Resolved via <code>{selectedFollowup.resolution.material.disposition}</code> at{' '}
                         {formatManilaTime(selectedFollowup.resolution.resolved_at)} —{' '}
                         {selectedFollowup.resolution.material.reason}
+                        {selectedFollowup.resolution.material.rm_id
+                          ? ` (${describeRm(selectedFollowup.resolution.material.rm_id)})`
+                          : ''}
                       </div>
                     )}
                     <div className="p03-two-col">
@@ -2637,8 +4116,8 @@ export function BoothCloseoutAdjWorkspace({
                     <button
                       type="button"
                       className="btn-batcave-secondary p02-compact-btn"
-                      disabled={busy || !canManageSup || !supContactNotes.trim()}
-                      title={actionBlockReason(chapterAccess, 'supplier_followups.manage') ?? undefined}
+                      disabled={busy || writeHeld || !canManageSup || !supContactNotes.trim()}
+                      title={actionBlockReason(chapterAccess, 'supplier_followups.manage') ?? writeHoldReason ?? undefined}
                       onClick={() =>
                         void executeStage4Op(
                           (key) =>
@@ -2660,26 +4139,45 @@ export function BoothCloseoutAdjWorkspace({
                     </button>
                     <hr />
                     <div className="p03-two-col">
-                      <select
-                        className="form-control"
-                        value={supDisposition}
-                        onChange={(e) => setSupDisposition(e.target.value as SupplierFollowupDisposition)}
-                      >
-                        <option value="po_canceled">po_canceled</option>
-                        <option value="po_closed_short">po_closed_short</option>
-                        <option value="reallocated_to_chapter_stock">reallocated_to_chapter_stock</option>
-                        <option value="supplier_replacement_received">supplier_replacement_received</option>
-                        <option value="supplier_credit_received">supplier_credit_received</option>
-                        <option value="approved_write_off">approved_write_off</option>
-                      </select>
-                      <input type="text" className="form-control" placeholder="RM ID (when replacement received)" value={supRmId} onChange={(e) => setSupRmId(e.target.value)} />
+                      <label className="form-group">
+                        <span className="form-label">Resolution Disposition</span>
+                        <select
+                          className="form-control"
+                          value={supDisposition}
+                          onChange={(e) => setSupDisposition(e.target.value as SupplierFollowupDisposition)}
+                        >
+                          <option value="po_canceled">po_canceled</option>
+                          <option value="po_closed_short">po_closed_short</option>
+                          <option value="reallocated_to_chapter_stock">reallocated_to_chapter_stock</option>
+                          <option value="supplier_replacement_received">supplier_replacement_received</option>
+                          <option value="supplier_credit_received">supplier_credit_received</option>
+                          <option value="approved_write_off">approved_write_off</option>
+                        </select>
+                      </label>
+                      <SearchableRecordPicker
+                        id="sup-rm-picker"
+                        label="Replacement Receiving Memo (RM, when applicable)"
+                        options={receivingReports.map((rm) => ({
+                          id: rm.id,
+                          primaryLabel: `${rm.rm_reference ?? 'Draft RM'} (${rm.source_reference})`,
+                          secondaryLabel: `${rm.status} · ₱${rm.accepted_total_value_php}`,
+                          badge: rm.status,
+                          badgeTone: rm.status === 'posted' ? ('ready' as const) : ('neutral' as const),
+                          searchText: `${rm.rm_reference ?? ''} ${rm.source_reference} ${rm.supplier_dr_reference ?? ''}`,
+                          meta: rm,
+                        }))}
+                        valueId={supRmId}
+                        onSelect={(opt) => setSupRmId(opt?.id ?? '')}
+                        emptyMessage="No receiving reports loaded."
+                        placeholder="Optional Receiving Memo..."
+                      />
                     </div>
                     <input type="text" className="form-control" placeholder="Resolution reason" value={supResolveReason} onChange={(e) => setSupResolveReason(e.target.value)} />
                     <Stage2EvidenceUploader
                       chapterId={chapterId}
                       purpose="supplier_followup_evidence"
                       recordId={selectedFollowup.id}
-                      recordLabel={`Supplier Resolution`}
+                      recordLabel="Supplier Resolution"
                       selectedBinding={supEvidence}
                       onSelectBinding={setSupEvidence}
                       reloadToken={evidenceSignal}
@@ -2687,8 +4185,8 @@ export function BoothCloseoutAdjWorkspace({
                     <button
                       type="button"
                       className="btn-batcave-primary"
-                      disabled={busy || !canResolveSup || !supEvidence || !supResolveReason.trim()}
-                      title={actionBlockReason(chapterAccess, 'supplier_followups.resolve') ?? undefined}
+                      disabled={busy || writeHeld || !canResolveSup || !supEvidence || !supResolveReason.trim()}
+                      title={actionBlockReason(chapterAccess, 'supplier_followups.resolve') ?? writeHoldReason ?? undefined}
                       onClick={() =>
                         void executeStage4Op(
                           (key) =>
@@ -2710,6 +4208,30 @@ export function BoothCloseoutAdjWorkspace({
                     >
                       Resolve Supplier Follow-up
                     </button>
+
+                    <details className="s2-panel">
+                      <summary className="s2-panel-title">Follow-up History ({supHistory.length})</summary>
+                      <div className="form-stack">
+                        {supHistory.length === 0 ? (
+                          <p className="p03-muted-copy">No supplier contact or resolution transitions logged yet.</p>
+                        ) : (
+                          supHistory.map((h, i) => (
+                            <div key={`${h.version}-${i}`} className="p03-history-card">
+                              <div className="p03-history-head">
+                                <strong>{h.action}</strong>
+                                <span className="s2-badge is-neutral">{h.status}</span>
+                                <span className="s2-muted-sm">v{h.version}</span>
+                              </div>
+                              <div className="p03-history-meta">
+                                <span>{describeOfficer(h.actor_id)}</span>
+                                <span>{formatManilaTime(h.recorded_at)}</span>
+                                {h.reason && <span>Reason: {h.reason}</span>}
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </details>
                   </>
                 )}
               </div>

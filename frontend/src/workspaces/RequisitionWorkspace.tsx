@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiMutate, buildQuery, formatManilaTime, newActionKey } from '../api/client.ts';
-import { listAllBoothCandidates, listAllStage4Events } from '../api/stage4Client.ts';
+import {
+  listAllBoothCandidates,
+  listAllStage4Events,
+  listStage4RequestingUnits,
+} from '../api/stage4Client.ts';
 import type {
   BoothCandidate,
   ChapterEventCandidate,
   Stage4InternalRfRecord,
+  Stage4RequestingUnitCandidate,
 } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
@@ -95,6 +100,9 @@ export function RequisitionWorkspace({
   const initialRf = readSavedRfDraft();
 
   const [statusFilter, setStatusFilter] = useState('');
+  const [purposeFilter, setPurposeFilter] = useState<'' | 'internal_use' | 'booth_checkout'>('');
+  const [boothFilterId, setBoothFilterId] = useState('');
+  const [eventFilterId, setEventFilterId] = useState('');
   const [rfs, setRfs] = useState<InternalRfRecord[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selectedRf, setSelectedRf] = useState<InternalRfRecord | null>(null);
@@ -104,7 +112,9 @@ export function RequisitionWorkspace({
   const [variants, setVariants] = useState<CatalogueVariantOption[]>([]);
   const [units, setUnits] = useState<CatalogueUnitOption[]>([]);
   const [boothCandidates, setBoothCandidates] = useState<BoothCandidate[]>([]);
+  const [allBoothCandidates, setAllBoothCandidates] = useState<BoothCandidate[]>([]);
   const [events, setEvents] = useState<ChapterEventCandidate[]>([]);
+  const [requestingUnits, setRequestingUnits] = useState<Stage4RequestingUnitCandidate[]>([]);
 
   const [rfPurpose, setRfPurpose] = useState<'internal_use' | 'booth_checkout'>(
     initialRf.rfPurpose ?? 'internal_use',
@@ -129,12 +139,19 @@ export function RequisitionWorkspace({
 
   const loadRfs = useCallback(
     async (cursor?: string | null) => {
-      const qs = buildQuery({ status: statusFilter || undefined, limit: 25, cursor: cursor ?? undefined });
+      const qs = buildQuery({
+        status: statusFilter || undefined,
+        purpose: purposeFilter || undefined,
+        booth_id: boothFilterId || undefined,
+        event_id: eventFilterId || undefined,
+        limit: 25,
+        cursor: cursor ?? undefined,
+      });
       const res = await apiGet<InternalRfRecord[]>(`/api/v1/chapters/${chapterId}/internal-rfs${qs}`);
       setRfs((prev) => (cursor ? [...prev, ...res.data] : res.data));
       setNextCursor(res.page?.next_cursor ?? null);
     },
-    [chapterId, statusFilter],
+    [boothFilterId, chapterId, eventFilterId, purposeFilter, statusFilter],
   );
 
   useEffect(() => {
@@ -173,21 +190,29 @@ export function RequisitionWorkspace({
       }
       if (isActionPermitted(chapterAccess, 'booths.read')) {
         try {
-          const bRows = await listAllBoothCandidates(chapterId, { eligible_for: 'rf' });
+          const [rfEligibleBooths, allChapterBooths] = await Promise.all([
+            listAllBoothCandidates(chapterId, { eligible_for: 'rf' }),
+            listAllBoothCandidates(chapterId),
+          ]);
           if (active) {
-            setBoothCandidates(bRows);
+            setBoothCandidates(rfEligibleBooths);
+            setAllBoothCandidates(allChapterBooths);
           }
         } catch {
           // ignore if booths policy blocked
         }
       }
       try {
-        const evRows = await listAllStage4Events(chapterId);
+        const [evRows, unitRows] = await Promise.all([
+          listAllStage4Events(chapterId).catch(() => [] as ChapterEventCandidate[]),
+          listStage4RequestingUnits(chapterId).catch(() => [] as Stage4RequestingUnitCandidate[]),
+        ]);
         if (active) {
           setEvents(evRows);
+          setRequestingUnits(unitRows);
         }
       } catch {
-        // fallback manual UUID input remains available when candidates.read is unpermitted
+        // fallback when candidates.read is unpermitted
       }
     })();
     return () => {
@@ -589,6 +614,60 @@ export function RequisitionWorkspace({
                   ))}
                 </div>
 
+                <div className="p03-two-col">
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="rf-filter-purpose">
+                      Filter Purpose
+                    </label>
+                    <select
+                      id="rf-filter-purpose"
+                      className="form-control"
+                      value={purposeFilter}
+                      onChange={(e) => {
+                        const next = (e.target.value || '') as '' | 'internal_use' | 'booth_checkout';
+                        setPurposeFilter(next);
+                        if (next === 'internal_use') {
+                          setBoothFilterId('');
+                        }
+                      }}
+                    >
+                      <option value="">All purposes</option>
+                      <option value="internal_use">Internal Chapter Use (`internal_use`)</option>
+                      <option value="booth_checkout">Event Booth Checkout (`booth_checkout`)</option>
+                    </select>
+                  </div>
+                  <SearchableRecordPicker
+                    id="rf-filter-event"
+                    label="Filter by Event (optional)"
+                    options={events.map((ev) => ({
+                      id: ev.event_id,
+                      primaryLabel: `${ev.code} — ${ev.name}`,
+                      secondaryLabel: ev.status,
+                      searchText: `${ev.code} ${ev.name}`,
+                      meta: ev,
+                    }))}
+                    valueId={eventFilterId}
+                    onSelect={(opt) => setEventFilterId(opt?.id ?? '')}
+                    placeholder="All events"
+                  />
+                </div>
+                {allBoothCandidates.length > 0 && (
+                  <SearchableRecordPicker
+                    id="rf-filter-booth"
+                    label="Filter by Booth (optional)"
+                    options={allBoothCandidates.map((b) => ({
+                      id: b.id,
+                      primaryLabel: `${b.name} (${b.reference ?? 'Draft'})`,
+                      secondaryLabel: `${b.status} · v${b.version}`,
+                      searchText: `${b.name} ${b.reference ?? ''}`,
+                      meta: b,
+                    }))}
+                    valueId={boothFilterId}
+                    onSelect={(opt) => setBoothFilterId(opt?.id ?? '')}
+                    placeholder="All booth RFs"
+                  />
+                )}
+
                 {filteredRfs.length === 0 ? (
                   <p className="p03-muted-copy">
                     No requisitions found. Create a new requisition draft on the right or adjust your filter criteria above.
@@ -709,17 +788,34 @@ export function RequisitionWorkspace({
                     )}
                   </div>
 
-                  <div className="form-group">
-                    <label className="form-label" htmlFor="rf-unit">
-                      Requesting Unit (optional for draft)
-                    </label>
-                    <input
+                  {requestingUnits.length > 0 ? (
+                    <SearchableRecordPicker
                       id="rf-unit"
-                      className="form-control"
-                      value={requestingUnitId}
-                      onChange={(e) => setRequestingUnitId(e.target.value)}
+                      label="Requesting Unit (optional for draft)"
+                      options={requestingUnits.map((u) => ({
+                        id: u.id,
+                        primaryLabel: `${u.code} — ${u.name}`,
+                        secondaryLabel: u.name,
+                        searchText: `${u.code} ${u.name}`,
+                        meta: u,
+                      }))}
+                      valueId={requestingUnitId}
+                      onSelect={(opt) => setRequestingUnitId(opt?.id ?? '')}
+                      placeholder="Select requesting committee / unit"
                     />
-                  </div>
+                  ) : (
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="rf-unit">
+                        Requesting Unit (optional for draft)
+                      </label>
+                      <input
+                        id="rf-unit"
+                        className="form-control"
+                        value={requestingUnitId}
+                        onChange={(e) => setRequestingUnitId(e.target.value)}
+                      />
+                    </div>
+                  )}
 
                   <div className="p03-two-col">
                     {events.length > 0 ? (

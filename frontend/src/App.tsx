@@ -18,7 +18,7 @@ import { getRefreshDomainsForNotice } from './realtime/stage2NoticeRouter.ts';
 import type { Stage2RefreshDomain } from './realtime/stage2NoticeRouter.ts';
 import { getStage3RefreshDomainsForNotice } from './realtime/stage3NoticeRouter.ts';
 import type { Stage3RefreshDomain } from './realtime/stage3NoticeRouter.ts';
-import { getStage4RefreshDomainsForNotice } from './realtime/stage4NoticeRouter.ts';
+import type { Stage4ToSoHandoff } from './api/stage4Types.ts';
 import type { Stage4RefreshDomain } from './realtime/stage4NoticeRouter.ts';
 import { Stage1ReverbClient, type RealtimeStatus } from './realtime/reverbClient.ts';
 import { memoryDraftStore, type MemoryDraftEntry } from './state/memoryDraftStore.ts';
@@ -69,12 +69,14 @@ export function App() {
     soId?: string;
     paymentId?: string;
     releaseId?: string;
+    soHandoff?: Stage4ToSoHandoff;
   }>({});
   const [stage4DeepLink, setStage4DeepLink] = useState<{
     boothId?: string;
     adjId?: string;
     resolutionId?: string;
     followupId?: string;
+    boothSection?: 'setup' | 'checkout' | 'float' | 'history';
     section?: 'closeout' | 'adj' | 'finance' | 'supplier';
     posSection?: 'pos' | 'manual_or' | 'sales';
   }>({});
@@ -316,35 +318,37 @@ export function App() {
               return next;
             });
           }
-          const s4Domains = getStage4RefreshDomainsForNotice(notice);
-          if (s4Domains.length > 0) {
-            setStage4DomainSignals((prev) => {
-              const next = { ...prev };
-              for (const d of s4Domains) {
-                next[d] = (next[d] ?? 0) + 1;
-              }
-              return next;
-            });
-          }
         }
       },
-      onResyncNeeded: () => {
-        void apiGet<SessionProjection>('/api/v1/auth/session')
-          .then(async (s) => {
-            setSession(s.data);
-            if (s.data.state === 'authenticated') {
-              await loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
-              const currentChapterId = selectedChapterIdRef.current;
-              if (currentChapterId) {
-                await loadChapterStateRef.current(currentChapterId, contextGenRef.current);
-              }
-              setRefreshSignal((sig) => sig + 1);
+      onStage4Domains: (domains) => {
+        if (domains.length === 0) {
+          return;
+        }
+        setRefreshSignal((s) => s + 1);
+        setStage4DomainSignals((prev) => {
+          const next = { ...prev };
+          for (const d of domains) {
+            next[d] = (next[d] ?? 0) + 1;
+          }
+          return next;
+        });
+      },
+      onResyncNeeded: async () => {
+        try {
+          const s = await apiGet<SessionProjection>('/api/v1/auth/session');
+          setSession(s.data);
+          if (s.data.state === 'authenticated') {
+            await loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
+            const currentChapterId = selectedChapterIdRef.current;
+            if (currentChapterId) {
+              await loadChapterStateRef.current(currentChapterId, contextGenRef.current);
             }
-          })
-          .catch(() => {
-            setSession(null);
-            clearProtectedStateRef.current();
-          });
+            setRefreshSignal((sig) => sig + 1);
+          }
+        } catch {
+          setSession(null);
+          clearProtectedStateRef.current();
+        }
       },
     });
     reverbRef.current = client;
@@ -370,18 +374,7 @@ export function App() {
     }
     const handleResyncCheck = () => {
       if (realtimeStatus !== 'connected') {
-        void apiGet<SessionProjection>('/api/v1/auth/session')
-          .then(async (s) => {
-            setSession(s.data);
-            if (s.data.state === 'authenticated') {
-              await loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
-              await loadChapterStateRef.current(selectedChapterId, contextGenRef.current);
-              setRefreshSignal((sig) => sig + 1);
-            }
-          })
-          .catch(() => {
-            void loadChapterStateRef.current(selectedChapterId, contextGenRef.current);
-          });
+        void reverbRef.current?.runResyncCatchUp();
       }
     };
     window.addEventListener('focus', handleResyncCheck);
@@ -729,6 +722,7 @@ export function App() {
                   chapterAccess={chapterAccess}
                   initialBuyerId={stage3DeepLink.buyerId ?? null}
                   initialSoId={stage3DeepLink.soId ?? null}
+                  initialHandoff={stage3DeepLink.soHandoff ?? null}
                   onNavigateTab={(tab, opts) => {
                     if (opts) setStage3DeepLink(opts);
                     setActiveTab(tab);
@@ -785,7 +779,7 @@ export function App() {
               )}
               {activeTab === 'booth_setup_checkout' && (
                 <BoothSetupCheckoutWorkspace
-                  key={`${session.user.id}::${selectedChapterId}::s4bsc::${stage4DeepLink.boothId ?? ''}`}
+                  key={`${session.user.id}::${selectedChapterId}::s4bsc::${stage4DeepLink.boothId ?? ''}::${stage4DeepLink.boothSection ?? 'setup'}`}
                   userId={session.user.id}
                   chapterId={selectedChapterId}
                   refreshSignal={refreshSignal}
@@ -799,8 +793,12 @@ export function App() {
                   }
                   evidenceSignal={stage4DomainSignals.evidence ?? 0}
                   realtimeStatus={realtimeStatus}
+                  onResyncRealtime={() => {
+                    void reverbRef.current?.runResyncCatchUp();
+                  }}
                   chapterAccess={chapterAccess}
                   initialBoothId={stage4DeepLink.boothId ?? null}
+                  initialSection={stage4DeepLink.boothSection ?? 'setup'}
                   onNavigateTab={(tab, opts) => {
                     if (opts?.rfId) setRfHandoff({ rfId: opts.rfId });
                     if (opts?.boothId) setStage4DeepLink({ boothId: opts.boothId });
@@ -824,11 +822,19 @@ export function App() {
                   }
                   evidenceSignal={stage4DomainSignals.evidence ?? 0}
                   realtimeStatus={realtimeStatus}
+                  onResyncRealtime={() => {
+                    void reverbRef.current?.runResyncCatchUp();
+                  }}
                   chapterAccess={chapterAccess}
                   initialBoothId={stage4DeepLink.boothId ?? null}
                   initialSection={stage4DeepLink.posSection ?? 'pos'}
                   onNavigateTab={(tab, opts) => {
-                    if (opts?.soId) setStage3DeepLink({ soId: opts.soId });
+                    if (opts?.soId || opts?.soHandoff) {
+                      setStage3DeepLink({
+                        soId: opts.soId,
+                        soHandoff: opts.soHandoff,
+                      });
+                    }
                     if (opts?.boothId) setStage4DeepLink({ boothId: opts.boothId });
                     setActiveTab(tab);
                   }}
@@ -856,6 +862,9 @@ export function App() {
                   }
                   evidenceSignal={stage4DomainSignals.evidence ?? 0}
                   realtimeStatus={realtimeStatus}
+                  onResyncRealtime={() => {
+                    void reverbRef.current?.runResyncCatchUp();
+                  }}
                   chapterAccess={chapterAccess}
                   initialSection={stage4DeepLink.section ?? 'closeout'}
                   initialBoothId={stage4DeepLink.boothId ?? null}
@@ -864,8 +873,12 @@ export function App() {
                   initialFollowupId={stage4DeepLink.followupId ?? null}
                   onNavigateTab={(tab, opts) => {
                     if (opts?.soId) setStage3DeepLink({ soId: opts.soId });
-                    if (opts?.boothId || opts?.posSection) {
-                      setStage4DeepLink({ boothId: opts.boothId, posSection: opts.posSection });
+                    if (opts?.boothId || opts?.posSection || opts?.boothSection) {
+                      setStage4DeepLink({
+                        boothId: opts.boothId,
+                        boothSection: opts.boothSection,
+                        posSection: opts.posSection,
+                      });
                     }
                     setActiveTab(tab);
                   }}
@@ -889,6 +902,9 @@ export function App() {
                     (stage4DomainSignals.supplier_followups ?? 0)
                   }
                   realtimeStatus={realtimeStatus}
+                  onResyncRealtime={() => {
+                    void reverbRef.current?.runResyncCatchUp();
+                  }}
                   chapterAccess={chapterAccess}
                   onNavigateTab={(tab, opts) => {
                     if (opts?.soId || opts?.paymentId) {

@@ -35,16 +35,20 @@ import type {
   BoothSale,
   OfficerCandidate,
   Stage4ConflictPayload,
+  Stage4ToSoHandoff,
 } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
+import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import {
+  isStage4WriteHeld,
   Stage4ConflictAlert,
   Stage4OperationRecoveryPanel,
   Stage4RealtimeStatusBanner,
+  stage4WriteHoldReason,
 } from '../components/Stage4SharedComponents.tsx';
 import type { RealtimeStatus } from '../realtime/reverbClient.ts';
 
@@ -55,12 +59,18 @@ interface BoothPosManualWorkspaceProps {
   domainSignal?: number;
   evidenceSignal?: number;
   realtimeStatus?: RealtimeStatus;
+  onResyncRealtime?: () => void;
   chapterAccess: ChapterAccessSnapshot | null;
   initialBoothId?: string | null;
   initialSection?: 'pos' | 'manual_or' | 'sales';
   onNavigateTab?: (
     tab: WorkspaceTab,
-    opts?: { boothId?: string; soId?: string; posSection?: 'pos' | 'manual_or' | 'sales' },
+    opts?: {
+      boothId?: string;
+      soId?: string;
+      soHandoff?: Stage4ToSoHandoff;
+      posSection?: 'pos' | 'manual_or' | 'sales';
+    },
   ) => void;
   onBackToDashboard: () => void;
 }
@@ -77,12 +87,14 @@ export function BoothPosManualWorkspace({
   domainSignal = 0,
   evidenceSignal = 0,
   realtimeStatus = 'connected',
+  onResyncRealtime,
   chapterAccess,
   initialBoothId = null,
   initialSection = 'pos',
   onNavigateTab,
   onBackToDashboard,
 }: BoothPosManualWorkspaceProps) {
+  const candidates = useStage2Candidates(chapterId, refreshSignal, chapterAccess);
   const canReadStock = isActionPermitted(chapterAccess, 'booth_sales.read');
   const canReadManualOr = isActionPermitted(chapterAccess, 'booth_manual_or.read');
   const canRecordSale = isActionPermitted(chapterAccess, 'booth_sales.record');
@@ -90,8 +102,12 @@ export function BoothPosManualWorkspace({
   const canManageBook = isActionPermitted(chapterAccess, 'booth_manual_or.manage');
   const canReconcileBook = isActionPermitted(chapterAccess, 'booth_manual_or.reconcile');
   const canRecordManualSale = isActionPermitted(chapterAccess, 'booth_manual_or.record_sale');
+  const writeHeld = isStage4WriteHeld(realtimeStatus);
+  const writeHoldReason = stage4WriteHoldReason(realtimeStatus);
 
   const [section, setSection] = useState<'pos' | 'manual_or' | 'sales'>(initialSection);
+  const [handoffVariantId, setHandoffVariantId] = useState('');
+  const [handoffQty, setHandoffQty] = useState('1');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState<Stage4ConflictPayload<unknown> | null>(null);
@@ -347,19 +363,41 @@ export function BoothPosManualWorkspace({
     );
   }
 
-  function buildPaymentPayload() {
+  function buildPaymentPayload(receivedLocalOverride?: string) {
     return {
       channel: payChannel,
       amount_php: cartValidation.totalPhp,
       payer_name: payerName.trim(),
-      received_at: localDateTimeToUtcInstant(receivedAtLocal),
+      received_at: localDateTimeToUtcInstant(receivedLocalOverride ?? receivedAtLocal),
       payment_account_id: payChannel === 'gcash' ? gcashAccountId || null : null,
       channel_transaction_reference: payChannel === 'gcash' ? gcashRef.trim() || null : null,
     };
   }
 
+  function buildTrack1HandoffPayload(): Stage4ToSoHandoff {
+    const activeBooth = booths.find((b) => b.id === selectedBoothId) ?? null;
+    const cartHandoff = cartLines.map((c) => ({
+      variantId: c.item.variant_id,
+      quantity: c.quantity.trim() || '1',
+    }));
+    const items =
+      handoffVariantId && !cartHandoff.some((i) => i.variantId === handoffVariantId)
+        ? [{ variantId: handoffVariantId, quantity: handoffQty.trim() || '1' }, ...cartHandoff]
+        : cartHandoff;
+    return {
+      boothId: selectedBoothId || undefined,
+      boothName: activeBooth?.name,
+      searchQuery: stockQuery.trim() || undefined,
+      items,
+    };
+  }
+
   async function handleSubmitLiveSale(e?: React.FormEvent, reuseActionKey?: string) {
     e?.preventDefault();
+    if (writeHeld) {
+      setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+      return;
+    }
     if (!selectedBoothId || !cartValidation.valid) {
       return;
     }
@@ -417,6 +455,10 @@ export function BoothPosManualWorkspace({
 
   async function handleSubmitManualSale(e?: React.FormEvent, reuseActionKey?: string) {
     e?.preventDefault();
+    if (writeHeld) {
+      setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+      return;
+    }
     const parsedNum = Number.parseInt(manualNumber, 10);
     if (!selectedBoothId || !selectedBookId || !manualEvidence || !cartValidation.valid || !Number.isInteger(parsedNum) || parsedNum < 1) {
       return;
@@ -441,7 +483,7 @@ export function BoothPosManualWorkspace({
             variant_id: c.item.variant_id,
             quantity: c.quantity.trim(),
           })),
-          payment: buildPaymentPayload(),
+          payment: buildPaymentPayload(manualSoldAtLocal),
           manual_or_book_id: selectedBookId,
           manual_or_number: parsedNum,
           original_sold_at: localDateTimeToUtcInstant(manualSoldAtLocal),
@@ -488,6 +530,155 @@ export function BoothPosManualWorkspace({
 
   const selectedBook = books.find((b) => b.id === selectedBookId) ?? null;
 
+  function renderCartEditor(idPrefix: string) {
+    return (
+      <>
+        {cartLines.length === 0 ? (
+          <p className="p03-muted-copy">Select an eligible booth item to build the sale line items.</p>
+        ) : (
+          <div className="p04-lines-list">
+            {cartLines.map(({ item, quantity }) => {
+              const lineTotal = computeBoothLineTotalPhp(
+                quantity,
+                item.event_unit_price_php,
+                item.quantity_scale,
+              );
+              return (
+                <div key={`${idPrefix}-${item.variant_id}`} className="p04-line-card">
+                  <div className="p04-line-top">
+                    <strong>
+                      {item.sku} — {item.name}
+                    </strong>
+                    <button
+                      type="button"
+                      className="p02-compact-btn is-subtle-danger"
+                      onClick={() => removeCartItem(item.variant_id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <div className="s2-btn-row">
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      aria-label={`Decrease quantity for ${item.sku}`}
+                      onClick={() =>
+                        updateCartQuantity(
+                          item.variant_id,
+                          stepScaledQuantity(quantity, -1, item.quantity_scale),
+                        )
+                      }
+                    >
+                      −
+                    </button>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      className="form-control"
+                      aria-label={`Quantity for ${item.sku}`}
+                      value={quantity}
+                      onChange={(e) => updateCartQuantity(item.variant_id, e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      aria-label={`Increase quantity for ${item.sku}`}
+                      onClick={() =>
+                        updateCartQuantity(
+                          item.variant_id,
+                          stepScaledQuantity(quantity, 1, item.quantity_scale),
+                        )
+                      }
+                    >
+                      +
+                    </button>
+                    <span className="p03-version-pill">
+                      @ ₱{item.event_unit_price_php} = ₱{lineTotal ?? 'Invalid'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {cartValidation.errors.length > 0 && (
+          <div className="s2-inline-alert is-danger" role="alert">
+            {cartValidation.errors.map((errText, i) => (
+              <div key={i}>{errText}</div>
+            ))}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  function renderPaymentControls(idPrefix: string, includeReceivedTime: boolean) {
+    return (
+      <>
+        <div className="p03-two-col">
+          <label className="form-group">
+            <span className="form-label">Payment Channel</span>
+            <select
+              className="form-control"
+              value={payChannel}
+              onChange={(e) => setPayChannel(e.target.value as PaymentChannel)}
+            >
+              <option value="cash">Cash in Booth Drawer</option>
+              <option value="gcash">Official Chapter GCash</option>
+            </select>
+          </label>
+          <label className="form-group">
+            <span className="form-label">Payer Name</span>
+            <input
+              type="text"
+              required
+              className="form-control"
+              value={payerName}
+              onChange={(e) => setPayerName(e.target.value)}
+            />
+          </label>
+        </div>
+
+        {includeReceivedTime && (
+          <label className="form-group">
+            <span className="form-label">Actual Receipt Time (Asia/Manila)</span>
+            <input
+              type="datetime-local"
+              className="form-control"
+              value={receivedAtLocal}
+              onChange={(e) => setReceivedAtLocal(e.target.value)}
+            />
+          </label>
+        )}
+
+        {payChannel === 'gcash' && (
+          <div className="p03-two-col">
+            <SearchableRecordPicker
+              id={`${idPrefix}-gcash-account`}
+              label="Official Chapter GCash Account"
+              options={gcashAccountOptions}
+              valueId={gcashAccountId}
+              onSelect={(opt) => setGcashAccountId(opt?.id ?? '')}
+              placeholder="Select verified GCash treasury account"
+            />
+            <label className="form-group">
+              <span className="form-label">GCash Transaction Reference</span>
+              <input
+                type="text"
+                required
+                className="form-control"
+                value={gcashRef}
+                onChange={(e) => setGcashRef(e.target.value)}
+                placeholder="Unique account transaction ref"
+              />
+            </label>
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <main className="p03-workspace-shell" data-testid="booth-pos-manual-workspace">
       <div className="p03-workspace-inner">
@@ -503,7 +694,7 @@ export function BoothPosManualWorkspace({
               <button
                 type="button"
                 className="btn-batcave-secondary p02-compact-btn"
-                onClick={() => onNavigateTab('sales_buyers_orders')}
+                onClick={() => onNavigateTab('sales_buyers_orders', { soHandoff: buildTrack1HandoffPayload() })}
               >
                 Route Out-of-Stock / Custom to Track 1 SO →
               </button>
@@ -527,7 +718,29 @@ export function BoothPosManualWorkspace({
           onDismiss={() => setStatusMessage(null)}
         />
 
-        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} />
+        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} onResync={onResyncRealtime} />
+
+        {onNavigateTab && (
+          <div className="s2-panel p03-two-col">
+            <SearchableRecordPicker
+              id="booth-pos-track1-handoff-variant"
+              label="Out-of-Stock / Custom Item for Track 1 SO Handoff (optional)"
+              options={candidates.variantOptions}
+              valueId={handoffVariantId}
+              onSelect={(opt) => setHandoffVariantId(opt?.id ?? '')}
+              placeholder="Pick variant to prefill Track 1 SO..."
+            />
+            <label className="form-group">
+              <span className="form-label">Requested Handoff Qty</span>
+              <input
+                type="text"
+                className="form-control"
+                value={handoffQty}
+                onChange={(e) => setHandoffQty(e.target.value)}
+              />
+            </label>
+          </div>
+        )}
 
         {pendingSaleAttempt?.state === 'uncertain' && (
           <div className="s2-inline-alert is-warning" role="alert">
@@ -540,7 +753,8 @@ export function BoothPosManualWorkspace({
                 <button
                   type="button"
                   className="btn-batcave-primary p02-compact-btn"
-                  disabled={busy}
+                  disabled={busy || writeHeld}
+                  title={writeHoldReason ?? undefined}
                   onClick={() => {
                     if (pendingSaleAttempt.operationName === 'recordBoothLiveSale') {
                       void handleSubmitLiveSale(undefined, pendingSaleAttempt.actionKey);
@@ -661,7 +875,7 @@ export function BoothPosManualWorkspace({
                       <button
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
-                        onClick={() => onNavigateTab('sales_buyers_orders')}
+                        onClick={() => onNavigateTab('sales_buyers_orders', { soHandoff: buildTrack1HandoffPayload() })}
                       >
                         Create Track 1 Sales Order Instead
                       </button>
@@ -732,82 +946,7 @@ export function BoothPosManualWorkspace({
                   </div>
                 )}
 
-                {cartLines.length === 0 ? (
-                  <p className="p03-muted-copy">Select an eligible booth item on the left to build a cart.</p>
-                ) : (
-                  <div className="p04-lines-list">
-                    {cartLines.map(({ item, quantity }) => {
-                      const lineTotal = computeBoothLineTotalPhp(
-                        quantity,
-                        item.event_unit_price_php,
-                        item.quantity_scale,
-                      );
-                      return (
-                        <div key={item.variant_id} className="p04-line-card">
-                          <div className="p04-line-top">
-                            <strong>
-                              {item.sku} — {item.name}
-                            </strong>
-                            <button
-                              type="button"
-                              className="p02-compact-btn is-subtle-danger"
-                              onClick={() => removeCartItem(item.variant_id)}
-                            >
-                              Remove
-                            </button>
-                          </div>
-                          <div className="s2-btn-row">
-                            <button
-                              type="button"
-                              className="btn-batcave-secondary p02-compact-btn"
-                              aria-label={`Decrease quantity for ${item.sku}`}
-                              onClick={() =>
-                                updateCartQuantity(
-                                  item.variant_id,
-                                  stepScaledQuantity(quantity, -1, item.quantity_scale),
-                                )
-                              }
-                            >
-                              −
-                            </button>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              className="form-control"
-                              aria-label={`Quantity for ${item.sku}`}
-                              value={quantity}
-                              onChange={(e) => updateCartQuantity(item.variant_id, e.target.value)}
-                            />
-                            <button
-                              type="button"
-                              className="btn-batcave-secondary p02-compact-btn"
-                              aria-label={`Increase quantity for ${item.sku}`}
-                              onClick={() =>
-                                updateCartQuantity(
-                                  item.variant_id,
-                                  stepScaledQuantity(quantity, 1, item.quantity_scale),
-                                )
-                              }
-                            >
-                              +
-                            </button>
-                            <span className="p03-version-pill">
-                              @ ₱{item.event_unit_price_php} = ₱{lineTotal ?? 'Invalid'}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {cartValidation.errors.length > 0 && (
-                  <div className="s2-inline-alert is-danger" role="alert">
-                    {cartValidation.errors.map((errText, i) => (
-                      <div key={i}>{errText}</div>
-                    ))}
-                  </div>
-                )}
+                {renderCartEditor('pos')}
 
                 <div className="s3-metric-strip">
                   <div className="s2-panel">
@@ -820,76 +959,21 @@ export function BoothPosManualWorkspace({
                   </div>
                 </div>
 
-                <div className="p03-two-col">
-                  <label className="form-group">
-                    <span className="form-label">Payment Channel</span>
-                    <select
-                      className="form-control"
-                      value={payChannel}
-                      onChange={(e) => setPayChannel(e.target.value as PaymentChannel)}
-                    >
-                      <option value="cash">Cash in Booth Drawer</option>
-                      <option value="gcash">Official Chapter GCash</option>
-                    </select>
-                  </label>
-                  <label className="form-group">
-                    <span className="form-label">Payer Name</span>
-                    <input
-                      type="text"
-                      required
-                      className="form-control"
-                      value={payerName}
-                      onChange={(e) => setPayerName(e.target.value)}
-                    />
-                  </label>
-                </div>
-
-                <label className="form-group">
-                  <span className="form-label">Actual Receipt Time (Asia/Manila)</span>
-                  <input
-                    type="datetime-local"
-                    className="form-control"
-                    value={receivedAtLocal}
-                    onChange={(e) => setReceivedAtLocal(e.target.value)}
-                  />
-                </label>
-
-                {payChannel === 'gcash' && (
-                  <div className="p03-two-col">
-                    <SearchableRecordPicker
-                      id="booth-pos-gcash-account"
-                      label="Official Chapter GCash Account"
-                      options={gcashAccountOptions}
-                      valueId={gcashAccountId}
-                      onSelect={(opt) => setGcashAccountId(opt?.id ?? '')}
-                      placeholder="Select verified GCash treasury account"
-                    />
-                    <label className="form-group">
-                      <span className="form-label">GCash Transaction Reference</span>
-                      <input
-                        type="text"
-                        required
-                        className="form-control"
-                        value={gcashRef}
-                        onChange={(e) => setGcashRef(e.target.value)}
-                        placeholder="Unique account transaction ref"
-                      />
-                    </label>
-                  </div>
-                )}
+                {renderPaymentControls('booth-pos', true)}
 
                 <button
                   type="submit"
                   className="btn-batcave-primary"
                   disabled={
                     busy ||
+                    writeHeld ||
                     !canRecordSale ||
                     !selectedBoothId ||
                     !cartValidation.valid ||
                     pendingSaleAttempt?.state === 'uncertain' ||
                     (payChannel === 'gcash' && (!gcashAccountId || !gcashRef.trim()))
                   }
-                  title={actionBlockReason(chapterAccess, 'booth_sales.record') ?? undefined}
+                  title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_sales.record') ?? undefined}
                 >
                   Confirm Payment &amp; Issue Live Booth OR (₱{cartValidation.totalPhp})
                 </button>
@@ -947,6 +1031,7 @@ export function BoothPosManualWorkspace({
                     className="btn-batcave-primary p02-compact-btn"
                     disabled={
                       busy ||
+                      writeHeld ||
                       !canAllocateBook ||
                       !bookPrefix.trim() ||
                       !issuedToUserId.trim() ||
@@ -954,8 +1039,12 @@ export function BoothPosManualWorkspace({
                       !Number.isInteger(Number.parseInt(bookEnd, 10)) ||
                       Number.parseInt(bookEnd, 10) < Number.parseInt(bookStart, 10)
                     }
-                    title={actionBlockReason(chapterAccess, 'booth_manual_or.allocate') ?? undefined}
+                    title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.allocate') ?? undefined}
                     onClick={() => {
+                      if (writeHeld) {
+                        setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+                        return;
+                      }
                       const key = newActionKey();
                       setBusy(true);
                       setReplayed(false);
@@ -1040,8 +1129,40 @@ export function BoothPosManualWorkspace({
 
                 {/* Delayed Manual Sale + Void + Reconcile */}
                 <div className="s2-panel form-stack">
-                  <h3 className="s2-panel-title">Enter Manual Outage Sale (Uses Current Cart)</h3>
+                  <h3 className="s2-panel-title">Enter Manual Outage Sale (Items, Payment &amp; Paper OR)</h3>
                   <form className="form-stack" onSubmit={(e) => void handleSubmitManualSale(e)}>
+                    <SearchableRecordPicker
+                      id="manual-or-add-item"
+                      label="Add Eligible Booth Item to Manual Sale"
+                      options={eligibleStock.map((item) => ({
+                        id: item.variant_id,
+                        primaryLabel: `${item.sku} — ${item.name} (₱${item.event_unit_price_php})`,
+                        secondaryLabel: `Avail: ${item.eligible_quantity} · scale ${item.quantity_scale}`,
+                        badge: 'Eligible',
+                        badgeTone: 'ready' as const,
+                        searchText: `${item.sku} ${item.name} ${item.variant_id}`,
+                        meta: item,
+                      }))}
+                      valueId=""
+                      onSelect={(opt) => {
+                        if (opt?.meta) {
+                          addItemToCart(opt.meta);
+                        }
+                      }}
+                      placeholder="Pick item sold during outage to add..."
+                    />
+                    {renderCartEditor('manual')}
+                    <div className="s3-metric-strip">
+                      <div className="s2-panel">
+                        <span className="form-label">Manual Sale Total</span>
+                        <strong className="s2-mono-pill">₱{cartValidation.totalPhp}</strong>
+                      </div>
+                      <div className="s2-panel">
+                        <span className="form-label">Outage Rule</span>
+                        <span>Zero Electronic OR Issued</span>
+                      </div>
+                    </div>
+                    {renderPaymentControls('booth-manual-or', false)}
                     <div className="p03-two-col">
                       <label className="form-group">
                         <span className="form-label">Original Manual OR #</span>
@@ -1077,6 +1198,7 @@ export function BoothPosManualWorkspace({
                       className="btn-batcave-primary"
                       disabled={
                         busy ||
+                        writeHeld ||
                         !canRecordManualSale ||
                         !selectedBookId ||
                         !manualEvidence ||
@@ -1086,9 +1208,9 @@ export function BoothPosManualWorkspace({
                         pendingSaleAttempt?.state === 'uncertain' ||
                         (payChannel === 'gcash' && (!gcashAccountId || !gcashRef.trim()))
                       }
-                      title={actionBlockReason(chapterAccess, 'booth_manual_or.record_sale') ?? undefined}
+                      title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.record_sale') ?? undefined}
                     >
-                      Post Delayed Manual Sale (No Second Electronic OR)
+                      Post Delayed Manual Sale (No Second Electronic OR · ₱{cartValidation.totalPhp})
                     </button>
                   </form>
 
@@ -1130,13 +1252,18 @@ export function BoothPosManualWorkspace({
                           className="btn-batcave-secondary p02-compact-btn"
                           disabled={
                             busy ||
+                            writeHeld ||
                             !canManageBook ||
                             !voidEvidence ||
                             !voidReason.trim() ||
                             !Number.isInteger(Number.parseInt(voidOrNumber, 10))
                           }
-                          title={actionBlockReason(chapterAccess, 'booth_manual_or.manage') ?? undefined}
+                          title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.manage') ?? undefined}
                           onClick={() => {
+                            if (writeHeld) {
+                              setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+                              return;
+                            }
                             const key = newActionKey();
                             setBusy(true);
                             setPendingSaleAttempt({
@@ -1204,11 +1331,16 @@ export function BoothPosManualWorkspace({
                           className="btn-batcave-secondary p02-compact-btn"
                           disabled={
                             busy ||
+                            writeHeld ||
                             !canReconcileBook ||
                             (!tailAllUsed && !Number.isInteger(Number.parseInt(firstUnusedNumber, 10)))
                           }
-                          title={actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? undefined}
+                          title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? undefined}
                           onClick={() => {
+                            if (writeHeld) {
+                              setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+                              return;
+                            }
                             const key = newActionKey();
                             setBusy(true);
                             setPendingSaleAttempt({
@@ -1286,13 +1418,18 @@ export function BoothPosManualWorkspace({
                           className="btn-batcave-primary p02-compact-btn"
                           disabled={
                             busy ||
+                            writeHeld ||
                             !canReconcileBook ||
                             !missingEvidence ||
                             !missingReason.trim() ||
                             !Number.isInteger(Number.parseInt(missingOrNumber, 10))
                           }
-                          title={actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? undefined}
+                          title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? undefined}
                           onClick={() => {
+                            if (writeHeld) {
+                              setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+                              return;
+                            }
                             const key = newActionKey();
                             setBusy(true);
                             setPendingSaleAttempt({
