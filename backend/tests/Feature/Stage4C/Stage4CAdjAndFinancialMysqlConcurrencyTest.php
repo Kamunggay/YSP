@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Stage4C;
 
 use App\Models\Adj;
+use App\Models\AdjReplacementHandover;
 use App\Models\AuditLog;
 use App\Models\Booth;
 use App\Models\BoothSale;
@@ -35,8 +36,17 @@ use Tests\TestCase;
 final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
 {
     use AuthenticatesBrowserOfficer;
-    use DatabaseTruncation;
+    use DatabaseTruncation {
+        truncateDatabaseTables as private truncateDatabaseTablesOnMysql;
+    }
     use RunsOverlappingMysqlWorkers;
+
+    protected function truncateDatabaseTables(): void
+    {
+        if (DB::connection()->getDriverName() === 'mysql') {
+            $this->truncateDatabaseTablesOnMysql();
+        }
+    }
 
     private string $chapterId;
 
@@ -116,6 +126,14 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         ]);
     }
 
+    protected function tearDown(): void
+    {
+        if (DB::getDriverName() === 'mysql' && isset($this->chapterId)) {
+            $this->truncateTablesForAllConnections();
+        }
+        parent::tearDown();
+    }
+
     public function test_concurrent_claims_for_last_unit_allow_exactly_one_winner(): void
     {
         $booth = Booth::create([
@@ -139,10 +157,15 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         ]);
         $ev = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $sale->id);
 
-        $results = $this->runOverlappingBrowserRequests([
-            ['user_id' => $this->salesOfficerId, 'method' => 'POST', 'uri' => "/api/v1/chapters/{$this->chapterId}/adjs", 'headers' => ['X-Action-Key' => (string) Str::uuid()], 'body' => ['adj_kind' => 'claim_even_exchange', 'source' => ['source_track' => 'track2', 'booth_id' => $booth->id, 'booth_sale_id' => $sale->id], 'reason' => 'Race A', 'lines' => [['source_line_id' => $line->id, 'claimed_quantity' => '1']], 'claim_evidence' => $ev]],
-            ['user_id' => $this->salesOfficerId, 'method' => 'POST', 'uri' => "/api/v1/chapters/{$this->chapterId}/adjs", 'headers' => ['X-Action-Key' => (string) Str::uuid()], 'body' => ['adj_kind' => 'claim_even_exchange', 'source' => ['source_track' => 'track2', 'booth_id' => $booth->id, 'booth_sale_id' => $sale->id], 'reason' => 'Race B', 'lines' => [['source_line_id' => $line->id, 'claimed_quantity' => '1']], 'claim_evidence' => $ev]],
-        ]);
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM booth_sales WHERE id = ? FOR UPDATE',
+            [$sale->id],
+            [
+                $this->job($this->salesOfficerId, "/api/v1/chapters/{$this->chapterId}/adjs", ['adj_kind' => 'claim_even_exchange', 'source' => ['source_track' => 'track2', 'booth_id' => $booth->id, 'booth_sale_id' => $sale->id], 'reason' => 'Race A', 'lines' => [['source_line_id' => $line->id, 'claimed_quantity' => '1']], 'claim_evidence' => $ev]),
+                $this->job($this->salesOfficerId, "/api/v1/chapters/{$this->chapterId}/adjs", ['adj_kind' => 'claim_even_exchange', 'source' => ['source_track' => 'track2', 'booth_id' => $booth->id, 'booth_sale_id' => $sale->id], 'reason' => 'Race B', 'lines' => [['source_line_id' => $line->id, 'claimed_quantity' => '1']], 'claim_evidence' => $ev]),
+            ],
+        );
+        $this->assertSame(2, $waiters, json_encode($results));
 
         $statuses = collect($results)->pluck('status')->sort()->values()->all();
         $this->assertSame([201, 409], $statuses);
@@ -185,10 +208,15 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         $proof = $this->storePngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $res->id);
         $body = ['expected_version' => 2, 'disbursement_source' => 'booth_cash', 'disbursement_channel' => 'cash', 'booth_id' => $booth->id, 'disbursed_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'), 'refund_execution_proof' => $proof];
 
-        $results = $this->runOverlappingBrowserRequests([
-            ['user_id' => $this->financeId, 'method' => 'POST', 'uri' => "/api/v1/chapters/{$this->chapterId}/financial-resolutions/{$res->id}/execute", 'headers' => ['X-Action-Key' => (string) Str::uuid()], 'body' => $body],
-            ['user_id' => $this->secondFinanceId, 'method' => 'POST', 'uri' => "/api/v1/chapters/{$this->chapterId}/financial-resolutions/{$res->id}/execute", 'headers' => ['X-Action-Key' => (string) Str::uuid()], 'body' => $body],
-        ]);
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM booths WHERE id = ? FOR UPDATE',
+            [$booth->id],
+            [
+                $this->job($this->financeId, "/api/v1/chapters/{$this->chapterId}/financial-resolutions/{$res->id}/execute", $body),
+                $this->job($this->secondFinanceId, "/api/v1/chapters/{$this->chapterId}/financial-resolutions/{$res->id}/execute", $body),
+            ],
+        );
+        $this->assertSame(2, $waiters, json_encode($results));
 
         $statuses = collect($results)->pluck('status')->sort()->values()->all();
         $this->assertSame([200, 409], $statuses);
@@ -221,7 +249,7 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         $material = ['adj_id' => $adj->id, 'adj_reference' => $adj->reference_number, 'recipient_id' => (string) Str::uuid(), 'adj_material_version' => 1, 'lines' => [['source_line_id' => $srcLineId, 'variant_id' => $this->variantId, 'stock_lot_id' => $lot->id, 'basis_segment_id' => $lot->basis_segment_id, 'offset_quantity' => '0', 'quantity' => '1', 'unit_value_php' => '50.00']]];
         $snapshot = ['target' => ['purpose' => 'adj_replacement_acknowledgment', 'record_id' => $handoverId], 'material_version' => 1, 'sha256' => CanonicalJson::sha256($material)];
         $bytes = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $handoverId);
-        \App\Models\AdjReplacementHandover::create([
+        AdjReplacementHandover::create([
             'id' => $handoverId, 'chapter_id' => $this->chapterId, 'adj_id' => $adj->id, 'status' => 'matched',
             'material_json' => $material, 'snapshot_json' => $snapshot, 'mode' => 'canvas_signature',
             'acknowledgment_json' => ['acknowledgment_id' => $ackId, 'matched_by' => $this->dispatchId, 'matched_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'), 'recipient_id' => $material['recipient_id'], 'acknowledged_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'), 'snapshot' => $snapshot, 'bytes' => $bytes],
@@ -229,10 +257,15 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         ]);
         $body = ['expected_version' => 6, 'handover_id' => $handoverId, 'acknowledgment_id' => $ackId];
 
-        $results = $this->runOverlappingBrowserRequests([
-            ['user_id' => $this->dispatchId, 'method' => 'POST', 'uri' => "/api/v1/chapters/{$this->chapterId}/adjs/{$adj->id}/replacement-handover/post", 'headers' => ['X-Action-Key' => (string) Str::uuid()], 'body' => $body],
-            ['user_id' => $this->inventoryId, 'method' => 'POST', 'uri' => "/api/v1/chapters/{$this->chapterId}/adjs/{$adj->id}/replacement-handover/post", 'headers' => ['X-Action-Key' => (string) Str::uuid()], 'body' => $body],
-        ]);
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM adjs WHERE id = ? FOR UPDATE',
+            [$adj->id],
+            [
+                $this->job($this->dispatchId, "/api/v1/chapters/{$this->chapterId}/adjs/{$adj->id}/replacement-handover/post", $body),
+                $this->job($this->inventoryId, "/api/v1/chapters/{$this->chapterId}/adjs/{$adj->id}/replacement-handover/post", $body),
+            ],
+        );
+        $this->assertSame(2, $waiters, json_encode($results));
 
         $statuses = collect($results)->pluck('status')->sort()->values()->all();
         $this->assertSame([200, 409], $statuses);
@@ -274,14 +307,30 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         ]);
         $proof = $this->storePngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $res->id);
 
-        $results = $this->runOverlappingBrowserRequests([
-            ['user_id' => $this->financeId, 'method' => 'POST', 'uri' => "/api/v1/chapters/{$this->chapterId}/financial-resolutions/{$res->id}/execute", 'headers' => ['X-Action-Key' => (string) Str::uuid()], 'body' => ['expected_version' => 2, 'disbursement_source' => 'booth_cash', 'disbursement_channel' => 'cash', 'booth_id' => $booth->id, 'disbursed_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'), 'refund_execution_proof' => $proof]],
-            ['user_id' => $this->headId, 'method' => 'POST', 'uri' => "/api/v1/chapters/{$this->chapterId}/booths/{$booth->id}/close", 'headers' => ['X-Action-Key' => (string) Str::uuid()], 'body' => ['expected_version' => 1, 'reason' => 'Close race']],
-        ]);
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM booths WHERE id = ? FOR UPDATE',
+            [$booth->id],
+            [
+                $this->job($this->financeId, "/api/v1/chapters/{$this->chapterId}/financial-resolutions/{$res->id}/execute", ['expected_version' => 2, 'disbursement_source' => 'booth_cash', 'disbursement_channel' => 'cash', 'booth_id' => $booth->id, 'disbursed_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'), 'refund_execution_proof' => $proof]),
+                $this->job($this->headId, "/api/v1/chapters/{$this->chapterId}/booths/{$booth->id}/close", ['expected_version' => 1]),
+            ],
+        );
+        $this->assertSame(2, $waiters, json_encode($results));
 
         foreach ($results as $r) {
             $this->assertNotSame(500, $r['status']);
         }
+    }
+
+    private function job(string $actorId, string $path, array $body): array
+    {
+        return $this->browserSessionFor($actorId) + [
+            'origin' => $this->browserOrigin,
+            'path' => $path,
+            'body' => $body,
+            'action_key' => (string) Str::uuid(),
+            'evidence_root' => Storage::disk('evidence')->path(''),
+        ];
     }
 
     private function seedOfficer(array $duties, string $name): string

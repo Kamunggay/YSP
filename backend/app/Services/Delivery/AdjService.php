@@ -28,7 +28,6 @@ use App\Models\InventoryPosting;
 use App\Models\OpeningCount;
 use App\Models\Payment;
 use App\Models\PolicyRecord;
-use App\Models\SalesOrderLine;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Services\Authority\ChapterAuthority;

@@ -22,20 +22,16 @@ use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
-use App\Models\FinancialResolution;
 use App\Models\FinancialResolutionObligation;
 use App\Models\InventoryLot;
-use App\Models\LotRestrictionAssignment;
 use App\Models\OpeningCount;
 use App\Models\Payment;
 use App\Models\PaymentCreditAllocation;
-use App\Models\PaymentRefundAdjustment;
 use App\Models\PolicyRecord;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\Repf;
 use App\Models\RepfLine;
-use App\Models\SalesInvoice;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\StockHold;
@@ -44,7 +40,7 @@ use App\Models\User;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
-use Carbon\CarbonImmutable;
+use App\Services\Stage4\Stage4ClosureRecomputeService;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -694,8 +690,8 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'adj_id' => null, 'obligation_id' => $ob->id, 'repf_id' => $repf->id, 'po_id' => $po->id,
             'status' => 'resolved', 'prepared_by' => $this->headId, 'updated_at' => now('UTC'),
         ]);
-        app(\App\Services\Stage4\Stage4ClosureRecomputeService::class);
-        DB::transaction(fn () => app(\App\Services\Stage4\Stage4ClosureRecomputeService::class)->recomputeObligation($ob->fresh()));
+        app(Stage4ClosureRecomputeService::class);
+        DB::transaction(fn () => app(Stage4ClosureRecomputeService::class)->recomputeObligation($ob->fresh()));
         $this->assertFalse((bool) $ob->fresh()->blocks_so_closure);
         $this->assertSame('resolved', $ob->fresh()->status);
         $this->assertFalse((bool) $t1['so']->fresh()->blocks_so_closure);
@@ -736,8 +732,9 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 
         // Fault injection rolls back ADJ + outbox atomically.
         $beforeOutboxCount = DomainNotificationOutbox::count();
-        app()->instance(DomainNotificationOutboxService::class, new class extends DomainNotificationOutboxService {
-            public function recordIntent(string $eventName, ?string $chapterId, string $resourceId, ?int $resourceVersion = null, ?int $materialVersion = null, ?string $targetUserId = null, ?\Carbon\CarbonInterface $committedAt = null): DomainNotificationOutbox
+        app()->instance(DomainNotificationOutboxService::class, new class extends DomainNotificationOutboxService
+        {
+            public function recordIntent(string $eventName, ?string $chapterId, string $resourceId, ?int $resourceVersion = null, ?int $materialVersion = null, ?string $targetUserId = null, ?CarbonInterface $committedAt = null): DomainNotificationOutbox
             {
                 throw new RuntimeException('Simulated outbox fault.');
             }
