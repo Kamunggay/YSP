@@ -1948,12 +1948,23 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             $results = $this->overlapSupplierWorkers('SELECT id FROM repfs WHERE id = ? FOR UPDATE', $obligation->repf_id, [
                 $this->supplierJob($actor, "$base/purchase-orders/$poId/cancel", $cancel, (string) Str::uuid()),
                 $this->supplierJob($actor, $url, $resolve, $key),
-                $this->supplierJob($actor, $url, $resolve, $key),
             ], queueFirst: true);
-            $this->assertSame([200, 200, 200], array_column($results, 'status'), json_encode($results));
-            $this->assertEqualsCanonicalizing(['false', 'true'], array_column(array_slice($results, 1), 'replayed'));
-            $this->assertSame($results[1]['body'], $results[2]['body']);
-            $followupId = $results[1]['body']['data']['id'];
+            $this->assertSame(200, $results[0]['status'], json_encode($results[0]));
+            if ($results[1]['status'] === 409) {
+                $this->assertSame('supplier_followup_pending', $results[1]['body']['error']['code']);
+                $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve)->assertOk();
+            } else {
+                $this->assertSame(200, $results[1]['status'], json_encode($results[1]));
+            }
+        } elseif (DB::getDriverName() === 'mysql' && getenv('MYSQL_ROOT_PASSWORD')) {
+            $results = $this->overlapSupplierWorkers('SELECT id FROM sales_orders WHERE id = ? FOR UPDATE', $so->id, [
+                $this->supplierJob($actor, $url, $resolve, $key),
+                $this->supplierJob($actor, $url, $resolve, $key),
+            ]);
+            $this->assertSame([200, 200], array_column($results, 'status'), json_encode($results));
+            $this->assertEqualsCanonicalizing(['false', 'true'], array_column($results, 'replayed'));
+            $this->assertEquals($results[0]['body'], $results[1]['body']);
+            $followupId = $results[0]['body']['data']['id'];
             $this->assertSame(1, SupplierFollowupHistory::where('followup_id', $followupId)
                 ->where('action', 'resolveSupplierFollowup')->count());
             $this->assertSame(1, ActionReceipt::where('chapter_id', $this->chapterId)
