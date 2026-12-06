@@ -91,13 +91,17 @@ class StockViewQueryService
                 ->get()
             : collect();
 
+        $replacementIntervals = $this->replacementIntervalsByLot($chapterId, $ids->all(), $lock);
         $ranges = [];
         foreach ($lots as $lot) {
             $ranges[$lot->id] = [
                 'consumed' => $this->consumedIntervals(
                     $lot,
                     $issues->get($lot->id, collect()),
-                    $this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
+                    [
+                        ...$this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
+                        ...($replacementIntervals[$lot->id] ?? []),
+                    ],
                 )['consumed_intervals'],
                 'holds' => $holds->get($lot->id, collect())->map(fn (StockHoldRange $range) => [
                     'hold_id' => $range->hold_id,
@@ -685,7 +689,7 @@ class StockViewQueryService
 
     /**
      * Return basis_total (= original_quantity ?? quantity_on_hand) and all consumed
-     * half-open intervals [offset, offset + qty) on a lot from posted ActualIssueLines
+     * half-open intervals [offset, offset + qty) on a lot from posted issues, customer releases and replacement handovers
      * (plus conservative [0, unindexed_consumed) fallback for legacy direct deductions).
      *
      * @return array{basis_total: string, consumed_intervals: array<int, array{offset: string, quantity: string}>}
@@ -706,7 +710,10 @@ class StockViewQueryService
         return $this->consumedIntervals(
             $lot,
             $postedLinesQuery->sharedLock()->get(),
-            $this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
+            [
+                ...$this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
+                ...($this->replacementIntervalsByLot($lot->chapter_id, [$lot->id], true)[$lot->id] ?? []),
+            ],
         );
     }
 
@@ -731,8 +738,38 @@ class StockViewQueryService
         return $intervals;
     }
 
-    /** @param list<array{offset: string, quantity: string}> $releaseIntervals */
-    private function consumedIntervals(InventoryLot $lot, Collection $postedLines, array $releaseIntervals = []): array
+    /** @return array<string, list<array{offset: string, quantity: string}>> */
+    private function replacementIntervalsByLot(string $chapterId, array $lotIds, bool $lock): array
+    {
+        if (! Schema::hasTable('adj_replacement_handovers')) {
+            return [];
+        }
+
+        $handovers = DB::table('inventory_postings as posting')
+            ->join('adj_replacement_handovers as handover', 'handover.inventory_posting_id', '=', 'posting.id')
+            ->where('posting.chapter_id', $chapterId)
+            ->where('posting.source_type', 'ADJ_REPLACEMENT')
+            ->orderBy('posting.id')
+            ->when($lock, fn ($query) => $query->sharedLock())
+            ->pluck('handover.material_json');
+
+        $intervals = [];
+        foreach ($handovers as $material) {
+            foreach (json_decode($material, true, flags: JSON_THROW_ON_ERROR)['lines'] ?? [] as $line) {
+                if (in_array($line['stock_lot_id'], $lotIds, true)) {
+                    $intervals[$line['stock_lot_id']][] = [
+                        'offset' => $line['offset_quantity'],
+                        'quantity' => $line['quantity'],
+                    ];
+                }
+            }
+        }
+
+        return $intervals;
+    }
+
+    /** @param list<array{offset: string, quantity: string}>  $indexedIntervals */
+    private function consumedIntervals(InventoryLot $lot, Collection $postedLines, array $indexedIntervals = []): array
     {
         $basisTotal = BcMath::str($lot->original_quantity ?? $lot->quantity_on_hand);
         $onHand = BcMath::str($lot->quantity_on_hand);
@@ -755,7 +792,7 @@ class StockViewQueryService
             }
         }
 
-        foreach ($releaseIntervals as $ri) {
+        foreach ($indexedIntervals as $ri) {
             $intervals[] = $ri;
             $explicitSum = BcMath::add($explicitSum, $ri['quantity']);
         }

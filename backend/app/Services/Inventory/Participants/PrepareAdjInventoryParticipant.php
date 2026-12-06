@@ -16,7 +16,6 @@ use App\Models\InventoryLot;
 use App\Models\LotRestrictionAssignment;
 use App\Models\StockHold;
 use App\Models\StockHoldHistory;
-use App\Models\StockHoldRange;
 use App\Services\Delivery\AdjSupport;
 use App\Services\Delivery\BoothSupport;
 use App\Services\Inventory\InventoryReport;
@@ -470,12 +469,16 @@ final class PrepareAdjInventoryParticipant
             }
 
             if ($movements->isEmpty()) {
-                $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseId)->sharedLock()->first();
+                $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseId)->first();
                 foreach ($release?->material_json['lines'] ?? [] as $line) {
+                    $lotIds = array_unique(array_column($line['intervals'] ?? [], 'lot_id'));
+                    if (count($lotIds) !== 1) {
+                        continue;
+                    }
                     $out[$line['so_line_id']] = [
                         'variant_id' => $line['variant_id'],
                         'unit_id' => $line['unit_id'] ?? null,
-                        'orig_lot_id' => $line['intervals'][0]['lot_id'] ?? null,
+                        'orig_lot_id' => reset($lotIds),
                     ];
                 }
             }
@@ -956,10 +959,6 @@ final class PrepareAdjInventoryParticipant
         sort($variantIds);
 
         StockHold::where('chapter_id', $chapterId)->where('status', 'active')->orderBy('id')->lockForUpdate()->get();
-        $activeHoldRanges = StockHoldRange::where('chapter_id', $chapterId)
-            ->whereIn('lot_id', $lotIds)
-            ->whereHas('hold', fn ($q) => $q->where('status', 'active'))
-            ->get();
         $lots = InventoryLot::where('chapter_id', $chapterId)
             ->whereIn('id', $lotIds)
             ->orderBy('id')
@@ -982,12 +981,6 @@ final class PrepareAdjInventoryParticipant
             }
             $offset = (string) $line['offset_quantity'];
             $qty = (string) $line['quantity'];
-            foreach ($activeHoldRanges->where('lot_id', $lot->id) as $hr) {
-                if (BcMath::intervalsOverlap($offset, $qty, $hr->offset_quantity, $hr->quantity)) {
-                    throw BoothSupport::conflict('stock_held', 'Target replacement interval is covered by an active stock hold.');
-                }
-            }
-
             $scale = (int) ($variants->get($lot->variant_id)?->quantity_scale ?? 0);
             $qtyFmt = BcMath::format($qty, $scale);
             $this->requireReplacementRange($lot, $line['basis_segment_id'], $offset, $qty, $observedAt, $ranges[$lot->id]);

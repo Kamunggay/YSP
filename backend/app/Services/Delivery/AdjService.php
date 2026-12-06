@@ -29,7 +29,6 @@ use App\Models\OpeningCount;
 use App\Models\Payment;
 use App\Models\PolicyRecord;
 use App\Models\StockHold;
-use App\Models\StockHoldRange;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Inventory\AdjAndFinanceHistoryReadService;
@@ -893,7 +892,8 @@ final class AdjService
                 }
             } elseif (($src['source_track'] ?? null) === 'track2' && ! empty($src['booth_sale_id']) && $authority->allows('booth_sales.read')) {
                 $sale = BoothSale::where('chapter_id', $chapterId)->whereKey($src['booth_sale_id'])->sharedLock()->first();
-                if ($sale) {
+                $booth = $sale === null ? null : Booth::where('chapter_id', $chapterId)->find($sale->booth_id);
+                if ($booth && $authority->canReadBooth($booth, 'booth_sales.read')) {
                     $records[] = [
                         'kind' => 'booth_sale',
                         'id' => $sale->id,
@@ -968,6 +968,8 @@ final class AdjService
                     ];
                 }
             }
+
+            usort($records, static fn (array $a, array $b): int => [$a['kind'], $a['id']] <=> [$b['kind'], $b['id']]);
 
             return SnapshotPage::response(
                 $request,
@@ -1317,11 +1319,7 @@ final class AdjService
         foreach (['booth_id', 'buyer_id'] as $key) {
             $filters[$key] = null;
             if (isset($selectors[$key])) {
-                try {
-                    $filters[$key] = OpeningDraftInput::requireUuid($selectors[$key], $key);
-                } catch (ContractException) {
-                    throw new ContractException(400, 'invalid_selector', "Invalid {$key} selector.");
-                }
+                $filters[$key] = OpeningDraftInput::requireUuid($selectors[$key], $key);
             }
         }
 
@@ -1380,10 +1378,11 @@ final class AdjService
                     ->groupBy('release_id');
 
                 foreach ($releases as $dr) {
-                    if ($filters['buyer_id'] !== null && $filters['buyer_id'] !== ($dr->buyer_snapshot['id'] ?? null)) {
+                    if ($filters['buyer_id'] !== null && $filters['buyer_id'] !== ($dr->buyer_snapshot['buyer_id'] ?? $dr->buyer_snapshot['id'] ?? null)) {
                         continue;
                     }
-                    $signedEvidenceId = $dr->acknowledgment_json['bytes']['evidence_id'] ?? null;
+                    $signedEvidenceId = $dr->acknowledgment_json['evidence_binding']['bytes']['evidence_id']
+                ?? $dr->acknowledgment_json['bytes']['evidence_id'] ?? null;
                     /** @var Payment|null $or */
                     $or = $paymentsBySo->get($dr->so_id)?->first();
                     if (! is_string($signedEvidenceId) || $signedEvidenceId === '' || ! $or) {
@@ -1444,7 +1443,7 @@ final class AdjService
                         'signed_customer_dr_evidence_id' => $signedEvidenceId,
                         'receipt_reference' => (string) $or->or_reference,
                         'customer_dr_reference' => (string) $dr->dr_reference,
-                        'buyer_id' => $dr->buyer_snapshot['id'] ?? null,
+                        'buyer_id' => $dr->buyer_snapshot['buyer_id'] ?? $dr->buyer_snapshot['id'] ?? null,
                         'buyer_label' => is_string($buyerLabel) && trim($buyerLabel) !== '' ? trim($buyerLabel) : null,
                         'sold_or_handed_over_at' => BoothSupport::formatUtc($soldAt),
                         'claim_deadline_at' => BoothSupport::formatUtc($deadline),
@@ -1462,7 +1461,14 @@ final class AdjService
                     ->orderByDesc('id')
                     ->get();
 
+                $booths = Booth::where('chapter_id', $chapterId)
+                    ->whereIn('id', $sales->pluck('booth_id')->unique())
+                    ->get()->keyBy('id');
                 foreach ($sales as $sale) {
+                    $booth = $booths->get($sale->booth_id);
+                    if ($booth === null || ! $authority->canReadBooth($booth, 'adjs.read')) {
+                        continue;
+                    }
                     $buyerId = $sale->payment_json['buyer_id'] ?? null;
                     if ($filters['buyer_id'] !== null && $filters['buyer_id'] !== $buyerId) {
                         continue;
@@ -1790,7 +1796,7 @@ final class AdjService
             $authority->requireAction('adjs.manage');
             $authority->lockPoliciesFor(['adjs.manage']);
 
-            [$adj, , $claimSource] = $this->lockClaimSourceAndAdj($authority, $adjUuid, 'adjs.manage', $srcSpec);
+            [$adj, , $claimSource] = $this->lockClaimSourceAndAdj($authority, $adjUuid, 'adjs.manage');
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);
             }
@@ -1806,9 +1812,8 @@ final class AdjService
                 throw BoothSupport::conflict('invalid_transition', 'ADJ kind and source track cannot change on replace.');
             }
 
-            if ($adj->source_record_id !== ($srcSpec['customer_dr_id'] ?? $srcSpec['booth_sale_id'])
-                || $adj->booth_id !== ($srcSpec['booth_id'] ?? null)) {
-                throw BoothSupport::conflict('invalid_transition', 'ADJ claim source record cannot change on replace.');
+            if ($srcSpec !== $this->validateClaimSourceInput($adj->source_json)) {
+                throw BoothSupport::conflict('invalid_transition', 'ADJ claim source cannot change on replace.');
             }
 
             $now = now('UTC');
@@ -2015,7 +2020,8 @@ final class AdjService
             if ($dr->status !== 'posted' || $dr->posted_at === null) {
                 throw BoothSupport::conflict('invalid_transition', 'Customer DR must be posted before filing a claim.');
             }
-            $drEvidenceId = $dr->acknowledgment_json['bytes']['evidence_id'] ?? null;
+            $drEvidenceId = $dr->acknowledgment_json['evidence_binding']['bytes']['evidence_id']
+                ?? $dr->acknowledgment_json['bytes']['evidence_id'] ?? null;
             if ($drEvidenceId !== $srcSpec['signed_customer_dr_evidence_id']) {
                 throw BoothSupport::conflict('evidence_missing', 'Customer DR lacks matching signed acknowledgment evidence.');
             }
@@ -2104,7 +2110,7 @@ final class AdjService
     }
 
     /** @return array{0: Adj, 1: ?Booth, 2: ?array<string, mixed>} */
-    private function lockClaimSourceAndAdj(ChapterAuthority $authority, string $adjId, string $action, ?array $replacementSource = null): array
+    private function lockClaimSourceAndAdj(ChapterAuthority $authority, string $adjId, string $action): array
     {
         $chapterId = $authority->chapter->id;
         $adjRef = Adj::where('chapter_id', $chapterId)->whereKey($adjId)->first(['id', 'adj_kind', 'booth_id', 'source_json']);
@@ -2114,12 +2120,7 @@ final class AdjService
 
         $claimSource = null;
         if (in_array($adjRef->adj_kind, AdjSupport::CLAIM_KINDS, true) && is_array($adjRef->source_json)) {
-            $currentSource = $adjRef->source_json;
-            $sameRecord = $replacementSource !== null
-                && ($replacementSource['customer_dr_id'] ?? null) === ($currentSource['customer_dr_id'] ?? null)
-                && ($replacementSource['booth_id'] ?? null) === ($currentSource['booth_id'] ?? null)
-                && ($replacementSource['booth_sale_id'] ?? null) === ($currentSource['booth_sale_id'] ?? null);
-            $claimSource = $this->lockClaimSource($chapterId, $sameRecord ? $replacementSource : $currentSource);
+            $claimSource = $this->lockClaimSource($chapterId, $adjRef->source_json);
         }
 
         [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjId, $action);
@@ -2856,12 +2857,11 @@ final class AdjService
         });
     }
 
-    /** @return list<array<string, mixed>> */
     private function requireReplacementRecipient(Adj $adj, ?string $recipientId): void
     {
         if ($adj->source_track === 'track1') {
             $release = CustomerRelease::where('chapter_id', $adj->chapter_id)->find($adj->source_record_id);
-            $allowed = [$release?->buyer_snapshot['id'] ?? null, $release?->recipient_id_presented];
+            $allowed = [$release?->buyer_snapshot['buyer_id'] ?? $release?->buyer_snapshot['id'] ?? null, $release?->recipient_id_presented];
         } else {
             $sale = BoothSale::where('chapter_id', $adj->chapter_id)
                 ->where('booth_id', $adj->booth_id)->find($adj->source_record_id);
@@ -2873,6 +2873,7 @@ final class AdjService
         }
     }
 
+    /** @return list<array<string, mixed>> */
     private function validateReplacementHandoverLines(
         string $chapterId,
         Adj $adj,
@@ -2934,10 +2935,6 @@ final class AdjService
         $lotIds = array_values(array_unique($lotIds));
         sort($lotIds);
         StockHold::where('chapter_id', $chapterId)->where('status', 'active')->orderBy('id')->lockForUpdate()->get();
-        $activeHoldRanges = StockHoldRange::where('chapter_id', $chapterId)
-            ->whereIn('lot_id', $lotIds)
-            ->whereHas('hold', fn ($q) => $q->where('status', 'active'))
-            ->get();
         $lots = InventoryLot::where('chapter_id', $chapterId)
             ->whereIn('id', $lotIds)
             ->orderBy('id')
@@ -2976,12 +2973,6 @@ final class AdjService
                 }
             }
             $seenIntervalsByLot[$lot->id][] = ['offset' => $offset, 'qty' => $qty];
-
-            foreach ($activeHoldRanges->where('lot_id', $lot->id) as $hr) {
-                if (BcMath::intervalsOverlap($offset, $qty, $hr->offset_quantity, $hr->quantity)) {
-                    throw BoothSupport::conflict('stock_held', 'Target replacement range is covered by an active stock hold.');
-                }
-            }
 
             $this->inventory->requireReplacementRange($lot, $p['basis_segment_id'], $offset, $qty, $now, $ranges[$lot->id]);
 

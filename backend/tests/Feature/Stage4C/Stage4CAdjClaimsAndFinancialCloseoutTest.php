@@ -37,6 +37,7 @@ use App\Models\SalesOrderLine;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Models\User;
+use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
@@ -382,7 +383,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $prepare['lines'][0]['offset_quantity'] = '5';
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($preparePath, $prepare)
             ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
-        $prepare['lines'][0]['offset_quantity'] = '0';
+        $prepare['lines'][0]['offset_quantity'] = '2';
         $restriction = [
             'state' => 'bounded', 'allowed_uses' => ['internal_use'],
             'event_ids' => [], 'requesting_unit_ids' => [],
@@ -424,7 +425,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $post = ['expected_version' => 7, 'handover_id' => $handoverId, 'acknowledgment_id' => $ackId];
         $segments = $repLot->segments;
         $repLot->update(['segments' => [[
-            'basis_segment_id' => $repLot->basis_segment_id, 'offset_quantity' => '1', 'quantity' => '4',
+            'basis_segment_id' => $repLot->basis_segment_id, 'offset_quantity' => '3', 'quantity' => '2',
         ]]]);
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($postPath, $post)
             ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
@@ -448,6 +449,8 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             ->assertJsonPath('data.followups.replacement_pending', false);
         $this->assertSame($priorBoothEvents + 1, $boothEvents->count());
         $this->assertSame('4.000000', (string) $repLot->fresh()->quantity_on_hand);
+        $consumed = app(StockViewQueryService::class)->getConsumedIntervalsForLot($repLot->fresh());
+        $this->assertSame([['offset' => '2', 'quantity' => '1']], $consumed['consumed_intervals']);
     }
 
     public function test_defective_quarantine_disposition_and_later_found_stockroom_variance(): void
@@ -551,7 +554,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $overlap = $this->seedUser('overlap@ysp.invalid', ['CHAPTER_HEAD', 'FINANCE']);
         $this->asBrowserOfficer($overlap, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Head approved.'])->assertOk();
         $this->asBrowserOfficer($overlap, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/approvals", ['expected_version' => 4, 'slot' => 'finance', 'reason' => 'Finance approved.'])
-            ->assertOk()->assertJsonPath('data.status', 'pending_approval');
+            ->assertOk()->assertJsonPath('data.status', 'pending_second_approval');
         $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/approvals", ['expected_version' => 5, 'slot' => 'independent_co_approver', 'reason' => 'Independent approval.'])
             ->assertOk()->assertJsonPath('data.status', 'approved');
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/post", ['expected_version' => 6])->assertOk()->assertJsonPath('data.status', 'resolved');
@@ -714,6 +717,20 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'lines' => [['source_line_id' => $t1['line_id'], 'variant_id' => $this->higherVariantId, 'stock_lot_id' => $hoodieLot->id, 'basis_segment_id' => $hoodieLot->basis_segment_id, 'offset_quantity' => '0', 'quantity' => '1', 'unit_value_php' => '60.00']],
         ])->assertOk();
         $this->assertSame('prepared', $prep->json('data.replacement_handover.status'));
+        $handoverId = $prep->json('data.replacement_handover.id');
+        $signature = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $handoverId, withInk: true);
+        $ackId = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$adjId}/replacement-handover/acknowledgments", [
+                'expected_version' => 9, 'handover_id' => $handoverId,
+                'recipient_id' => $recipientId, 'mode' => 'canvas_signature',
+                'acknowledged_at' => $this->utc(now('UTC')), 'bytes' => $signature,
+                'snapshot' => $prep->json('data.replacement_handover.snapshot'),
+            ])->assertOk()->json('data.replacement_handover.acknowledgment.acknowledgment_id');
+        FinancialResolution::whereKey($resId)->update(['status' => 'approved_pending_execution']);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$adjId}/replacement-handover/post", [
+                'expected_version' => 10, 'handover_id' => $handoverId, 'acknowledgment_id' => $ackId,
+            ])->assertConflict()->assertJsonPath('error.code', 'additional_payment_unverified');
     }
 
     public function test_funded_cancellation_obligation_retains_block_across_both_completion_orders(): void
@@ -848,7 +865,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         ]);
         $so = SalesOrder::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'so_reference' => 'CEBSO-'.Str::random(6),
-            'so_number' => 'CEBSO-'.Str::random(6), 'buyer_id' => $buyer->id, 'buyer_snapshot' => ['id' => $buyer->id, 'display_name' => 'Buyer 1'],
+            'so_number' => 'CEBSO-'.Str::random(6), 'buyer_id' => $buyer->id, 'buyer_snapshot' => ['buyer_id' => $buyer->id, 'display_name' => 'Buyer 1'],
             'status' => 'fulfilled', 'version' => 1, 'material_version' => 1, 'prepared_by' => $this->salesOfficerId,
         ]);
         $soLine = SalesOrderLine::create([
@@ -859,7 +876,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $origLot = $this->seedStockroomLot($this->variantId, '10', $unitPricePhp);
         $pay = Payment::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'so_id' => $so->id, 'so_reference' => $so->so_reference,
-            'buyer_snapshot' => ['id' => $buyer->id, 'display_name' => 'Buyer 1'], 'status' => 'verified', 'version' => 1, 'material_version' => 1,
+            'buyer_snapshot' => ['buyer_id' => $buyer->id, 'display_name' => 'Buyer 1'], 'status' => 'verified', 'version' => 1, 'material_version' => 1,
             'currency' => 'PHP', 'channel' => 'cash', 'payment_account_id' => $this->gcashAccountId,
             'payment_account_snapshot' => ['payment_account_id' => $this->gcashAccountId, 'channel' => 'cash'],
             'amount_php' => number_format((float) $qty * (float) $unitPricePhp, 2, '.', ''),
@@ -882,12 +899,12 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $dr = CustomerRelease::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'so_id' => $so->id, 'so_reference' => $so->so_reference,
             'dr_reference' => 'CEBDR-'.Str::random(6), 'status' => 'posted', 'posted_at' => $postedAt,
-            'buyer_snapshot' => ['id' => $buyer->id, 'display_name' => 'Buyer 1'],
+            'buyer_snapshot' => ['buyer_id' => $buyer->id, 'display_name' => 'Buyer 1'],
             'dr_reference_policy_id' => (string) Str::uuid(), 'dr_reference_policy_version' => 1,
             'issuing_officer_json' => ['user_id' => $this->dispatchId, 'display_name' => 'Dispatch'],
             'recipient_name' => 'Buyer 1', 'recipient_relationship' => 'buyer', 'so_material_version' => 1,
             'material_json' => ['lines' => [['so_line_id' => $soLine->id, 'variant_id' => $this->variantId, 'release_quantity' => $qty, 'effective_unit_price_php' => $unitPricePhp]]],
-            'snapshot_json' => [], 'acknowledgment_json' => ['bytes' => ['evidence_id' => $signedDrEvId]],
+            'snapshot_json' => [], 'acknowledgment_json' => ['evidence_binding' => ['bytes' => ['evidence_id' => $signedDrEvId]]],
             'line_coverages_json' => [], 'total_merchandise_value_php' => $unitPricePhp,
             'created_by' => $this->dispatchId, 'created_by_json' => ['user_id' => $this->dispatchId, 'display_name' => 'Dispatch'], 'setup_blockers_json' => [],
         ]);
