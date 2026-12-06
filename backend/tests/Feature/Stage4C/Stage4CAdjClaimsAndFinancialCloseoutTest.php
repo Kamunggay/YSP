@@ -22,6 +22,7 @@ use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
+use App\Models\FinancialResolution;
 use App\Models\FinancialResolutionObligation;
 use App\Models\InventoryLot;
 use App\Models\OpeningCount;
@@ -449,8 +450,12 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             ->assertJsonPath('data.followups.replacement_pending', false);
         $this->assertSame($priorBoothEvents + 1, $boothEvents->count());
         $this->assertSame('4.000000', (string) $repLot->fresh()->quantity_on_hand);
-        $consumed = app(StockViewQueryService::class)->getConsumedIntervalsForLot($repLot->fresh());
+        $stockView = app(StockViewQueryService::class);
+        $consumed = $stockView->getConsumedIntervalsForLot($repLot->fresh());
         $this->assertSame([['offset' => '2', 'quantity' => '1']], $consumed['consumed_intervals']);
+        $repLot->update(['quantity_on_hand' => '1']);
+        $availability = $stockView->getLotAvailability($repLot->fresh(), now('UTC'), 'sale');
+        $this->assertSame('1.000000', $availability['eligible_free_quantity']);
     }
 
     public function test_defective_quarantine_disposition_and_later_found_stockroom_variance(): void

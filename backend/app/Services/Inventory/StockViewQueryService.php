@@ -686,7 +686,7 @@ class StockViewQueryService
     /**
      * Return basis_total (= original_quantity ?? quantity_on_hand) and all consumed
      * half-open intervals [offset, offset + qty) on a lot from posted issues, customer releases and replacement handovers
-     * (plus conservative [0, unindexed_consumed) fallback for legacy direct deductions).
+     * Legacy direct deductions consume the earliest ranges without indexed deductions.
      *
      * @return array{basis_total: string, consumed_intervals: array<int, array{offset: string, quantity: string}>}
      */
@@ -742,8 +742,6 @@ class StockViewQueryService
         }
 
         $intervals = [];
-        $explicitSum = BcMath::str('0');
-
         foreach ($postedLines as $pl) {
             $qty = BcMath::str($pl->issued_quantity);
             if (BcMath::comp($qty, '0') > 0) {
@@ -751,21 +749,21 @@ class StockViewQueryService
                     'offset' => BcMath::str($pl->offset_quantity ?? '0'),
                     'quantity' => $qty,
                 ];
-                $explicitSum = BcMath::add($explicitSum, $qty);
             }
         }
 
-        foreach ([...$indexedIntervals, ...($lot->replacement_consumed_ranges ?? [])] as $ri) {
-            $intervals[] = $ri;
-            $explicitSum = BcMath::add($explicitSum, $ri['quantity']);
-        }
-
-        $unindexedConsumed = BcMath::sub($totalConsumed, $explicitSum);
-        if (BcMath::comp($unindexedConsumed, '0') > 0) {
-            $intervals[] = [
-                'offset' => BcMath::str('0'),
-                'quantity' => $unindexedConsumed,
-            ];
+        $intervals = [...$intervals, ...$indexedIntervals, ...($lot->replacement_consumed_ranges ?? [])];
+        $unindexedConsumed = BcMath::sub($totalConsumed, BcMath::intervalUnionLength($intervals));
+        if (BcMath::isPositive($unindexedConsumed)) {
+            $uncovered = BcMath::subtractIntervals([['offset' => '0', 'quantity' => $basisTotal]], $intervals);
+            foreach ($uncovered as $range) {
+                $take = BcMath::min($unindexedConsumed, $range['quantity']);
+                $intervals[] = ['offset' => $range['offset'], 'quantity' => $take];
+                $unindexedConsumed = BcMath::sub($unindexedConsumed, $take);
+                if (! BcMath::isPositive($unindexedConsumed)) {
+                    break;
+                }
+            }
         }
 
         return [

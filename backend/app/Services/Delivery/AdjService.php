@@ -163,7 +163,6 @@ final class AdjService
                 $selectors['cursor'] ?? null,
                 $items,
                 $maxVer,
-                snapshotContext: ['return_window_days' => $windowDays],
                 filterMismatchIsStale: true,
             )->header('Cache-Control', 'no-store');
         });
@@ -981,7 +980,7 @@ final class AdjService
                 $selectors['cursor'] ?? null,
                 $records,
                 max(1, (int) $adj->version),
-                snapshotContext: ['adj_id' => $adj->id],
+                filterMismatchIsStale: true,
             )->header('Cache-Control', 'no-store');
         });
     }
@@ -1549,6 +1548,7 @@ final class AdjService
                 $selectors['cursor'] ?? null,
                 $candidates,
                 $maxVer,
+                snapshotContext: ['return_window_days' => $windowDays],
                 filterMismatchIsStale: true,
             )->header('Cache-Control', 'no-store');
         });
