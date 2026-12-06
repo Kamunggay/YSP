@@ -43,6 +43,24 @@ final class BoothReconciliationReadService
         )['row'];
     }
 
+    /** @return list<array<string, mixed>> */
+    public function lockSalesForCashRefund(Booth $booth): array
+    {
+        return $this->defaultSource->sales($booth->chapter_id, $booth->id, lock: true);
+    }
+
+    /** @param list<array<string, mixed>> $sales */
+    public function salesCashStillDueForRefund(Booth $booth, array $sales): string
+    {
+        return $this->computeCashReconciliation(
+            $sales,
+            [],
+            $this->defaultSource->remittances($booth->chapter_id, $booth->id, lock: true),
+            $this->defaultSource->boothFinancialResolutions($booth->chapter_id, $booth->id, lock: true),
+            null,
+        )['sales_cash_still_due_php'];
+    }
+
     /**
      * @return array{row: array<string, mixed>, period_executed_refunds_php: string}
      */

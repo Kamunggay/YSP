@@ -98,12 +98,7 @@ final class FinancialResolutionService
                 $maxVer = max($maxVer, (int) ($so?->version ?? 1));
 
                 if ($search !== null) {
-                    $hay = strtolower(implode(' ', array_filter([
-                        $soRef,
-                        is_string($buyerLabel) ? $buyerLabel : '',
-                        $ob->kind,
-                        $ob->reason,
-                    ])));
+                    $hay = strtolower($soRef.' '.(is_string($buyerLabel) ? $buyerLabel : ''));
                     if (! str_contains($hay, $search)) {
                         continue;
                     }
@@ -188,6 +183,11 @@ final class FinancialResolutionService
                 if ($search !== null) {
                     $hay = strtolower(implode(' ', array_filter([
                         $res->refund_reference ?? '',
+                        $res->payment_json['official_receipt_reference'] ?? '',
+                        $res->source_kind,
+                        $res->adj_id,
+                        $res->obligation_id,
+                        $res->so_id,
                         $res->resolution_mode,
                         $res->reason,
                     ])));
@@ -497,7 +497,8 @@ final class FinancialResolutionService
                     'label' => 'Additional Payment '.($res->payment_json['official_receipt_reference'] ?? ''),
                 ];
             }
-            if ($res->obligation_id !== null) {
+            if ($res->obligation_id !== null
+                && FinancialResolutionObligation::where('chapter_id', $chapterId)->whereKey($res->obligation_id)->exists()) {
                 $records[] = ['kind' => 'financial_obligation', 'id' => $res->obligation_id, 'label' => 'Financial obligation'];
             }
             if ($authority->allows('supplier_followups.read') && Schema::hasTable('supplier_followups')) {
@@ -693,11 +694,11 @@ final class FinancialResolutionService
             if ($lockBoothId !== null && preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $lockBoothId) === 1) {
                 $booth = Booth::where('chapter_id', $chapterId)->whereKey($lockBoothId)->lockForUpdate()->first();
             }
-            $boothCash = ($raw['disbursement_source'] ?? null) === 'booth_cash' && $booth !== null
-                ? $this->boothRecon->projectBooth($booth, lock: true)['cash_reconciliation']['sales_cash_still_due_php']
-                : null;
             $adjRef = $resMeta->adj_id !== null ? Adj::where('chapter_id', $chapterId)->whereKey($resMeta->adj_id)->first() : null;
             $sourceSale = $this->lockClaimSource($chapterId, $adjRef);
+            $boothSales = ($raw['disbursement_source'] ?? null) === 'booth_cash' && $booth !== null
+                ? $this->boothRecon->lockSalesForCashRefund($booth)
+                : [];
             $adj = $resMeta->adj_id !== null
                 ? Adj::where('chapter_id', $chapterId)->whereKey($resMeta->adj_id)->lockForUpdate()->first()
                 : null;
@@ -716,11 +717,11 @@ final class FinancialResolutionService
                 throw BoothSupport::conflict('invalid_transition', 'Use collectUnequalExchangePayment for additional_payment_collection.');
             }
             if ($res->resolution_mode === 'refund_disbursement') {
-                return $this->executeRefund($authority, $res, $adj, $booth, $sourceSale, $boothCash, $actor->id, $raw, $scope, $fingerprint);
+                return $this->executeRefund($authority, $res, $adj, $booth, $sourceSale, $boothSales, $actor->id, $raw, $scope, $fingerprint);
             }
 
             return $this->executeCreditReapplication($authority, $res, $actor->id, $raw, $scope, $fingerprint);
-        });
+        }, attempts: 3);
     }
 
     public function collectAdditionalPayment(Request $request, string $chapterId, string $resolutionId): JsonResponse
@@ -816,6 +817,9 @@ final class FinancialResolutionService
                 $accountSnap = SalesFinancePolicyResolver::accountSnapshot($cashAccount);
             }
 
+            $so = $res->so_id !== null
+                ? SalesOrder::where('chapter_id', $chapterId)->whereKey($res->so_id)->lockForUpdate()->firstOrFail()
+                : null;
             $now = now('UTC');
             $paymentId = (string) Str::uuid();
             if ($channel === 'gcash') {
@@ -833,9 +837,12 @@ final class FinancialResolutionService
                 }
             }
 
-            $so = $res->so_id !== null
-                ? SalesOrder::where('chapter_id', $chapterId)->whereKey($res->so_id)->lockForUpdate()->firstOrFail()
-                : null;
+            $followups = is_array($adj->followups_json) ? $adj->followups_json : [];
+            $followups['financial_pending'] = false;
+            $adj->followups_json = $followups;
+            $adj->version += 1;
+            $this->closureRecompute->recomputeAdj($adj);
+
             $orRef = $this->sequences->nextReference($chapterId, 'OR', requireApprovedPolicy: true)['reference'];
             $actorJson = BuyerResource::actor($actor, $actor->id);
             Payment::create([
@@ -871,7 +878,9 @@ final class FinancialResolutionService
                 'verified_by_json' => $actorJson,
                 'verified_at' => $now,
             ]);
-            $this->outbox->recordIntent('stage3.payment.changed.v1', $chapterId, $paymentId, 1, 1, committedAt: $now);
+            if ($so !== null) {
+                $this->outbox->recordIntent('stage3.payment.changed.v1', $chapterId, $paymentId, 1, 1, committedAt: $now);
+            }
 
             $res->status = 'executed';
             $res->executed_by = $actor->id;
@@ -883,12 +892,6 @@ final class FinancialResolutionService
             ];
             $res->version += 1;
             $res->save();
-
-            $followups = is_array($adj->followups_json) ? $adj->followups_json : [];
-            $followups['financial_pending'] = false;
-            $adj->followups_json = $followups;
-            $adj->version += 1;
-            $this->closureRecompute->recomputeAdj($adj);
 
             $policy = $this->effectiveOperationalPolicyRules($chapterId);
             AdjSupport::recordHistory($adj, 'collectUnequalExchangePayment', $actor->id, $now, null, $this->historyRead, $authority, $policy);
@@ -907,7 +910,7 @@ final class FinancialResolutionService
             $this->outbox->recordIntent('stage4.financial-resolution.changed.v1', $chapterId, $res->id, (int) $res->version, (int) $res->material_version, committedAt: $now);
 
             return BoothSupport::createdOrOk($serialized, 200);
-        });
+        }, attempts: 3);
     }
 
     private function requireCurrentClaimSource(?Adj $adj, ?Adj $snapshot): void
@@ -929,13 +932,14 @@ final class FinancialResolutionService
         return null;
     }
 
+    /** @param list<array<string, mixed>> $boothSales */
     private function executeRefund(
         ChapterAuthority $authority,
         FinancialResolution $res,
         ?Adj $adj,
         ?Booth $booth,
         ?BoothSale $sourceSale,
-        ?string $boothCash,
+        array $boothSales,
         string $actorId,
         array $raw,
         array $scope,
@@ -1000,7 +1004,8 @@ final class FinancialResolutionService
             if (BcMath::comp($amountPhp, $maxRefund, 2) > 0) {
                 throw BoothSupport::conflict('invalid_transition', 'Refund amount exceeds policy max_booth_cash_refund_php ceiling.');
             }
-            if (BcMath::comp($amountPhp, Stage4Value::php($boothCash ?? '0.00'), 2) > 0) {
+            $boothCash = $this->boothRecon->salesCashStillDueForRefund($booth, $boothSales);
+            if (BcMath::comp($amountPhp, $boothCash, 2) > 0) {
                 throw BoothSupport::conflict('invalid_transition', 'Refund amount exceeds open booth sales cash.');
             }
         }
@@ -1020,6 +1025,22 @@ final class FinancialResolutionService
             SalesOrder::where('chapter_id', $chapterId)->whereKey($res->so_id)->lockForUpdate()->firstOrFail();
         }
 
+        $res->status = 'executed';
+        $res->executed_by = $actorId;
+        $res->executed_at = $now;
+        $res->disbursement_source = $source;
+        if ($obligation !== null) {
+            $res->save();
+            $this->closureRecompute->recomputeObligation($obligation, $now);
+        }
+        if ($adj !== null) {
+            $followups = is_array($adj->followups_json) ? $adj->followups_json : [];
+            $followups['financial_pending'] = false;
+            $adj->followups_json = $followups;
+            $adj->version += 1;
+            $this->closureRecompute->recomputeAdj($adj);
+        }
+
         $verifiedProof = $this->evidence->verifyCurrentBytes(
             $chapterId,
             $proofBytes,
@@ -1034,11 +1055,7 @@ final class FinancialResolutionService
 
         $rfndRef = $this->sequences->nextReference($chapterId, 'RFND', requireApprovedPolicy: true)['reference'];
 
-        $res->status = 'executed';
-        $res->executed_by = $actorId;
-        $res->executed_at = $now;
         $res->refund_reference = $rfndRef;
-        $res->disbursement_source = $source;
         $res->evidence_version_id = $verifiedProof['version_id'];
         $res->refund_json = [
             'material' => $material,
@@ -1060,18 +1077,9 @@ final class FinancialResolutionService
         }
 
         if ($adj !== null) {
-            $followups = is_array($adj->followups_json) ? $adj->followups_json : [];
-            $followups['financial_pending'] = false;
-            $adj->followups_json = $followups;
-            $adj->version += 1;
-            $this->closureRecompute->recomputeAdj($adj);
             $opPolicy = $this->effectiveOperationalPolicyRules($chapterId);
             AdjSupport::recordHistory($adj, 'executeFinancialResolution', $actorId, $now, null, $this->historyRead, $authority, $opPolicy);
             $this->outbox->recordIntent('stage4.adj.changed.v1', $chapterId, $adj->id, (int) $adj->version, (int) $adj->material_version, committedAt: $now);
-        }
-
-        if ($obligation !== null) {
-            $this->closureRecompute->recomputeObligation($obligation, $now);
         }
 
         foreach ($coverageResult['touched_payment_ids'] as $pid) {
@@ -1304,7 +1312,7 @@ final class FinancialResolutionService
             ->lockForUpdate()
             ->get();
 
-        $sourceAllocations = $allocations->where('so_id', $soId)->sortBy([['allocated_at', 'asc'], ['id', 'asc']]);
+        $sourceAllocations = $allocations->where('so_id', $soId)->filter(fn ($allocation) => BcMath::isPositive($allocation->unconsumed_release_coverage_php))->sortBy([['allocated_at', 'asc'], ['id', 'asc']]);
         $totalUnconsumed = '0.00';
         foreach ($sourceAllocations as $a) {
             $totalUnconsumed = BcMath::add($totalUnconsumed, Stage4Value::php($a->unconsumed_release_coverage_php), 2);
@@ -1317,16 +1325,19 @@ final class FinancialResolutionService
 
         $releaseReturnPool = '0.00';
         if ($sourceTrack === 'track1') {
-            $priorRefunds = Stage4Value::php(PaymentRefundAdjustment::where('chapter_id', $chapterId)
+            $priorRefunds = PaymentRefundAdjustment::where('chapter_id', $chapterId)
                 ->whereIn('payment_id', $payments->modelKeys())
                 ->whereNull('booth_sale_id')
                 ->lockForUpdate()
-                ->sum('adjusted_amount_php'));
+                ->get(['allocation_id', 'adjusted_amount_php', 'unallocated_credit_reduction_php']);
             $receiptTotal = '0.00';
             foreach ($payments as $payment) {
                 $receiptTotal = BcMath::add($receiptTotal, Stage4Value::php($payment->amount_php), 2);
             }
-            $netReceiptTotal = BcMath::sub($receiptTotal, $priorRefunds, 2);
+            $netReceiptTotal = $receiptTotal;
+            foreach ($priorRefunds as $adjustment) {
+                $netReceiptTotal = BcMath::sub($netReceiptTotal, $adjustment->adjusted_amount_php, 2);
+            }
             foreach ($allocations->where('so_id', '!=', $soId) as $allocation) {
                 $netReceiptTotal = BcMath::sub($netReceiptTotal, Stage4Value::php($allocation->unconsumed_release_coverage_php), 2);
                 $netReceiptTotal = BcMath::sub($netReceiptTotal, Stage4Value::php($allocation->consumed_release_coverage_php), 2);
@@ -1334,7 +1345,15 @@ final class FinancialResolutionService
             if (BcMath::comp($amountPhp, $netReceiptTotal, 2) > 0) {
                 throw BoothSupport::conflict('refund_exceeds_unconsumed_credit', 'Refund amount exceeds remaining receipt value.');
             }
-            $releaseReturnPool = BcMath::max('0.00', BcMath::sub($netReceiptTotal, $totalUnconsumed, 2));
+            $consumedCoverage = '0.00';
+            foreach ($allocations->where('so_id', $soId) as $allocation) {
+                $consumedCoverage = BcMath::add($consumedCoverage, $allocation->consumed_release_coverage_php, 2);
+            }
+            foreach ($priorRefunds->whereNull('allocation_id') as $adjustment) {
+                $consumedRefund = BcMath::sub($adjustment->adjusted_amount_php, $adjustment->unallocated_credit_reduction_php, 2);
+                $consumedCoverage = BcMath::sub($consumedCoverage, $consumedRefund, 2);
+            }
+            $releaseReturnPool = BcMath::max('0.00', $consumedCoverage, 2);
         }
 
         if (BcMath::comp($amountPhp, BcMath::add($totalUnconsumed, $releaseReturnPool, 2), 2) > 0) {

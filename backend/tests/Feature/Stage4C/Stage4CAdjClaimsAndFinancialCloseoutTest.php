@@ -781,6 +781,11 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $existingReference->delete();
         $collect = $collectPayment()->assertOk()->assertJsonPath('data.status', 'executed');
         $this->assertStringStartsWith('CEBOR-', $collect->json('data.payment.official_receipt_reference'));
+        $payment = Payment::findOrFail($collect->json('data.payment.official_receipt_id'));
+        $this->assertDatabaseHas('verified_payment_references', [
+            'payment_id' => $payment->id, 'payment_account_id' => $this->gcashAccountId,
+            'channel_transaction_reference' => $collection['channel_transaction_reference'],
+        ]);
 
         $prep = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/prepare", [
             'expected_version' => $version + 1,
@@ -874,6 +879,10 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'adj_id' => null, 'obligation_id' => $ob->id, 'repf_id' => $repf->id, 'po_id' => $po->id,
             'status' => 'resolved', 'prepared_by' => $this->headId, 'updated_at' => now('UTC'),
         ]);
+        $this->asBrowserOfficer($this->headId)->get("{$base}/financial-resolutions/{$resId}/related")
+            ->assertOk()->assertJsonFragment(['kind' => 'supplier_followup', 'id' => $followupId]);
+        $this->asBrowserOfficer($this->financeId)->get("{$base}/financial-resolutions/{$resId}/related")
+            ->assertOk()->assertJsonMissing(['kind' => 'supplier_followup', 'id' => $followupId]);
         $recompute = fn () => DB::transaction(fn () => app(Stage4ClosureRecomputeService::class)->recomputeObligation($ob->fresh()));
         $recompute();
         $this->assertTrue((bool) $ob->fresh()->blocks_so_closure);

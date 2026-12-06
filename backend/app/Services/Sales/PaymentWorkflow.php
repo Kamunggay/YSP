@@ -166,6 +166,7 @@ final class PaymentWorkflow
         $query = Payment::where('chapter_id', $chapterId)
             ->whereNotNull('so_id')
             ->with(['allocations'])
+            ->withSum('refundAdjustments as refunded_unallocated_credit', 'unallocated_credit_reduction_php')
             ->orderByDesc('submitted_at')
             ->orderBy('id');
 
@@ -354,7 +355,10 @@ final class PaymentWorkflow
 
         $so = SalesOrder::where('chapter_id', $chapterId)
             ->whereKey($soUuid)
-            ->with(['lines', 'salesInvoice', 'payments.allocations', 'financialResolutionObligations'])
+            ->with([
+                'lines', 'salesInvoice', 'payments.allocations', 'financialResolutionObligations',
+                'payments' => fn ($query) => $query->withSum('refundAdjustments as refunded_unallocated_credit', 'unallocated_credit_reduction_php'),
+            ])
             ->sharedLock()
             ->first();
 
@@ -385,14 +389,15 @@ final class PaymentWorkflow
         foreach ($verifiedPayments as $vp) {
             $verifiedTotal = BcMath::add($verifiedTotal, (string) $vp->amount_php);
             $allocatedTotal = BcMath::add($allocatedTotal, (string) $vp->allocated_total_php);
-            $unallocatedTotal = BcMath::add($unallocatedTotal, $vp->availableUnallocatedCredit());
+            $unallocated = $vp->availableUnallocatedCredit();
+            $unallocatedTotal = BcMath::add($unallocatedTotal, $unallocated);
             $verifiedReceipts[] = [
                 'payment_id' => $vp->id,
                 'or_reference' => $vp->or_reference,
                 'channel' => $vp->channel,
                 'amount_php' => BcMath::format((string) $vp->amount_php, 2),
                 'allocated_amount_php' => BcMath::format((string) $vp->allocated_total_php, 2),
-                'unallocated_amount_php' => BcMath::format($vp->availableUnallocatedCredit(), 2),
+                'unallocated_amount_php' => $unallocated,
                 'actual_received_at' => $vp->actual_received_at->utc()->format('Y-m-d\TH:i:s.u\Z'),
                 'independent_reconciliation_required' => (bool) $vp->independent_reconciliation_required,
             ];
@@ -1234,14 +1239,6 @@ final class PaymentWorkflow
                     ->with(['allocations'])
                     ->lockForUpdate()
                     ->firstOrFail();
-                $allVerifiedSoAllocs = PaymentCreditAllocation::where('chapter_id', $chapterId)
-                    ->where('so_id', $payment->so_id)
-                    ->whereHas('payment', fn ($q) => $q->where('status', 'verified'))
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get()
-                    ->groupBy('so_line_id');
-
                 $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($payment->so_id)->lockForUpdate()->firstOrFail();
                 $lines = SalesOrderLine::where('so_id', $so->id)
                     ->orderBy('id')
@@ -1253,6 +1250,14 @@ final class PaymentWorkflow
                     ->lockForUpdate()
                     ->get()
                     ->groupBy('so_line_id');
+                $allVerifiedSoAllocs = PaymentCreditAllocation::where('chapter_id', $chapterId)
+                    ->where('so_id', $so->id)
+                    ->whereHas('payment', fn ($q) => $q->where('status', 'verified'))
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->groupBy('so_line_id');
+
                 $current = PaymentResource::serialize($payment, $authority);
 
                 if ((int) $payment->version !== (int) $input['expected_version']) {
@@ -1442,7 +1447,7 @@ final class PaymentWorkflow
                 }
 
                 $newAllocated = BcMath::format(BcMath::add((string) $payment->allocated_total_php, $reqTotal), 2);
-                $newUnallocated = BcMath::format(BcMath::max('0.00', BcMath::sub((string) $payment->amount_php, $newAllocated)), 2);
+                $newUnallocated = BcMath::format(BcMath::max('0.00', BcMath::sub((string) $payment->unallocated_credit_php, $reqTotal)), 2);
                 $newVer = (int) $payment->version + 1;
                 $newMatVer = (int) $payment->material_version + 1;
 
