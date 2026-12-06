@@ -239,6 +239,8 @@ class CombinedBackendMergeVerificationTest extends TestCase
         'POST /api/v1/chapters/{}/adjs/{}/revise',
         'POST /api/v1/chapters/{}/adjs/{}/cancel',
         'POST /api/v1/chapters/{}/adjs/{}/post',
+        'GET /api/v1/chapters/{}/reports/booths',
+        'GET /api/v1/chapters/{}/reports/booths/print',
     ];
 
     private string $origin = 'https://merge.example.invalid';

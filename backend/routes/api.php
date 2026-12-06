@@ -10,6 +10,7 @@ use App\Http\Controllers\BoothController;
 use App\Http\Controllers\BoothCountController;
 use App\Http\Controllers\BoothOperationController;
 use App\Http\Controllers\BoothQueryController;
+use App\Http\Controllers\BoothReportController;
 use App\Http\Controllers\BoothReturnController;
 use App\Http\Controllers\BoothSaleController;
 use App\Http\Controllers\BrowserSessionController;
@@ -487,6 +488,8 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,repeatable_read', 'stage-one.chapter')->group(function () {
     Route::get('/reports/finance', [FinanceReportController::class, 'show'])->middleware('stage-one.action:reports.finance.read');
     Route::get('/reports/finance/print', [FinanceReportController::class, 'print'])->middleware('stage-one.action:reports.finance.read');
+    Route::get('/reports/booths', [BoothReportController::class, 'show'])->middleware('stage-one.action:reports.booths.read');
+    Route::get('/reports/booths/print', [BoothReportController::class, 'print'])->middleware('stage-one.action:reports.booths.read');
 });
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
