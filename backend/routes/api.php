@@ -5,6 +5,7 @@ use App\Http\Controllers\AdjController;
 use App\Http\Controllers\AdjOperationController;
 use App\Http\Controllers\BackorderCostController;
 use App\Http\Controllers\BoothCheckoutController;
+use App\Http\Controllers\BoothCloseoutController;
 use App\Http\Controllers\BoothController;
 use App\Http\Controllers\BoothCountController;
 use App\Http\Controllers\BoothOperationController;
@@ -473,6 +474,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/booths/{booth_id}/counts', [BoothCountController::class, 'index'])->middleware('stage-one.action:booth_counts.read');
     Route::get('/booths/{booth_id}/returns', [BoothReturnController::class, 'index'])->middleware('stage-one.action:booth_returns.read');
     Route::get('/booths/{booth_id}/returns/{return_id}/print', [BoothReturnController::class, 'print'])->middleware('stage-one.action:booth_returns.read');
+    Route::get('/booths/{booth_id}/remittances', [BoothCloseoutController::class, 'listRemittances'])->middleware('stage-one.action:booth_remittances.read');
     Route::get('/adjs', [AdjController::class, 'index'])->middleware('stage-one.action:adjs.read');
     Route::get('/adjs/{adj_id}', [AdjController::class, 'show'])->middleware('stage-one.action:adjs.read');
     Route::get('/adjs/{adj_id}/history', [AdjController::class, 'history'])->middleware('stage-one.action:adjs.read');
@@ -531,6 +533,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/booths/{booth_id}/returns/{return_id}/acknowledgments', [BoothReturnController::class, 'acknowledge'])->name('matchBoothReturnAcknowledgment')->middleware('stage-one.action:booth_returns.acknowledge');
     Route::post('/booths/{booth_id}/returns/{return_id}/post', [BoothReturnController::class, 'post'])->name('postBoothReturn')->middleware('stage-one.action:booth_returns.post');
     Route::post('/booths/{booth_id}/returns/{return_id}/cancel', [BoothReturnController::class, 'cancel'])->name('cancelBoothReturn')->middleware('stage-one.action:booth_returns.prepare');
+    Route::post('/booths/{booth_id}/remittances', [BoothCloseoutController::class, 'recordRemittance'])->name('recordBoothRemittance')->middleware('stage-one.action:booth_remittances.manage|booth_remittances.independent_verify');
+    Route::post('/booths/{booth_id}/closeout-review', [BoothCloseoutController::class, 'recordCloseoutReview'])->name('recordBoothCloseoutReview')->middleware('stage-one.action:booth_remittances.review');
+    Route::post('/booths/{booth_id}/close', [BoothCloseoutController::class, 'close'])->name('closeBooth')->middleware('stage-one.action:booths.close');
     Route::post('/adjs', [AdjController::class, 'store'])->name('createAdj')->middleware('stage-one.action:adjs.manage');
     Route::put('/adjs/{adj_id}', [AdjController::class, 'replace'])->name('replaceAdj')->middleware('stage-one.action:adjs.manage');
     Route::post('/adjs/{adj_id}/submit', [AdjController::class, 'submit'])->name('submitAdj')->middleware('stage-one.action:adjs.manage');
