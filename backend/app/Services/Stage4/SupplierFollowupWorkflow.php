@@ -98,9 +98,17 @@ final class SupplierFollowupWorkflow
                     ]);
                     if ($adj !== null && ! ($adj->followups_json['supplier_pending'] ?? false)) {
                         $adj->followups_json = array_replace($adj->followups_json, ['supplier_pending' => true]);
+                        $previous = $adj->histories()->where('chapter_id', $chapter)
+                            ->where('version', $adj->version)->first()?->snapshot_json;
                         $adj->version++;
                         $adj->save();
-                        AdjSupport::recordHistory($adj, self::CREATE, $actor, $now, $input['reason'], $this->adjHistory);
+                        if ($previous !== null) {
+                            $previous['version'] = $adj->version;
+                            $previous['updated_at'] = BoothSupport::formatUtc($adj->updated_at);
+                            $previous['followups']['supplier_pending'] = true;
+                        }
+                        AdjSupport::recordHistory($adj, self::CREATE, $actor, $now, $input['reason'],
+                            $this->adjHistory, snapshot: $previous);
                         $this->outbox->recordIntent('stage4.adj.changed.v1', $chapter, $adj->id, (int) $adj->version, (int) $adj->material_version, committedAt: $now);
                     }
                 } else {

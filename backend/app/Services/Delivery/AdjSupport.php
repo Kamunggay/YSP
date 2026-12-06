@@ -130,6 +130,7 @@ final class AdjSupport
         AdjAndFinanceHistoryReadService $historyRead,
         ?ChapterAuthority $authority = null,
         array $adjOperationalPolicy = [],
+        ?array $snapshot = null,
     ): void {
         AdjHistory::create([
             'id' => (string) Str::uuid(),
@@ -142,7 +143,7 @@ final class AdjSupport
             'version' => (int) $adj->version,
             'material_version' => (int) $adj->material_version,
             'status' => $adj->status,
-            'snapshot_json' => self::serializeAdj($adj, $historyRead, $authority, $adjOperationalPolicy),
+            'snapshot_json' => $snapshot ?? self::serializeAdj($adj, $historyRead, $authority, $adjOperationalPolicy),
         ]);
     }
 }

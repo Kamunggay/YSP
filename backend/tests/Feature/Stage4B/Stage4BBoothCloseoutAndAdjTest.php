@@ -1377,11 +1377,21 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
     {
         $actor = $this->seedOfficer($this->chapterId, ['PURCHASING'], 'Purchaser');
         $adj = Adj::create([
-            'chapter_id' => $this->chapterId, 'adj_kind' => 'booth_damage', 'reference_number' => 'CEBADJ-2026-000987',
+            'chapter_id' => $this->chapterId, 'adj_kind' => 'claim_return_refund', 'reference_number' => 'CEBADJ-2026-000987',
             'status' => 'posted_pending_followup', 'prepared_by' => $this->headId,
             'affected_custodian_user_ids_json' => [], 'source_json' => [], 'lines_json' => [],
             'reason' => 'Damaged event merchandise', 'movement_ids_json' => [], 'followups_json' => ['quarantine_pending' => true],
             'posted_at' => now('UTC'), 'posted_by' => $this->headId,
+        ]);
+        $postedSnapshot = [
+            'id' => $adj->id, 'version' => 1,
+            'source' => ['source_track' => 'track1', 'official_receipt_id' => (string) Str::uuid()],
+            'followups' => ['quarantine_pending' => true, 'supplier_pending' => false],
+        ];
+        $adj->histories()->create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'operation_name' => 'postAdj',
+            'actor_user_id' => $this->headId, 'occurred_at' => $adj->posted_at, 'version' => 1, 'material_version' => 1,
+            'status' => $adj->status, 'snapshot_json' => $postedSnapshot,
         ]);
         $lot = InventoryLot::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
@@ -1404,9 +1414,10 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
         $this->assertTrue($adj->refresh()->followups_json['supplier_pending']);
         $this->asBrowserOfficer($this->headId)->get("$base/adjs/{$adj->id}/versions/{$adj->version}")
-            ->assertOk()->assertJsonPath('data.followups.supplier_pending', true);
+            ->assertOk()->assertJsonPath('data.followups.supplier_pending', true)
+            ->assertJsonPath('data.source', $postedSnapshot['source']);
         $this->asBrowserOfficer($this->headId)->get("$base/adjs/{$adj->id}/history")
-            ->assertOk()->assertJsonCount(0, 'data');
+            ->assertOk()->assertJsonCount(1, 'data');
         $list = $this->asBrowserOfficer($actor)->get("$register?q=987&kind=defective_return_claim&adj_id={$adj->id}")
             ->assertOk()->assertJsonPath('data.0.id', $id);
         $this->assertSupplierContract($list, 'get', '', 'SupplierFollowup');
