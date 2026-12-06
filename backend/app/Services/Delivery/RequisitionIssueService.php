@@ -79,6 +79,13 @@ class RequisitionIssueService
                 ->first();
 
             if ($rf) {
+                if (strtolower((string) ($rf->purpose ?: 'internal_use')) === 'booth_checkout') {
+                    throw new ContractException(409, 'state_conflict', 'Booth checkout RFs must be fulfilled through signed booth checkout instead of ordinary actual issue.', [
+                        'failed_intent_committed' => false,
+                        'current' => null,
+                        'setup_blockers' => [],
+                    ]);
+                }
                 InternalRfLine::where('rf_id', $rf->id)->orderBy('id')->lockForUpdate()->get();
             }
 
@@ -93,14 +100,6 @@ class RequisitionIssueService
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
-
-            if ($rf && strtolower((string) $rf->purpose) === 'booth_checkout') {
-                throw new ContractException(409, 'invalid_transition', 'Booth checkout RFs must be fulfilled through booth checkout rather than actual issue.', [
-                    'failed_intent_committed' => false,
-                    'current' => $this->formatIssue($lockedIssue),
-                    'setup_blockers' => [],
-                ]);
-            }
 
             if ($lockedIssue->status === 'posted') {
                 throw new ContractException(409, 'already_posted', 'Actual issue is already posted.', [

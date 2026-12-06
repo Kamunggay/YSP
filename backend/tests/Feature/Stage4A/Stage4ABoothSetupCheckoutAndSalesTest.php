@@ -340,7 +340,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
                 ]],
             ])
             ->assertStatus(409)
-            ->assertJsonPath('error.code', 'invalid_transition');
+            ->assertJsonPath('error.code', 'state_conflict');
     }
 
     public function test_signed_checkout_float_live_sale_manual_or_recovery_and_outbox(): void
@@ -953,7 +953,7 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/actual-issues/{$issue->id}/post", ['expected_version' => 1])
             ->assertStatus(409)
-            ->assertJsonPath('error.code', 'invalid_transition');
+            ->assertJsonPath('error.code', 'state_conflict');
     }
 
     public function test_track1_so_handoff_cancel_checkout_and_multi_lot_scale_validation(): void

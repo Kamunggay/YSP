@@ -5,6 +5,7 @@ use App\Http\Controllers\BackorderCostController;
 use App\Http\Controllers\BoothCheckoutController;
 use App\Http\Controllers\BoothController;
 use App\Http\Controllers\BoothOperationController;
+use App\Http\Controllers\BoothQueryController;
 use App\Http\Controllers\BoothSaleController;
 use App\Http\Controllers\BrowserSessionController;
 use App\Http\Controllers\BuyerController;
@@ -78,6 +79,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/candidates/events', [CandidateListController::class, 'events'])->middleware('stage-one.action:candidates.read');
     Route::get('/candidates/buyers', [CandidateListController::class, 'buyers'])->middleware('stage-one.action:buyers.read');
     Route::get('/replenishment/needs', [Stage2InventoryQueryController::class, 'listReplenishmentNeeds'])->middleware('stage-one.action:replenishment.read');
+    Route::get('/booths/{booth_id}/eligible-stock', [BoothQueryController::class, 'eligibleStock'])->middleware('stage-one.action:booth_sales.read');
 });
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:evidence', 'stage-one.chapter')->name('paper-evidence.')->group(function () {

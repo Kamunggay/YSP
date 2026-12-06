@@ -22,6 +22,10 @@ use App\Services\Sales\Participants\ReserveSoStockParticipantInterface;
 use App\Services\Sales\Participants\VerifySoProcurementFundingGateParticipant;
 use App\Services\Sales\Participants\VerifySoProcurementFundingGateParticipantInterface;
 use App\Services\Sales\ProcessDueSoDeadlinesService;
+use App\Services\Stage4\BoothReconciliationDataSourceInterface;
+use App\Services\Stage4\DatabaseBoothReconciliationDataSource;
+use App\Services\Stage4\DatabaseStage4HistoryDataSource;
+use App\Services\Stage4\Stage4HistoryDataSourceInterface;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -41,6 +45,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(ProcessDueSoDeadlinesParticipantInterface::class, ProcessDueSoDeadlinesService::class);
         $this->app->bind(VerifySoProcurementFundingGateParticipantInterface::class, VerifySoProcurementFundingGateParticipant::class);
         $this->app->bind(CheckAndConsumeReleaseCoverageParticipantInterface::class, CheckAndConsumeReleaseCoverageParticipant::class);
+        $this->app->bind(BoothReconciliationDataSourceInterface::class, DatabaseBoothReconciliationDataSource::class);
+        $this->app->bind(Stage4HistoryDataSourceInterface::class, DatabaseStage4HistoryDataSource::class);
     }
 
     /**

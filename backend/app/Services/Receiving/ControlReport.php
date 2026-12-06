@@ -15,7 +15,10 @@ use App\Models\ReceivingReport;
 use App\Models\Repf;
 use App\Models\Stage2RecordHistory;
 use App\Models\User;
+use App\Services\Authority\ChapterAuthority;
+use App\Services\Inventory\AdjAndFinanceHistoryReadService;
 use App\Services\Shared\Stage2ReportRecords as Records;
+use App\Services\Stage4\Stage4HistoryDataSourceInterface;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -279,5 +282,27 @@ final class ControlReport
             'occurred_at' => RepfResource::instant($row->recorded_at),
             'reason' => $row->reason === null ? null : mb_substr(mb_trim($row->reason), 0, 500),
         ];
+    }
+
+    /**
+     * Supply Stage 4 Control report additions (ADJs, GOV-06 slots, booth physical counts,
+     * supplier follow-ups, and locked opening IPC count history) through ControlReport.
+     *
+     * @return array<string, mixed>
+     */
+    public function buildStage4Additions(
+        string $chapterId,
+        array $filters,
+        CarbonImmutable $now,
+        ?Stage4HistoryDataSourceInterface $historySource = null,
+        ?ChapterAuthority $authority = null,
+    ): array {
+        return app(AdjAndFinanceHistoryReadService::class)->projectControlReportAdditions(
+            $chapterId,
+            $filters,
+            $now,
+            $historySource,
+            $authority,
+        );
     }
 }

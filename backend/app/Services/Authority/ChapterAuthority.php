@@ -3,6 +3,7 @@
 namespace App\Services\Authority;
 
 use App\Exceptions\ContractException;
+use App\Models\Booth;
 use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DutyGrant;
@@ -126,6 +127,13 @@ final class ChapterAuthority
         'booth_manual_or.manage' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE'],
         'booth_manual_or.reconcile' => ['FINANCE', 'INDEPENDENT_REVIEWER'],
         'booth_manual_or.record_sale' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE'],
+        'booth_counts.read' => ['INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'FINANCE'],
+        'booth_returns.read' => ['INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'FINANCE', 'BOOTH_CUSTODIAN'],
+        'adjs.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'BOOTH_CUSTODIAN', 'INDEPENDENT_REVIEWER'],
+        'adjs.manage' => ['SALES_OFFICER', 'INVENTORY', 'BOOTH_CUSTODIAN'],
+        'financial_resolutions.read' => ['FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'supplier_followups.read' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'reports.booths.read' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
     ];
 
@@ -507,6 +515,39 @@ final class ChapterAuthority
             $limit = $grant->scope['limit_php'] ?? null;
 
             return $amount === null || $limit === null || BigDecimal::of($amount)->compareTo($limit) <= 0;
+        });
+    }
+
+    public function canReadBooth(Booth $booth, string $action = 'booths.read'): bool
+    {
+        if ($booth->chapter_id !== $this->chapter->id) {
+            return false;
+        }
+
+        $actionDuties = self::dutiesForAction($action);
+        if ($actionDuties === []) {
+            return false;
+        }
+
+        $userId = $this->membership->user_id;
+        $isCurrentAssignee = $booth->custodian_id === $userId
+            || $booth->cashier_id === $userId;
+        $isDraftStatus = in_array($booth->status, ['draft', 'returned_for_revision'], true);
+        $isDraftPreparer = $action === 'booths.read'
+            && $isDraftStatus
+            && $booth->prepared_by === $userId;
+
+        return $this->grants->contains(function (DutyGrant $grant) use ($actionDuties, $isCurrentAssignee, $isDraftStatus, $isDraftPreparer): bool {
+            if (! in_array($grant->duty_code, $actionDuties, true) || ! self::covers($grant, null)) {
+                return false;
+            }
+
+            if (in_array($grant->duty_code, ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER'], true)) {
+                return $isCurrentAssignee || $isDraftPreparer;
+            }
+
+            // Draft or returned booths remain private to assigned booth actors unless oversight is reviewing.
+            return ! $isDraftStatus || $isCurrentAssignee || $isDraftPreparer;
         });
     }
 

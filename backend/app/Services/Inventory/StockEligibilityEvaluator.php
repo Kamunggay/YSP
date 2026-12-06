@@ -98,8 +98,76 @@ final class StockEligibilityEvaluator
         ?CarbonInterface $neededAt = null,
         ?array $potentialUses = null,
     ): array {
+        return $this->projectForCustody(
+            expectedCustody: 'STOCKROOM',
+            lot: $lot,
+            consumed: $consumed,
+            holds: $holds,
+            reservations: $reservations,
+            legacyRestriction: $legacyRestriction,
+            at: $at,
+            use: $use,
+            rf: $rf,
+            requestingUnitId: $requestingUnitId,
+            eventId: $eventId,
+            neededAt: $neededAt,
+            potentialUses: $potentialUses,
+        );
+    }
+
+    /**
+     * Project sellable booth custody quantity for a booth event after excluding holds,
+     * pending return reservations, damaged/quarantined stock, and sale-ineligible restrictions.
+     *
+     * @param  list<array{offset: string, quantity: string}>  $consumed
+     * @param  list<array{offset: string, quantity: string}>  $holds
+     * @param  list<array{offset: string, quantity: string}>  $reservedForReturn
+     * @return array<string, mixed>
+     */
+    public function projectBoothLot(
+        InventoryLot $lot,
+        array $consumed,
+        array $holds,
+        array $reservedForReturn,
+        bool $legacyRestriction,
+        CarbonInterface $at,
+        string $eventId,
+    ): array {
+        return $this->projectForCustody(
+            expectedCustody: 'BOOTH',
+            lot: $lot,
+            consumed: $consumed,
+            holds: $holds,
+            reservations: $reservedForReturn,
+            legacyRestriction: $legacyRestriction,
+            at: $at,
+            use: 'sale',
+            rf: null,
+            requestingUnitId: null,
+            eventId: $eventId,
+            neededAt: null,
+            potentialUses: null,
+        );
+    }
+
+    private function projectForCustody(
+        string $expectedCustody,
+        InventoryLot $lot,
+        array $consumed,
+        array $holds,
+        array $reservations,
+        bool $legacyRestriction,
+        CarbonInterface $at,
+        ?string $use,
+        ?InternalRf $rf,
+        ?string $requestingUnitId,
+        ?string $eventId,
+        ?CarbonInterface $neededAt,
+        ?array $potentialUses,
+    ): array {
         $projection = [
             'usable_stockroom_on_hand' => BcMath::str('0'),
+            'usable_booth_on_hand' => BcMath::str('0'),
             'active_stock_hold_quantity' => BcMath::str('0'),
             'ineligible_restricted_quantity' => BcMath::str('0'),
             'uninterpreted_restricted_quantity' => BcMath::str('0'),
@@ -108,10 +176,14 @@ final class StockEligibilityEvaluator
             'restriction_state' => 'unrestricted',
             'free_intervals' => [],
         ];
-        if (strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
+        if (strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== $expectedCustody) {
             return $projection;
         }
-        $projection['usable_stockroom_on_hand'] = BcMath::str($lot->quantity_on_hand);
+        if ($expectedCustody === 'STOCKROOM') {
+            $projection['usable_stockroom_on_hand'] = BcMath::str($lot->quantity_on_hand);
+        } else {
+            $projection['usable_booth_on_hand'] = BcMath::str($lot->quantity_on_hand);
+        }
         $projection['active_stock_hold_quantity'] = BcMath::sub(
             $lot->quantity_on_hand,
             BcMath::intervalUnionLength($this->subtract(

@@ -6,6 +6,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
@@ -38,6 +39,30 @@ class Booth extends Model
             'financial_approval_json' => 'array',
             'closed_at' => 'immutable_datetime',
         ];
+    }
+
+    public function chapter(): BelongsTo
+    {
+        return $this->belongsTo(Chapter::class, 'chapter_id');
+    }
+
+    public function location(): BelongsTo
+    {
+        return $this->belongsTo(CatalogueLocation::class, 'location_id');
+    }
+
+    /**
+     * Confirm both operational and financial approvals exist on the current material version.
+     */
+    public function isDualApprovedAtCurrentVersion(): bool
+    {
+        $op = $this->operational_approval_json;
+        $fin = $this->financial_approval_json;
+
+        return is_array($op)
+            && is_array($fin)
+            && (int) ($op['material_version'] ?? 0) === $this->material_version
+            && (int) ($fin['material_version'] ?? 0) === $this->material_version;
     }
 
     public function histories(): HasMany
