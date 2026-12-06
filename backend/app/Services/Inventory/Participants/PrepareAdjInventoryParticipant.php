@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Inventory\Participants;
 
 use App\Models\Adj;
+use App\Models\AdjReplacementHandover;
 use App\Models\Booth;
 use App\Models\BoothSaleLine;
 use App\Models\CatalogueLocation;
@@ -14,10 +15,12 @@ use App\Models\InventoryLot;
 use App\Models\LotRestrictionAssignment;
 use App\Models\StockHold;
 use App\Models\StockHoldHistory;
+use App\Models\StockHoldRange;
 use App\Services\Delivery\AdjSupport;
 use App\Services\Delivery\BoothSupport;
 use App\Services\Inventory\InventoryReport;
 use App\Services\Inventory\PhysicalPostingService;
+use App\Services\Inventory\StockEligibilityEvaluator;
 use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
@@ -37,6 +40,7 @@ final class PrepareAdjInventoryParticipant
     public function __construct(
         private readonly PhysicalPostingService $postingService,
         private readonly StockViewQueryService $stockView,
+        private readonly StockEligibilityEvaluator $eligibility,
         private readonly InventoryReport $inventoryReport,
         private readonly DomainNotificationOutboxService $outbox,
     ) {}
@@ -884,5 +888,235 @@ final class PrepareAdjInventoryParticipant
         }
 
         return $snapshots;
+    }
+
+    /** @return array<string, mixed> */
+    public function postReplacementHandover(
+        Adj $adj,
+        AdjReplacementHandover $handover,
+        string $actorId,
+        CarbonInterface $now,
+    ): array {
+        if (DB::transactionLevel() < 1) {
+            throw new RuntimeException('prepareAdjInventory requires an active outer transaction.');
+        }
+
+        $chapterId = $adj->chapter_id;
+        $lines = array_values($handover->material_json['lines'] ?? []);
+        if ($lines === []) {
+            throw BoothSupport::conflict('invalid_transition', 'Replacement handover has no lines.');
+        }
+
+        $lotIds = array_values(array_unique(array_column($lines, 'stock_lot_id')));
+        sort($lotIds);
+        $variantIds = array_values(array_unique(array_column($lines, 'variant_id')));
+        sort($variantIds);
+
+        StockHold::where('chapter_id', $chapterId)->where('status', 'active')->orderBy('id')->lockForUpdate()->get();
+        $activeHoldRanges = StockHoldRange::where('chapter_id', $chapterId)
+            ->whereIn('lot_id', $lotIds)
+            ->whereHas('hold', fn ($q) => $q->where('status', 'active'))
+            ->get();
+        $lots = InventoryLot::where('chapter_id', $chapterId)
+            ->whereIn('id', $lotIds)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
+        $variants = CatalogueVariant::where('chapter_id', $chapterId)->whereIn('id', $variantIds)->get()->keyBy('id');
+
+        $observedAt = $now instanceof CarbonImmutable ? $now : CarbonImmutable::instance($now->toDateTime())->utc();
+        $ranges = $this->stockView->loadLotRanges($lots->values(), protectSales: true, lock: true, observedAt: $observedAt);
+
+        $postingMovements = [];
+        $usedPerLot = [];
+        foreach ($lines as $line) {
+            $lotId = (string) $line['stock_lot_id'];
+            $lot = $lots->get($lotId);
+            if (! $lot || $lot->variant_id !== $line['variant_id']
+                || strtoupper($lot->condition) !== 'USABLE'
+                || strtoupper($lot->custody) !== 'STOCKROOM') {
+                throw BoothSupport::conflict('reservation_ineligible', 'Replacement stock lot is not eligible USABLE STOCKROOM stock.');
+            }
+            $restrictionState = $this->eligibility->restrictionState($lot, $lot->restrictions_json, false, 'sale', $observedAt);
+            if (! in_array($restrictionState, ['unrestricted', 'bounded'], true)) {
+                throw BoothSupport::conflict('reservation_ineligible', 'Target stock lot is not sale-eligible under ADR 0004.');
+            }
+
+            $offset = (string) $line['offset_quantity'];
+            $qty = (string) $line['quantity'];
+            foreach ($activeHoldRanges->where('lot_id', $lot->id) as $hr) {
+                if (BcMath::intervalsOverlap($offset, $qty, $hr->offset_quantity, $hr->quantity)) {
+                    throw BoothSupport::conflict('stock_held', 'Target replacement interval is covered by an active stock hold.');
+                }
+            }
+
+            $scale = (int) ($variants->get($lot->variant_id)?->quantity_scale ?? 0);
+            $qtyFmt = BcMath::format($qty, $scale);
+            $usedPerLot[$lot->id] = BcMath::add($usedPerLot[$lot->id] ?? '0', $qtyFmt, $scale);
+            $proj = $this->stockView->getLotAvailability($lot, $observedAt, null, null, null, null, null, $ranges[$lot->id] ?? null);
+            $free = BcMath::str((string) ($proj['eligible_free_quantity'] ?? '0'));
+            if (BcMath::comp($free, $usedPerLot[$lot->id], $scale) < 0) {
+                throw BoothSupport::conflict('stock_held', 'Insufficient unheld sale-eligible stockroom quantity for replacement handover.');
+            }
+
+            $postingMovements[] = [
+                'lot_id' => $lot->id,
+                'variant_id' => $lot->variant_id,
+                'unit_id' => $lot->unit_id,
+                'location_id' => $lot->location_id,
+                'condition' => 'USABLE',
+                'custody' => 'STOCKROOM',
+                'lot_code' => $lot->lot_code,
+                'quantity' => '-'.$qtyFmt,
+            ];
+        }
+
+        $posting = $this->postingService->createPosting(
+            $chapterId,
+            'ADJ_REPLACEMENT',
+            $handover->id,
+            $actorId,
+            $postingMovements,
+            "Replacement handover ADJ {$adj->reference_number}",
+            $adj->reference_number,
+        );
+
+        $ropSnapshots = $this->refreshRopSnapshots($chapterId, $variantIds, $now);
+        foreach ($lotIds as $lid) {
+            $fresh = InventoryLot::whereKey($lid)->first();
+            if ($fresh) {
+                $this->outbox->recordIntent('stage1.stock-lot.changed.v1', $chapterId, $fresh->id, (int) $fresh->stock_version, (int) $fresh->material_version, committedAt: $now);
+            }
+        }
+
+        return [
+            'outcome' => 'ready',
+            'posting_id' => $posting->id,
+            'movement_ids' => $posting->movements->pluck('id')->all(),
+            'rop_visibility_refreshed' => true,
+            'rop_snapshots' => $ropSnapshots,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function disposeQuarantine(
+        Adj $adj,
+        string $dispositionId,
+        InventoryLot $quarantineLot,
+        string $quantity,
+        string $disposition,
+        string $actorId,
+        CarbonInterface $now,
+    ): array {
+        if (DB::transactionLevel() < 1) {
+            throw new RuntimeException('prepareAdjInventory requires an active outer transaction.');
+        }
+
+        $chapterId = $adj->chapter_id;
+        $lot = InventoryLot::where('chapter_id', $chapterId)->whereKey($quarantineLot->id)->lockForUpdate()->firstOrFail();
+        $variant = CatalogueVariant::where('chapter_id', $chapterId)->whereKey($lot->variant_id)->first();
+        $scale = (int) ($variant?->quantity_scale ?? 0);
+        $qtyFmt = BcMath::format($quantity, $scale);
+
+        if (strtoupper($lot->condition) !== 'QUARANTINE' || strtoupper($lot->custody) !== 'STOCKROOM') {
+            throw BoothSupport::conflict('invalid_transition', 'Target stock lot is not in stockroom quarantine.');
+        }
+        if (BcMath::comp((string) $lot->quantity_on_hand, $qtyFmt, $scale) < 0) {
+            throw BoothSupport::conflict('invalid_transition', 'Disposition quantity exceeds remaining quarantine lot balance.');
+        }
+
+        $movements = [[
+            'lot_id' => $lot->id,
+            'variant_id' => $lot->variant_id,
+            'unit_id' => $lot->unit_id,
+            'location_id' => $lot->location_id,
+            'condition' => 'QUARANTINE',
+            'custody' => 'STOCKROOM',
+            'lot_code' => $lot->lot_code,
+            'quantity' => '-'.$qtyFmt,
+        ]];
+
+        $clearLotCode = null;
+        if ($disposition === 'cleared_to_usable') {
+            $stockroomLocId = CatalogueLocation::where('chapter_id', $chapterId)
+                ->where('kind', 'stockroom')
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->value('id') ?? $lot->location_id;
+            $clearLotCode = substr(($lot->lot_code ?: 'Q'), 0, 24).'#CLR-'.substr($dispositionId, 0, 8);
+            $movements[] = [
+                'variant_id' => $lot->variant_id,
+                'unit_id' => $lot->unit_id,
+                'location_id' => $stockroomLocId,
+                'condition' => 'USABLE',
+                'custody' => 'STOCKROOM',
+                'custodian_user_id' => null,
+                'lot_code' => $clearLotCode,
+                'basis_segment_id' => $lot->basis_segment_id ?? $lot->id,
+                'quantity_scale' => $scale,
+                'source_type' => 'ADJ_QUARANTINE_CLEAR',
+                'source_id' => $dispositionId,
+                'source_reference' => $adj->reference_number,
+                'quantity' => $qtyFmt,
+            ];
+        }
+
+        $posting = $this->postingService->createPosting(
+            $chapterId,
+            'ADJ_QUARANTINE_DISPOSITION',
+            $dispositionId,
+            $actorId,
+            $movements,
+            "Quarantine disposition ({$disposition}) ADJ {$adj->reference_number}",
+            $adj->reference_number,
+        );
+
+        $changedLotIds = [$lot->id];
+        if ($clearLotCode !== null) {
+            $newLot = InventoryLot::where('chapter_id', $chapterId)->where('lot_code', $clearLotCode)->lockForUpdate()->first();
+            if ($newLot) {
+                $newLot->restrictions_json = $lot->restrictions_json;
+                $newLot->restriction_state = $lot->restriction_state;
+                $newLot->immediately_allocatable = $lot->restriction_state !== 'uninterpreted';
+                $newLot->donor_name = $lot->donor_name;
+                $newLot->source_kind = $lot->source_kind;
+                $newLot->origin_source_id = $lot->origin_source_id;
+                $newLot->origin_source_line_id = $lot->origin_source_line_id;
+                $newLot->origin_source_reference = $lot->origin_source_reference;
+                $newLot->save();
+
+                foreach (LotRestrictionAssignment::where('lot_id', $lot->id)->get() as $lra) {
+                    LotRestrictionAssignment::create([
+                        'id' => (string) Str::uuid(),
+                        'chapter_id' => $chapterId,
+                        'lot_id' => $newLot->id,
+                        'restriction_type' => $lra->restriction_type,
+                        'restriction_value' => $lra->restriction_value,
+                        'notes' => $lra->notes,
+                    ]);
+                }
+                $changedLotIds[] = $newLot->id;
+            }
+        }
+
+        $ropSnapshots = $this->refreshRopSnapshots($chapterId, [$lot->variant_id], $now);
+        foreach (array_values(array_unique($changedLotIds)) as $lid) {
+            $fresh = InventoryLot::whereKey($lid)->first();
+            if ($fresh) {
+                $this->outbox->recordIntent('stage1.stock-lot.changed.v1', $chapterId, $fresh->id, (int) $fresh->stock_version, (int) $fresh->material_version, committedAt: $now);
+            }
+        }
+
+        $outboundMovement = $posting->movements->firstWhere('lot_id', $lot->id) ?? $posting->movements->first();
+
+        return [
+            'outcome' => 'ready',
+            'posting_id' => $posting->id,
+            'movement_id' => $outboundMovement?->id,
+            'movement_ids' => $posting->movements->pluck('id')->all(),
+            'rop_visibility_refreshed' => true,
+            'rop_snapshots' => $ropSnapshots,
+        ];
     }
 }

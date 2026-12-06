@@ -11,6 +11,8 @@ use App\Models\ActionReceipt;
 use App\Models\Adj;
 use App\Models\AdjApproval;
 use App\Models\AdjHistory;
+use App\Models\AdjQuarantineDisposition;
+use App\Models\AdjReplacementHandover;
 use App\Models\Booth;
 use App\Models\BoothCount;
 use App\Models\BoothCountLine;
@@ -20,21 +22,27 @@ use App\Models\CatalogueVariant;
 use App\Models\CustomerRelease;
 use App\Models\CustomerReleaseMovement;
 use App\Models\EvidenceRecord;
+use App\Models\FinancialResolution;
 use App\Models\InventoryLot;
 use App\Models\InventoryPosting;
 use App\Models\OpeningCount;
 use App\Models\Payment;
 use App\Models\PolicyRecord;
 use App\Models\SalesOrderLine;
+use App\Models\StockHold;
+use App\Models\StockHoldRange;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Inventory\AdjAndFinanceHistoryReadService;
 use App\Services\Inventory\Participants\PrepareAdjInventoryParticipant;
+use App\Services\Inventory\StockEligibilityEvaluator;
+use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use App\Services\Shared\SnapshotPage;
+use App\Services\Stage4\Stage4ClosureRecomputeService;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
@@ -52,6 +60,9 @@ final class AdjService
         private readonly PrepareAdjInventoryParticipant $inventory,
         private readonly AdjAndFinanceHistoryReadService $historyRead,
         private readonly DomainNotificationOutboxService $outbox,
+        private readonly StockEligibilityEvaluator $eligibility,
+        private readonly StockViewQueryService $stockView,
+        private readonly Stage4ClosureRecomputeService $closureRecompute,
     ) {}
 
     public function list(Request $request, string $chapterId): JsonResponse
@@ -2341,21 +2352,643 @@ final class AdjService
 
     public function prepareReplacementHandover(Request $request, string $chapterId, string $adjId): JsonResponse
     {
-        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+        $actionKey = BoothSupport::requireActionKey($request);
+        $actor = $request->user();
+        $adjUuid = OpeningDraftInput::requireUuid($adjId, 'ADJ identifier');
+        $raw = $request->all();
+        BoothSupport::rejectUnexpectedFields($raw, ['expected_version', 'recipient_id', 'lines']);
+        $expectedVersion = $this->requireExpectedVersion($raw['expected_version'] ?? null);
+        $recipientId = BoothSupport::requireUuid($raw['recipient_id'] ?? null, '/recipient_id', 'recipient_id');
+        if (! is_array($raw['lines'] ?? null) || ! array_is_list($raw['lines']) || $raw['lines'] === []) {
+            throw BoothSupport::validationError('/lines', 'required', 'lines must be a non-empty array.');
+        }
+
+        $fingerprint = CanonicalJson::sha256(['op' => 'prepareAdjReplacementHandover', 'adj_id' => $adjUuid, 'body' => $raw]);
+        $scope = BoothSupport::actionScope($chapterId, $actor->id, 'prepareAdjReplacementHandover', $actionKey);
+
+        return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $expectedVersion, $recipientId, $raw): JsonResponse {
+            $authority = ChapterAuthority::forChapter($actor, $chapterId);
+            $authority->requireAction('adjs.handover');
+            $authority->lockPoliciesFor(['adjs.handover']);
+
+            [$adj] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.handover');
+            $finRes = $adj->adj_kind === 'claim_unequal_exchange' || ($adj->buyer_balance_due_php !== null && BcMath::comp((string) $adj->buyer_balance_due_php, '0.00', 2) > 0)
+                ? FinancialResolution::where('chapter_id', $chapterId)
+                    ->where('adj_id', $adj->id)
+                    ->orderByDesc('created_at')
+                    ->orderByDesc('id')
+                    ->sharedLock()
+                    ->first()
+                : null;
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
+            }
+
+            $policyRules = $this->effectiveOperationalPolicyRules($chapterId);
+            if ((int) $adj->version !== $expectedVersion) {
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
+            }
+            if ($adj->status !== 'posted_pending_followup' || ! (bool) ($adj->followups_json['replacement_pending'] ?? false)) {
+                throw BoothSupport::conflict('invalid_transition', 'ADJ is not awaiting replacement handover.');
+            }
+            if (AdjReplacementHandover::where('chapter_id', $chapterId)->where('adj_id', $adj->id)->where('status', 'posted')->lockForUpdate()->exists()) {
+                throw BoothSupport::conflict('already_posted', 'Replacement handover has already been posted for this ADJ.');
+            }
+
+            $verifiedAdditionalPhp = '0.00';
+            $approvedRefundPhp = '0.00';
+            if ($adj->adj_kind === 'claim_unequal_exchange' || ($adj->buyer_balance_due_php !== null && BcMath::comp((string) $adj->buyer_balance_due_php, '0.00', 2) > 0)) {
+                if ($finRes && $finRes->resolution_mode === 'additional_payment_collection') {
+                    if ($finRes->status !== 'executed' || empty($finRes->payment_json)) {
+                        throw BoothSupport::conflict('additional_payment_unverified', 'Verified additional payment execution is required before replacement handover.');
+                    }
+                    $verifiedAdditionalPhp = number_format((float) $finRes->amount_php, 2, '.', '');
+                } elseif ($finRes && $finRes->resolution_mode === 'refund_disbursement' && in_array($finRes->status, ['approved_pending_execution', 'executed'], true)) {
+                    $approvedRefundPhp = number_format((float) $finRes->amount_php, 2, '.', '');
+                } else {
+                    throw BoothSupport::conflict('additional_payment_unverified', 'Verified additional payment execution is required before replacement handover.');
+                }
+            }
+
+            $now = now('UTC');
+            $parsedLines = $this->validateReplacementHandoverLines($chapterId, $adj, $raw['lines'], $verifiedAdditionalPhp, $approvedRefundPhp, $now);
+
+            // Supersede any unposted handover drafts on this ADJ so serializeAdj reflects the active one.
+            AdjReplacementHandover::where('chapter_id', $chapterId)
+                ->where('adj_id', $adj->id)
+                ->where('status', '!=', 'posted')
+                ->delete();
+
+            $handoverId = (string) Str::uuid();
+            $material = [
+                'adj_id' => $adj->id,
+                'adj_reference' => (string) $adj->reference_number,
+                'recipient_id' => $recipientId,
+                'adj_material_version' => (int) $adj->material_version,
+                'lines' => $parsedLines,
+            ];
+            $snapshot = [
+                'target' => ['purpose' => 'adj_replacement_acknowledgment', 'record_id' => $handoverId],
+                'material_version' => (int) $adj->material_version,
+                'sha256' => CanonicalJson::sha256($material),
+            ];
+
+            AdjReplacementHandover::create([
+                'id' => $handoverId,
+                'chapter_id' => $chapterId,
+                'adj_id' => $adj->id,
+                'status' => 'prepared',
+                'material_json' => $material,
+                'snapshot_json' => $snapshot,
+                'mode' => null,
+                'acknowledgment_json' => null,
+                'movement_ids_json' => [],
+            ]);
+
+            $adj->version += 1;
+            $adj->save();
+
+            AdjSupport::recordHistory($adj, 'prepareAdjReplacementHandover', $actor->id, $now, null, $this->historyRead, $authority, $policyRules);
+            $serialized = AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules);
+            BoothSupport::storeReceipt($scope, $fingerprint, 'adj', $adj->id, (int) $adj->version, (int) $adj->material_version, $serialized, 200, $now, (string) Str::uuid());
+            $this->outbox->recordIntent('stage4.adj.changed.v1', $chapterId, $adj->id, (int) $adj->version, (int) $adj->material_version, committedAt: $now);
+
+            return BoothSupport::createdOrOk($serialized, 200);
+        });
     }
 
     public function matchReplacementAcknowledgment(Request $request, string $chapterId, string $adjId): JsonResponse
     {
-        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+        $actionKey = BoothSupport::requireActionKey($request);
+        $actor = $request->user();
+        $adjUuid = OpeningDraftInput::requireUuid($adjId, 'ADJ identifier');
+        $raw = $request->all();
+        BoothSupport::rejectUnexpectedFields($raw, ['expected_version', 'mode', 'recipient_id', 'acknowledged_at', 'snapshot', 'bytes', 'handover_id']);
+        $expectedVersion = $this->requireExpectedVersion($raw['expected_version'] ?? null);
+        $mode = $raw['mode'] ?? null;
+        if (! in_array($mode, ['canvas_signature', 'signed_paper_scan'], true)) {
+            throw BoothSupport::validationError('/mode', 'invalid_format', 'mode must be canvas_signature or signed_paper_scan.');
+        }
+        $recipientId = BoothSupport::requireUuid($raw['recipient_id'] ?? null, '/recipient_id', 'recipient_id');
+        $acknowledgedAt = BoothSupport::parseUtcInstant($raw['acknowledged_at'] ?? null, '/acknowledged_at');
+        $handoverId = BoothSupport::requireUuid($raw['handover_id'] ?? null, '/handover_id', 'handover_id');
+        if (! is_array($raw['snapshot'] ?? null)) {
+            throw BoothSupport::validationError('/snapshot', 'required', 'snapshot is required.');
+        }
+        $bytes = BoothSupport::validateEvidenceBytes($raw['bytes'] ?? null, '/bytes');
+
+        $fingerprint = CanonicalJson::sha256(['op' => 'matchAdjReplacementAcknowledgment', 'adj_id' => $adjUuid, 'body' => $raw]);
+        $scope = BoothSupport::actionScope($chapterId, $actor->id, 'matchAdjReplacementAcknowledgment', $actionKey);
+
+        return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $expectedVersion, $mode, $recipientId, $acknowledgedAt, $handoverId, $bytes, $raw): JsonResponse {
+            $authority = ChapterAuthority::forChapter($actor, $chapterId);
+            $authority->requireAction('adjs.handover');
+            $authority->lockPoliciesFor(['adjs.handover']);
+
+            [$adj] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.handover');
+            $handover = AdjReplacementHandover::where('chapter_id', $chapterId)
+                ->where('adj_id', $adj->id)
+                ->whereKey($handoverId)
+                ->lockForUpdate()
+                ->first();
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
+            }
+
+            $policyRules = $this->effectiveOperationalPolicyRules($chapterId);
+            if (! $handover) {
+                throw new ContractException(404, 'resource_not_found', 'Replacement handover not found.');
+            }
+            if ((int) $adj->version !== $expectedVersion) {
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
+            }
+            if ($handover->status !== 'prepared') {
+                throw BoothSupport::conflict('invalid_transition', 'Replacement handover must be in prepared status.');
+            }
+            if ($recipientId !== ($handover->material_json['recipient_id'] ?? null)) {
+                throw BoothSupport::conflict('evidence_mismatch', 'recipient_id must match prepared replacement handover recipient.');
+            }
+            if (CanonicalJson::encode($raw['snapshot']) !== CanonicalJson::encode($handover->snapshot_json)) {
+                throw BoothSupport::conflict('evidence_mismatch', 'Snapshot does not match prepared replacement handover.');
+            }
+
+            $mediaType = $mode === 'canvas_signature' ? 'image/png' : null;
+            $canvas = $mode === 'canvas_signature';
+            $binding = $this->evidence->recordMatch(
+                $chapterId,
+                $actor->id,
+                $handover->snapshot_json,
+                $bytes,
+                $recipientId,
+                $recipientId,
+                BoothSupport::formatUtc($acknowledgedAt),
+                AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules),
+                $mediaType,
+                $canvas,
+            );
+
+            $now = now('UTC');
+            $handover->status = 'matched';
+            $handover->mode = $mode;
+            $handover->acknowledgment_json = $binding->match_projection;
+            $handover->evidence_version_id = $bytes['version_id'];
+            $handover->save();
+
+            $adj->version += 1;
+            $adj->save();
+
+            AdjSupport::recordHistory($adj, 'matchAdjReplacementAcknowledgment', $actor->id, $now, null, $this->historyRead, $authority, $policyRules);
+            $serialized = AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules);
+            BoothSupport::storeReceipt($scope, $fingerprint, 'adj', $adj->id, (int) $adj->version, (int) $adj->material_version, $serialized, 200, $now, (string) Str::uuid());
+            $this->outbox->recordIntent('stage4.adj.changed.v1', $chapterId, $adj->id, (int) $adj->version, (int) $adj->material_version, committedAt: $now);
+
+            return BoothSupport::createdOrOk($serialized, 200);
+        });
     }
 
     public function postReplacementHandover(Request $request, string $chapterId, string $adjId): JsonResponse
     {
-        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+        $actionKey = BoothSupport::requireActionKey($request);
+        $actor = $request->user();
+        $adjUuid = OpeningDraftInput::requireUuid($adjId, 'ADJ identifier');
+        $raw = $request->all();
+        BoothSupport::rejectUnexpectedFields($raw, ['expected_version', 'handover_id', 'acknowledgment_id']);
+        $expectedVersion = $this->requireExpectedVersion($raw['expected_version'] ?? null);
+        $handoverId = BoothSupport::requireUuid($raw['handover_id'] ?? null, '/handover_id', 'handover_id');
+        $acknowledgmentId = BoothSupport::requireUuid($raw['acknowledgment_id'] ?? null, '/acknowledgment_id', 'acknowledgment_id');
+
+        $fingerprint = CanonicalJson::sha256(['op' => 'postAdjReplacementHandover', 'adj_id' => $adjUuid, 'body' => $raw]);
+        $scope = BoothSupport::actionScope($chapterId, $actor->id, 'postAdjReplacementHandover', $actionKey);
+
+        return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $expectedVersion, $handoverId, $acknowledgmentId): JsonResponse {
+            $authority = ChapterAuthority::forChapter($actor, $chapterId);
+            $authority->requireAction('adjs.handover');
+            $authority->lockPoliciesFor(['adjs.handover']);
+
+            [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.handover');
+            $handover = AdjReplacementHandover::where('chapter_id', $chapterId)
+                ->where('adj_id', $adj->id)
+                ->whereKey($handoverId)
+                ->lockForUpdate()
+                ->first();
+            $finRes = $adj->adj_kind === 'claim_unequal_exchange' || ($adj->buyer_balance_due_php !== null && BcMath::comp((string) $adj->buyer_balance_due_php, '0.00', 2) > 0)
+                ? FinancialResolution::where('chapter_id', $chapterId)
+                    ->where('adj_id', $adj->id)
+                    ->orderByDesc('created_at')
+                    ->orderByDesc('id')
+                    ->sharedLock()
+                    ->first()
+                : null;
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
+            }
+
+            $policyRules = $this->effectiveOperationalPolicyRules($chapterId);
+            if (! $handover) {
+                throw new ContractException(404, 'resource_not_found', 'Replacement handover not found.');
+            }
+            if ($handover->status === 'posted' || $handover->inventory_posting_id !== null) {
+                throw BoothSupport::conflict('already_posted', 'Replacement handover has already been posted.');
+            }
+            if ((int) $adj->version !== $expectedVersion) {
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
+            }
+            if ($adj->status !== 'posted_pending_followup' || ! (bool) ($adj->followups_json['replacement_pending'] ?? false)) {
+                throw BoothSupport::conflict('invalid_transition', 'ADJ is not awaiting replacement handover.');
+            }
+            if ($handover->status !== 'matched' || ! is_array($handover->acknowledgment_json)) {
+                throw BoothSupport::conflict('acknowledgment_missing', 'Replacement handover must be matched with signed acknowledgment before posting.');
+            }
+            if (($handover->acknowledgment_json['acknowledgment_id'] ?? null) !== $acknowledgmentId) {
+                throw BoothSupport::conflict('evidence_mismatch', 'acknowledgment_id does not match matched replacement acknowledgment.');
+            }
+
+            if ($adj->adj_kind === 'claim_unequal_exchange' || ($adj->buyer_balance_due_php !== null && BcMath::comp((string) $adj->buyer_balance_due_php, '0.00', 2) > 0)) {
+                if ($finRes && $finRes->resolution_mode === 'additional_payment_collection') {
+                    if ($finRes->status !== 'executed' || empty($finRes->payment_json)) {
+                        throw BoothSupport::conflict('additional_payment_unverified', 'Verified additional payment execution is required before replacement handover.');
+                    }
+                } elseif (! ($finRes && $finRes->resolution_mode === 'refund_disbursement' && in_array($finRes->status, ['approved_pending_execution', 'executed'], true))) {
+                    throw BoothSupport::conflict('additional_payment_unverified', 'Verified additional payment execution is required before replacement handover.');
+                }
+            }
+
+            $mediaType = $handover->mode === 'canvas_signature' ? 'image/png' : null;
+            $canvas = $handover->mode === 'canvas_signature';
+            $this->evidence->verifyMatch(
+                $chapterId,
+                $actor->id,
+                $handover->snapshot_json,
+                $handover->acknowledgment_json['bytes'] ?? null,
+                $handover->acknowledgment_json,
+                AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules),
+                $mediaType,
+                $canvas,
+            );
+
+            $now = now('UTC');
+            $invResult = $this->inventory->postReplacementHandover($adj, $handover, $actor->id, $now);
+
+            $handover->status = 'posted';
+            $handover->inventory_posting_id = $invResult['posting_id'];
+            $handover->movement_ids_json = $invResult['movement_ids'];
+            $handover->posted_at = $now;
+            $handover->posted_by = $actor->id;
+            $handover->save();
+
+            $followups = is_array($adj->followups_json) ? $adj->followups_json : [];
+            $followups['replacement_pending'] = false;
+            $adj->followups_json = $followups;
+            $adj->movement_ids_json = array_values(array_unique([
+                ...($adj->movement_ids_json ?? []),
+                ...$invResult['movement_ids'],
+            ]));
+            $adj->version += 1;
+            $this->closureRecompute->recomputeAdj($adj);
+
+            AdjSupport::recordHistory($adj, 'postAdjReplacementHandover', $actor->id, $now, null, $this->historyRead, $authority, $policyRules);
+            $serialized = AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules);
+            BoothSupport::storeReceipt($scope, $fingerprint, 'adj', $adj->id, (int) $adj->version, (int) $adj->material_version, $serialized, 200, $now, (string) Str::uuid());
+            $this->outbox->recordIntent('stage4.adj.changed.v1', $chapterId, $adj->id, (int) $adj->version, (int) $adj->material_version, committedAt: $now);
+
+            return BoothSupport::createdOrOk($serialized, 200);
+        });
     }
 
     public function disposeQuarantine(Request $request, string $chapterId, string $adjId): JsonResponse
     {
-        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+        $actionKey = BoothSupport::requireActionKey($request);
+        $actor = $request->user();
+        $adjUuid = OpeningDraftInput::requireUuid($adjId, 'ADJ identifier');
+        $raw = $request->all();
+        BoothSupport::rejectUnexpectedFields($raw, ['expected_version', 'stock_lot_id', 'quantity', 'disposition', 'reason', 'evidence']);
+        $expectedVersion = $this->requireExpectedVersion($raw['expected_version'] ?? null);
+        $stockLotId = BoothSupport::requireUuid($raw['stock_lot_id'] ?? null, '/stock_lot_id', 'stock_lot_id');
+        $disposition = $raw['disposition'] ?? null;
+        if (! in_array($disposition, ['cleared_to_usable', 'returned_to_supplier', 'disposed'], true)) {
+            throw BoothSupport::validationError('/disposition', 'invalid_format', 'Invalid quarantine disposition.');
+        }
+        $reason = $this->requireReason($raw['reason'] ?? null, '/reason');
+        if (! is_array($raw['evidence'] ?? null)) {
+            throw BoothSupport::validationError('/evidence', 'required', 'evidence is required.');
+        }
+        BoothSupport::rejectUnexpectedFields($raw['evidence'], ['snapshot', 'bytes'], '/evidence');
+        if (! is_array($raw['evidence']['snapshot'] ?? null)) {
+            throw BoothSupport::validationError('/evidence/snapshot', 'required', 'snapshot is required.');
+        }
+        $evidenceBytes = BoothSupport::validateEvidenceBytes($raw['evidence']['bytes'] ?? null, '/evidence/bytes');
+
+        $fingerprint = CanonicalJson::sha256(['op' => 'recordAdjQuarantineDisposition', 'adj_id' => $adjUuid, 'body' => $raw]);
+        $scope = BoothSupport::actionScope($chapterId, $actor->id, 'recordAdjQuarantineDisposition', $actionKey);
+
+        return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $expectedVersion, $stockLotId, $disposition, $reason, $raw, $evidenceBytes): JsonResponse {
+            $authority = ChapterAuthority::forChapter($actor, $chapterId);
+            $authority->requireAction('adjs.dispose_quarantine');
+            $authority->lockPoliciesFor(['adjs.dispose_quarantine']);
+
+            [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.dispose_quarantine', lockBoothForUpdate: true);
+            $policyRules = $this->effectiveOperationalPolicyRules($chapterId);
+            if (in_array($actor->id, AdjSupport::excludedVarianceActors($adj, $booth), true)) {
+                throw new ContractException(403, 'independence_required', 'Preparers and affected custodians cannot authorize quarantine disposition.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
+            }
+
+            if ((int) $adj->version !== $expectedVersion) {
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
+            }
+            if ($adj->status !== 'posted_pending_followup' || ! (bool) ($adj->followups_json['quarantine_pending'] ?? false)) {
+                throw BoothSupport::conflict('invalid_transition', 'ADJ is not awaiting quarantine disposition.');
+            }
+
+            $lot = InventoryLot::where('chapter_id', $chapterId)->whereKey($stockLotId)->lockForUpdate()->first();
+            if (! $lot || $lot->source_id !== $adj->id || ! in_array($lot->source_type, ['ADJ_QUARANTINE', 'ADJ_DAMAGE'], true)
+                || strtoupper($lot->condition) !== 'QUARANTINE' || strtoupper($lot->custody) !== 'STOCKROOM') {
+                throw BoothSupport::conflict('invalid_transition', 'stock_lot_id is not an active quarantine lot for this ADJ.');
+            }
+
+            $variant = CatalogueVariant::where('chapter_id', $chapterId)->whereKey($lot->variant_id)->first();
+            $scale = (int) ($variant?->quantity_scale ?? 0);
+            $qty = BoothSupport::parseStockQuantity($raw['quantity'] ?? null, $scale, '/quantity');
+            if (! BcMath::isPositive($qty)) {
+                throw BoothSupport::validationError('/quantity', 'invalid_format', 'quantity must be greater than zero.');
+            }
+            if (BcMath::comp((string) $lot->quantity_on_hand, $qty, $scale) < 0) {
+                throw BoothSupport::conflict('invalid_transition', 'Disposition quantity exceeds remaining quarantine lot balance.');
+            }
+
+            $material = [
+                'adj_id' => $adj->id,
+                'material_version' => (int) $adj->material_version,
+                'stock_lot_id' => $lot->id,
+                'quantity' => $qty,
+                'disposition' => $disposition,
+                'reason' => $reason,
+            ];
+            $expectedSnapshot = [
+                'target' => ['purpose' => 'adj_quarantine_disposition', 'record_id' => $adj->id],
+                'material_version' => (int) $adj->material_version,
+                'sha256' => CanonicalJson::sha256($material),
+            ];
+            if (CanonicalJson::encode($raw['evidence']['snapshot']) !== CanonicalJson::encode($expectedSnapshot)) {
+                throw BoothSupport::conflict('evidence_mismatch', 'Quarantine disposition evidence snapshot does not match current ADJ material.');
+            }
+            if (AdjQuarantineDisposition::where('evidence_version_id', $evidenceBytes['version_id'])->lockForUpdate()->exists()) {
+                throw BoothSupport::conflict('evidence_mismatch', 'Evidence version already used for another quarantine disposition.');
+            }
+
+            $now = now('UTC');
+            $this->evidence->recordMatch(
+                $chapterId,
+                $actor->id,
+                $expectedSnapshot,
+                $evidenceBytes,
+                null,
+                $actor->id,
+                BoothSupport::formatUtc($now),
+                null,
+            );
+
+            $dispositionId = (string) Str::uuid();
+            $invResult = $this->inventory->disposeQuarantine($adj, $dispositionId, $lot, $qty, $disposition, $actor->id, $now);
+
+            $dispEvidence = [
+                'snapshot' => $expectedSnapshot,
+                'bytes' => $evidenceBytes,
+            ];
+            AdjQuarantineDisposition::create([
+                'id' => $dispositionId,
+                'chapter_id' => $chapterId,
+                'adj_id' => $adj->id,
+                'stock_lot_id' => $lot->id,
+                'quantity' => $qty,
+                'disposition' => $disposition,
+                'reason' => $reason,
+                'evidence_json' => $dispEvidence,
+                'evidence_version_id' => $evidenceBytes['version_id'],
+                'authorized_by' => $actor->id,
+                'authorized_at' => $now,
+                'inventory_posting_id' => $invResult['posting_id'],
+                'movement_id' => $invResult['movement_id'],
+                'created_at' => $now,
+            ]);
+
+            $remainingQuarantine = InventoryLot::where('chapter_id', $chapterId)
+                ->where('source_id', $adj->id)
+                ->whereIn('source_type', ['ADJ_QUARANTINE', 'ADJ_DAMAGE'])
+                ->where('condition', 'QUARANTINE')
+                ->where('custody', 'STOCKROOM')
+                ->where('quantity_on_hand', '>', 0)
+                ->lockForUpdate()
+                ->exists();
+
+            $followups = is_array($adj->followups_json) ? $adj->followups_json : [];
+            $followups['quarantine_pending'] = $remainingQuarantine;
+            $adj->followups_json = $followups;
+
+            $dispositions = is_array($adj->quarantine_dispositions_json) ? $adj->quarantine_dispositions_json : [];
+            $dispositions[] = [
+                'id' => $dispositionId,
+                'stock_lot_id' => $lot->id,
+                'quantity' => $qty,
+                'disposition' => $disposition,
+                'reason' => $reason,
+                'evidence' => $dispEvidence,
+                'authorized_by' => [
+                    'user_id' => $actor->id,
+                    'display_name' => $actor->name ?? 'Officer',
+                ],
+                'authorized_at' => BoothSupport::formatUtc($now),
+                'movement_id' => $invResult['movement_id'],
+            ];
+            $adj->quarantine_dispositions_json = $dispositions;
+            $adj->movement_ids_json = array_values(array_unique([
+                ...($adj->movement_ids_json ?? []),
+                ...$invResult['movement_ids'],
+            ]));
+            $adj->latest_reason = $reason;
+            $adj->version += 1;
+            $this->closureRecompute->recomputeAdj($adj);
+
+            if ($booth) {
+                $booth->version += 1;
+                $booth->save();
+                BoothSupport::recordBoothHistory($booth, $actor->id, $now, "adj_quarantine_disposed:{$adj->reference_number}");
+                $this->outbox->recordIntent('stage4.booth.changed.v1', $chapterId, $booth->id, (int) $booth->version, (int) $booth->material_version, committedAt: $now);
+            }
+
+            AdjSupport::recordHistory($adj, 'recordAdjQuarantineDisposition', $actor->id, $now, $reason, $this->historyRead, $authority, $policyRules);
+            $serialized = AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules);
+            BoothSupport::storeReceipt($scope, $fingerprint, 'adj', $adj->id, (int) $adj->version, (int) $adj->material_version, $serialized, 200, $now, (string) Str::uuid());
+            $this->outbox->recordIntent('stage4.adj.changed.v1', $chapterId, $adj->id, (int) $adj->version, (int) $adj->material_version, committedAt: $now);
+
+            return BoothSupport::createdOrOk($serialized, 200);
+        });
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function validateReplacementHandoverLines(
+        string $chapterId,
+        Adj $adj,
+        mixed $rawLines,
+        string $verifiedAdditionalPhp,
+        string $approvedRefundPhp,
+        CarbonImmutable $now,
+    ): array {
+        $entitlement = array_values($adj->replacement_entitlement_json ?? []);
+        if ($entitlement === []) {
+            throw BoothSupport::conflict('invalid_transition', 'ADJ lacks replacement entitlement.');
+        }
+
+        $entitlementByLine = [];
+        $origReturnedValue = BigDecimal::of('0.00');
+        foreach ($entitlement as $ent) {
+            $srcId = (string) $ent['source_line_id'];
+            $entitlementByLine[$srcId] = $ent;
+            $origReturnedValue = $origReturnedValue->plus(
+                BigDecimal::of((string) $ent['unit_value_php'])->multipliedBy((string) $ent['quantity'])->toScale(2, RoundingMode::HalfUp),
+            );
+        }
+
+        $parsed = [];
+        $lotIds = [];
+        $variantIds = [];
+        foreach ($rawLines as $idx => $lineIn) {
+            if (! is_array($lineIn)) {
+                throw BoothSupport::validationError("/lines/{$idx}", 'invalid_type', 'Replacement line must be an object.');
+            }
+            BoothSupport::rejectUnexpectedFields($lineIn, [
+                'source_line_id', 'variant_id', 'stock_lot_id', 'basis_segment_id', 'offset_quantity', 'quantity', 'unit_value_php',
+            ], "/lines/{$idx}");
+            $srcId = BoothSupport::requireUuid($lineIn['source_line_id'] ?? null, "/lines/{$idx}/source_line_id", 'source_line_id');
+            if (! isset($entitlementByLine[$srcId])) {
+                throw BoothSupport::validationError("/lines/{$idx}/source_line_id", 'invalid_format', 'source_line_id does not match ADJ replacement entitlement.');
+            }
+            $vid = BoothSupport::requireUuid($lineIn['variant_id'] ?? null, "/lines/{$idx}/variant_id", 'variant_id');
+            $lotId = BoothSupport::requireUuid($lineIn['stock_lot_id'] ?? null, "/lines/{$idx}/stock_lot_id", 'stock_lot_id');
+            $segId = BoothSupport::requireUuid($lineIn['basis_segment_id'] ?? null, "/lines/{$idx}/basis_segment_id", 'basis_segment_id');
+            $unitVal = $lineIn['unit_value_php'] ?? null;
+            if (! is_string($unitVal) || preg_match('/\A(?:0|[1-9][0-9]*)\.[0-9]{2}\z/', $unitVal) !== 1) {
+                throw BoothSupport::validationError("/lines/{$idx}/unit_value_php", 'invalid_format', 'unit_value_php must be a PHP amount.');
+            }
+            $lotIds[] = $lotId;
+            $variantIds[] = $vid;
+            $parsed[] = [
+                'idx' => $idx,
+                'source_line_id' => $srcId,
+                'variant_id' => $vid,
+                'stock_lot_id' => $lotId,
+                'basis_segment_id' => $segId,
+                'offset_raw' => $lineIn['offset_quantity'] ?? null,
+                'qty_raw' => $lineIn['quantity'] ?? null,
+                'unit_value_php' => $unitVal,
+            ];
+        }
+
+        $lotIds = array_values(array_unique($lotIds));
+        sort($lotIds);
+        StockHold::where('chapter_id', $chapterId)->where('status', 'active')->orderBy('id')->lockForUpdate()->get();
+        $activeHoldRanges = StockHoldRange::where('chapter_id', $chapterId)
+            ->whereIn('lot_id', $lotIds)
+            ->whereHas('hold', fn ($q) => $q->where('status', 'active'))
+            ->get();
+        $lots = InventoryLot::where('chapter_id', $chapterId)
+            ->whereIn('id', $lotIds)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
+        $variants = CatalogueVariant::where('chapter_id', $chapterId)->whereIn('id', array_unique($variantIds))->get()->keyBy('id');
+        $ranges = $this->stockView->loadLotRanges($lots->values(), protectSales: true, lock: true, observedAt: $now);
+
+        $seenIntervalsByLot = [];
+        $usedByLot = [];
+        $qtyBySourceLine = [];
+        $replacementTotalVal = BigDecimal::of('0.00');
+        $normalized = [];
+
+        foreach ($parsed as $p) {
+            $idx = $p['idx'];
+            $variant = $variants->get($p['variant_id']);
+            if (! $variant) {
+                throw BoothSupport::validationError("/lines/{$idx}/variant_id", 'invalid_format', 'Variant not found in chapter.');
+            }
+            $scale = (int) $variant->quantity_scale;
+            $offset = BoothSupport::parseStockQuantity($p['offset_raw'], $scale, "/lines/{$idx}/offset_quantity");
+            $qty = BoothSupport::parseStockQuantity($p['qty_raw'], $scale, "/lines/{$idx}/quantity");
+            if (! BcMath::isPositive($qty)) {
+                throw BoothSupport::validationError("/lines/{$idx}/quantity", 'invalid_format', 'quantity must be greater than zero.');
+            }
+
+            $lot = $lots->get($p['stock_lot_id']);
+            if (! $lot || $lot->variant_id !== $p['variant_id']
+                || strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
+                throw BoothSupport::conflict('reservation_ineligible', 'Target replacement lot must be USABLE STOCKROOM stock matching variant.');
+            }
+            $segments = $this->eligibility->segments($lot);
+            $validSeg = collect($segments)->contains(fn (array $s): bool => $s['basis_segment_id'] === $p['basis_segment_id']);
+            if (! $validSeg) {
+                throw BoothSupport::conflict('reservation_ineligible', 'basis_segment_id does not match target stock lot.');
+            }
+            $restrictionState = $this->eligibility->restrictionState($lot, $lot->restrictions_json, false, 'sale', $now);
+            if (! in_array($restrictionState, ['unrestricted', 'bounded'], true)) {
+                throw BoothSupport::conflict('reservation_ineligible', 'Target stock lot is not sale-eligible under ADR 0004.');
+            }
+
+            foreach ($seenIntervalsByLot[$lot->id] ?? [] as $prev) {
+                if (BcMath::intervalsOverlap($offset, $qty, $prev['offset'], $prev['qty'])) {
+                    throw BoothSupport::validationError("/lines/{$idx}", 'overlap', 'Replacement lines must use disjoint lot intervals.');
+                }
+            }
+            $seenIntervalsByLot[$lot->id][] = ['offset' => $offset, 'qty' => $qty];
+
+            foreach ($activeHoldRanges->where('lot_id', $lot->id) as $hr) {
+                if (BcMath::intervalsOverlap($offset, $qty, $hr->offset_quantity, $hr->quantity)) {
+                    throw BoothSupport::conflict('stock_held', 'Target replacement range is covered by an active stock hold.');
+                }
+            }
+
+            $usedByLot[$lot->id] = BcMath::add($usedByLot[$lot->id] ?? '0', $qty, $scale);
+            $proj = $this->stockView->getLotAvailability($lot, $now, null, null, null, null, null, $ranges[$lot->id] ?? null);
+            $free = BcMath::str((string) ($proj['eligible_free_quantity'] ?? '0'));
+            if (BcMath::comp($free, $usedByLot[$lot->id], $scale) < 0) {
+                throw BoothSupport::conflict('stock_held', 'Insufficient unheld sale-eligible stockroom quantity for replacement handover.');
+            }
+
+            if ($adj->adj_kind !== 'claim_unequal_exchange' && $p['variant_id'] !== $entitlementByLine[$p['source_line_id']]['variant_id']) {
+                throw BoothSupport::validationError("/lines/{$idx}/variant_id", 'invalid_format', 'Ordinary/defective replacement must match original variant_id.');
+            }
+
+            $qtyBySourceLine[$p['source_line_id']] = BcMath::add($qtyBySourceLine[$p['source_line_id']] ?? '0', $qty, $scale);
+            $replacementTotalVal = $replacementTotalVal->plus(
+                BigDecimal::of($p['unit_value_php'])->multipliedBy($qty)->toScale(2, RoundingMode::HalfUp),
+            );
+            $normalized[] = [
+                'source_line_id' => $p['source_line_id'],
+                'variant_id' => $p['variant_id'],
+                'stock_lot_id' => $p['stock_lot_id'],
+                'basis_segment_id' => $p['basis_segment_id'],
+                'offset_quantity' => $offset,
+                'quantity' => $qty,
+                'unit_value_php' => $p['unit_value_php'],
+            ];
+        }
+
+        if ($adj->adj_kind !== 'claim_unequal_exchange') {
+            foreach ($entitlementByLine as $srcId => $ent) {
+                $given = $qtyBySourceLine[$srcId] ?? '0';
+                if (BcMath::comp($given, (string) $ent['quantity']) !== 0) {
+                    throw BoothSupport::validationError('/lines', 'invalid_sum', 'Replacement quantities must exactly match replacement_entitlement.');
+                }
+            }
+        } else {
+            $expectedVal = $origReturnedValue->plus($verifiedAdditionalPhp)->minus($approvedRefundPhp)->toScale(2, RoundingMode::HalfUp);
+            if ($replacementTotalVal->toScale(2, RoundingMode::HalfUp)->compareTo($expectedVal) !== 0) {
+                throw BoothSupport::validationError('/lines', 'invalid_sum', 'Unequal exchange replacement total value must match original value plus verified additional payment (or minus approved refund).');
+            }
+        }
+
+        return $normalized;
     }
 }
