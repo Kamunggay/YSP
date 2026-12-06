@@ -4,6 +4,7 @@ namespace App\Services\Receiving;
 
 use App\Http\Resources\DonationResource;
 use App\Http\Resources\RepfResource;
+use App\Models\Adj;
 use App\Models\CatalogueLocation;
 use App\Models\DonationLine;
 use App\Models\DonationRestrictionResolution;
@@ -22,11 +23,12 @@ use App\Services\Stage4\Stage4HistoryDataSourceInterface;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 final class ControlReport
 {
-    public function build(string $chapterId, array $filters, CarbonImmutable $now): array
+    public function build(string $chapterId, array $filters, CarbonImmutable $now, ?ChapterAuthority $authority = null): array
     {
         $variants = Records::variants($chapterId, $filters)->with('unit')->get()->keyBy('id');
         $locationId = $filters['location_id'];
@@ -89,6 +91,8 @@ final class ControlReport
             ->values();
         $actors = User::whereKey($resolutions->pluck('actor_id')->merge($history->pluck('actor_user_id'))->unique()->values()->all())
             ->get()->keyBy('id');
+        $stage4 = $this->buildStage4Additions($chapterId, $filters, $now, null, $authority);
+        $stockUnits = $this->stockUnits($chapterId, $variants, $donations, $stage4);
 
         return [[
             'donation_restrictions' => $donations->all(),
@@ -101,13 +105,21 @@ final class ControlReport
             ])->all(),
             'overdue_exceptions' => $overdue,
             'audit_history' => $history->map(fn (Stage2RecordHistory $row) => $this->auditRow($row, $actors))->all(),
+            'adjs' => $stage4['adjs'],
+            'gov06_approvals' => $stage4['gov06_approvals'],
+            'physical_counts' => $stage4['physical_counts'],
+            'supplier_followups' => $stage4['supplier_followups'],
+            'ipc_count_history' => $stage4['ipc_count_history'],
         ], [
             'donation_row_count' => $donations->count(),
             'uninterpreted_donation_count' => $donations->filter(fn ($row) => $row['restriction']['state'] === 'uninterpreted')->pluck('da_id')->unique()->count(),
             'resolution_count' => $resolutions->count(), 'overdue_exception_count' => count($overdue),
             'audit_entry_count' => $history->count(),
             'total_declared_donation_value_php' => Records::sum($donations, 'declared_value_php'),
-        ], []];
+        ], [
+            'business_timezone' => 'Asia/Manila',
+            'stock_units' => $stockUnits,
+        ]];
     }
 
     private function overdue(string $chapterId, Collection $variantIds, Collection $donationLines, Collection $daReceipts, array $filters, CarbonImmutable $now): array
@@ -282,6 +294,67 @@ final class ControlReport
             'occurred_at' => RepfResource::instant($row->recorded_at),
             'reason' => $row->reason === null ? null : mb_substr(mb_trim($row->reason), 0, 500),
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $stage4
+     * @return list<array{variant_id: string, unit: string}>
+     */
+    private function stockUnits(string $chapterId, Collection $variants, Collection $donations, array $stage4): array
+    {
+        $referenced = $donations->pluck('variant_id')->filter()->flip()->all();
+        foreach ($stage4['physical_counts'] ?? [] as $count) {
+            foreach ($count['lines'] ?? [] as $line) {
+                if (! empty($line['variant_id'])) {
+                    $referenced[(string) $line['variant_id']] = true;
+                }
+            }
+        }
+        foreach ($stage4['ipc_count_history'] ?? [] as $ipc) {
+            foreach ($ipc['lines'] ?? [] as $line) {
+                if (! empty($line['variant_id'])) {
+                    $referenced[(string) $line['variant_id']] = true;
+                }
+            }
+        }
+
+        $adjIds = array_values(array_filter(array_column($stage4['adjs'] ?? [], 'id')));
+        if ($adjIds !== [] && Schema::hasTable('adjs')) {
+            foreach (Adj::where('chapter_id', $chapterId)->whereIn('id', $adjIds)->get(['lines_json']) as $adjModel) {
+                foreach ($adjModel->lines_json ?? [] as $line) {
+                    if (! empty($line['variant_id'])) {
+                        $referenced[(string) $line['variant_id']] = true;
+                    }
+                }
+            }
+        }
+
+        $dispLotIds = [];
+        foreach ($stage4['adjs'] ?? [] as $adj) {
+            foreach ($adj['quarantine_dispositions'] ?? [] as $disp) {
+                if (! empty($disp['stock_lot_id'])) {
+                    $dispLotIds[(string) $disp['stock_lot_id']] = true;
+                }
+            }
+        }
+        if ($dispLotIds !== [] && Schema::hasTable('inventory_lots')) {
+            foreach (InventoryLot::where('chapter_id', $chapterId)->whereIn('id', array_keys($dispLotIds))->pluck('variant_id') as $vid) {
+                $referenced[(string) $vid] = true;
+            }
+        }
+
+        $out = [];
+        foreach ($variants->sortKeys() as $variantId => $variant) {
+            if (! isset($referenced[$variantId])) {
+                continue;
+            }
+            $out[] = [
+                'variant_id' => (string) $variantId,
+                'unit' => (string) ($variant->unit?->code ?? $variant->unit?->name ?? 'unit'),
+            ];
+        }
+
+        return $out;
     }
 
     /**

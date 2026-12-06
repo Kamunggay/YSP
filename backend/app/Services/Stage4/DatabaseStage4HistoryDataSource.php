@@ -62,7 +62,22 @@ final class DatabaseStage4HistoryDataSource implements Stage4HistoryDataSourceIn
 
     public function boothCounts(string $chapterId, bool $lock = false): array
     {
-        return $this->queryChapterTable('booth_counts', $chapterId, ['counted_at', 'id'], $lock);
+        if (! Schema::hasTable('booth_counts')) {
+            return [];
+        }
+
+        $orderCol = Schema::hasColumn('booth_counts', 'counted_at') ? 'counted_at' : 'created_at';
+
+        return array_map(
+            static function (array $row): array {
+                if (! array_key_exists('counted_at', $row) || $row['counted_at'] === null) {
+                    $row['counted_at'] = $row['created_at'] ?? null;
+                }
+
+                return $row;
+            },
+            $this->queryChapterTable('booth_counts', $chapterId, [$orderCol, 'id'], $lock),
+        );
     }
 
     /**
@@ -96,6 +111,10 @@ final class DatabaseStage4HistoryDataSource implements Stage4HistoryDataSourceIn
                     $row[substr($key, 0, -5)] = $decoded;
                 }
             }
+        }
+
+        if ((! array_key_exists('actor_id', $row) || $row['actor_id'] === null) && isset($row['actor_user_id'])) {
+            $row['actor_id'] = $row['actor_user_id'];
         }
 
         return $row;
