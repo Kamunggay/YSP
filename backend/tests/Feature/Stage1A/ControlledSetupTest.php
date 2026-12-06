@@ -421,6 +421,105 @@ class ControlledSetupTest extends TestCase
         $this->assertSame(1, $newYear['sequence']);
     }
 
+    public function test_stage4_policies_require_their_approval_owner_and_activate_manila_numbering(): void
+    {
+        $chapter = Chapter::create(['code' => 'SYN-STG4', 'name' => 'Synthetic chapter']);
+        $operator = $this->officer();
+        $head = $this->officer();
+        $finance = $this->officer();
+        foreach (['CHAPTER_HEAD' => $head, 'FINANCE' => $finance] as $duty => $officer) {
+            $officer->memberships()->create(['chapter_id' => $chapter->id]);
+            $officer->dutyGrants()->create(['chapter_id' => $chapter->id, 'duty_code' => $duty]);
+        }
+        DB::table('chapter_setup_entitlements')->insert([
+            'user_id' => $operator->id, 'chapter_id' => $chapter->id, 'procedure_id' => 'recordPolicy', 'starts_at' => now(),
+        ]);
+        $token = $this->operatorToken($operator);
+        $series = app(ReferenceSequenceService::class);
+        $makePolicy = fn (string $key, string $schema, array $value, bool $financial) => $this->intent(
+            'recordPolicy', $operator, self::id(), [
+                'setting_key' => $key, 'subject_id' => null, 'ownership' => $financial ? 'financial' : 'operational',
+                'value_schema_reference' => '#/components/schemas/'.$schema,
+                'value' => CanonicalJson::encode($value),
+                'effective_from' => now()->addSecond()->toISOString(), 'effective_until' => now()->addYear()->toISOString(),
+            ], $chapter->id,
+        );
+
+        $booth = [
+            'max_float_php' => '500.00', 'default_remittance_window_hours' => 24,
+            'allow_event_price_override' => false, 'require_finance_approval_for_price_override' => true,
+            'allow_manual_or_booklets' => true, 'max_manual_or_booklet_size' => 50,
+            'require_independent_closeout_review' => true,
+        ];
+        $operational = [
+            'return_window_days' => 30, 'ordinary_claim_approving_duties' => ['CHAPTER_HEAD'],
+            'variance_fallback_approving_duties' => ['FINANCE', 'INDEPENDENT_REVIEWER'],
+            'require_inspection_before_claim_approval' => true, 'require_recount_before_variance_approval' => true,
+        ];
+        $financial = [
+            'allow_booth_cash_refunds' => false, 'max_booth_cash_refund_php' => '0.00',
+            'require_separate_refund_execution' => true, 'require_refund_execution_proof' => true,
+            'allowed_refund_disbursement_sources' => ['chapter_treasury'],
+        ];
+
+        foreach ([
+            ['booth_policy', 'BoothPolicyValue', array_replace($booth, ['require_independent_closeout_review' => false]), true],
+            ['adj_operational_policy', 'AdjOperationalPolicyValue', array_replace($operational, ['variance_fallback_approving_duties' => ['CHAPTER_HEAD', 'FINANCE']]), false],
+            ['adj_financial_policy', 'AdjFinancialPolicyValue', array_replace($financial, ['allowed_refund_disbursement_sources' => ['booth_cash']]), true],
+            ['adj_financial_policy', 'AdjFinancialPolicyValue', array_replace($financial, ['max_booth_cash_refund_php' => '0.01']), true],
+        ] as [$key, $schema, $value, $ownedByFinance]) {
+            $invalid = $makePolicy($key, $schema, $value, $ownedByFinance);
+            $this->approve($invalid, $ownedByFinance ? $finance : $head, $ownedByFinance ? 'FINANCE' : 'CHAPTER_HEAD');
+            $this->assertSame('invalid_input', $this->execute('record-policy', $invalid, $token)['code']);
+        }
+
+        $policies = [
+            ['booth_policy', 'BoothPolicyValue', $booth, true],
+            ['adj_operational_policy', 'AdjOperationalPolicyValue', $operational, false],
+            ['adj_financial_policy', 'AdjFinancialPolicyValue', $financial, true],
+        ];
+        foreach (['BOOTH' => 'Booth', 'ADJ' => 'Adj', 'RFND' => 'Rfnd'] as $kind => $name) {
+            $policies[] = ['reference_series', $name.'ReferenceSeriesPolicyValue', [
+                'document_kind' => $kind, 'prefix' => $kind, 'sequence_width' => 6, 'year_basis' => 'Asia/Manila',
+            ], $kind === 'RFND'];
+        }
+
+        $assertBlocked = function (string $chapterId) use ($series): void {
+            try {
+                $series->nextReference($chapterId, 'RFND');
+                $this->fail('Expected RFND numbering to require current approved setup.');
+            } catch (ContractException $exception) {
+                $this->assertSame(409, $exception->statusCode);
+                $this->assertSame('setup_blocked', $exception->errorCode);
+            }
+        };
+        $assertBlocked($chapter->id);
+        foreach ($policies as [$key, $schema, $value, $ownedByFinance]) {
+            $record = $makePolicy($key, $schema, $value, $ownedByFinance);
+            $this->approve($record, $ownedByFinance ? $head : $finance, $ownedByFinance ? 'CHAPTER_HEAD' : 'FINANCE', retain: false);
+            $this->assertSame('approval_required', $this->execute('record-policy', $record, $token)['code']);
+            $this->approve($record, $ownedByFinance ? $finance : $head, $ownedByFinance ? 'FINANCE' : 'CHAPTER_HEAD');
+            $this->assertSame('committed', $this->execute('record-policy', $record, $token)['outcome']);
+        }
+        $this->assertSame(6, DB::table('domain_notification_outbox')
+            ->where('chapter_id', $chapter->id)->where('event_name', 'stage1.chapter-setup.changed.v1')->count());
+
+        $assertBlocked($chapter->id);
+        $this->travel(1)->second();
+        foreach (['BOOTH', 'ADJ', 'RFND'] as $kind) {
+            $this->assertSame(sprintf('%s-%d-000001', $kind, now('Asia/Manila')->year), $series->nextReference($chapter->id, $kind)['reference']);
+        }
+        $this->assertSame(2, $series->nextReference($chapter->id, 'RFND')['sequence']);
+        $other = Chapter::create(['code' => 'SYN-STG4-OTHER', 'name' => 'Other chapter']);
+        $assertBlocked($other->id);
+        $this->travelTo(now('Asia/Manila')->addYear()->startOfYear()->subSecond());
+        $this->assertSame(3, $series->nextReference($chapter->id, 'RFND')['sequence']);
+        $this->travel(1)->second();
+        $this->assertSame(1, $series->nextReference($chapter->id, 'RFND')['sequence']);
+        $this->travel(1)->year();
+        $assertBlocked($chapter->id);
+    }
+
     public function test_access_reports_stage2_chapter_policy_blockers_by_family_and_effectivity(): void
     {
         $chapter = Chapter::create(['code' => 'SYN-POLICIES', 'name' => 'Synthetic chapter']);

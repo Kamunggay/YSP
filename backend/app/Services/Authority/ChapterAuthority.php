@@ -26,8 +26,8 @@ final class ChapterAuthority
         'catalogue.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'COMMITTEE_REQUESTER', 'RF_APPROVER'],
         'catalogue.maintain' => ['INVENTORY'],
         'stock.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH'],
-        'evidence.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'RF_APPROVER', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE'],
-        'evidence.prepare' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE'],
+        'evidence.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'RF_APPROVER', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'PURCHASING', 'BUDGET_APPROVER', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'BOOTH_CUSTODIAN', 'BOOTH_CASHIER'],
+        'evidence.prepare' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'INDEPENDENT_REVIEWER', 'PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
         'ipc.draft' => ['INVENTORY'],
         'ipc.authorize' => ['CHAPTER_HEAD', 'FINANCE'],
         'opening_rm.prepare' => ['RECEIVING'],
@@ -81,7 +81,7 @@ final class ChapterAuthority
         'discrepancy.resolve' => ['RECEIVING', 'PURCHASING', 'INVENTORY', 'CHAPTER_HEAD'],
         'receiving.hold_manage' => ['RECEIVING', 'INVENTORY', 'CHAPTER_HEAD'],
         'allocation_queue.read' => ['INVENTORY', 'DISPATCH', 'RF_APPROVER', 'CHAPTER_HEAD'],
-        'alerts.read' => ['INVENTORY', 'DISPATCH', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING', 'RF_APPROVER', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'alerts.read' => ['INVENTORY', 'DISPATCH', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING', 'RF_APPROVER', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER', 'SALES_OFFICER', 'SALES_REVIEWER', 'BOOTH_CUSTODIAN'],
         'reports.inventory.read' => ['INVENTORY', 'DISPATCH', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'reports.procurement.read' => ['INVENTORY', 'PURCHASING', 'BUDGET_APPROVER', 'RECEIVING', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'reports.control.read' => ['INVENTORY', 'RECEIVING', 'BUDGET_APPROVER', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
@@ -140,11 +140,17 @@ final class ChapterAuthority
         'booths.close' => ['CHAPTER_HEAD', 'FINANCE'],
         'adjs.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'BOOTH_CUSTODIAN', 'INDEPENDENT_REVIEWER'],
         'adjs.manage' => ['SALES_OFFICER', 'INVENTORY', 'BOOTH_CUSTODIAN'],
+        'adjs.inspect' => ['INVENTORY'],
+        'adjs.handover' => ['INVENTORY', 'DISPATCH'],
+        'adjs.dispose_quarantine' => ['INVENTORY', 'CHAPTER_HEAD', 'FINANCE'],
         'adjs.recount' => ['INVENTORY', 'INDEPENDENT_REVIEWER'],
         'adjs.approve' => self::DUTIES,
         'adjs.post' => ['INVENTORY', 'DISPATCH'],
         'adj_operations.read' => self::DUTIES,
+        'financial_resolutions.execute' => ['FINANCE'],
         'financial_resolutions.read' => ['FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'supplier_followups.manage' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
+        'supplier_followups.resolve' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
         'supplier_followups.read' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'reports.booths.read' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
@@ -214,9 +220,14 @@ final class ChapterAuthority
         'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
     ];
 
+    private const EVIDENCE_TARGET_ACTION_DUTIES = [
+        'booth_returns.evidence_prepare' => ['INVENTORY', 'DISPATCH', 'BOOTH_CUSTODIAN'],
+    ];
+
     public static function dutiesForAction(string $action): array
     {
-        return self::ACTION_DUTIES[$action] ?? self::SALES_PICKER_ACTION_DUTIES[$action] ?? [];
+        return self::ACTION_DUTIES[$action] ?? self::SALES_PICKER_ACTION_DUTIES[$action]
+            ?? self::EVIDENCE_TARGET_ACTION_DUTIES[$action] ?? [];
     }
 
     public const DUTIES = [

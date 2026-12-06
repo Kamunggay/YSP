@@ -15,6 +15,7 @@ use App\Models\StockHold;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\PaperEvidenceStore;
+use App\Services\Evidence\StageFourEvidenceTarget;
 use App\Services\Evidence\StageTwoEvidenceTarget;
 use App\Services\Shared\CanonicalJson;
 use Carbon\CarbonImmutable;
@@ -192,7 +193,7 @@ class CandidateListController extends Controller
             if ($blobs->isEmpty() || $store->checkVersion($blobs)[1] !== null) {
                 continue;
             }
-            if ($purpose === 'customer_dr_acknowledgment'
+            if (in_array($purpose, ['customer_dr_acknowledgment', ...StageFourEvidenceTarget::HANDOVER_PURPOSES], true)
                 && ($blobs->count() > 20 || $blobs->pluck('mime_type')->unique()->count() !== 1)) {
                 continue;
             }

@@ -35,6 +35,7 @@ use App\Models\StockHoldRange;
 use App\Models\StockReservation;
 use App\Models\User;
 use App\Services\Inventory\PhysicalPostingService;
+use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -756,6 +757,17 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertJsonPath('data.missing_numbers', []);
 
         // Revoked duty denies subsequent mutation with zero writes
+        $saleId = $liveSale->json('data.id');
+        $this->asBrowserOfficer($this->custodianId)
+            ->get("{$base}/candidates/evidence?purpose=adj_claim_evidence&record_id={$saleId}")
+            ->assertOk()->assertJsonPath('data', []);
+
+        $saleEvent = DomainNotificationOutbox::where('event_name', 'stage4.booth-sale.changed.v1')
+            ->where('resource_id', $saleId)->sole();
+        $subjectRead = app(NotificationSubjectRead::class);
+        $cashier = User::findOrFail($this->cashierId);
+        $this->assertTrue($subjectRead->allows($cashier, $saleEvent));
+
         DutyGrant::where('chapter_id', $this->chapterId)->where('user_id', $this->cashierId)->update(['status' => 'revoked']);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/sales", [
@@ -771,6 +783,8 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ])
             ->assertStatus(403)
             ->assertJsonPath('error.code', 'duty_denied');
+
+        $this->assertFalse($subjectRead->allows($cashier, $saleEvent));
 
         // Zero SO/SI/Customer DR records created by Track 2 booth sales
         $this->assertDatabaseCount('sales_orders', 0);
