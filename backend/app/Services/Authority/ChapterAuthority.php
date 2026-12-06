@@ -108,6 +108,24 @@ final class ChapterAuthority
         'customer_releases.post' => ['DISPATCH', 'INVENTORY', 'CHAPTER_HEAD'],
         'customer_releases.reconcile' => ['DISPATCH', 'INVENTORY', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'customer_release_operations.read' => ['DISPATCH', 'INVENTORY', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'booth_operations.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'booths.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'booths.manage' => ['BOOTH_CUSTODIAN'],
+        'booths.approve_operational' => ['CHAPTER_HEAD'],
+        'booths.approve_financial' => ['FINANCE'],
+        'booth_checkouts.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'booth_checkouts.prepare' => ['INVENTORY', 'DISPATCH'],
+        'booth_checkouts.acknowledge' => ['BOOTH_CUSTODIAN'],
+        'booth_checkouts.post' => ['INVENTORY', 'DISPATCH'],
+        'booth_remittances.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
+        'booth_remittances.manage' => ['FINANCE'],
+        'booth_sales.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'booth_sales.record' => ['BOOTH_CASHIER', 'FINANCE'],
+        'booth_manual_or.read' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'booth_manual_or.allocate' => ['FINANCE'],
+        'booth_manual_or.manage' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE'],
+        'booth_manual_or.reconcile' => ['FINANCE', 'INDEPENDENT_REVIEWER'],
+        'booth_manual_or.record_sale' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE'],
         'candidates.read' => self::DUTIES,
     ];
 
@@ -138,6 +156,24 @@ final class ChapterAuthority
         'payment_accounts.read' => ['payment_accounts' => ['FINANCE', 'PaymentAccountsPolicyValue']],
         'customer_releases.prepare' => ['reference_series' => ['CHAPTER_HEAD', 'DrReferenceSeriesPolicyValue']],
         'customer_releases.post' => ['reference_series' => ['CHAPTER_HEAD', 'DrReferenceSeriesPolicyValue']],
+        'booths.manage' => ['booth_policy' => ['FINANCE', 'BoothPolicyValue']],
+        'booths.approve_operational' => ['booth_policy' => ['FINANCE', 'BoothPolicyValue']],
+        'booths.approve_financial' => ['booth_policy' => ['FINANCE', 'BoothPolicyValue']],
+        'booth_checkouts.prepare' => [
+            'booth_policy' => ['FINANCE', 'BoothPolicyValue'],
+            'reference_series' => ['CHAPTER_HEAD', 'IssueReferenceSeriesPolicyValue'],
+        ],
+        'booth_checkouts.post' => [
+            'booth_policy' => ['FINANCE', 'BoothPolicyValue'],
+            'reference_series' => ['CHAPTER_HEAD', 'IssueReferenceSeriesPolicyValue'],
+        ],
+        'booth_remittances.manage' => ['booth_policy' => ['FINANCE', 'BoothPolicyValue']],
+        'booth_sales.record' => [
+            'payment_accounts' => ['FINANCE', 'PaymentAccountsPolicyValue'],
+            'reference_series' => ['FINANCE', 'OrReferenceSeriesPolicyValue'],
+        ],
+        'booth_manual_or.allocate' => ['booth_policy' => ['FINANCE', 'BoothPolicyValue']],
+        'booth_manual_or.record_sale' => ['payment_accounts' => ['FINANCE', 'PaymentAccountsPolicyValue']],
     ];
 
     // SO pickers check these duties before the downstream actions are exposed in /access.
@@ -314,6 +350,10 @@ final class ChapterAuthority
                 'sales_invoices.manage', 'customer_releases.prepare', 'customer_releases.post' => ['reference_series'],
                 'payments.verify' => ['reference_series', 'payment_accounts'],
                 'sales_orders.resolve_backorder_cost' => ['price'],
+                'booths.manage', 'booths.approve_operational', 'booths.approve_financial' => ['booth_policy', 'reference_series', 'price'],
+                'booth_checkouts.prepare', 'booth_checkouts.post' => ['booth_policy', 'reference_series', 'quantity_scale', 'price'],
+                'booth_sales.record' => ['booth_policy', 'reference_series', 'payment_accounts', 'price', 'quantity_scale'],
+                'booth_manual_or.record_sale' => ['booth_policy', 'payment_accounts', 'price', 'quantity_scale'],
                 default => [],
             },
         ])->unique()->sort()->values();

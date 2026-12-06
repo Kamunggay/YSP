@@ -80,6 +80,13 @@ class RequisitionIssueService
 
             if ($rf) {
                 InternalRfLine::where('rf_id', $rf->id)->orderBy('id')->lockForUpdate()->get();
+                if (strtolower((string) $rf->purpose) === 'booth_checkout') {
+                    throw new ContractException(409, 'invalid_transition', 'Booth checkout RFs must be fulfilled through booth checkout rather than actual issue.', [
+                        'failed_intent_committed' => false,
+                        'current' => $this->formatIssue($lockedIssue),
+                        'setup_blockers' => [],
+                    ]);
+                }
             }
 
             // 2. Lock ActualIssue & lines
