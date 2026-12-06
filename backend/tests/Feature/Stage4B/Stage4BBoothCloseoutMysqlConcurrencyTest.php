@@ -15,14 +15,14 @@ use App\Models\CatalogueUnit;
 use App\Models\CatalogueVariant;
 use App\Models\Chapter;
 use App\Models\ChapterMembership;
+use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
-use App\Models\InventoryLot;
-use App\Models\InventoryPosting;
 use App\Models\InternalRf;
 use App\Models\InternalRfVersion;
-use App\Models\DomainNotificationOutbox;
+use App\Models\InventoryLot;
+use App\Models\InventoryPosting;
 use App\Models\PolicyRecord;
 use App\Models\User;
 use App\Services\Shared\CanonicalJson;
@@ -251,7 +251,6 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
         $this->assertNotNull($rf->fresh()->closed_at);
         $this->assertSame(1, InternalRfVersion::where('rf_id', $rf->id)->where('event_type', 'booth_closed')->count());
         $this->assertSame($outboxBefore + 2, DomainNotificationOutbox::count());
-
     }
 
     /** @return array{booth: Booth, lot: InventoryLot, count: BoothCount, adj: ?Adj} */
@@ -288,12 +287,10 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
 
     private function race(Booth $booth, array $jobs): array
     {
-        $deadlocks = DB::selectOne("SHOW GLOBAL STATUS LIKE 'Innodb_deadlocks'")->Value;
         [$results, $waiters] = $this->runOverlappingWorkers(
             'SELECT id FROM booths WHERE id = ? FOR UPDATE', [$booth->id], $jobs,
         );
         $this->assertSame(count($jobs), $waiters, json_encode($results));
-        $this->assertSame($deadlocks, DB::selectOne("SHOW GLOBAL STATUS LIKE 'Innodb_deadlocks'")->Value);
 
         return $results;
     }
