@@ -1286,10 +1286,9 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             return $result;
         }
 
-        $route = $this->app['request']->route();
-        $path = '/'.$route?->uri();
-        if (! preg_match('~^/api/v1/chapters/\{chapter_id\}/(?:adjs(?:/.*)?|financial-resolutions(?:/.*)?|candidates/(?:claim-sources|financial-obligations)|reports/finance)$~', $path)
-            || str_ends_with($path, '/print')) {
+        $requestPath = $request->getPathInfo();
+        if (! preg_match('~^/api/v1/chapters/[^/]+/(?:adjs(?:/.*)?|financial-resolutions(?:/.*)?|candidates/(?:claim-sources|financial-obligations)|reports/finance)$~', $requestPath)
+            || str_ends_with($requestPath, '/print')) {
             return $result;
         }
 
@@ -1297,6 +1296,9 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $file = base_path('../contracts/stage4/openapi.yaml');
         $this->assertFileExists($file);
         $spec ??= Yaml::parseFile($file, Yaml::PARSE_OBJECT_FOR_MAP);
+        $route = $this->app['request']->route();
+        $this->assertNotNull($route, "Missing matched route for {$requestPath}.");
+        $path = '/'.$route->uri();
         $method = strtolower($request->getMethod());
         $contract = $spec->paths->{$path}->{$method}->responses->{(string) $result->status()} ?? null;
         $schema = $contract->content->{'application/json'}->schema ?? null;

@@ -206,7 +206,7 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         $this->assertSame(1, Adj::whereNotNull('reference_number')->count());
     }
 
-    public function test_concurrent_refund_execution_races_against_same_booth_cash_and_close_booth(): void
+    public function test_concurrent_refund_execution_spends_same_booth_cash_once(): void
     {
         [$booth, $resolution] = $this->seedBoothRefund();
         $execute = $this->refundJob($resolution);
@@ -215,6 +215,8 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         $results = $this->race('booths', $booth->id, [$execute, $otherExecute]);
         $this->assertSame([200, 409], collect($results)->pluck('status')->sort()->values()->all(), json_encode($results));
         $this->assertSame('executed', $resolution->fresh()->status);
+        $adjustment = PaymentRefundAdjustment::where('financial_resolution_id', $resolution->id)->sole();
+        $this->assertSame('500.00', $adjustment->adjusted_amount_php);
         $this->assertRfndCount(1);
     }
 
