@@ -5,6 +5,7 @@ use App\Http\Controllers\BackorderCostController;
 use App\Http\Controllers\BoothCheckoutController;
 use App\Http\Controllers\BoothController;
 use App\Http\Controllers\BoothOperationController;
+use App\Http\Controllers\BoothSaleController;
 use App\Http\Controllers\BrowserSessionController;
 use App\Http\Controllers\BuyerController;
 use App\Http\Controllers\CandidateListController;
@@ -457,6 +458,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/booths/{booth_id}/checkouts', [BoothCheckoutController::class, 'index'])->middleware('stage-one.action:booth_checkouts.read');
     Route::get('/booths/{booth_id}/checkouts/{checkout_id}', [BoothCheckoutController::class, 'show'])->middleware('stage-one.action:booth_checkouts.read');
     Route::get('/booths/{booth_id}/checkouts/{checkout_id}/print', [BoothCheckoutController::class, 'print'])->middleware('stage-one.action:booth_checkouts.read');
+    Route::get('/booths/{booth_id}/sales', [BoothSaleController::class, 'index'])->middleware('stage-one.action:booth_sales.read');
+    Route::get('/booths/{booth_id}/sales/{sale_id}', [BoothSaleController::class, 'show'])->middleware('stage-one.action:booth_sales.read');
+    Route::get('/booths/{booth_id}/sales/{sale_id}/print', [BoothSaleController::class, 'print'])->middleware('stage-one.action:booth_sales.read');
 });
 
 // The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
@@ -499,4 +503,5 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/booths/{booth_id}/checkouts/{checkout_id}/acknowledgments', [BoothCheckoutController::class, 'acknowledge'])->name('matchBoothCheckoutAcknowledgment')->middleware('stage-one.action:booth_checkouts.acknowledge');
     Route::post('/booths/{booth_id}/checkouts/{checkout_id}/post', [BoothCheckoutController::class, 'post'])->name('postBoothCheckout')->middleware('stage-one.action:booth_checkouts.post');
     Route::post('/booths/{booth_id}/checkouts/{checkout_id}/cancel', [BoothCheckoutController::class, 'cancel'])->name('cancelBoothCheckout')->middleware('stage-one.action:booth_checkouts.prepare');
+    Route::post('/booths/{booth_id}/sales', [BoothSaleController::class, 'storeLive'])->name('recordBoothLiveSale')->middleware('stage-one.action:booth_sales.record');
 });
