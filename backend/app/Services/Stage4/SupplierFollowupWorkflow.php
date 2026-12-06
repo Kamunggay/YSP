@@ -6,6 +6,7 @@ use App\Exceptions\ContractException;
 use App\Http\Resources\SupplierFollowupResource;
 use App\Models\ActionReceipt;
 use App\Models\Adj;
+use App\Models\Booth;
 use App\Models\FinancialResolutionObligation;
 use App\Models\InventoryLot;
 use App\Models\PurchaseOrder;
@@ -13,10 +14,14 @@ use App\Models\Repf;
 use App\Models\SalesOrder;
 use App\Models\SupplierFollowup;
 use App\Models\SupplierFollowupHistory;
+use App\Services\Authority\ChapterAuthority;
+use App\Services\Delivery\AdjSupport;
 use App\Services\Delivery\BoothSupport;
+use App\Services\Inventory\AdjAndFinanceHistoryReadService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
 use App\Services\Shared\CanonicalJson;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,8 +31,10 @@ use Illuminate\Support\Str;
 
 final class SupplierFollowupWorkflow
 {
+    public const CREATE = 'createSupplierFollowup';
+
     public const ACTIONS = [
-        'createSupplierFollowup' => 'supplier_followups.manage',
+        self::CREATE => 'supplier_followups.manage',
         'recordSupplierFollowupContact' => 'supplier_followups.manage',
         'resolveSupplierFollowup' => 'supplier_followups.resolve',
     ];
@@ -36,11 +43,14 @@ final class SupplierFollowupWorkflow
 
     private const OPEN_PO = ['draft', 'pending_approval', 'returned_for_revision', 'issued', 'partially_received'];
 
-    public function __construct(private readonly DomainNotificationOutboxService $outbox) {}
+    public function __construct(
+        private readonly DomainNotificationOutboxService $outbox,
+        private readonly AdjAndFinanceHistoryReadService $adjHistory,
+    ) {}
 
     public function mutate(Request $request, string $chapter, string $key, array $input, ?string $id = null): JsonResponse
     {
-        $operation = $id === null ? 'createSupplierFollowup' : 'recordSupplierFollowupContact';
+        $operation = $id === null ? self::CREATE : 'recordSupplierFollowupContact';
         $actor = $request->user()->id;
         $scope = BoothSupport::actionScope($chapter, $actor, $operation, $key);
         $fingerprint = CanonicalJson::sha256([$id, $input]);
@@ -48,15 +58,27 @@ final class SupplierFollowupWorkflow
         try {
             return DB::transaction(function () use ($request, $chapter, $input, $id, $actor, $operation, $scope, $fingerprint): JsonResponse {
                 $adj = $obligation = $repf = $po = $lot = null;
+                $duplicate = false;
                 if ($id !== null) {
                     $followup = SupplierFollowup::where('chapter_id', $chapter)->whereKey($id)->lockForUpdate()->first();
                     $this->requireVisible($followup);
                 } else {
-                    $adj = $this->lockAdj($chapter, $input['adj_id']);
+                    $adj = $this->lockSource(Adj::class, $chapter, $input['adj_id']);
                     $obligation = $this->lockObligation($chapter, $input['obligation_id']);
-                    $repf = $this->lockRepf($chapter, $input['repf_id']);
-                    $po = $this->lockPo($chapter, $input['po_id']);
-                    $lot = $this->lockLot($chapter, $input['quarantine_lot_id']);
+                    if ($adj?->booth_id !== null) {
+                        $booth = Booth::where('chapter_id', $chapter)->find($adj->booth_id);
+                        $authority = $request->attributes->get(ChapterAuthority::class);
+                        $this->requireVisible($booth && $authority->canReadBooth($booth, 'supplier_followups.manage') ? $booth : null);
+                    }
+
+                    $identity = Arr::only($input, $adj !== null
+                        ? ['kind', 'adj_id', 'quarantine_lot_id']
+                        : ['kind', 'obligation_id', 'repf_id', 'po_id']);
+                    $duplicate = SupplierFollowup::where('chapter_id', $chapter)
+                        ->where($identity)->where('status', '!=', 'resolved')->sharedLock()->exists();
+                    $repf = $this->lockSource(Repf::class, $chapter, $input['repf_id']);
+                    $po = $this->lockSource(PurchaseOrder::class, $chapter, $input['po_id']);
+                    $lot = $this->lockSource(InventoryLot::class, $chapter, $input['quarantine_lot_id']);
                 }
 
                 if ($receipt = ActionReceipt::where($scope)->sharedLock()->first()) {
@@ -66,10 +88,7 @@ final class SupplierFollowupWorkflow
                 $now = now('UTC');
                 if ($id === null) {
                     $this->validateSources($adj, $obligation, $repf, $po, $lot);
-                    $identity = Arr::only($input, $adj !== null
-                        ? ['kind', 'adj_id', 'quarantine_lot_id']
-                        : ['kind', 'obligation_id', 'repf_id', 'po_id']);
-                    if (SupplierFollowup::where('chapter_id', $chapter)->where($identity)->where('status', '!=', 'resolved')->sharedLock()->exists()) {
+                    if ($duplicate) {
                         throw BoothSupport::conflict('supplier_followup_pending', 'An active follow-up already covers this source.');
                     }
 
@@ -81,6 +100,7 @@ final class SupplierFollowupWorkflow
                         $adj->followups_json = array_replace($adj->followups_json, ['supplier_pending' => true]);
                         $adj->version++;
                         $adj->save();
+                        AdjSupport::recordHistory($adj, self::CREATE, $actor, $now, $input['reason'], $this->adjHistory);
                         $this->outbox->recordIntent('stage4.adj.changed.v1', $chapter, $adj->id, (int) $adj->version, (int) $adj->material_version, committedAt: $now);
                     }
                 } else {
@@ -138,48 +158,21 @@ final class SupplierFollowupWorkflow
         return $obligation;
     }
 
-    private function lockAdj(string $chapter, ?string $id): ?Adj
+    /**
+     * @template T of Model
+     *
+     * @param  class-string<T>  $model
+     * @return T|null
+     */
+    private function lockSource(string $model, string $chapter, ?string $id): ?Model
     {
         if ($id === null) {
             return null;
         }
-        $adj = Adj::where('chapter_id', $chapter)->whereKey($id)->lockForUpdate()->first();
-        $this->requireVisible($adj);
+        $record = $model::where('chapter_id', $chapter)->whereKey($id)->lockForUpdate()->first();
+        $this->requireVisible($record);
 
-        return $adj;
-    }
-
-    private function lockRepf(string $chapter, ?string $id): ?Repf
-    {
-        if ($id === null) {
-            return null;
-        }
-        $repf = Repf::where('chapter_id', $chapter)->whereKey($id)->lockForUpdate()->first();
-        $this->requireVisible($repf);
-
-        return $repf;
-    }
-
-    private function lockPo(string $chapter, ?string $id): ?PurchaseOrder
-    {
-        if ($id === null) {
-            return null;
-        }
-        $po = PurchaseOrder::where('chapter_id', $chapter)->whereKey($id)->lockForUpdate()->first();
-        $this->requireVisible($po);
-
-        return $po;
-    }
-
-    private function lockLot(string $chapter, ?string $id): ?InventoryLot
-    {
-        if ($id === null) {
-            return null;
-        }
-        $lot = InventoryLot::where('chapter_id', $chapter)->whereKey($id)->lockForUpdate()->first();
-        $this->requireVisible($lot);
-
-        return $lot;
+        return $record;
     }
 
     private function validateSources(?Adj $adj, ?FinancialResolutionObligation $obligation, ?Repf $repf, ?PurchaseOrder $po, ?InventoryLot $lot): void

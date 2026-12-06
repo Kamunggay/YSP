@@ -26,6 +26,7 @@ use App\Services\Shared\BcMath;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use App\Services\Shared\SnapshotPage;
+use App\Services\Stage4\SupplierFollowupWorkflow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -687,7 +688,11 @@ final class AdjService
 
         return DB::transaction(function () use ($request, $authority, $chapterId, $adjUuid, $selectors, $limit): JsonResponse {
             $adj = $this->findAdj($authority, $adjUuid);
-            $entries = $this->historyRead->projectAdjHistory($chapterId, $adj->id);
+            $entries = array_values(array_filter(
+                $this->historyRead->projectAdjHistory($chapterId, $adj->id),
+                // The follow-up changes the ADJ snapshot without adding an AdjOperationName.
+                fn (array $entry): bool => $entry['operation_name'] !== SupplierFollowupWorkflow::CREATE,
+            ));
 
             return SnapshotPage::response(
                 $request,
