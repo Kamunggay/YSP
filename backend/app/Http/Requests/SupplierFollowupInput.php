@@ -19,7 +19,9 @@ final class SupplierFollowupInput
                     'po_canceled', 'po_closed_short', 'supplier_replacement_received',
                     'reallocated_to_chapter_stock', 'supplier_credit_received', 'approved_write_off',
                 ])],
-                'rm_id' => ['present', 'nullable', 'string', 'regex:'.AuthInput::UUID],
+                'rm_id' => isset($raw->rm_id)
+                    ? ['required', 'string', 'regex:'.AuthInput::UUID]
+                    : ['present', 'nullable'],
                 'supplier_followup_evidence' => ['required', 'array:evidence_id,version_id,attachments'],
                 'reason' => ['required', 'string', 'max:500', 'regex:/\S/u'],
             ];

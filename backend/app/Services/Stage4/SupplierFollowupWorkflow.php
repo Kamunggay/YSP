@@ -126,9 +126,13 @@ final class SupplierFollowupWorkflow
                     if ($followup->status === 'resolved' || ($resolve && $followup->status === 'open')) {
                         throw BoothSupport::conflict('invalid_transition', 'The follow-up cannot make this transition.');
                     }
-                    $changes = $resolve
-                        ? $this->resolveChanges($followup, $obligation, $obligations, $followups, $input, $actor, $now, $commitments)
-                        : ['status' => $input['status'], 'last_contact' => $input['notes']];
+                    if ($resolve) {
+                        ['changes' => $changes, 'commitments' => $commitments] = $this->resolveChanges(
+                            $followup, $obligation, $obligations, $followups, $input, $actor, $now,
+                        );
+                    } else {
+                        $changes = ['status' => $input['status'], 'last_contact' => $input['notes']];
+                    }
                     $followup->update($changes + [
                         'version' => $followup->version + 1, 'updated_at' => $now,
                     ]);
@@ -167,7 +171,7 @@ final class SupplierFollowupWorkflow
     }
 
     private function resolveChanges(SupplierFollowup $followup, ?FinancialResolutionObligation $obligation, Collection $obligations, Collection $followups,
-        array $input, string $actor, CarbonInterface $now, ?array &$commitments): array
+        array $input, string $actor, CarbonInterface $now): array
     {
         $chapter = $followup->chapter_id;
         $receipt = ReceivingReport::where('chapter_id', $chapter)->whereKey($input['rm_id']);
@@ -176,9 +180,9 @@ final class SupplierFollowupWorkflow
         $rm = $input['rm_id'] === null ? null : $receipt->lockForUpdate()->first();
         $lot = $followup->quarantine_lot_id === null ? null : InventoryLot::where('chapter_id', $chapter)->whereKey($followup->quarantine_lot_id)
             ->where('source_id', $followup->adj_id)->lockForUpdate()->first();
-        $resolution = $this->commitment->resolve($followup, $obligation, $input, $commitments[0], $commitments[1], $rm, $lot, $actor, $now);
+        $resolution = $this->commitment->resolve($followup, $obligation, $input, $commitments['repfs'], $commitments['purchaseOrders'], $rm, $lot, $actor, $now);
 
-        return ['status' => 'resolved', 'resolution_json' => $resolution];
+        return ['changes' => ['status' => 'resolved', 'resolution_json' => $resolution], 'commitments' => $commitments];
     }
 
     private function updateAdj(Adj $adj, bool $pending, string $operation, string $actor, CarbonInterface $now, string $reason): void
@@ -200,7 +204,7 @@ final class SupplierFollowupWorkflow
             $previous['version'] = $adj->version;
             $previous['updated_at'] = BoothSupport::formatUtc($adj->updated_at);
             $previous['status'] = $adj->status;
-            $previous['followups'] = $followups;
+            $previous['followups']['supplier_pending'] = $pending;
         }
         AdjSupport::recordHistory($adj, $operation, $actor, $now, $reason, $this->adjHistory, snapshot: $previous);
         $this->outbox->recordIntent('stage4.adj.changed.v1', $adj->chapter_id, $adj->id,

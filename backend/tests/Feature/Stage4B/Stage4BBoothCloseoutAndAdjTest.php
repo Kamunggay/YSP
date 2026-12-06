@@ -18,6 +18,8 @@ use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
+use App\Models\EvidenceBinding;
+use App\Models\EvidenceRecord;
 use App\Models\FinancialResolutionObligation;
 use App\Models\InternalRf;
 use App\Models\InternalRfLine;
@@ -25,9 +27,11 @@ use App\Models\InventoryLot;
 use App\Models\InventoryPosting;
 use App\Models\PolicyRecord;
 use App\Models\PurchaseOrder;
+use App\Models\ReceivingReport;
 use App\Models\Repf;
 use App\Models\RfReservationAllocation;
 use App\Models\SalesOrder;
+use App\Models\SalesOrderVersion;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Models\StockReservation;
@@ -1685,10 +1689,24 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $missing = array_replace($proof, ['evidence_id' => (string) Str::uuid()]);
         $mismatch = array_replace($proof, ['version_id' => (string) Str::uuid()]);
         foreach (['evidence_missing' => $missing, 'evidence_mismatch' => $mismatch] as $code => $binding) {
-            $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", array_replace($resolution, [
+            $conflict = $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", array_replace($resolution, [
                 'supplier_followup_evidence' => $binding,
-            ]))->assertConflict()->assertJsonPath('error.code', $code);
+            ]))->assertJsonPath('error.code', $code);
+            $this->assertLockedNullConflict($conflict, 'ResolveSupplierFollowupConflict', 'Stage4Conflict');
         }
+        $evidence = EvidenceRecord::findOrFail($proof['evidence_id']);
+        $evidence->update(['technical_state' => 'invalid']);
+        $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", $resolution)
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_invalid');
+        $evidence->update(['technical_state' => 'ready']);
+        $binding = EvidenceBinding::create([
+            'chapter_id' => $this->chapterId, 'source_type' => 'supplier_followup_evidence', 'source_id' => $id,
+            'evidence_id' => $evidence->id, 'blob_id' => $proof['attachments'][0]['attachment_id'],
+            'recipient_name' => '', 'item_fingerprint' => str_repeat('0', 64), 'status' => 'active',
+        ]);
+        $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", $resolution)
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $binding->delete();
         $this->assertSame(3, SupplierFollowupHistory::where('followup_id', $id)->count());
         $this->assertSame(3, DomainNotificationOutbox::where('event_name', 'stage4.supplier-followup.changed.v1')->count());
         $resolved = $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", $resolution)
@@ -1763,7 +1781,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 
     public function test_supplier_followup_closes_funded_obligation_after_both_legs(): void
     {
-        $actor = $this->seedOfficer($this->chapterId, ['PURCHASING', 'INVENTORY'], 'Purchaser');
+        $actor = $this->seedOfficer($this->chapterId, ['PURCHASING', 'INVENTORY', 'RECEIVING'], 'Purchaser');
         $url = "/api/v1/chapters/{$this->chapterId}/supplier-followups";
         foreach ([true, false] as $moneyFirst) {
             $buyer = Buyer::create(['chapter_id' => $this->chapterId, 'name' => 'Funded buyer']);
@@ -1787,7 +1805,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         if (DB::getDriverName() === 'mysql' && getenv('MYSQL_ROOT_PASSWORD') && $moneyFirst) {
             $po = PurchaseOrder::create([
                 'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'repf_id' => $repf->id,
-                'status' => 'issued', 'supplier_selection_id' => (string) Str::uuid(), 'supplier' => [],
+                'status' => 'draft', 'supplier_selection_id' => (string) Str::uuid(), 'supplier' => [],
                 'delivery_location' => 'Stockroom', 'expected_delivery_date' => now('UTC')->toDateString(),
                 'payment_and_delivery_terms' => 'On delivery', 'total_amount_php' => '100.00',
             ]);
@@ -1798,7 +1816,10 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             'obligation_id' => $obligation->id, 'repf_id' => $repf->id, 'po_id' => $po?->id, 'reason' => 'Confirm cancellation',
         ];
         if ($po !== null) {
-            $results = $this->overlapSupplierWorkers($so, $actor, $url, $input, [(string) Str::uuid(), (string) Str::uuid()]);
+            $results = $this->overlapSupplierWorkers('SELECT id FROM sales_orders WHERE id = ? FOR UPDATE', $so->id, [
+                $this->supplierJob($actor, $url, $input, (string) Str::uuid()),
+                $this->supplierJob($actor, $url, $input, (string) Str::uuid()),
+            ]);
             $this->assertEqualsCanonicalizing([201, 409], array_column($results, 'status'), json_encode($results));
             $this->assertSame('supplier_followup_pending', collect($results)->firstWhere('status', 409)['body']['error']['code']);
             $id = collect($results)->firstWhere('status', 201)['body']['data']['id'];
@@ -1816,6 +1837,9 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $key = (string) Str::uuid();
         $this->asBrowserOfficer($actor, $key)->postJson("$url/$id/resolve", $resolve)
             ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
+        if ($po !== null) {
+            $this->overlapReceivingCancellation($po, $actor, "$url/$id/resolve", $resolve);
+        }
         $repf->update(['status' => 'canceled']);
         $this->finishSupplierClosureFixture($resolve, $actor, "$url/$id/resolve", $key, $so, $obligation, $moneyFirst, $po?->id);
     }
@@ -1830,10 +1854,16 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         ]);
         $this->assertTrue($so->refresh()->blocks_so_closure);
         if ($poId !== null) {
-            $results = $this->overlapSupplierWorkers($so, $actor, $url, $resolve, [$key, $key], $poId);
-            $this->assertSame([200, 200], array_column($results, 'status'), json_encode($results));
-            $this->assertEqualsCanonicalizing(['false', 'true'], array_column($results, 'replayed'));
-            $this->assertSame($results[0]['body'], $results[1]['body']);
+            $base = "/api/v1/chapters/{$this->chapterId}";
+            $cancel = ['expected_version' => 1, 'expected_material_version' => 1, 'reason' => 'Supplier accepted cancellation'];
+            $results = $this->overlapSupplierWorkers('SELECT id FROM repfs WHERE id = ? FOR UPDATE', $obligation->repf_id, [
+                $this->supplierJob($actor, "$base/purchase-orders/$poId/cancel", $cancel, (string) Str::uuid()),
+                $this->supplierJob($actor, $url, $resolve, $key),
+                $this->supplierJob($actor, $url, $resolve, $key),
+            ], queueFirst: true);
+            $this->assertSame([200, 200, 200], array_column($results, 'status'), json_encode($results));
+            $this->assertEqualsCanonicalizing(['false', 'true'], array_column(array_slice($results, 1), 'replayed'));
+            $this->assertSame($results[1]['body'], $results[2]['body']);
         } else {
             $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve)->assertOk();
         }
@@ -1857,28 +1887,47 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->assertSame('resolved', $obligation->refresh()->status);
         $this->assertFalse($obligation->blocks_so_closure);
         $this->assertSame($actor, $obligation->resolved_by);
+        $snapshot = SalesOrderVersion::where('so_id', $so->id)->where('version', $so->version)->sole()->snapshot_json;
+        $this->assertFalse($snapshot['blocks_so_closure']);
+        $this->assertFalse($snapshot['financial_resolution_obligations'][0]['blocks_so_closure']);
     }
 
-    private function overlapSupplierWorkers(SalesOrder $so, string $actor, string $path, array $body, array $keys, ?string $poId = null): array
+    private function overlapReceivingCancellation(PurchaseOrder $po, string $actor, string $url, array $resolve): void
     {
-        $jobs = [];
-        foreach ($keys as $key) {
-            $jobs[] = $this->browserSessionFor($actor) + [
-                'origin' => $this->browserOrigin, 'path' => $path, 'body' => $body, 'action_key' => $key,
-                'evidence_root' => Storage::disk('evidence')->path(''),
-            ];
-        }
+        $rm = ReceivingReport::create([
+            'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'status' => 'draft',
+            'source_kind' => 'po', 'source_id' => $po->id, 'source_reference' => 'Test PO',
+            'source_material_version' => 1, 'location_id' => $this->stockroomLocationId,
+        ]);
+        $cancel = ['expected_version' => 1, 'expected_material_version' => 1, 'reason' => 'Supplier did not deliver'];
+        $replacement = array_replace($resolve, ['disposition' => 'supplier_replacement_received', 'rm_id' => $rm->id]);
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $results = $this->overlapSupplierWorkers('SELECT id FROM purchase_orders WHERE id = ? FOR UPDATE', $po->id, [
+            $this->supplierJob($actor, "$base/receiving-reports/{$rm->id}/cancel", $cancel, (string) Str::uuid()),
+            $this->supplierJob($actor, $url, $replacement, (string) Str::uuid()),
+        ], queueFirst: true);
+        $this->assertSame([200, 409], array_column($results, 'status'), json_encode($results));
+        $this->assertSame('supplier_followup_pending', $results[1]['body']['error']['code']);
+        $this->assertSame('canceled', $rm->refresh()->status);
+    }
+
+    private function supplierJob(string $actor, string $path, array $body, string $key): array
+    {
+        return $this->browserSessionFor($actor) + [
+            'origin' => $this->browserOrigin, 'path' => $path, 'body' => $body, 'action_key' => $key,
+            'evidence_root' => Storage::disk('evidence')->path(''),
+        ];
+    }
+
+    private function overlapSupplierWorkers(string $lockSql, string $id, array $jobs, bool $queueFirst = false): array
+    {
         $mysql = config('database.connections.mysql');
-        $observer = new PDO("mysql:host={$mysql['host']};port={$mysql['port']}", 'root', getenv('MYSQL_ROOT_PASSWORD'));
+        $observer = new \PDO("mysql:host={$mysql['host']};port={$mysql['port']}", 'root', getenv('MYSQL_ROOT_PASSWORD'));
         $deadlocks = static fn () => $observer->query("SELECT count FROM information_schema.innodb_metrics WHERE name = 'lock_deadlocks'")->fetchColumn();
         $before = $deadlocks();
-        [$results, $waiters] = $poId === null
-            ? $this->runOverlappingWorkers('SELECT id FROM sales_orders WHERE id = ? FOR UPDATE', [$so->id], $jobs)
-            : $this->runOverlappingWorkers('SELECT id FROM purchase_orders WHERE id = ? FOR UPDATE', [$poId], $jobs,
-                beforeUnlock: static function (\PDO $holder) use ($poId): void {
-                    $holder->prepare("UPDATE purchase_orders SET status = 'canceled' WHERE id = ?")->execute([$poId]);
-                });
-        $this->assertSame(2, $waiters);
+        $this->assertIsNumeric($before);
+        [$results, $waiters] = $this->runOverlappingWorkers($lockSql, [$id], $jobs, $queueFirst);
+        $this->assertSame(count($jobs), $waiters, json_encode($results));
         $this->assertSame($before, $deadlocks());
 
         return $results;

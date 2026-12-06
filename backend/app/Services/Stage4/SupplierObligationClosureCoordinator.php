@@ -9,6 +9,8 @@ use App\Models\Repf;
 use App\Models\RepfLine;
 use App\Models\SalesOrder;
 use App\Services\Notifications\DomainNotificationOutboxService;
+use App\Services\Sales\SalesFinancePolicyResolver;
+use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -57,7 +59,7 @@ final class SupplierObligationClosureCoordinator
             ->where(fn ($query) => $query->whereIn('id', $poIds)->orWhereIn('repf_id', $repfIds))
             ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
-        return [$repfs, $pos, $sources];
+        return ['repfs' => $repfs, 'purchaseOrders' => $pos, 'sources' => $sources];
     }
 
     public function recalculate(SalesOrder $so, Collection $obligations,
@@ -81,6 +83,8 @@ final class SupplierObligationClosureCoordinator
             'financial_resolution_status' => $blocked ? 'pending_stage4_resolution' : 'none',
             'blocks_so_closure' => $blocked, 'version' => $so->version + 1, 'updated_at' => $now,
         ]);
+        $so->unsetRelation('financialResolutionObligations');
+        SalesFinancePolicyResolver::recordSoVersion($so, 'financial_obligation_resolved', $actor, CarbonImmutable::instance($now));
         $this->outbox->recordIntent('stage3.sales-order.changed.v1', $so->chapter_id, $so->id,
             (int) $so->version, (int) $so->material_version, committedAt: $now);
     }
@@ -91,7 +95,7 @@ final class SupplierObligationClosureCoordinator
             return false;
         }
 
-        [$repfs, $pos, $sources] = $commitments;
+        ['repfs' => $repfs, 'purchaseOrders' => $pos, 'sources' => $sources] = $commitments;
         if (! isset($sources[$obligation->id])) {
             return true;
         }

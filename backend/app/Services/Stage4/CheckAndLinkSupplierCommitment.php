@@ -2,6 +2,7 @@
 
 namespace App\Services\Stage4;
 
+use App\Exceptions\ContractException;
 use App\Models\Adj;
 use App\Models\EvidenceBinding;
 use App\Models\EvidenceRecord;
@@ -91,8 +92,14 @@ final class CheckAndLinkSupplierCommitment
         if ($record?->purpose === $purpose && $record->record_id === $followup->id && $record->technical_state !== 'ready') {
             throw BoothSupport::conflict('evidence_invalid', 'Signed supplier evidence is not ready.');
         }
-        $binding = $this->evidence->verifyCurrentBytes($followup->chapter_id, $required, $purpose,
-            fn (EvidenceRecord $record) => $record->record_id === $followup->id);
+        try {
+            $binding = $this->evidence->verifyCurrentBytes($followup->chapter_id, $required, $purpose,
+                fn (EvidenceRecord $record) => $record->record_id === $followup->id);
+        } catch (ContractException $exception) {
+            throw $exception->statusCode === 409
+                ? BoothSupport::conflict($exception->errorCode, $exception->getMessage())
+                : $exception;
+        }
         if (EvidenceBinding::where('chapter_id', $followup->chapter_id)->where('evidence_id', $binding['evidence_id'])
             ->whereIn('blob_id', array_column($binding['attachments'], 'attachment_id'))->sharedLock()->exists()) {
             throw BoothSupport::conflict('evidence_mismatch', 'This evidence version is already bound.');
