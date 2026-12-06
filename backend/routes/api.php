@@ -1,11 +1,17 @@
 <?php
 
 use App\Http\Controllers\ActualIssueController;
+use App\Http\Controllers\AdjController;
+use App\Http\Controllers\AdjOperationController;
 use App\Http\Controllers\BackorderCostController;
 use App\Http\Controllers\BoothCheckoutController;
+use App\Http\Controllers\BoothCloseoutController;
 use App\Http\Controllers\BoothController;
+use App\Http\Controllers\BoothCountController;
 use App\Http\Controllers\BoothOperationController;
 use App\Http\Controllers\BoothQueryController;
+use App\Http\Controllers\BoothReportController;
+use App\Http\Controllers\BoothReturnController;
 use App\Http\Controllers\BoothSaleController;
 use App\Http\Controllers\BrowserSessionController;
 use App\Http\Controllers\BuyerController;
@@ -450,6 +456,8 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
 
     Route::get('/booth-operations/by-key', [BoothOperationController::class, 'byKey'])->middleware('stage-one.action:booth_operations.read');
     Route::get('/booth-operations/{operation_id}', [BoothOperationController::class, 'show'])->middleware('stage-one.action:booth_operations.read');
+    Route::get('/adj-operations/by-key', [AdjOperationController::class, 'byKey'])->middleware('stage-one.action:adj_operations.read');
+    Route::get('/adj-operations/{operation_id}', [AdjOperationController::class, 'show'])->middleware('stage-one.action:adj_operations.read');
     Route::get('/candidates/booths', [BoothController::class, 'candidates'])->middleware('stage-one.action:booths.read');
     Route::get('/booths', [BoothController::class, 'index'])->middleware('stage-one.action:booths.read');
     Route::get('/booths/{booth_id}', [BoothController::class, 'show'])->middleware('stage-one.action:booths.read');
@@ -464,12 +472,24 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/booths/{booth_id}/sales/{sale_id}', [BoothSaleController::class, 'show'])->middleware('stage-one.action:booth_sales.read');
     Route::get('/booths/{booth_id}/sales/{sale_id}/print', [BoothSaleController::class, 'print'])->middleware('stage-one.action:booth_sales.read');
     Route::get('/booths/{booth_id}/manual-or-books', [BoothSaleController::class, 'listManualOrBooks'])->middleware('stage-one.action:booth_manual_or.read');
+    Route::get('/booths/{booth_id}/counts', [BoothCountController::class, 'index'])->middleware('stage-one.action:booth_counts.read');
+    Route::get('/booths/{booth_id}/returns', [BoothReturnController::class, 'index'])->middleware('stage-one.action:booth_returns.read');
+    Route::get('/booths/{booth_id}/returns/{return_id}/print', [BoothReturnController::class, 'print'])->middleware('stage-one.action:booth_returns.read');
+    Route::get('/booths/{booth_id}/remittances', [BoothCloseoutController::class, 'listRemittances'])->middleware('stage-one.action:booth_remittances.read');
+    Route::get('/adjs', [AdjController::class, 'index'])->middleware('stage-one.action:adjs.read');
+    Route::get('/adjs/{adj_id}', [AdjController::class, 'show'])->middleware('stage-one.action:adjs.read');
+    Route::get('/adjs/{adj_id}/history', [AdjController::class, 'history'])->middleware('stage-one.action:adjs.read');
+    Route::get('/adjs/{adj_id}/versions/{version}', [AdjController::class, 'showVersion'])->middleware('stage-one.action:adjs.read');
+    Route::get('/adjs/{adj_id}/related', [AdjController::class, 'related'])->middleware('stage-one.action:adjs.read');
+    Route::get('/adjs/{adj_id}/print', [AdjController::class, 'print'])->middleware('stage-one.action:adjs.read');
 });
 
 // The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,repeatable_read', 'stage-one.chapter')->group(function () {
     Route::get('/reports/finance', [FinanceReportController::class, 'show'])->middleware('stage-one.action:reports.finance.read');
     Route::get('/reports/finance/print', [FinanceReportController::class, 'print'])->middleware('stage-one.action:reports.finance.read');
+    Route::get('/reports/booths', [BoothReportController::class, 'show'])->middleware('stage-one.action:reports.booths.read');
+    Route::get('/reports/booths/print', [BoothReportController::class, 'print'])->middleware('stage-one.action:reports.booths.read');
 });
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,read_committed', 'stage-one.chapter')->group(function () {
@@ -511,4 +531,22 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/booths/{booth_id}/manual-or-books/{book_id}/void-receipt', [BoothSaleController::class, 'voidManualOrReceipt'])->name('voidBoothManualOrReceipt')->middleware('stage-one.action:booth_manual_or.manage');
     Route::post('/booths/{booth_id}/manual-or-books/{book_id}/reconcile', [BoothSaleController::class, 'reconcileManualOrBook'])->name('reconcileBoothManualOrBook')->middleware('stage-one.action:booth_manual_or.reconcile');
     Route::post('/booths/{booth_id}/manual-sales', [BoothSaleController::class, 'storeManualSale'])->name('recordBoothManualSale')->middleware('stage-one.action:booth_manual_or.record_sale');
+    Route::post('/booths/{booth_id}/counts', [BoothCountController::class, 'store'])->name('recordBoothClosingCount')->middleware('stage-one.action:booth_counts.record');
+    Route::post('/booths/{booth_id}/returns', [BoothReturnController::class, 'store'])->name('prepareBoothReturn')->middleware('stage-one.action:booth_returns.prepare');
+    Route::post('/booths/{booth_id}/returns/{return_id}/acknowledgments', [BoothReturnController::class, 'acknowledge'])->name('matchBoothReturnAcknowledgment')->middleware('stage-one.action:booth_returns.acknowledge');
+    Route::post('/booths/{booth_id}/returns/{return_id}/post', [BoothReturnController::class, 'post'])->name('postBoothReturn')->middleware('stage-one.action:booth_returns.post');
+    Route::post('/booths/{booth_id}/returns/{return_id}/cancel', [BoothReturnController::class, 'cancel'])->name('cancelBoothReturn')->middleware('stage-one.action:booth_returns.prepare');
+    Route::post('/booths/{booth_id}/remittances', [BoothCloseoutController::class, 'recordRemittance'])->name('recordBoothRemittance')->middleware('stage-one.action:booth_remittances.manage|booth_remittances.independent_verify');
+    Route::post('/booths/{booth_id}/closeout-review', [BoothCloseoutController::class, 'recordCloseoutReview'])->name('recordBoothCloseoutReview')->middleware('stage-one.action:booth_remittances.review');
+    Route::post('/booths/{booth_id}/close', [BoothCloseoutController::class, 'close'])->name('closeBooth')->middleware('stage-one.action:booths.close');
+    Route::post('/adjs', [AdjController::class, 'store'])->name('createAdj')->middleware('stage-one.action:adjs.manage');
+    Route::put('/adjs/{adj_id}', [AdjController::class, 'replace'])->name('replaceAdj')->middleware('stage-one.action:adjs.manage');
+    Route::post('/adjs/{adj_id}/submit', [AdjController::class, 'submit'])->name('submitAdj')->middleware('stage-one.action:adjs.manage');
+    Route::post('/adjs/{adj_id}/recount', [AdjController::class, 'recount'])->name('recordAdjRecount')->middleware('stage-one.action:adjs.recount');
+    Route::post('/adjs/{adj_id}/approvals', [AdjController::class, 'approve'])->name('approveAdj')->middleware('stage-one.action:adjs.approve');
+    Route::post('/adjs/{adj_id}/return', [AdjController::class, 'returnForRevision'])->name('returnAdjForRevision')->middleware('stage-one.action:adjs.approve');
+    Route::post('/adjs/{adj_id}/reject', [AdjController::class, 'reject'])->name('rejectAdj')->middleware('stage-one.action:adjs.approve');
+    Route::post('/adjs/{adj_id}/revise', [AdjController::class, 'revise'])->name('reviseAdj')->middleware('stage-one.action:adjs.manage');
+    Route::post('/adjs/{adj_id}/cancel', [AdjController::class, 'cancel'])->name('cancelAdj')->middleware('stage-one.action:adjs.manage');
+    Route::post('/adjs/{adj_id}/post', [AdjController::class, 'post'])->name('postAdj')->middleware('stage-one.action:adjs.post');
 });

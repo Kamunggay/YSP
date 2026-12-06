@@ -103,7 +103,7 @@ final class AdjAndFinanceHistoryReadService
         $isGov06 = in_array($kind, self::GOV06_VARIANCE_KINDS, true);
         $needsFinanceClaim = in_array($kind, self::FINANCE_REQUIRED_CLAIM_KINDS, true);
         $ordinaryDuties = $adjOperationalPolicy['ordinary_claim_approving_duties'] ?? ['INVENTORY', 'SALES_REVIEWER'];
-        $fallbackDuties = $adjOperationalPolicy['variance_fallback_approving_duties'] ?? ['INDEPENDENT_REVIEWER', 'BUDGET_APPROVER'];
+        $fallbackDuties = ChapterAuthority::varianceApprovalDuties($adjOperationalPolicy, 'independent_co_approver');
 
         $currentApprovals = array_values(array_map(
             function (array $app) use ($matVersion): array {
@@ -152,7 +152,7 @@ final class AdjAndFinanceHistoryReadService
             if ($requiresCoApprover) {
                 $slotAuthority[] = [
                     'slot' => 'independent_co_approver',
-                    'allowed_duties' => array_values($fallbackDuties),
+                    'allowed_duties' => $fallbackDuties ?: ['INDEPENDENT_REVIEWER', 'BUDGET_APPROVER'],
                     'approved_alternate_permitted' => true,
                 ];
             }
@@ -196,10 +196,23 @@ final class AdjAndFinanceHistoryReadService
         }
 
         $eligibleSlots = [];
-        if ($authority !== null && ! $isExcludedActor && ! isset($approversSeen[$actorId])) {
+        if ($authority !== null && ! $isExcludedActor) {
             foreach ($slotAuthority as $entry) {
                 $slot = $entry['slot'];
                 if (isset($filledSlots[$slot])) {
+                    continue;
+                }
+                // GOV-06: one eligible actor holding both CHAPTER_HEAD and FINANCE may fill both slots,
+                // but the fallback independent_co_approver slot must be filled by a distinct person.
+                if (isset($approversSeen[$actorId]) && (! $isGov06 || $slot === 'independent_co_approver')) {
+                    continue;
+                }
+                if ($isGov06 && isset($adj['id'])) {
+                    $duties = ChapterAuthority::varianceApprovalDuties($adjOperationalPolicy, $slot);
+                    if ($authority->adjApprovalGrant($adj['id'], $duties, $slot === 'independent_co_approver')) {
+                        $eligibleSlots[] = $slot;
+                    }
+
                     continue;
                 }
                 foreach ($entry['allowed_duties'] as $duty) {

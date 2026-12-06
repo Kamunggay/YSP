@@ -19,6 +19,8 @@ use Illuminate\Support\Facades\DB;
 
 final class ChapterAuthority
 {
+    private const ADJ_DECISION_SCOPE = 'adj:';
+
     public const ACTION_DUTIES = [
         'rf.read' => ['COMMITTEE_REQUESTER', 'RF_APPROVER', 'INVENTORY', 'DISPATCH'],
         'catalogue.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'COMMITTEE_REQUESTER', 'RF_APPROVER'],
@@ -128,9 +130,20 @@ final class ChapterAuthority
         'booth_manual_or.reconcile' => ['FINANCE', 'INDEPENDENT_REVIEWER'],
         'booth_manual_or.record_sale' => ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'FINANCE'],
         'booth_counts.read' => ['INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'FINANCE'],
+        'booth_counts.record' => ['INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER'],
         'booth_returns.read' => ['INVENTORY', 'DISPATCH', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'FINANCE', 'BOOTH_CUSTODIAN'],
+        'booth_returns.prepare' => ['INVENTORY', 'DISPATCH'],
+        'booth_returns.acknowledge' => ['INVENTORY', 'DISPATCH'],
+        'booth_returns.post' => ['INVENTORY', 'DISPATCH'],
+        'booth_remittances.independent_verify' => ['INDEPENDENT_REVIEWER'],
+        'booth_remittances.review' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
+        'booths.close' => ['CHAPTER_HEAD', 'FINANCE'],
         'adjs.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'BOOTH_CUSTODIAN', 'INDEPENDENT_REVIEWER'],
         'adjs.manage' => ['SALES_OFFICER', 'INVENTORY', 'BOOTH_CUSTODIAN'],
+        'adjs.recount' => ['INVENTORY', 'INDEPENDENT_REVIEWER'],
+        'adjs.approve' => self::DUTIES,
+        'adjs.post' => ['INVENTORY', 'DISPATCH'],
+        'adj_operations.read' => self::DUTIES,
         'financial_resolutions.read' => ['FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'supplier_followups.read' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'reports.booths.read' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
@@ -182,6 +195,17 @@ final class ChapterAuthority
         ],
         'booth_manual_or.allocate' => ['booth_policy' => ['FINANCE', 'BoothPolicyValue']],
         'booth_manual_or.record_sale' => ['payment_accounts' => ['FINANCE', 'PaymentAccountsPolicyValue']],
+        'booth_returns.prepare' => [
+            'booth_policy' => ['FINANCE', 'BoothPolicyValue'],
+            'reference_series' => ['CHAPTER_HEAD', 'IssueReferenceSeriesPolicyValue'],
+        ],
+        'booth_returns.post' => [
+            'booth_policy' => ['FINANCE', 'BoothPolicyValue'],
+            'reference_series' => ['CHAPTER_HEAD', 'IssueReferenceSeriesPolicyValue'],
+        ],
+        'booths.close' => ['booth_policy' => ['FINANCE', 'BoothPolicyValue']],
+        'adjs.approve' => ['adj_operational_policy' => ['CHAPTER_HEAD', 'AdjOperationalPolicyValue']],
+        'adjs.post' => ['adj_operational_policy' => ['CHAPTER_HEAD', 'AdjOperationalPolicyValue']],
     ];
 
     // SO pickers check these duties before the downstream actions are exposed in /access.
@@ -362,6 +386,10 @@ final class ChapterAuthority
                 'booth_checkouts.prepare', 'booth_checkouts.post' => ['booth_policy', 'reference_series', 'quantity_scale', 'price'],
                 'booth_sales.record' => ['booth_policy', 'reference_series', 'payment_accounts', 'price', 'quantity_scale'],
                 'booth_manual_or.record_sale' => ['booth_policy', 'payment_accounts', 'price', 'quantity_scale'],
+                'booth_counts.record' => ['quantity_scale'],
+                'booth_returns.prepare', 'booth_returns.post' => ['booth_policy', 'reference_series', 'quantity_scale'],
+                'booth_remittances.manage', 'booth_remittances.independent_verify', 'booth_remittances.review', 'booths.close' => ['booth_policy'],
+                'adjs.manage', 'adjs.recount', 'adjs.approve', 'adjs.post' => ['adj_operational_policy', 'reference_series', 'quantity_scale'],
                 default => [],
             },
         ])->unique()->sort()->values();
@@ -518,6 +546,51 @@ final class ChapterAuthority
         });
     }
 
+    public function hasAdjAlternate(): bool
+    {
+        return $this->grants->contains(fn (DutyGrant $grant) => self::covers($grant, null)
+            && str_starts_with($this->alternateScopes[$grant->id] ?? '', self::ADJ_DECISION_SCOPE));
+    }
+
+    /** @param list<string> $duties */
+    public function adjApprovalGrant(string $adjId, array $duties, bool $allowHeadFinanceAlternates = false): ?DutyGrant
+    {
+        foreach ($duties as $duty) {
+            $grant = $this->grants->first(fn (DutyGrant $grant) => ! $grant->is_alternate
+                && $grant->duty_code === $duty && self::covers($grant, null));
+            if ($grant) {
+                return $grant;
+            }
+        }
+
+        if ($allowHeadFinanceAlternates && $duties !== []) {
+            $duties = array_merge($duties, ['CHAPTER_HEAD', 'FINANCE']);
+        }
+
+        return $this->adjAlternateGrant($adjId, $duties);
+    }
+
+    /** @param list<string> $duties */
+    public function adjAlternateGrant(string $adjId, array $duties): ?DutyGrant
+    {
+        return $this->grants->first(fn (DutyGrant $grant) => ($this->alternateScopes[$grant->id] ?? null) === self::ADJ_DECISION_SCOPE.$adjId
+            && self::covers($grant, null) && in_array($grant->duty_code, $duties, true));
+    }
+
+    /** @return list<string> */
+    public static function varianceApprovalDuties(array $policy, ?string $slot = null): array
+    {
+        $fallback = array_values($policy['variance_fallback_approving_duties'] ?? []);
+
+        return match ($slot) {
+            'chapter_head' => ['CHAPTER_HEAD'],
+            'finance' => ['FINANCE'],
+            'independent_co_approver' => $fallback,
+            null => array_merge(['CHAPTER_HEAD', 'FINANCE'], $fallback),
+            default => [],
+        };
+    }
+
     public function canReadBooth(Booth $booth, string $action = 'booths.read'): bool
     {
         if ($booth->chapter_id !== $this->chapter->id) {
@@ -537,8 +610,9 @@ final class ChapterAuthority
             && $isDraftStatus
             && $booth->prepared_by === $userId;
 
-        return $this->grants->contains(function (DutyGrant $grant) use ($actionDuties, $isCurrentAssignee, $isDraftStatus, $isDraftPreparer): bool {
-            if (! in_array($grant->duty_code, $actionDuties, true) || ! self::covers($grant, null)) {
+        return $this->grants->contains(function (DutyGrant $grant) use ($action, $actionDuties, $isCurrentAssignee, $isDraftStatus, $isDraftPreparer): bool {
+            if (! in_array($grant->duty_code, $actionDuties, true) || ! self::covers($grant, null)
+                || ($grant->is_alternate && str_starts_with($action, 'adjs.'))) {
                 return false;
             }
 

@@ -453,38 +453,46 @@ final class BoothReconciliationReadService
     ): array {
         $blockers = [];
 
-        $hasPositiveCustody = false;
+        $custodyVariants = [];
         foreach ($custodyRows as $row) {
             if (BigDecimal::of($row['booth_usable_custody'])->compareTo('0') > 0
                 || BigDecimal::of($row['booth_total_custody'])->compareTo('0') > 0) {
-                $hasPositiveCustody = true;
-
-                break;
+                $custodyVariants[(string) ($row['variant_id'] ?? $booth->id)] = true;
             }
         }
-        if (! $hasPositiveCustody && $custodyRows === [] && $checkouts !== []) {
-            $net = BigDecimal::of('0');
+        if ($custodyVariants === [] && $custodyRows === [] && $checkouts !== []) {
+            $netByVariant = [];
             foreach ($checkouts as $chk) {
                 foreach ($chk['lines'] ?? [] as $l) {
-                    $net = $net->plus((string) ($l['actual_quantity'] ?? $l['quantity'] ?? '0'));
+                    $vid = (string) ($l['variant_id'] ?? $booth->id);
+                    $netByVariant[$vid] = ($netByVariant[$vid] ?? BigDecimal::of('0'))
+                        ->plus((string) ($l['actual_quantity'] ?? $l['quantity'] ?? '0'));
                 }
             }
             foreach ($sales as $sale) {
                 foreach ($sale['lines'] ?? [] as $l) {
-                    $net = $net->minus((string) ($l['quantity'] ?? '0'));
+                    $vid = (string) ($l['variant_id'] ?? $booth->id);
+                    $netByVariant[$vid] = ($netByVariant[$vid] ?? BigDecimal::of('0'))
+                        ->minus((string) ($l['quantity'] ?? '0'));
                 }
             }
             foreach ($verifiedReturns as $ret) {
                 foreach ($ret['lines'] ?? [] as $l) {
-                    $net = $net->minus((string) ($l['quantity'] ?? '0'));
+                    $vid = (string) ($l['variant_id'] ?? $booth->id);
+                    $netByVariant[$vid] = ($netByVariant[$vid] ?? BigDecimal::of('0'))
+                        ->minus((string) ($l['quantity'] ?? '0'));
                 }
             }
-            $hasPositiveCustody = $net->compareTo('0') > 0;
+            foreach ($netByVariant as $vid => $net) {
+                if ($net->compareTo('0') > 0) {
+                    $custodyVariants[$vid] = true;
+                }
+            }
         }
-        if ($hasPositiveCustody) {
+        foreach (array_keys($custodyVariants) as $variantId) {
             $blockers[] = [
                 'code' => 'remaining_custody',
-                'resource_id' => $booth->id,
+                'resource_id' => $variantId,
                 'message' => 'Booth still has positive custody balance or unresolved count units.',
             ];
         }
@@ -523,7 +531,9 @@ final class BoothReconciliationReadService
                 'message' => 'Booth float balance remains unreturned.',
             ];
         }
-        if ($reconciliation['sales_cash_still_due_php'] !== '0.00' || $reconciliation['cash_difference_php'] !== '0.00') {
+        if ($reconciliation['sales_cash_still_due_php'] !== '0.00'
+            || $reconciliation['cash_difference_php'] !== '0.00'
+            || $reconciliation['actual_counted_cash_php'] !== '0.00') {
             $blockers[] = [
                 'code' => 'cash_unreconciled',
                 'resource_id' => $booth->id,
@@ -537,7 +547,9 @@ final class BoothReconciliationReadService
                 'message' => 'Official-account GCash verification differs from expected booth GCash sales.',
             ];
         }
-        if ($review === null || (int) ($review['reviewed_booth_version'] ?? 0) !== (int) $booth->version) {
+        if ($review === null
+            || (int) ($review['reviewed_booth_version'] ?? 0) !== (int) $booth->version
+            || ! $this->reconciliationMatches($review['reconciliation'] ?? null, $reconciliation)) {
             $blockers[] = [
                 'code' => 'independent_review_missing',
                 'resource_id' => $booth->id,
@@ -546,6 +558,24 @@ final class BoothReconciliationReadService
         }
 
         return $blockers;
+    }
+
+    /**
+     * @param  array<string, string>  $expected
+     */
+    private function reconciliationMatches(mixed $stored, array $expected): bool
+    {
+        if (! is_array($stored)) {
+            return false;
+        }
+
+        foreach ($expected as $key => $val) {
+            if (! array_key_exists($key, $stored) || Stage4Value::php($stored[$key]) !== $val) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @return list<array<string, mixed>> */

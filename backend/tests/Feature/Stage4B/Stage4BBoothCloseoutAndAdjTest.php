@@ -1,0 +1,1520 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Stage4B;
+
+use App\Models\Adj;
+use App\Models\AuditLog;
+use App\Models\Booth;
+use App\Models\BoothCount;
+use App\Models\CatalogueItem;
+use App\Models\CatalogueLocation;
+use App\Models\CatalogueUnit;
+use App\Models\CatalogueVariant;
+use App\Models\Chapter;
+use App\Models\ChapterMembership;
+use App\Models\DomainNotificationOutbox;
+use App\Models\DutyGrant;
+use App\Models\EvidenceBlob;
+use App\Models\EvidenceRecord;
+use App\Models\InternalRf;
+use App\Models\InternalRfLine;
+use App\Models\InventoryLot;
+use App\Models\InventoryPosting;
+use App\Models\PolicyRecord;
+use App\Models\RfReservationAllocation;
+use App\Models\StockHold;
+use App\Models\StockHoldRange;
+use App\Models\StockReservation;
+use App\Models\User;
+use App\Services\Notifications\DomainNotificationOutboxService;
+use App\Services\Sales\BoothReconciliationReadService;
+use App\Services\Shared\CanonicalJson;
+use App\Services\Stage4\BoothReconciliationDataSourceInterface;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use OTPHP\TOTP;
+use RuntimeException;
+use Symfony\Component\Yaml\Yaml;
+use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
+use Tests\TestCase;
+
+final class Stage4BBoothCloseoutAndAdjTest extends TestCase
+{
+    use AuthenticatesBrowserOfficer;
+    use RefreshDatabase;
+
+    private string $chapterId;
+
+    private string $otherChapterId;
+
+    private string $eventId;
+
+    private string $stockroomLocationId;
+
+    private string $boothLocationId;
+
+    private string $unitId;
+
+    private string $variantId;
+
+    private string $custodianId;
+
+    private string $cashierId;
+
+    private string $headId;
+
+    private string $financeId;
+
+    private string $inventoryId;
+
+    private string $dispatchId;
+
+    private string $reviewerId;
+
+    private string $requesterId;
+
+    private string $cashAccountId;
+
+    private string $gcashAccountId;
+
+    private CarbonImmutable $boothOpen;
+
+    private CarbonImmutable $boothClose;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('evidence');
+        $this->browserOrigin = 'https://stage4b.example.invalid';
+        config(['app.url' => $this->browserOrigin]);
+        app('url')->useOrigin($this->browserOrigin);
+        app('url')->forceScheme('https');
+
+        $this->boothOpen = CarbonImmutable::now('UTC')->subHours(2);
+        $this->boothClose = CarbonImmutable::now('UTC')->addHours(4);
+
+        $chapter = Chapter::create(['id' => (string) Str::uuid(), 'code' => 'CEB', 'name' => 'YSP Cebu', 'status' => 'active']);
+        $this->chapterId = $chapter->id;
+        $other = Chapter::create(['id' => (string) Str::uuid(), 'code' => 'DVO', 'name' => 'YSP Davao', 'status' => 'active']);
+        $this->otherChapterId = $other->id;
+
+        $this->eventId = (string) Str::uuid();
+        DB::table('chapter_events')->insert([
+            'id' => $this->eventId,
+            'chapter_id' => $this->chapterId,
+            'code' => 'EVT-4B',
+            'name' => 'Stage 4B Booth Event',
+            'status' => 'active',
+            'starts_at' => $this->boothOpen->subDay(),
+            'ends_at' => $this->boothClose->addDay(),
+        ]);
+
+        $this->unitId = CatalogueUnit::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'code' => 'PCS',
+            'name' => 'Piece',
+            'quantity_kind' => 'piece',
+            'quantity_scale' => 0,
+            'state' => 'active',
+        ])->id;
+        $item = CatalogueItem::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'code' => 'SHIRT',
+            'name' => 'YSP Event Shirt',
+            'unit_id' => $this->unitId,
+            'state' => 'active',
+        ]);
+        $this->variantId = CatalogueVariant::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'item_id' => $item->id,
+            'unit_id' => $this->unitId,
+            'sku' => 'SHIRT-4B',
+            'label' => 'Event Shirt Medium',
+            'quantity_scale' => 0,
+            'state' => 'active',
+        ])->id;
+
+        $this->stockroomLocationId = CatalogueLocation::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'code' => 'MAIN',
+            'name' => 'Main Stockroom',
+            'kind' => 'stockroom',
+            'is_active' => true,
+            'state' => 'active',
+        ])->id;
+        $this->boothLocationId = CatalogueLocation::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'code' => 'BTH-4B',
+            'name' => 'Main Fair Booth',
+            'kind' => 'booth',
+            'is_active' => true,
+            'state' => 'active',
+        ])->id;
+
+        $this->custodianId = $this->seedOfficer($this->chapterId, ['BOOTH_CUSTODIAN'], 'Custodian');
+        $this->cashierId = $this->seedOfficer($this->chapterId, ['BOOTH_CASHIER'], 'Cashier');
+        $this->headId = $this->seedOfficer($this->chapterId, ['CHAPTER_HEAD'], 'Chapter Head');
+        $this->financeId = $this->seedOfficer($this->chapterId, ['FINANCE'], 'Finance');
+        $this->inventoryId = $this->seedOfficer($this->chapterId, ['INVENTORY'], 'Inventory');
+        $this->dispatchId = $this->seedOfficer($this->chapterId, ['DISPATCH'], 'Dispatch');
+        $this->reviewerId = $this->seedOfficer($this->chapterId, ['INDEPENDENT_REVIEWER'], 'Reviewer');
+        $this->requesterId = $this->seedOfficer($this->chapterId, ['COMMITTEE_REQUESTER', 'RF_APPROVER'], 'Requester');
+
+        $this->cashAccountId = (string) Str::uuid();
+        $this->gcashAccountId = (string) Str::uuid();
+        $this->seedEffectivePolicies();
+    }
+
+    public function test_ac05_exact_100_30_70_reconciliation_and_clean_closure(): void
+    {
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $booth = $this->createCheckedOutBooth($base, '100');
+        $boothId = $booth['id'];
+
+        // Issue PHP 2,000.00 float and record 30 cash sales (30 * 50.00 = 1500.00).
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/float-movements", [
+                'expected_booth_version' => (int) $booth['version'],
+                'direction' => 'issue',
+                'amount_php' => '2000.00',
+                'transferred_at' => $this->utc($this->boothOpen),
+            ])->assertCreated();
+
+        $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/sales", [
+                'lines' => [['variant_id' => $this->variantId, 'quantity' => '30']],
+                'payment' => [
+                    'channel' => 'cash',
+                    'amount_php' => '1500.00',
+                    'payer_name' => 'Walk-in Buyer',
+                    'received_at' => $this->utc($this->boothOpen->addMinutes(10)),
+                    'payment_account_id' => null,
+                    'channel_transaction_reference' => null,
+                ],
+            ])->assertCreated();
+
+        $boothVer = (int) Booth::findOrFail($boothId)->version;
+
+        // Current custodian/cashier (even if holding INVENTORY) must be rejected with 403 independence_required on closing count.
+        DutyGrant::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'user_id' => $this->custodianId,
+            'duty_code' => 'INVENTORY', 'status' => 'active', 'is_alternate' => false,
+            'valid_from' => now('UTC')->subDay(), 'valid_until' => null,
+        ]);
+        $countEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
+        $countPayload = [
+            'expected_booth_version' => $boothVer,
+            'counted_at' => $this->utc($this->boothOpen->addHours(2)),
+            'lines' => [[
+                'variant_id' => $this->variantId,
+                'usable_quantity' => '70',
+                'damaged_quantity' => '0',
+                'unexplained_quantity' => '0',
+                'condition' => '70 clean units verified.',
+            ]],
+            'evidence' => $countEv,
+        ];
+        $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/counts", $countPayload)
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'independence_required');
+
+        $countRes = $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/counts", $countPayload)
+            ->assertCreated()
+            ->assertHeader('Cache-Control', 'no-store');
+        $countId = $countRes->json('data.id');
+        $this->assertSame('70', $countRes->json('data.lines.0.expected_quantity'));
+        $this->assertNull($countRes->json('data.lines.0.damage_adj_id'));
+        $this->assertNull($countRes->json('data.lines.0.variance_adj_id'));
+
+        $this->asBrowserOfficer($this->inventoryId)
+            ->get("{$base}/booths/{$boothId}/counts")
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+
+        // Prepare return of 70, cancel once to verify IS_AR retention + entitlement release, then re-prepare.
+        $boothLot = InventoryLot::where('chapter_id', $this->chapterId)
+            ->where('location_id', $this->boothLocationId)
+            ->where('custody', 'BOOTH')
+            ->firstOrFail();
+        $boothVer = (int) Booth::findOrFail($boothId)->version;
+        $retPayload = [
+            'expected_booth_version' => $boothVer,
+            'count_id' => $countId,
+            'stockroom_receiver_id' => $this->dispatchId,
+            'lines' => [[
+                'variant_id' => $this->variantId,
+                'lot_id' => $boothLot->id,
+                'quantity' => '70',
+                'ranges' => [[
+                    'stock_lot_id' => $boothLot->id,
+                    'basis_segment_id' => $boothLot->basis_segment_id,
+                    'offset_quantity' => '30',
+                    'quantity' => '70',
+                ]],
+            ]],
+        ];
+
+        $ret1 = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns", $retPayload)
+            ->assertCreated();
+        $ret1Ref = $ret1->json('data.material.reference');
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns/{$ret1->json('data.id')}/cancel", [
+                'expected_version' => 1,
+                'reason' => 'Re-prepare after receiver verification.',
+            ])->assertOk()
+            ->assertJsonPath('data.status', 'canceled')
+            ->assertJsonPath('data.material.reference', $ret1Ref);
+
+        $ret2 = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns", $retPayload)
+            ->assertCreated();
+        $ret2Id = $ret2->json('data.id');
+        $this->assertNotSame($ret1Ref, $ret2->json('data.material.reference'));
+
+        // Reject blank canvas and wrong receiver before matching with valid canvas signature.
+        $blankCanvas = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $ret2Id, withInk: false);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/acknowledgments", [
+                'expected_version' => 1,
+                'mode' => 'canvas_signature',
+                'recipient_id' => $this->dispatchId,
+                'acknowledged_at' => $this->utc($this->boothOpen->addHours(2)),
+                'snapshot' => $ret2->json('data.snapshot'),
+                'bytes' => $blankCanvas,
+            ])->assertStatus(409)
+            ->assertJsonPath('error.code', 'evidence_invalid');
+
+        $inkCanvas = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $ret2Id, withInk: true);
+        $acknowledgment = [
+            'expected_version' => 1,
+            'mode' => 'canvas_signature',
+            'recipient_id' => $this->dispatchId,
+            'acknowledged_at' => $this->utc($this->boothOpen->addHours(2)),
+            'snapshot' => $ret2->json('data.snapshot'),
+            'bytes' => $inkCanvas,
+        ];
+        foreach ([
+            ['sha256' => str_repeat('0', 64)] + $acknowledgment['snapshot'],
+            ['target' => ['purpose' => 'booth_return_acknowledgment']],
+            ['extra' => true] + $acknowledgment['snapshot'],
+        ] as $forgedSnapshot) {
+            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+                ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/acknowledgments", ['snapshot' => $forgedSnapshot] + $acknowledgment)
+                ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch')
+                ->assertJsonPath('current.id', $ret2Id);
+        }
+
+        $tampered = $acknowledgment;
+        $tampered['bytes']['attachments'][0]['sha256'] = str_repeat('0', 64);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/acknowledgments", $tampered)
+            ->assertConflict()->assertJsonPath('current.status', 'prepared');
+
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/acknowledgments", [
+                'expected_version' => 1,
+                'mode' => 'canvas_signature',
+                'recipient_id' => $this->inventoryId,
+                'acknowledged_at' => $this->utc($this->boothOpen->addHours(2)),
+                'snapshot' => $ret2->json('data.snapshot'),
+                'bytes' => $inkCanvas,
+            ])->assertStatus(409)
+            ->assertJsonPath('error.code', 'evidence_mismatch');
+
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/acknowledgments", [
+                'expected_version' => 1,
+                'mode' => 'canvas_signature',
+                'recipient_id' => $this->dispatchId,
+                'acknowledged_at' => $this->utc($this->boothOpen->addHours(2)),
+                'snapshot' => $ret2->json('data.snapshot'),
+                'bytes' => $inkCanvas,
+            ])->assertOk()
+            ->assertJsonPath('data.status', 'acknowledgment_matched');
+
+        $postingsBefore = InventoryPosting::count();
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/post", ['expected_version' => 2])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'posted');
+
+        $this->assertSame($postingsBefore + 1, InventoryPosting::count());
+        $this->assertSame('0', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('location_id', $this->boothLocationId)->where('custody', 'BOOTH')->sum('quantity_on_hand'));
+        $this->assertSame('70', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('custody', 'STOCKROOM')->where('condition', 'USABLE')->sum('quantity_on_hand'));
+
+        // Protected HTML print omits raw evidence URLs / signature images.
+        $print = $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/booths/{$boothId}/returns/{$ret2Id}/print")
+            ->assertOk()
+            ->assertHeader('Cache-Control', 'no-store')
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertStringNotContainsString('<img', $print->getContent());
+
+        // Return PHP 2,000.00 float + remit PHP 1,500.00 cash + sign independent closeout review -> closeBooth cleanly.
+        $boothVer = (int) Booth::findOrFail($boothId)->version;
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/float-movements", [
+                'expected_booth_version' => $boothVer,
+                'direction' => 'return',
+                'amount_php' => '2000.00',
+                'transferred_at' => $this->utc($this->boothOpen->addHours(3)),
+            ])->assertCreated();
+
+        $remEv = $this->storePngEvidence($this->chapterId, $this->financeId, 'booth_remittance_proof', $boothId, withInk: true);
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/remittances", [
+                'expected_booth_version' => $boothVer + 1,
+                'channel' => 'cash',
+                'amount_php' => '1500.00',
+                'transfer_reference' => 'CASH-AC05-01',
+                'verified_at' => $this->utc($this->boothOpen->addHours(3)),
+                'evidence' => $remEv,
+            ])->assertCreated();
+
+        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/closeout-review", [
+                'expected_booth_version' => $boothVer + 2,
+                'actual_counted_cash_php' => '0.00',
+            ])->assertCreated();
+
+        $beforeClose = DomainNotificationOutbox::count();
+        $closeRes = $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/close", ['expected_version' => $boothVer + 2])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'closed');
+
+        $linkedRf = InternalRf::where('chapter_id', $this->chapterId)->where('booth_id', $boothId)->firstOrFail();
+        $this->assertNotNull($linkedRf->closed_at);
+        $this->assertSame($beforeClose + 2, DomainNotificationOutbox::count());
+        $this->assertSame('stage1.internal-rf.changed.v1', DomainNotificationOutbox::where('resource_id', $linkedRf->id)
+            ->where('resource_version', $linkedRf->version)->sole()->event_name);
+        $this->assertSame('stage4.booth.changed.v1', DomainNotificationOutbox::where('resource_id', $boothId)
+            ->where('resource_version', $closeRes->json('data.version'))->sole()->event_name);
+        $this->assertSame('fulfilled', $linkedRf->fulfillment_status);
+        $this->assertSame('closed', $closeRes->json('data.status'));
+    }
+
+    public function test_ac06_good_returns_post_while_damage_variance_manual_or_and_remittance_block_closure(): void
+    {
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $booth = $this->createCheckedOutBooth($base, '71');
+        $boothId = $booth['id'];
+
+        // Allocate manual OR 101..105, record manual sale on 101 (cash 50.00) and verify_tail 104 unused -> missing 102, 103.
+        $bookRes = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/manual-or-books", [
+                'series_prefix' => 'M4B',
+                'start_number' => 101,
+                'end_number' => 105,
+                'issued_to_user_id' => $this->cashierId,
+            ])->assertCreated();
+        $bookId = $bookRes->json('data.id');
+
+        $slipEv = $this->storePngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
+        $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/manual-sales", [
+                'lines' => [['variant_id' => $this->variantId, 'quantity' => '1']],
+                'payment' => [
+                    'channel' => 'cash',
+                    'amount_php' => '50.00',
+                    'payer_name' => 'Manual Buyer',
+                    'received_at' => $this->utc($this->boothOpen->addMinutes(15)),
+                    'payment_account_id' => null,
+                    'channel_transaction_reference' => null,
+                ],
+                'manual_or_book_id' => $bookId,
+                'manual_or_number' => 101,
+                'original_sold_at' => $this->utc($this->boothOpen->addMinutes(15)),
+                'evidence' => $slipEv,
+            ])->assertCreated();
+
+        $soldDate = $this->boothOpen->addMinutes(15)->setTimezone('Asia/Manila')->toDateString();
+        $reportPath = "{$base}/reports/booths";
+        $saleWindow = "date_from={$soldDate}&date_to={$soldDate}";
+        $reportSale = $this->asBrowserOfficer($this->financeId)->get("{$reportPath}?{$saleWindow}")
+            ->assertOk()->assertJsonPath('booths.0.booth_id', $boothId)
+            ->assertJsonPath('booths.0.sales.0.entry_mode', 'manual_outage')
+            ->json('booths.0.sales.0');
+        $this->assertSame($this->utc($this->boothOpen->addMinutes(15)), $reportSale['original_sold_at']);
+        $this->assertNotSame($reportSale['original_sold_at'], $reportSale['entered_at']);
+
+        DB::table('chapter_events')->where('id', $this->eventId)->update([
+            'starts_at' => '2020-01-01 00:00:00', 'ends_at' => '2020-01-02 00:00:00',
+        ]);
+        DB::table('booth_checkouts')->where('booth_id', $boothId)->update(['posted_at' => '2020-01-01 01:00:00']);
+        DB::table('booth_manual_or_books')->where('booth_id', $boothId)->update([
+            'allocated_at' => '2020-01-01 01:00:00', 'updated_at' => '2020-01-01 01:00:00',
+        ]);
+        DB::table('booth_manual_or_slips')->where('booth_id', $boothId)->update(['recorded_at' => '2020-01-01 01:00:00']);
+        $entry = $this->boothOpen->addDays(2);
+        $entryDate = $entry->setTimezone('Asia/Manila')->toDateString();
+        DB::table('booth_sales')->where('booth_id', $boothId)->update(['entered_at' => $entry->format('Y-m-d H:i:s.u')]);
+        $this->asBrowserOfficer($this->financeId)->get("{$reportPath}?date_from={$entryDate}&date_to={$entryDate}")
+            ->assertOk()->assertJsonCount(1, 'booths')->assertJsonCount(0, 'booths.0.sales')
+            ->assertJsonPath('booths.0.sales_totals.gross_sales_php', '0.00');
+        $this->asBrowserOfficer($this->financeId)->get("{$reportPath}?{$saleWindow}")
+            ->assertOk()->assertJsonCount(1, 'booths')->assertJsonPath('booths.0.booth_id', $boothId);
+        $eventWindow = 'date_from=2020-01-01&date_to=2020-01-01';
+        $this->asBrowserOfficer($this->financeId)->get("{$reportPath}?{$eventWindow}")
+            ->assertOk()->assertJsonCount(1, 'booths')->assertJsonCount(0, 'booths.0.sales');
+        $emptyWindow = 'date_from=2020-02-01&date_to=2020-02-01';
+        $this->asBrowserOfficer($this->financeId)->get("{$reportPath}?{$emptyWindow}&booth_id={$boothId}")
+            ->assertOk()->assertJsonCount(0, 'booths');
+        $this->asBrowserOfficer($this->financeId)->get("{$reportPath}/print?{$emptyWindow}")
+            ->assertOk()->assertDontSee($boothId);
+        $this->asBrowserOfficer($this->financeId)->get("{$reportPath}/print?{$saleWindow}&booth_id={$boothId}")
+            ->assertOk()->assertSee($reportSale['original_sold_at'])->assertSee($this->utc($entry));
+
+        $boothVerAfterBook = (int) Booth::findOrFail($boothId)->version;
+        $countEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
+        $countRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => $boothVerAfterBook,
+                'counted_at' => $this->utc($this->boothOpen->addHours(2)),
+                'lines' => [[
+                    'variant_id' => $this->variantId,
+                    'usable_quantity' => '60',
+                    'damaged_quantity' => '5',
+                    'unexplained_quantity' => '5',
+                    'condition' => 'Five damaged units held apart.',
+                ]],
+                'evidence' => $countEv,
+            ])->assertCreated();
+        $countId = $countRes->json('data.id');
+        $damageAdjId = $countRes->json('data.lines.0.damage_adj_id');
+        $varianceAdjId = $countRes->json('data.lines.0.variance_adj_id');
+        $this->assertNotNull($damageAdjId);
+        $this->assertNotNull($varianceAdjId);
+
+        // Active damage_hold excludes the 5 damaged units (only 60 left unheld).
+        $damageHoldIds = StockHold::where('chapter_id', $this->chapterId)->where('reason_code', 'booth_damage')->where('status', 'active')->pluck('id');
+        $holdRanges = StockHoldRange::where('chapter_id', $this->chapterId)->whereIn('hold_id', $damageHoldIds)->get();
+        $this->assertSame('5', (string) (int) $holdRanges->sum('quantity'));
+        $freeOffset = (string) ((int) $holdRanges->firstOrFail()->offset_quantity + (int) $holdRanges->firstOrFail()->quantity);
+        $boothLot = InventoryLot::where('chapter_id', $this->chapterId)
+            ->where('location_id', $this->boothLocationId)
+            ->where('custody', 'BOOTH')
+            ->firstOrFail();
+        $boothVer = (int) Booth::findOrFail($boothId)->version;
+        $returnConflict = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns", [
+                'expected_booth_version' => $boothVer,
+                'count_id' => $countId,
+                'stockroom_receiver_id' => $this->dispatchId,
+                'lines' => [[
+                    'variant_id' => $this->variantId,
+                    'lot_id' => $boothLot->id,
+                    'quantity' => '65',
+                    'ranges' => [[
+                        'stock_lot_id' => $boothLot->id,
+                        'basis_segment_id' => $boothLot->basis_segment_id,
+                        'offset_quantity' => $freeOffset,
+                        'quantity' => '65',
+                    ]],
+                ]],
+            ])->assertStatus(409);
+
+        $this->assertLockedNullConflict($returnConflict, 'BoothReturnStateConflict', 'BoothReturnStateConflict');
+
+        // Prepare, match (signed_paper_scan), and post the 60 usable units WHILE damage/variance/manual-OR stay open!
+        $retRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns", [
+                'expected_booth_version' => $boothVer,
+                'count_id' => $countId,
+                'stockroom_receiver_id' => $this->dispatchId,
+                'lines' => [[
+                    'variant_id' => $this->variantId,
+                    'lot_id' => $boothLot->id,
+                    'quantity' => '60',
+                    'ranges' => [[
+                        'stock_lot_id' => $boothLot->id,
+                        'basis_segment_id' => $boothLot->basis_segment_id,
+                        'offset_quantity' => $freeOffset,
+                        'quantity' => '60',
+                    ]],
+                ]],
+            ])->assertCreated();
+        $retId = $retRes->json('data.id');
+        $scanEv = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $retId, withInk: true);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns/{$retId}/acknowledgments", [
+                'expected_version' => 1,
+                'mode' => 'signed_paper_scan',
+                'recipient_id' => $this->dispatchId,
+                'acknowledged_at' => $this->utc($this->boothOpen->addHours(2)),
+                'snapshot' => $retRes->json('data.snapshot'),
+                'bytes' => $scanEv,
+            ])->assertOk();
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns/{$retId}/post", ['expected_version' => 2])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'posted');
+
+        $this->assertSame('60', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('custody', 'STOCKROOM')->where('condition', 'USABLE')->sum('quantity_on_hand'));
+        $this->assertSame('10', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('location_id', $this->boothLocationId)->where('custody', 'BOOTH')->sum('quantity_on_hand'));
+
+        // Verify tail at 104 leaving 102..103 missing, and close attempt must block with itemized blockers.
+        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/manual-or-books/{$bookId}/reconcile", [
+                'expected_version' => 2,
+                'action' => 'verify_tail',
+                'tail' => ['first_unused_number' => 104, 'all_used' => false],
+            ])->assertOk();
+        $boothVer = (int) Booth::findOrFail($boothId)->version;
+        // Attempt closeBooth before resolving ADJs, manual OR, cash, or review -> 409 booth_closure_blocked.
+        $closeBlocked = $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/close", ['expected_version' => $boothVer])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'booth_closure_blocked')
+            ->assertJsonPath('failed_intent_committed', false);
+
+        $codes = array_column($closeBlocked->json('closure_blockers'), 'code');
+        $this->assertContains('remaining_custody', $codes);
+        $this->assertContains('cash_unreconciled', $codes);
+        $this->assertContains('manual_or_missing_numbers', $codes);
+        $this->assertContains('unresolved_damage_adj', $codes);
+        $this->assertContains('unresolved_count_variance_adj', $codes);
+        $this->assertContains('independent_review_missing', $codes);
+
+        // Verify remaining_custody uses variant_id as resource_id.
+        $remCustody = collect($closeBlocked->json('closure_blockers'))->firstWhere('code', 'remaining_custody');
+        $this->assertSame($this->variantId, $remCustody['resource_id']);
+        $this->assertSame('closing_in_progress', Booth::findOrFail($boothId)->status);
+    }
+
+    public function test_gov06_dual_approval_independence_overlap_fallback_and_post_adj(): void
+    {
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $booth = $this->createCheckedOutBooth($base, '20');
+        $boothId = $booth['id'];
+
+        $countEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
+        $countRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => (int) $booth['version'],
+                'counted_at' => $this->utc($this->boothOpen->addHours(2)),
+                'lines' => [[
+                    'variant_id' => $this->variantId,
+                    'usable_quantity' => '15',
+                    'damaged_quantity' => '2',
+                    'unexplained_quantity' => '3',
+                    'condition' => '2 damaged, 3 unexplained missing.',
+                ]],
+                'evidence' => $countEv,
+            ])->assertCreated();
+        $varianceAdjId = $countRes->json('data.lines.0.variance_adj_id');
+        $damageAdjId = $countRes->json('data.lines.0.damage_adj_id');
+
+        // Missing ADJ / adj_operational_policy -> 409 setup_blocked on submitAdj.
+        PolicyRecord::where('chapter_id', $this->chapterId)->where('policy_code', 'adj_operational_policy')->delete();
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/submit", ['expected_version' => 1])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'setup_blocked');
+
+        $this->seedAdjPolicies();
+
+        $subRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/submit", ['expected_version' => 1])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'pending_recount');
+        $adjRef = $subRes->json('data.reference_number');
+        $this->assertNotNull($adjRef);
+
+        $this->asBrowserOfficer($this->reviewerId)->get("{$base}/adjs?eligible_for=recount")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $varianceAdjId);
+        $this->asBrowserOfficer($this->inventoryId)->get("{$base}/adjs?eligible_for=recount")
+            ->assertOk()->assertJsonCount(0, 'data');
+        foreach (['source_track' => 'track3', 'eligible_for' => 'close'] as $filter => $value) {
+            $this->asBrowserOfficer($this->reviewerId)->get("{$base}/adjs?{$filter}={$value}")
+                ->assertBadRequest()->assertJsonPath('error.code', 'invalid_selector');
+        }
+        foreach (['track1', 'track2'] as $track) {
+            $this->asBrowserOfficer($this->reviewerId)->get("{$base}/adjs?source_track={$track}&eligible_for=recount")
+                ->assertOk()->assertJsonCount(0, 'data');
+        }
+
+        $cursor = $this->asBrowserOfficer($this->reviewerId)->get("{$base}/adjs?limit=1")
+            ->assertOk()->json('page.next_cursor');
+        $this->assertNotNull($cursor);
+        foreach (['source_track=track1', 'eligible_for=recount'] as $selector) {
+            $this->asBrowserOfficer($this->reviewerId)->get("{$base}/adjs?limit=1&{$selector}&cursor=".rawurlencode($cursor))
+                ->assertConflict()->assertJsonPath('error.code', 'snapshot_stale');
+        }
+
+        $this->travel(61)->seconds();
+
+        // Preparer (inventoryId) and custodian/cashier blocked on recount (403 independence_required).
+        $recountEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $varianceAdjId, withInk: true);
+        $recountLines = [['source_line_id' => $subRes->json('data.lines.0.source_line_id'), 'recounted_quantity' => '17']];
+        $recountSnapshot = [
+            'target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $varianceAdjId],
+            'material_version' => 1,
+            'sha256' => CanonicalJson::sha256(['adj_id' => $varianceAdjId, 'material_version' => 1, 'lines' => $recountLines]),
+        ];
+        $recountBody = ['expected_version' => 2, 'lines' => $recountLines, 'evidence' => ['snapshot' => $recountSnapshot, 'bytes' => $recountEv]];
+
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/recount", $recountBody)
+            ->assertStatus(403)->assertJsonPath('error.code', 'independence_required');
+        $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/recount", $recountBody)
+            ->assertStatus(403)->assertJsonPath('error.code', 'duty_denied');
+        DutyGrant::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'user_id' => $this->custodianId,
+            'duty_code' => 'INDEPENDENT_REVIEWER', 'status' => 'active', 'is_alternate' => false,
+            'valid_from' => now('UTC')->subDay(), 'valid_until' => null,
+        ]);
+        $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/recount", $recountBody)
+            ->assertStatus(403)->assertJsonPath('error.code', 'independence_required');
+
+        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/recount", $recountBody)
+            ->assertOk()->assertJsonPath('data.status', 'pending_approval');
+
+        // Overlap fallback (ADD-AC-08): single actor holding CHAPTER_HEAD + FINANCE fills both -> needs independent_co_approver.
+        $dualOfficerId = $this->seedOfficer($this->chapterId, ['CHAPTER_HEAD', 'FINANCE'], 'Dual Officer');
+        // Custodian holding CHAPTER_HEAD must still be blocked with 403 independence_required.
+        DutyGrant::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'user_id' => $this->custodianId,
+            'duty_code' => 'CHAPTER_HEAD', 'status' => 'active', 'is_alternate' => false,
+        ]);
+        $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Self check'])
+            ->assertStatus(403)->assertJsonPath('error.code', 'independence_required');
+
+        $this->asBrowserOfficer($dualOfficerId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Head slot'])
+            ->assertOk()->assertJsonPath('data.status', 'pending_second_approval');
+
+        $overlapRes = $this->asBrowserOfficer($dualOfficerId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => 4, 'slot' => 'finance', 'reason' => 'Finance slot'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'pending_second_approval')
+            ->assertJsonPath('data.approval_route.requires_independent_co_approver', true);
+        $this->assertContains('independent_co_approver', $overlapRes->json('data.approval_route.remaining_slots'));
+
+        // Posting before fallback slot is filled -> 409 dual_approval_incomplete.
+        $postConflict = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/post", ['expected_version' => 5])
+            ->assertStatus(409)->assertJsonPath('error.code', 'dual_approval_incomplete')->assertJsonPath('current', null);
+        $this->assertLockedNullConflict($postConflict, 'PostAdjConflict', 'Stage4Conflict');
+
+        foreach (['return', 'reject'] as $decision) {
+            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+                ->postJson("{$base}/adjs/{$varianceAdjId}/{$decision}", ['expected_version' => 5, 'reason' => 'No approval duty'])
+                ->assertForbidden()->assertJsonPath('error.code', 'duty_denied');
+        }
+
+        // Return + revise keeps ADJ reference, increments material_version, and invalidates prior recount/approvals.
+        $returnKey = (string) Str::uuid();
+        $this->asBrowserOfficer($this->headId, $returnKey)
+            ->postJson("{$base}/adjs/{$varianceAdjId}/return", ['expected_version' => 5, 'reason' => 'Confirm variance'])
+            ->assertOk()->assertJsonPath('data.status', 'returned_for_revision');
+        $revRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/revise", ['expected_version' => 6, 'reason' => 'Re-submitting'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'draft')
+            ->assertJsonPath('data.material_version', 2)
+            ->assertJsonPath('data.reference_number', $adjRef)
+            ->assertJsonPath('data.recount', null)
+            ->assertJsonPath('data.approval_route.approvals', []);
+
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/submit", ['expected_version' => 7])
+            ->assertOk()->assertJsonPath('data.reference_number', $adjRef);
+
+        $recountEv2 = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $varianceAdjId, withInk: true);
+        $recountSnapshot2 = [
+            'target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $varianceAdjId],
+            'material_version' => 2,
+            'sha256' => CanonicalJson::sha256(['adj_id' => $varianceAdjId, 'material_version' => 2, 'lines' => $recountLines]),
+        ];
+        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/recount", ['expected_version' => 8, 'lines' => $recountLines, 'evidence' => ['snapshot' => $recountSnapshot2, 'bytes' => $recountEv2]])
+            ->assertOk();
+
+        $alternateId = $this->seedOfficer($this->chapterId, [], 'Approved Alternate');
+        $alternate = $this->seedAdjAlternate($alternateId, $dualOfficerId, 'CHAPTER_HEAD', $varianceAdjId);
+        $this->asBrowserOfficer($alternateId)->get("{$base}/adjs/{$varianceAdjId}")
+            ->assertOk()->assertJsonPath('data.approval_route.eligible_slots_for_actor', ['chapter_head']);
+        $this->asBrowserOfficer($alternateId)->get("{$base}/adjs/{$damageAdjId}")->assertNotFound();
+        $this->asBrowserOfficer($alternateId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 1, 'slot' => 'chapter_head', 'reason' => 'Outside grant scope'])
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+
+        $formerCashier = Booth::findOrFail($boothId)->cashier_id;
+        $newCustodian = $this->seedOfficer($this->chapterId, ['BOOTH_CUSTODIAN'], 'Replacement Custodian');
+        $newCashier = $this->seedOfficer($this->chapterId, ['BOOTH_CASHIER'], 'Replacement Cashier');
+        Booth::whereKey($boothId)->update(['custodian_id' => $newCustodian, 'cashier_id' => $newCashier]);
+        DutyGrant::create(['chapter_id' => $this->chapterId, 'user_id' => $formerCashier, 'duty_code' => 'CHAPTER_HEAD', 'status' => 'active']);
+        foreach ([$this->custodianId, $formerCashier] as $formerAssignee) {
+            $this->asBrowserOfficer($formerAssignee, (string) Str::uuid())
+                ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => 9, 'slot' => 'chapter_head', 'reason' => 'Former assignee'])
+                ->assertForbidden()->assertJsonPath('error.code', 'independence_required');
+        }
+
+        foreach (['chapter_head' => 9, 'finance' => 10] as $slot => $version) {
+            $this->asBrowserOfficer($dualOfficerId, (string) Str::uuid())
+                ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => $version, 'slot' => $slot, 'reason' => 'Material confirmed'])
+                ->assertOk()->assertJsonPath('data.status', 'pending_second_approval');
+        }
+        $this->asBrowserOfficer($alternateId)->get("{$base}/adjs?eligible_for=approval")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $varianceAdjId);
+        $this->asBrowserOfficer($dualOfficerId)->get("{$base}/adjs?eligible_for=approval")
+            ->assertOk()->assertJsonCount(0, 'data');
+        $this->asBrowserOfficer($alternateId)->get("{$base}/adjs/{$varianceAdjId}")
+            ->assertOk()->assertJsonPath('data.approval_route.eligible_slots_for_actor', ['independent_co_approver']);
+        $approvalKey = (string) Str::uuid();
+        $approvedVariance = $this->asBrowserOfficer($alternateId, $approvalKey)
+            ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => 11, 'slot' => 'independent_co_approver', 'reason' => 'Independent confirmation'])
+            ->assertOk()->assertJsonPath('data.status', 'approved');
+        $this->assertSame($alternate->id, collect($approvedVariance->json('data.approval_route.approvals'))
+            ->firstWhere('slot', 'independent_co_approver')['alternate_authorization_id']);
+        $this->asBrowserOfficer($this->dispatchId)->get("{$base}/adjs?eligible_for=posting")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $varianceAdjId);
+        $this->asBrowserOfficer($this->headId)->get("{$base}/adjs?eligible_for=posting")
+            ->assertOk()->assertJsonCount(0, 'data');
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varianceAdjId}/post", ['expected_version' => 12])
+            ->assertOk()->assertJsonPath('data.status', 'resolved');
+
+        // Post damage ADJ -> clears temporary hold and moves 2 units to QUARANTINE (posted_pending_followup).
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/submit", ['expected_version' => 1])
+            ->assertOk();
+        $originalLines = Adj::findOrFail($damageAdjId)->lines_json;
+        $damageRecount = function (int $version, int $materialVersion, string $quantity) use ($base, $damageAdjId, $originalLines) {
+            $lines = [['source_line_id' => $originalLines[0]['source_line_id'], 'recounted_quantity' => $quantity]];
+            $evidence = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $damageAdjId, withInk: true);
+
+            return $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+                ->postJson("{$base}/adjs/{$damageAdjId}/recount", [
+                    'expected_version' => $version,
+                    'lines' => $lines,
+                    'evidence' => [
+                        'snapshot' => ['target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $damageAdjId], 'material_version' => $materialVersion, 'sha256' => CanonicalJson::sha256(['adj_id' => $damageAdjId, 'material_version' => $materialVersion, 'lines' => $lines])],
+                        'bytes' => $evidence,
+                    ],
+                ]);
+        };
+        $damageRecount(2, 1, '1')->assertOk()
+            ->assertJsonPath('data.status', 'returned_for_revision')
+            ->assertJsonPath('data.lines', $originalLines)
+            ->assertJsonPath('data.recount.lines.0.recounted_quantity', '1');
+        $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Conflicting count'])
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/revise", ['expected_version' => 3, 'reason' => 'Recheck contradictory count'])
+            ->assertOk()->assertJsonPath('data.material_version', 2)->assertJsonPath('data.recount', null);
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/submit", ['expected_version' => 4])->assertOk();
+        $damageRecount(5, 2, '0')->assertOk()
+            ->assertJsonPath('data.status', 'pending_approval')
+            ->assertJsonPath('data.lines', $originalLines);
+        $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 6, 'slot' => 'chapter_head', 'reason' => 'Damage confirmed'])
+            ->assertOk();
+        $financeAlternateId = $this->seedOfficer($this->chapterId, [], 'Alternate Finance Officer');
+        $financeAlternate = $this->seedAdjAlternate($financeAlternateId, $this->financeId, 'FINANCE', $damageAdjId);
+        $this->asBrowserOfficer($financeAlternateId)->get("{$base}/adjs/{$damageAdjId}")
+            ->assertOk()->assertJsonPath('data.approval_route.eligible_slots_for_actor', ['finance']);
+        $approvedDamage = $this->asBrowserOfficer($financeAlternateId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 7, 'slot' => 'finance', 'reason' => 'Damage write-off approved'])
+            ->assertOk();
+        $this->assertSame($financeAlternate->id, collect($approvedDamage->json('data.approval_route.approvals'))
+            ->firstWhere('slot', 'finance')['alternate_authorization_id']);
+        $outboxBeforePost = DomainNotificationOutbox::pluck('id');
+        $postKey = (string) Str::uuid();
+        $this->asBrowserOfficer($this->dispatchId, $postKey)
+            ->postJson("{$base}/adjs/{$damageAdjId}/post", ['expected_version' => 8])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'posted_pending_followup')
+            ->assertJsonPath('data.followups.quarantine_pending', true);
+        $this->assertEqualsCanonicalizing([
+            'stage4.adj.changed.v1', 'stage4.booth.changed.v1',
+            'stage1.stock-lot.changed.v1', 'stage1.stock-lot.changed.v1',
+        ], DomainNotificationOutbox::whereNotIn('id', $outboxBeforePost)->pluck('event_name')->all());
+        $outboxAfterPost = DomainNotificationOutbox::count();
+        $this->asBrowserOfficer($this->dispatchId, $postKey)
+            ->postJson("{$base}/adjs/{$damageAdjId}/post", ['expected_version' => 8])
+            ->assertOk()->assertHeader('X-Action-Replayed', 'true');
+        $this->assertSame($outboxAfterPost, DomainNotificationOutbox::count());
+
+        $this->assertSame('0', (string) StockHold::where('chapter_id', $this->chapterId)->where('status', 'active')->count());
+        $this->assertSame('2', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('condition', 'QUARANTINE')->sum('quantity_on_hand'));
+
+        foreach ([
+            [$alternateId, 'approveAdj', $approvalKey, $alternate],
+            [$this->headId, 'returnAdjForRevision', $returnKey, DutyGrant::where('user_id', $this->headId)->where('duty_code', 'CHAPTER_HEAD')->firstOrFail()],
+        ] as [$actorId, $operation, $key, $grant]) {
+            $byKey = "{$base}/adj-operations/by-key?operation_name={$operation}&action_key={$key}";
+            $id = $this->asBrowserOfficer($actorId)->get($byKey)->assertOk()->json('data.operation_id');
+            $this->asBrowserOfficer($actorId)->get("{$base}/adj-operations/{$id}")->assertOk();
+            if ($actorId !== $alternateId) {
+                DutyGrant::create(['chapter_id' => $this->chapterId, 'user_id' => $actorId, 'duty_code' => 'COMMITTEE_REQUESTER', 'status' => 'active']);
+            }
+            $grant->update(['status' => 'revoked']);
+            $this->asBrowserOfficer($actorId)->get($byKey)->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+            $this->asBrowserOfficer($actorId)->get("{$base}/adj-operations/{$id}")->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+            $grant->update(['status' => 'active']);
+        }
+
+        // Recovery via /adj-operations/by-key strictly restricted to original actor.
+        $this->asBrowserOfficer($this->dispatchId)
+            ->get("{$base}/adj-operations/by-key?operation_name=postAdj&action_key={$postKey}")
+            ->assertOk()->assertJsonPath('data.outcome', 'committed');
+        $this->asBrowserOfficer($this->headId)
+            ->get("{$base}/adj-operations/by-key?operation_name=postAdj&action_key={$postKey}")
+            ->assertStatus(404)->assertJsonPath('error.code', 'operation_not_found');
+        $this->asBrowserOfficer($this->headId)
+            ->get("{$base}/adjs/{$varianceAdjId}/versions/1")
+            ->assertOk()->assertJsonPath('data.status', 'draft');
+        $this->asBrowserOfficer($this->headId)
+            ->get("{$base}/adjs/{$varianceAdjId}/history")
+            ->assertOk();
+        $this->asBrowserOfficer($this->headId)
+            ->get("{$base}/adjs/{$varianceAdjId}/related")
+            ->assertOk();
+        $this->asBrowserOfficer($this->headId)
+            ->get("{$base}/adjs/{$varianceAdjId}/print")
+            ->assertOk()->assertHeader('X-Content-Type-Options', 'nosniff');
+    }
+
+    public function test_remittances_review_invalidation_booths_report_recovery_and_atomic_rollback(): void
+    {
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $booth = $this->createCheckedOutBooth($base, '20');
+        $boothId = $booth['id'];
+
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/float-movements", [
+                'expected_booth_version' => (int) $booth['version'],
+                'direction' => 'issue',
+                'amount_php' => '2000.00',
+                'transferred_at' => $this->utc($this->boothOpen),
+            ])->assertCreated();
+
+        // Cash sale PHP 500 + GCash sale PHP 500.
+        $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/sales", [
+                'lines' => [['variant_id' => $this->variantId, 'quantity' => '10']],
+                'payment' => [
+                    'channel' => 'cash',
+                    'amount_php' => '500.00',
+                    'payer_name' => 'Buyer Cash',
+                    'received_at' => $this->utc($this->boothOpen->addMinutes(5)),
+                    'payment_account_id' => null,
+                    'channel_transaction_reference' => null,
+                ],
+            ])->assertCreated();
+        $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/sales", [
+                'lines' => [['variant_id' => $this->variantId, 'quantity' => '10']],
+                'payment' => [
+                    'channel' => 'gcash',
+                    'amount_php' => '500.00',
+                    'payment_account_id' => $this->gcashAccountId,
+                    'channel_transaction_reference' => 'GCASH-4B-01',
+                    'payer_name' => 'Buyer GCash',
+                    'received_at' => $this->utc($this->boothOpen->addMinutes(10)),
+                ],
+            ])->assertCreated();
+
+        $boothVer = (int) Booth::findOrFail($boothId)->version;
+        $remEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_remittance_proof', $boothId, withInk: true);
+
+        // Excess cash over sales_cash_still_due_php rejected; custodian (even holding FINANCE) rejected 403 independence_required.
+        DutyGrant::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'user_id' => $this->custodianId,
+            'duty_code' => 'FINANCE', 'status' => 'active', 'is_alternate' => false,
+            'valid_from' => now('UTC')->subDay(), 'valid_until' => null,
+        ]);
+        $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/remittances", [
+                'expected_booth_version' => $boothVer, 'channel' => 'cash', 'amount_php' => '500.00',
+                'transfer_reference' => 'CASH-1', 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $remEv,
+            ])->assertStatus(403)->assertJsonPath('error.code', 'independence_required');
+
+        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/remittances", [
+                'expected_booth_version' => $boothVer, 'channel' => 'cash', 'amount_php' => '600.00',
+                'transfer_reference' => 'CASH-EXCESS', 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $remEv,
+            ])->assertStatus(409)->assertJsonPath('error.code', 'booth_payment_unverified');
+
+        $remKey = (string) Str::uuid();
+        $this->asBrowserOfficer($this->reviewerId, $remKey)
+            ->postJson("{$base}/booths/{$boothId}/remittances", [
+                'expected_booth_version' => $boothVer, 'channel' => 'cash', 'amount_php' => '500.00',
+                'transfer_reference' => 'CASH-1', 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $remEv,
+            ])->assertCreated();
+
+        $outboxAfterRemittance = DomainNotificationOutbox::count();
+        $this->assertSame('stage4.booth.changed.v1', DomainNotificationOutbox::where('resource_id', $boothId)
+            ->where('resource_version', $boothVer + 1)->sole()->event_name);
+        $newProof = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_remittance_proof', $boothId, withInk: true);
+        foreach ([
+            ['CASH-1', $newProof, 'duplicate_payment_reference'],
+            ['CASH-REUSED-PROOF', $remEv, 'evidence_mismatch'],
+        ] as [$reference, $proof, $code]) {
+            $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+                ->postJson("{$base}/booths/{$boothId}/remittances", [
+                    'expected_booth_version' => $boothVer + 1, 'channel' => 'cash', 'amount_php' => '1.00',
+                    'transfer_reference' => $reference, 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $proof,
+                ])->assertConflict()->assertJsonPath('error.code', $code);
+        }
+
+        // Action-key replay + conflict + recovery strictly by original actor.
+        $this->asBrowserOfficer($this->reviewerId, $remKey)
+            ->postJson("{$base}/booths/{$boothId}/remittances", [
+                'expected_booth_version' => $boothVer, 'channel' => 'cash', 'amount_php' => '500.00',
+                'transfer_reference' => 'CASH-1', 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $remEv,
+            ])->assertCreated()->assertHeader('X-Action-Replayed', 'true');
+        $this->asBrowserOfficer($this->reviewerId, $remKey)
+            ->postJson("{$base}/booths/{$boothId}/remittances", [
+                'expected_booth_version' => $boothVer, 'channel' => 'cash', 'amount_php' => '400.00',
+                'transfer_reference' => 'CASH-1', 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $remEv,
+            ])->assertStatus(409)->assertJsonPath('error.code', 'action_key_conflict');
+        $this->asBrowserOfficer($this->reviewerId)
+            ->get("{$base}/booth-operations/by-key?operation_name=recordBoothRemittance&action_key={$remKey}")
+            ->assertOk()->assertJsonPath('data.outcome', 'committed');
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/booth-operations/by-key?operation_name=recordBoothRemittance&action_key={$remKey}")
+            ->assertStatus(404)->assertJsonPath('error.code', 'operation_not_found');
+
+        $this->assertSame($outboxAfterRemittance, DomainNotificationOutbox::count());
+
+        $countProof = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => $boothVer + 1,
+                'counted_at' => $this->utc($this->boothOpen->addHours(2)),
+                'lines' => [[
+                    'variant_id' => $this->variantId, 'usable_quantity' => '0', 'damaged_quantity' => '0',
+                    'unexplained_quantity' => '0', 'condition' => 'All units sold',
+                ]],
+                'evidence' => $countProof,
+            ])->assertCreated();
+        $boothVer++;
+
+        // Review recorded at version N is invalidated when GCash remittance bumps booth version to N+1.
+        $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/closeout-review", [
+                'expected_booth_version' => $boothVer + 1,
+                'actual_counted_cash_php' => '2000.00',
+            ])->assertCreated();
+        $gcashEv = $this->storePngEvidence($this->chapterId, $this->financeId, 'booth_remittance_proof', $boothId, withInk: true);
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/remittances", [
+                'expected_booth_version' => $boothVer + 1, 'channel' => 'gcash', 'amount_php' => '500.00',
+                'transfer_reference' => 'GCASH-VERIFIED-1', 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $gcashEv,
+            ])->assertCreated();
+
+        $beforeRejectedClose = DomainNotificationOutbox::count();
+        $blocked = $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/close", ['expected_version' => $boothVer + 2])
+            ->assertConflict()->assertJsonPath('error.code', 'booth_closure_blocked');
+        $this->assertContains('independent_review_missing', array_column($blocked->json('closure_blockers'), 'code'));
+        $this->assertSame($beforeRejectedClose, DomainNotificationOutbox::count());
+
+        $remList = $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/booths/{$boothId}/remittances")
+            ->assertOk()
+            ->assertJsonPath('reconciliation.sales_cash_still_due_php', '0.00')
+            ->assertJsonPath('reconciliation.float_still_due_php', '2000.00')
+            ->assertJsonPath('reconciliation.gcash_difference_php', '0.00');
+        $this->assertCount(2, $remList->json('data'));
+
+        // BoothsReport JSON & Print + 366-day validation + foreign booth_id 404.
+        $today = CarbonImmutable::now('Asia/Manila')->format('Y-m-d');
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/reports/booths?date_from={$today}&date_to={$today}&booth_id={$boothId}")
+            ->assertOk()
+            ->assertJsonPath('currency', 'PHP')
+            ->assertJsonPath('business_timezone', 'Asia/Manila')
+            ->assertJsonPath('booths.0.sales_totals.gross_sales_php', '1000.00')
+            ->assertJsonPath('booths.0.closure_ready', false);
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/reports/booths?date_from=2025-01-01&date_to=2026-12-31")
+            ->assertStatus(400)->assertJsonPath('error.code', 'invalid_selector');
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/reports/booths?date_from={$today}&date_to={$today}&booth_id=".(string) Str::uuid())
+            ->assertStatus(404)->assertJsonPath('error.code', 'resource_not_found');
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/reports/booths/print?date_from={$today}&date_to={$today}")
+            ->assertOk()
+            ->assertHeader('Cache-Control', 'no-store')
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        $source = app(BoothReconciliationDataSourceInterface::class);
+        $refundSource = $this->mock(BoothReconciliationDataSourceInterface::class);
+        foreach (['checkouts', 'sales', 'manualOrBooks', 'returns', 'floatMovements', 'remittances', 'latestCloseoutReview', 'openBoothAdjs'] as $method) {
+            $refundSource->shouldReceive($method)->andReturnUsing($source->{$method}(...));
+        }
+        $refundSource->shouldReceive('boothFinancialResolutions')->with($this->chapterId, $boothId, true)->andReturn([[
+            'status' => 'executed', 'resolution_mode' => 'refund_disbursement', 'disbursement_source' => 'booth_cash',
+            'amount_php' => '75.00', 'executed_at' => $this->utc($this->boothOpen->addHours(2)),
+        ]]);
+        $reconciliation = app(BoothReconciliationReadService::class)
+            ->projectBooth(Booth::findOrFail($boothId), lock: true, source: $refundSource)['cash_reconciliation'];
+        $this->assertSame('75.00', $reconciliation['executed_booth_cash_refunds_php']);
+        $this->assertSame('-75.00', $reconciliation['sales_cash_still_due_php']);
+        $this->app->instance(BoothReconciliationDataSourceInterface::class, $source);
+
+        // Fault-injected late outbox rollback leaves zero booth_counts / adjs / outbox / action_receipt committed.
+        $countBefore = BoothCount::count();
+        $outboxBefore = DomainNotificationOutbox::count();
+        $faultKey = (string) Str::uuid();
+        $this->app->instance(DomainNotificationOutboxService::class, new class extends DomainNotificationOutboxService
+        {
+            public function recordIntent(string $eventName, ?string $chapterId, string $resourceId, ?int $resourceVersion = null, ?int $materialVersion = null, ?string $targetUserId = null, $committedAt = null): DomainNotificationOutbox
+            {
+                if ($eventName === 'stage4.booth.changed.v1') {
+                    throw new RuntimeException('Simulated late outbox failure.');
+                }
+
+                return parent::recordIntent($eventName, $chapterId, $resourceId, $resourceVersion, $materialVersion, $targetUserId, $committedAt);
+            }
+        });
+        $faultEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
+        Route::getRoutes()->getByName('recordBoothClosingCount')->flushController();
+        $this->asBrowserOfficer($this->reviewerId, $faultKey)
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => $boothVer + 2,
+                'counted_at' => $this->utc($this->boothOpen->addHours(2)),
+                'lines' => [['variant_id' => $this->variantId, 'usable_quantity' => '0', 'damaged_quantity' => '0', 'unexplained_quantity' => '0', 'condition' => 'Empty']],
+                'evidence' => $faultEv,
+            ])->assertInternalServerError();
+        $this->assertSame($countBefore, BoothCount::count());
+        $this->assertSame($outboxBefore, DomainNotificationOutbox::count());
+    }
+
+    public function test_adj_crud_reject_cancel_list_routes_and_midflow_revocations(): void
+    {
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $booth = $this->createCheckedOutBooth($base, '10');
+        $boothId = $booth['id'];
+
+        $countEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
+        $countRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => (int) $booth['version'],
+                'counted_at' => $this->utc($this->boothOpen->addHours(2)),
+                'lines' => [[
+                    'variant_id' => $this->variantId,
+                    'usable_quantity' => '10',
+                    'damaged_quantity' => '0',
+                    'unexplained_quantity' => '0',
+                    'condition' => 'Clean 10 units',
+                ]],
+                'evidence' => $countEv,
+            ])->assertCreated();
+        $countId = $countRes->json('data.id');
+        $countLineId = (string) BoothCount::findOrFail($countId)->lines()->firstOrFail()->id;
+
+        $this->asBrowserOfficer($this->inventoryId)->get("{$base}/booths/{$boothId}/counts")->assertOk()->assertJsonCount(1, 'data');
+        $this->asBrowserOfficer($this->inventoryId)->get("{$base}/booths/{$boothId}/returns")->assertOk()->assertJsonCount(0, 'data');
+
+        // Explicit createAdj -> replaceAdj -> cancelAdj -> createAdj -> submit -> recount -> rejectAdj, plus readAdj & listAdjs.
+        $createKey = (string) Str::uuid();
+        $createBody = [
+            'adj_kind' => 'booth_count_variance',
+            'source' => ['booth_id' => $boothId, 'booth_closing_count_id' => $countId],
+            'reason' => 'Initial manual variance draft',
+            'lines' => [['source_line_id' => $countLineId, 'variant_id' => $this->variantId, 'stock_lot_id' => null, 'expected_quantity' => '10', 'counted_quantity' => '9']],
+        ];
+        $otherCustodian = $this->seedOfficer($this->chapterId, ['BOOTH_CUSTODIAN'], 'Other Booth Custodian');
+        $this->asBrowserOfficer($otherCustodian, (string) Str::uuid())->postJson("{$base}/adjs", $createBody)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        $created = $this->asBrowserOfficer($this->inventoryId, $createKey)
+            ->postJson("{$base}/adjs", $createBody)->assertCreated();
+        $adjId = $created->json('data.id');
+        foreach ([
+            $createBody,
+            ['adj_kind' => 'claim_return_refund'] + $createBody,
+            ['source' => ['booth_closing_count_id' => (string) Str::uuid()] + $createBody['source']] + $createBody,
+        ] as $invalidDraft) {
+            $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs", $invalidDraft)
+                ->assertUnprocessable()->assertJsonPath('error.code', 'invalid_input');
+        }
+
+        $this->asBrowserOfficer($otherCustodian)->get("{$base}/adjs?booth_id={$boothId}")->assertOk()->assertJsonCount(0, 'data');
+        $this->asBrowserOfficer($this->custodianId)->get("{$base}/adjs?booth_id={$boothId}")->assertOk()->assertJsonCount(1, 'data');
+        foreach (['', '/print', '/history', '/versions/1', '/related'] as $suffix) {
+            $this->asBrowserOfficer($otherCustodian)->get("{$base}/adjs/{$adjId}{$suffix}")
+                ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        }
+        $this->asBrowserOfficer($otherCustodian, (string) Str::uuid())
+            ->putJson("{$base}/adjs/{$adjId}", ['expected_version' => 1] + $createBody)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        foreach (['submit', 'revise', 'cancel'] as $transition) {
+            $body = ['expected_version' => 1];
+            if ($transition !== 'submit') {
+                $body['reason'] = 'Other booth';
+            }
+            $this->asBrowserOfficer($otherCustodian, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/{$transition}", $body)
+                ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        }
+
+        $foreignBase = "/api/v1/chapters/{$this->otherChapterId}";
+        $foreignOfficer = $this->seedOfficer($this->otherChapterId, ['INVENTORY', 'FINANCE'], 'Foreign Officer');
+        foreach ([
+            "/booths/{$boothId}/counts", "/booths/{$boothId}/returns", "/booths/{$boothId}/remittances",
+            "/adjs/{$adjId}", "/adjs/{$adjId}/print", "/adjs/{$adjId}/history", "/adjs/{$adjId}/related",
+            "/reports/booths?date_from=2026-01-01&date_to=2026-01-01&booth_id={$boothId}",
+            "/reports/booths/print?date_from=2026-01-01&date_to=2026-01-01&booth_id={$boothId}",
+        ] as $path) {
+            $this->asBrowserOfficer($foreignOfficer)->get($foreignBase.$path)
+                ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        }
+
+        $foreignOutbox = DomainNotificationOutbox::count();
+        foreach (["/booths/{$boothId}/close", "/adjs/{$adjId}/submit"] as $foreignMutation) {
+            $this->asBrowserOfficer($foreignOfficer, (string) Str::uuid())
+                ->postJson($foreignBase.$foreignMutation, ['expected_version' => 1])
+                ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        }
+        $this->assertSame($foreignOutbox, DomainNotificationOutbox::count());
+
+        $op = $this->asBrowserOfficer($this->inventoryId)
+            ->get("{$base}/adj-operations/by-key?operation_name=createAdj&action_key={$createKey}")
+            ->assertOk();
+        $opId = $op->json('data.operation_id');
+        $this->asBrowserOfficer($this->inventoryId)->get("{$base}/adj-operations/{$opId}")->assertOk()->assertJsonPath('data.operation_id', $opId);
+        $this->asBrowserOfficer($this->inventoryId)->get("{$base}/adjs")->assertOk()->assertJsonCount(1, 'data');
+        $this->asBrowserOfficer($this->inventoryId)->get("{$base}/adjs/{$adjId}")->assertOk()->assertJsonPath('data.status', 'draft');
+
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->putJson("{$base}/adjs/{$adjId}", [
+                'expected_version' => 1,
+                'adj_kind' => 'booth_count_variance',
+                'source' => ['booth_id' => $boothId, 'booth_closing_count_id' => $countId],
+                'reason' => 'Replaced variance note',
+                'lines' => [['source_line_id' => $countLineId, 'variant_id' => $this->variantId, 'stock_lot_id' => null, 'expected_quantity' => '10', 'counted_quantity' => '8']],
+            ])->assertOk()->assertJsonPath('data.material_version', 2);
+
+        // Submit -> recount -> rejectAdj (final negative state).
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 2])->assertOk();
+        $recLines = [['source_line_id' => $countLineId, 'recounted_quantity' => '8']];
+        $recEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $adjId, withInk: true);
+        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$adjId}/recount", [
+                'expected_version' => 3,
+                'lines' => $recLines,
+                'evidence' => [
+                    'snapshot' => ['target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $adjId], 'material_version' => 2, 'sha256' => CanonicalJson::sha256(['adj_id' => $adjId, 'material_version' => 2, 'lines' => $recLines])],
+                    'bytes' => $recEv,
+                ],
+            ])->assertOk();
+        $rejectKey = (string) Str::uuid();
+        $this->asBrowserOfficer($this->headId, $rejectKey)
+            ->postJson("{$base}/adjs/{$adjId}/reject", ['expected_version' => 4, 'reason' => 'Count error ruled invalid'])
+            ->assertOk()->assertJsonPath('data.status', 'rejected');
+        $rejectRecovery = "{$base}/adj-operations/by-key?operation_name=rejectAdj&action_key={$rejectKey}";
+        $rejectOperation = $this->asBrowserOfficer($this->headId)->get($rejectRecovery)->assertOk()->json('data.operation_id');
+        $headGrant = DutyGrant::where('user_id', $this->headId)->where('duty_code', 'CHAPTER_HEAD')->firstOrFail();
+        $headGrant->update(['status' => 'revoked']);
+        $this->asBrowserOfficer($this->headId)->get($rejectRecovery)->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+        $this->asBrowserOfficer($this->headId)->get("{$base}/adj-operations/{$rejectOperation}")->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+        $headGrant->update(['status' => 'active']);
+
+        // Fresh count & draft ADJ canceled by cancelAdj.
+        $count2Ev = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
+        $count2Key = (string) Str::uuid();
+        $count2Res = $this->asBrowserOfficer($this->reviewerId, $count2Key)
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => (int) Booth::findOrFail($boothId)->version,
+                'counted_at' => $this->utc($this->boothOpen->addHours(3)),
+                'lines' => [['variant_id' => $this->variantId, 'usable_quantity' => '8', 'damaged_quantity' => '0', 'unexplained_quantity' => '2', 'condition' => '2 missing on re-check']],
+                'evidence' => $count2Ev,
+            ])->assertCreated();
+        $bOp = $this->asBrowserOfficer($this->reviewerId)
+            ->get("{$base}/booth-operations/by-key?operation_name=recordBoothClosingCount&action_key={$count2Key}")
+            ->assertOk();
+        $this->asBrowserOfficer($this->reviewerId)->get("{$base}/booth-operations/".$bOp->json('data.operation_id'))->assertOk();
+        $varAdj2 = $count2Res->json('data.lines.0.variance_adj_id');
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$varAdj2}/cancel", ['expected_version' => 1, 'reason' => 'Duplicate variance draft'])
+            ->assertOk()->assertJsonPath('data.status', 'canceled');
+
+        // Mid-flow duty revocation & membership suspension fail closed immediately.
+        DutyGrant::where('chapter_id', $this->chapterId)->where('user_id', $this->inventoryId)->where('duty_code', 'INVENTORY')->update(['status' => 'revoked']);
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => (int) Booth::findOrFail($boothId)->version,
+                'counted_at' => $this->utc($this->boothOpen->addHours(3)),
+                'lines' => [['variant_id' => $this->variantId, 'usable_quantity' => '10', 'damaged_quantity' => '0', 'unexplained_quantity' => '0', 'condition' => 'Check']],
+                'evidence' => $count2Ev,
+            ])->assertStatus(403)->assertJsonPath('error.code', 'duty_denied');
+
+        ChapterMembership::where('chapter_id', $this->chapterId)->where('user_id', $this->reviewerId)->update(['membership_status' => 'suspended']);
+        $this->asBrowserOfficer($this->reviewerId)
+            ->get("{$base}/booth-operations/by-key?operation_name=recordBoothClosingCount&action_key={$count2Key}")
+            ->assertStatus(404)->assertJsonPath('error.code', 'chapter_not_found');
+    }
+
+    /** @return array<string, mixed> */
+    private function createCheckedOutBooth(string $base, string $qty): array
+    {
+        $createRes = $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
+            ->postJson("{$base}/booths", [
+                'event_id' => $this->eventId,
+                'name' => 'Stage 4B Booth',
+                'location_id' => $this->boothLocationId,
+                'opens_at' => $this->utc($this->boothOpen),
+                'closes_at' => $this->utc($this->boothClose),
+                'custodian_id' => $this->custodianId,
+                'cashier_id' => $this->cashierId,
+                'prices' => [['variant_id' => $this->variantId, 'source' => 'catalogue_price', 'price_php' => '50.00', 'approval_reference' => 'PRICE-001']],
+                'authorized_float_php' => '2000.00',
+                'remittance_due_at' => $this->utc($this->boothClose->addHours(2)),
+            ])->assertCreated();
+        $boothId = $createRes->json('data.id');
+        $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())->postJson("{$base}/booths/{$boothId}/submit", ['expected_version' => 1])->assertOk();
+        $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$base}/booths/{$boothId}/approve-operational", ['expected_version' => 2])->assertOk();
+        $approved = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/booths/{$boothId}/approve-financial", ['expected_version' => 3])->assertOk()->json('data');
+
+        $lot = InventoryLot::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
+            'location_id' => $this->stockroomLocationId, 'lot_code' => 'STK-4B', 'condition' => 'USABLE', 'custody' => 'STOCKROOM',
+            'quantity_on_hand' => $qty, 'original_quantity' => $qty, 'quantity_scale' => 0, 'stock_version' => 1, 'material_version' => 1,
+            'immediately_allocatable' => true, 'restriction_state' => 'unrestricted',
+        ]);
+        $lot->update(['basis_segment_id' => $lot->id, 'segments' => [['basis_segment_id' => $lot->id, 'offset_quantity' => '0', 'quantity' => $qty]]]);
+
+        $rf = InternalRf::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'rf_number' => 'CEBRF-2026-'.Str::random(6),
+            'requester_user_id' => $this->requesterId, 'event_id' => $this->eventId, 'booth_id' => $boothId,
+            'purpose' => 'booth_checkout', 'justification' => 'Booth stock', 'needed_at' => $this->boothOpen,
+            'status' => 'approved', 'fulfillment_status' => 'unfulfilled', 'version' => 1, 'material_version' => 1, 'progress_version' => 1,
+        ]);
+        $rfLine = InternalRfLine::create([
+            'id' => (string) Str::uuid(), 'rf_id' => $rf->id, 'line_order' => 1, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
+            'requested_quantity' => $qty, 'approved_quantity' => $qty, 'reserved_quantity' => $qty, 'issued_quantity' => '0', 'canceled_quantity' => '0',
+        ]);
+        $res = StockReservation::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'source_type' => 'REQUISITION', 'source_id' => $rf->id,
+            'source_line_id' => $rfLine->id, 'rf_line_id' => $rfLine->id, 'lot_id' => $lot->id,
+            'quantity' => $qty, 'committed_quantity' => $qty, 'active_quantity' => $qty, 'fulfilled_quantity' => '0',
+            'status' => 'ACTIVE', 'state' => 'active', 'version' => 1, 'material_version' => 1,
+        ]);
+        RfReservationAllocation::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'reservation_id' => $res->id, 'lot_id' => $lot->id,
+            'basis_segment_id' => $lot->id, 'offset_quantity' => '0', 'quantity' => $qty, 'consumed_quantity' => '0', 'released_quantity' => '0', 'status' => 'active',
+        ]);
+
+        $prep = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/checkouts", [
+                'rf_id' => $rf->id, 'expected_rf_version' => 1, 'expected_booth_version' => (int) $approved['version'],
+                'lines' => [[
+                    'rf_line_id' => $rfLine->id, 'reservation_id' => $res->id, 'expected_reservation_version' => 1, 'expected_reservation_material_version' => 1,
+                    'targets' => [['stock_lot_id' => $lot->id, 'basis_segment_id' => $lot->id, 'offset_quantity' => '0', 'quantity' => $qty, 'expected_lot_material_version' => 1, 'expected_stock_version' => 1]],
+                ]],
+            ])->assertCreated();
+        $coId = $prep->json('data.id');
+        $ev = $this->storePngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $coId, withInk: true);
+        $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/checkouts/{$coId}/acknowledgments", [
+                'expected_version' => 1, 'mode' => 'canvas_signature', 'recipient_id' => $this->custodianId,
+                'acknowledged_at' => $this->utc($this->boothOpen), 'snapshot' => $prep->json('data.snapshot'), 'bytes' => $ev,
+            ])->assertOk();
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/checkouts/{$coId}/post", ['expected_version' => 2])
+            ->assertOk();
+
+        return Booth::findOrFail($boothId)->toArray();
+    }
+
+    private function seedAdjAlternate(string $actorId, string $primaryId, string $duty, string $adjId): DutyGrant
+    {
+        $grant = DutyGrant::create([
+            'chapter_id' => $this->chapterId, 'user_id' => $actorId, 'duty_code' => $duty,
+            'replaces_user_id' => $primaryId, 'status' => 'active', 'is_alternate' => true,
+            'scope' => ['unit_id' => null], 'valid_from' => now()->subDay(), 'valid_until' => now()->addDay(),
+        ])->refresh();
+        AuditLog::create([
+            'chapter_id' => $this->chapterId, 'user_id' => $this->headId, 'action' => 'controlled:setAlternate',
+            'entity_type' => 'setAlternate', 'entity_id' => $grant->id,
+            'details' => [
+                'grant_sha256' => $grant->approvalDigest(), 'decision_scope_reference' => "adj:{$adjId}",
+                'approvals' => [['id' => (string) Str::uuid(), 'authority' => 'CHAPTER_HEAD']],
+            ],
+        ]);
+
+        return $grant;
+    }
+
+    private function seedOfficer(string $chapterId, array $duties, string $name): string
+    {
+        $email = Str::slug($name).'-'.Str::random(6).'@ysp.invalid';
+        $user = User::create([
+            'id' => (string) Str::uuid(),
+            'public_id' => $email,
+            'name' => $name,
+            'email' => $email,
+            'password_hash' => hash('sha256', 'Password123!'),
+            'status' => 'active',
+            'version' => 1,
+        ]);
+        $user->mfaCredential()->create([
+            'secret' => '',
+            'encrypted_seed' => TOTP::generate()->getSecret(),
+            'is_confirmed' => true,
+        ]);
+        ChapterMembership::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $chapterId,
+            'user_id' => $user->id,
+            'membership_status' => 'active',
+            'version' => 1,
+        ]);
+        foreach ($duties as $duty) {
+            DutyGrant::create([
+                'id' => (string) Str::uuid(),
+                'chapter_id' => $chapterId,
+                'user_id' => $user->id,
+                'duty_code' => $duty,
+                'status' => 'active',
+                'is_alternate' => false,
+                'valid_from' => now('UTC')->subDay(),
+                'valid_until' => null,
+            ]);
+        }
+
+        return $user->id;
+    }
+
+    private function seedEffectivePolicies(): void
+    {
+        $this->seedPolicy('reference_series', 'CHAPTER_HEAD', 'BoothReferenceSeriesPolicyValue', ['document_kind' => 'BOOTH', 'prefix' => 'CEBBOOTH', 'year_basis' => 'Asia/Manila', 'sequence_width' => 6]);
+        $this->seedPolicy('reference_series', 'CHAPTER_HEAD', 'IssueReferenceSeriesPolicyValue', ['document_kind' => 'IS_AR', 'prefix' => 'CEBISAR', 'year_basis' => 'Asia/Manila', 'sequence_width' => 6]);
+        $this->seedPolicy('reference_series', 'FINANCE', 'OrReferenceSeriesPolicyValue', ['document_kind' => 'OR', 'prefix' => 'CEBOR', 'year_basis' => 'Asia/Manila', 'sequence_width' => 6]);
+        $this->seedPolicy('booth_policy', 'FINANCE', 'BoothPolicyValue', [
+            'max_float_php' => '5000.00', 'default_remittance_window_hours' => 24, 'allow_event_price_override' => true,
+            'require_finance_approval_for_price_override' => true, 'allow_manual_or_booklets' => true, 'max_manual_or_booklet_size' => 100,
+            'require_independent_closeout_review' => true,
+        ]);
+        $this->seedPolicy('payment_accounts', 'FINANCE', 'PaymentAccountsPolicyValue', ['accounts' => [[
+            'payment_account_id' => $this->gcashAccountId, 'channel' => 'gcash', 'account_code' => 'GCASH-MAIN',
+            'label' => 'YSP Cebu GCash', 'treasury_or_account_holder' => 'YSP Cebu', 'masked_account_number' => '0917****890', 'active' => true,
+        ]]]);
+        $this->seedPolicy('price', 'FINANCE', 'CataloguePricePolicyValue', ['currency' => 'PHP', 'amount' => '50.00'], $this->variantId);
+        $this->seedAdjPolicies();
+    }
+
+    private function seedAdjPolicies(): void
+    {
+        $this->seedPolicy('reference_series', 'CHAPTER_HEAD', 'AdjReferenceSeriesPolicyValue', ['document_kind' => 'ADJ', 'prefix' => 'CEBADJ', 'year_basis' => 'Asia/Manila', 'sequence_width' => 6]);
+        $this->seedPolicy('adj_operational_policy', 'CHAPTER_HEAD', 'AdjOperationalPolicyValue', [
+            'return_window_days' => 14,
+            'ordinary_claim_approving_duties' => ['INVENTORY', 'SALES_REVIEWER'],
+            'variance_fallback_approving_duties' => ['INDEPENDENT_REVIEWER', 'BUDGET_APPROVER'],
+            'require_inspection_before_claim_approval' => true,
+            'require_recount_before_variance_approval' => true,
+        ]);
+    }
+
+    private function seedPolicy(string $code, string $owner, string $schema, array $rules, ?string $subjectId = null): void
+    {
+        $id = (string) Str::uuid();
+        PolicyRecord::create([
+            'id' => $id,
+            'aggregate_id' => $id,
+            'chapter_id' => $this->chapterId,
+            'policy_code' => $code,
+            'policy_version' => 1,
+            'rules_json' => $rules,
+            'effective_from' => now('UTC')->subDay(),
+            'effective_until' => null,
+        ]);
+        $officer = $owner === 'FINANCE' ? $this->financeId : $this->headId;
+        AuditLog::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'user_id' => $officer,
+            'action' => 'controlled:recordPolicy',
+            'entity_type' => 'policy_record',
+            'entity_id' => $id,
+            'details' => [
+                'version' => 1,
+                'value_sha256' => CanonicalJson::sha256($rules),
+                'ownership' => $owner === 'FINANCE' ? 'financial' : 'operational',
+                'subject_id' => $subjectId,
+                'value_schema_reference' => "#/components/schemas/{$schema}",
+                'approvals' => [['authority' => $owner, 'user_id' => $officer]],
+            ],
+        ]);
+    }
+
+    private function storePngEvidence(string $chapterId, string $actorId, string $purpose, string $recordId, bool $withInk): array
+    {
+        $img = imagecreatetruecolor(64, 32);
+        if ($withInk) {
+            imageline($img, 4, 18, 50, 8, 0xFFFFFF);
+        }
+        ob_start();
+        imagepng($img);
+        $bytes = (string) ob_get_clean();
+        imagedestroy($img);
+        $sha = hash('sha256', $bytes);
+        $evId = (string) Str::uuid();
+        $verId = (string) Str::uuid();
+        $blobId = (string) Str::uuid();
+        $path = "uploads/{$actorId}/{$blobId}.png";
+        Storage::disk('evidence')->put($path, $bytes);
+
+        EvidenceRecord::create(['id' => $evId, 'chapter_id' => $chapterId, 'evidence_type' => 'paper', 'purpose' => $purpose, 'record_id' => $recordId, 'technical_state' => 'ready', 'created_by' => $actorId]);
+        EvidenceBlob::create(['id' => $blobId, 'evidence_id' => $evId, 'version_id' => $verId, 'version' => 1, 'position' => 1, 'sha256_hash' => $sha, 'mime_type' => 'image/png', 'file_size' => strlen($bytes), 'payload_path' => $path, 'created_by' => $actorId]);
+
+        return ['evidence_id' => $evId, 'version_id' => $verId, 'attachments' => [['attachment_id' => $blobId, 'sha256' => $sha]]];
+    }
+
+    private function assertLockedNullConflict(TestResponse $response, string $responseName, string $shape): void
+    {
+        $response->assertConflict()->assertHeader('Cache-Control', 'no-store')
+            ->assertJsonPath('failed_intent_committed', false)->assertJsonPath('current', null)
+            ->assertJsonPath('setup_blockers', []);
+        $path = base_path('../contracts/stage4/openapi.yaml');
+        if (! is_file($path)) {
+            $this->assertNotSame('1', getenv('OPENAPI_REQUIRE_SPEC'), 'Locked Stage 4 OpenAPI file is required.');
+
+            return;
+        }
+
+        $components = Yaml::parseFile($path)['components'];
+        $schema = $components['schemas'][$shape];
+        $this->assertEqualsCanonicalizing($schema['required'], array_keys($response->json()));
+        $this->assertEqualsCanonicalizing($schema['properties']['error']['required'], array_keys($response->json('error')));
+        $this->assertTrue(Str::isUuid($response->json('request_id')));
+        $codes = $components['schemas']['Stage4ConflictCode']['enum'];
+        $this->assertContains($response->json('error.code'), $codes);
+        if ($responseName !== $shape) {
+            $locked = $components['responses'][$responseName];
+            $enum = $locked['content']['application/json']['schema']['oneOf'][1]['allOf'][1]['properties']['error']['properties']['code']['enum'];
+            $this->assertContains($response->json('error.code'), $enum);
+        }
+    }
+
+    private function utc(CarbonImmutable $at): string
+    {
+        return $at->setTimezone('UTC')->format('Y-m-d\TH:i:s.u\Z');
+    }
+}

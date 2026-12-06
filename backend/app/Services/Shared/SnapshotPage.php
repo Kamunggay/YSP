@@ -22,6 +22,7 @@ final class SnapshotPage
         array $items,
         int $snapshotVersion,
         array $snapshotContext = [],
+        bool $filterMismatchIsStale = false,
     ): JsonResponse {
         $digest = $snapshotContext === []
             ? null
@@ -41,6 +42,7 @@ final class SnapshotPage
                 ['data' => $items],
                 $effectiveVersion,
                 $digest,
+                filterMismatchIsStale: $filterMismatchIsStale,
             ))
             ->header('Cache-Control', 'no-store');
     }
@@ -85,6 +87,7 @@ final class SnapshotPage
         int $snapshotVersion,
         ?string $snapshotHash = null,
         ?CarbonImmutable $observedAt = null,
+        bool $filterMismatchIsStale = false,
     ): array {
         $authority = $request->attributes->get(ChapterAuthority::class);
         $userId = $request->user()->id;
@@ -102,12 +105,13 @@ final class SnapshotPage
                 || ($decoded['user'] ?? null) !== $userId
                 || ($decoded['chapter'] ?? null) !== $chapterId
                 || ($decoded['limit'] ?? null) !== $limit
-                || ($decoded['filters'] ?? null) !== $filtersHash) {
+                || (! $filterMismatchIsStale && ($decoded['filters'] ?? null) !== $filtersHash)) {
                 throw new ContractException(400, 'invalid_selector', 'Cursor does not match request selectors.');
             }
             if (($decoded['expires'] ?? 0) <= now('UTC')->timestamp
                 || ($decoded['authority_version'] ?? null) !== $authority->version
                 || ($decoded['grants'] ?? null) !== $grantsHash
+                || ($decoded['filters'] ?? null) !== $filtersHash
                 || ($decoded['snapshot'] ?? null) !== $snapshotHash) {
                 throw new ContractException(409, 'snapshot_stale', 'List snapshot is stale; restart pagination.');
             }

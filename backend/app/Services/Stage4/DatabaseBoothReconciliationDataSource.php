@@ -117,7 +117,7 @@ final class DatabaseBoothReconciliationDataSource implements BoothReconciliation
             ->where('chapter_id', $chapterId)
             ->where('booth_id', $boothId)
             ->whereIn('adj_kind', ['booth_damage', 'booth_count_variance'])
-            ->whereNotIn('status', ['posted', 'closed', 'rejected', 'canceled'])
+            ->where('status', '!=', 'resolved')
             ->orderBy('id');
         if ($lock) {
             $query->lock('for share');

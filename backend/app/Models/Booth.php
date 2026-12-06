@@ -89,4 +89,24 @@ class Booth extends Model
     {
         return $this->hasMany(BoothManualOrBook::class, 'booth_id');
     }
+
+    public function counts(): HasMany
+    {
+        return $this->hasMany(BoothCount::class, 'booth_id');
+    }
+
+    public function returns(): HasMany
+    {
+        return $this->hasMany(BoothReturn::class, 'booth_id');
+    }
+
+    public function remittances(): HasMany
+    {
+        return $this->hasMany(BoothRemittance::class, 'booth_id');
+    }
+
+    public function closeoutReviews(): HasMany
+    {
+        return $this->hasMany(BoothCloseoutReview::class, 'booth_id');
+    }
 }
