@@ -50,6 +50,9 @@ final class NotificationSubjectRead
             'stage3.sales-invoice.changed.v1' => "sales-invoices/{$id}",
             'stage3.payment.changed.v1' => "payments/{$id}",
             'stage3.customer-release.changed.v1' => "customer-releases/{$id}",
+            'stage4.booth.changed.v1' => "booths/{$id}",
+            'stage4.adj.changed.v1' => "adjs/{$id}",
+            'stage4.financial-resolution.changed.v1' => "financial-resolutions/{$id}",
             default => null,
         };
         if ($path === null || ! preg_match(AuthInput::UUID, $event->chapter_id ?? '')) {

@@ -23,6 +23,7 @@ class ReferenceSequenceService
         'DR' => 'DrReferenceSeriesPolicyValue',
         'BOOTH' => 'BoothReferenceSeriesPolicyValue',
         'ADJ' => 'AdjReferenceSeriesPolicyValue',
+        'RFND' => 'RfndReferenceSeriesPolicyValue',
     ];
 
     private const STAGE_2_SERIES = ['REPF', 'PO', 'DA'];
@@ -31,7 +32,7 @@ class ReferenceSequenceService
 
     private const STAGE_4_SERIES = ['BOOTH', 'ADJ'];
 
-    private const FINANCIAL_SERIES = ['SI', 'OR'];
+    private const FINANCIAL_SERIES = ['SI', 'OR', 'RFND'];
 
     private const STAGE_3_CONSUMER_SERIES_SCHEMAS = [
         'SO' => 'SoReferenceSeriesPolicyValue',

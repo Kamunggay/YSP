@@ -965,7 +965,7 @@ class Stage3ASalesInvoiceAndPaymentTest extends TestCase
             ->get("{$reportUrl}?{$period}")
             ->assertOk()
             ->assertHeader('Cache-Control', 'no-store')
-            ->assertJsonPath('booth_reconciliation_deferred_to_stage4', true)
+            ->assertJsonPath('booth_reconciliation_deferred_to_stage4', false)
             ->assertJsonPath('currency', 'PHP')
             ->assertJsonCount(2, 'orders')
             ->assertJsonPath('orders.0.so_id', $so->id)

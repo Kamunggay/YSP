@@ -53,6 +53,7 @@ class InventoryLot extends Model
             'original_quantity' => 'decimal:6',
             'quantity_scale' => 'integer',
             'segments' => 'array',
+            'replacement_consumed_ranges' => 'array',
             'restrictions_json' => 'array',
             'immediately_allocatable' => 'boolean',
             'stock_version' => 'integer',
