@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Stage4B;
 
+use App\Models\ActionReceipt;
 use App\Models\Adj;
 use App\Models\AuditLog;
 use App\Models\Booth;
 use App\Models\BoothCount;
+use App\Models\Buyer;
 use App\Models\CatalogueItem;
 use App\Models\CatalogueLocation;
 use App\Models\CatalogueUnit;
@@ -16,15 +18,19 @@ use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
+use App\Models\FinancialResolutionObligation;
 use App\Models\InternalRf;
 use App\Models\InternalRfLine;
 use App\Models\InventoryLot;
 use App\Models\InventoryPosting;
 use App\Models\PolicyRecord;
+use App\Models\Repf;
 use App\Models\RfReservationAllocation;
+use App\Models\SalesOrder;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Models\StockReservation;
+use App\Models\SupplierFollowupHistory;
 use App\Models\User;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Notifications\NotificationSubjectRead;
@@ -41,6 +47,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use LogicException;
 use OTPHP\TOTP;
 use RuntimeException;
 use Symfony\Component\Yaml\Yaml;
@@ -1553,6 +1560,228 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         ]);
 
         return $grant;
+    }
+
+    public function test_supplier_followup_contact_keeps_immutable_snapshots_and_recoverable_receipts(): void
+    {
+        $actor = $this->seedOfficer($this->chapterId, ['PURCHASING'], 'Purchaser');
+        $adj = Adj::create([
+            'chapter_id' => $this->chapterId, 'adj_kind' => 'claim_return_refund', 'reference_number' => 'CEBADJ-2026-000987',
+            'status' => 'posted_pending_followup', 'prepared_by' => $this->headId,
+            'affected_custodian_user_ids_json' => [], 'source_json' => [], 'lines_json' => [],
+            'reason' => 'Damaged event merchandise', 'movement_ids_json' => [], 'followups_json' => ['quarantine_pending' => true],
+            'posted_at' => now('UTC'), 'posted_by' => $this->headId,
+        ]);
+        $postedSnapshot = [
+            'id' => $adj->id, 'version' => 1,
+            'source' => ['source_track' => 'track1', 'official_receipt_id' => (string) Str::uuid()],
+            'followups' => ['quarantine_pending' => true, 'supplier_pending' => false],
+        ];
+        $adj->histories()->create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'operation_name' => 'postAdj',
+            'actor_user_id' => $this->headId, 'occurred_at' => $adj->posted_at, 'version' => 1, 'material_version' => 1,
+            'status' => $adj->status, 'snapshot_json' => $postedSnapshot,
+        ]);
+        $lot = InventoryLot::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
+            'location_id' => $this->stockroomLocationId, 'lot_code' => 'DMG-FOLLOWUP', 'condition' => 'QUARANTINE', 'custody' => 'STOCKROOM',
+            'quantity_on_hand' => '2', 'original_quantity' => '2', 'quantity_scale' => 0, 'stock_version' => 1, 'material_version' => 1,
+            'immediately_allocatable' => false, 'restriction_state' => 'unrestricted', 'source_type' => 'ADJ_DAMAGE', 'source_id' => $adj->id,
+        ]);
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $register = "$base/supplier-followups";
+        $input = [
+            'kind' => 'defective_return_claim', 'adj_id' => $adj->id, 'quarantine_lot_id' => $lot->id,
+            'obligation_id' => null, 'repf_id' => null, 'po_id' => null, 'reason' => 'Request supplier replacement',
+        ];
+        $createKey = (string) Str::uuid();
+        $created = $this->asBrowserOfficer($actor, $createKey)->postJson($register, $input)
+            ->assertCreated()->assertHeader('X-Action-Replayed', 'false')->assertJsonPath('data.status', 'open');
+        $this->assertSupplierContract($created, 'post', '', 'SupplierFollowup');
+        $id = $created->json('data.id');
+        $this->asBrowserOfficer($actor, (string) Str::uuid())->postJson($register, $input)
+            ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
+        $this->assertTrue($adj->refresh()->followups_json['supplier_pending']);
+        $this->asBrowserOfficer($this->headId)->get("$base/adjs/{$adj->id}/versions/{$adj->version}")
+            ->assertOk()->assertJsonPath('data.followups.supplier_pending', true)
+            ->assertJsonPath('data.source', $postedSnapshot['source']);
+        $this->asBrowserOfficer($this->headId)->get("$base/adjs/{$adj->id}/history")
+            ->assertOk()->assertJsonCount(1, 'data');
+        $list = $this->asBrowserOfficer($actor)->get("$register?q=987&kind=defective_return_claim&adj_id={$adj->id}")
+            ->assertOk()->assertJsonPath('data.0.id', $id);
+        $this->assertSupplierContract($list, 'get', '', 'SupplierFollowup');
+        $this->asBrowserOfficer($actor)->get("$register?limit=1&limit=2")->assertBadRequest();
+
+        $contact = ['expected_version' => 1, 'status' => 'supplier_contacted', 'notes' => 'Sent purchase details'];
+        $contactKey = (string) Str::uuid();
+        $first = $this->asBrowserOfficer($actor, $contactKey)->postJson("$register/$id/contact", $contact)
+            ->assertOk()->assertJsonPath('data.version', 2)->assertJsonPath('data.last_contact', $contact['notes']);
+        $this->assertSupplierContract($first, 'post', '/{followup_id}/contact', 'SupplierFollowup');
+        $this->asBrowserOfficer($actor, $contactKey)->postJson("$register/$id/contact", $contact)
+            ->assertOk()->assertHeader('X-Action-Replayed', 'true')->assertExactJson($first->json());
+        $this->asBrowserOfficer($actor, $contactKey)->postJson("$register/$id/contact", array_replace($contact, ['notes' => 'Different intent']))
+            ->assertConflict()->assertJsonPath('error.code', 'action_key_conflict');
+        $this->asBrowserOfficer($actor, (string) Str::uuid())->postJson("$register/$id/contact", $contact)
+            ->assertConflict()->assertJsonPath('error.code', 'version_conflict');
+
+        $history = $this->asBrowserOfficer($actor)->get("$register/$id/history?limit=1")
+            ->assertOk()->assertJsonPath('data.0.version', 2);
+        $this->assertSupplierContract($history, 'get', '/{followup_id}/history', 'SupplierFollowupHistoryEntry');
+        $cursor = urlencode($history->json('page.next_cursor'));
+        $this->asBrowserOfficer($actor)->get("$register/$id/history?limit=1&cursor=$cursor")
+            ->assertOk()->assertJsonPath('data.0.version', 1);
+        $this->asBrowserOfficer($actor, (string) Str::uuid())->postJson("$register/$id/contact", [
+            'expected_version' => 2, 'status' => 'under_review', 'notes' => 'Checking the response',
+        ])->assertOk()->assertJsonPath('data.version', 3);
+        $this->asBrowserOfficer($actor)->get("$register/$id/history?limit=1&cursor=$cursor")
+            ->assertConflict()->assertJsonPath('error.code', 'snapshot_stale');
+
+        $byKey = "$base/procurement-operations/by-key?operation_name=createSupplierFollowup&action_key=$createKey";
+        $receipt = $this->asBrowserOfficer($actor)->get($byKey)
+            ->assertOk()->assertJsonPath('data.result.status', 'open')->assertJsonPath('data.resource_kind', 'supplier_followup');
+        $this->assertSupplierContract($receipt, 'get', '/by-key', 'ProcurementOperationReceipt');
+        $contactReceipt = $this->asBrowserOfficer($actor)
+            ->get("$base/procurement-operations/by-key?operation_name=recordSupplierFollowupContact&action_key=$contactKey")
+            ->assertOk()->assertJsonPath('data.result.version', 2);
+        $this->assertSupplierContract($contactReceipt, 'get', '/by-key', 'ProcurementOperationReceipt');
+        $this->asBrowserOfficer($actor)->get("$base/procurement-operations/".$receipt->json('data.operation_id'))
+            ->assertOk()->assertExactJson($receipt->json());
+        $this->asBrowserOfficer($this->headId)->get($byKey)
+            ->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+        $this->assertSame(3, DomainNotificationOutbox::where('event_name', 'stage4.supplier-followup.changed.v1')->count());
+    }
+
+    public function test_supplier_followup_requires_a_live_funded_cancellation_commitment(): void
+    {
+        $actor = $this->seedOfficer($this->chapterId, ['BUDGET_APPROVER'], 'Budget Approver');
+        $buyer = Buyer::create(['chapter_id' => $this->chapterId, 'name' => 'Buyer']);
+        $so = SalesOrder::create(['chapter_id' => $this->chapterId, 'buyer_id' => $buyer->id, 'status' => 'canceled']);
+        $repf = Repf::create(['chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'status' => 'approved']);
+        $obligation = FinancialResolutionObligation::create([
+            'chapter_id' => $this->chapterId, 'so_id' => $so->id, 'kind' => 'funded_so_cancellation',
+            'amount_php' => '100.00', 'or_ids' => [], 'repf_id' => $repf->id, 'reason' => 'Canceled funded SO',
+            'created_at' => now('UTC'),
+        ]);
+
+        $url = "/api/v1/chapters/{$this->chapterId}/supplier-followups";
+        $input = [
+            'kind' => 'funded_cancellation_commitment', 'adj_id' => null, 'quarantine_lot_id' => null,
+            'obligation_id' => $obligation->id, 'repf_id' => $repf->id, 'po_id' => null, 'reason' => 'Verify RepF disposition',
+        ];
+        $key = (string) Str::uuid();
+        $this->asBrowserOfficer($actor, $key)->postJson($url, array_replace($input, ['repf_id' => (string) Str::uuid()]))
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        $repf->update(['status' => 'canceled']);
+        $this->asBrowserOfficer($actor, $key)->postJson($url, $input)
+            ->assertConflict()->assertJsonPath('error.code', 'target_locked');
+        $repf->update(['status' => 'approved']);
+        $created = $this->asBrowserOfficer($actor, $key)->postJson($url, $input)
+            ->assertCreated()->assertJsonPath('data.obligation_id', $obligation->id);
+        $this->asBrowserOfficer($actor, $key)->postJson($url, $input)
+            ->assertCreated()->assertHeader('X-Action-Replayed', 'true')->assertExactJson($created->json());
+        $detail = $this->asBrowserOfficer($actor)->get($url.'/'.$created->json('data.id'))
+            ->assertOk()->assertExactJson($created->json());
+        $this->assertSupplierContract($detail, 'get', '/{followup_id}', 'SupplierFollowup');
+
+        $anotherObligation = $obligation->replicate();
+        $anotherObligation->created_at = now('UTC');
+        $anotherObligation->save();
+        $this->asBrowserOfficer($actor, (string) Str::uuid())->postJson($url, array_replace($input, ['obligation_id' => $anotherObligation->id]))
+            ->assertCreated();
+        $list = $this->asBrowserOfficer($actor)->get("$url?limit=1")->assertOk();
+        $next = urlencode($list->json('page.next_cursor'));
+        $this->asBrowserOfficer($actor)->get("$url?limit=1&cursor=$next")->assertOk()->assertJsonCount(1, 'data');
+        $this->travel(6)->minutes();
+        $this->asBrowserOfficer($actor)->get("$url?limit=1&cursor=$next")
+            ->assertConflict()->assertJsonPath('error.code', 'snapshot_stale');
+        $this->travelBack();
+
+        $history = SupplierFollowupHistory::where('followup_id', $created->json('data.id'));
+        foreach (['update', 'delete'] as $method) {
+            try {
+                $method === 'update' ? (clone $history)->update(['reason' => 'changed']) : (clone $history)->delete();
+                $this->fail("History {$method} should be rejected");
+            } catch (LogicException $exception) {
+                $this->assertSame('Supplier follow-up history is append-only.', $exception->getMessage());
+            }
+        }
+        $this->assertSame(1, $history->count());
+    }
+
+    public function test_supplier_followup_resolved_receipt_requires_current_duties_and_evidence_read(): void
+    {
+        $path = base_path('../contracts/stage4/examples.yaml');
+        if (! is_file($path)) {
+            $this->assertNotSame('1', getenv('OPENAPI_REQUIRE_SPEC'), 'Locked Stage 4 examples are required.');
+            $this->markTestSkipped('Stage 4 contract examples are unavailable.');
+        }
+
+        $actor = $this->seedOfficer($this->chapterId, ['PURCHASING', 'INVENTORY'], 'Purchaser with evidence access');
+        $examples = Yaml::parseFile($path)['cases'];
+        $body = collect($examples)->firstWhere('name', 'stage4-06-AC-20-supplier-resolved-readProcurementOperation')['response']['body'];
+        $body['data']['chapter_id'] = $this->chapterId;
+        $body['data']['actor_id'] = $actor;
+        $body['data']['result']['chapter_id'] = $this->chapterId;
+        $body['data']['result']['prepared_by'] = $actor;
+        $operation = 'resolveSupplierFollowup';
+        $key = $body['data']['action_key'];
+        $receipt = ActionReceipt::create([
+            'id' => $body['data']['operation_id'], 'chapter_id' => $this->chapterId, 'user_id' => $actor,
+            'operation' => $operation, 'key' => $key, 'evidence_scope' => '',
+            'fingerprint' => hash('sha256', 'resolution fixture'), 'status' => 200, 'result' => $body,
+        ]);
+        $base = "/api/v1/chapters/{$this->chapterId}/procurement-operations";
+        $paths = ["$base/{$receipt->id}", "$base/by-key?operation_name=$operation&action_key=$key"];
+
+        foreach ($paths as $index => $url) {
+            $recovered = $this->asBrowserOfficer($actor)->get($url)
+                ->assertOk()->assertHeader('Cache-Control', 'no-store')->assertExactJson($body);
+            $this->assertSupplierContract($recovered, 'get', $index === 0 ? '/{operation_id}' : '/by-key', 'ProcurementOperationReceipt');
+            $this->asBrowserOfficer($this->headId)->get($url)
+                ->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+        }
+        DutyGrant::where('user_id', $actor)->where('duty_code', 'INVENTORY')->update(['status' => 'revoked']);
+        foreach ($paths as $url) {
+            $this->asBrowserOfficer($actor)->get($url)
+                ->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+        }
+        DutyGrant::where('user_id', $actor)->where('duty_code', 'INVENTORY')->update(['status' => 'active']);
+        DutyGrant::where('user_id', $actor)->where('duty_code', 'PURCHASING')->update(['status' => 'revoked']);
+        $this->asBrowserOfficer($actor)->get($paths[0])
+            ->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+    }
+
+    private function assertSupplierContract(TestResponse $response, string $method, string $suffix, string $recordSchema): void
+    {
+        $path = base_path('../contracts/stage4/openapi.yaml');
+        if (! is_file($path)) {
+            $this->assertNotSame('1', getenv('OPENAPI_REQUIRE_SPEC'), 'Locked Stage 4 OpenAPI is required.');
+
+            return;
+        }
+
+        static $spec;
+        $spec ??= Yaml::parseFile($path);
+        $schemas = $spec['components']['schemas'];
+        $receipt = $recordSchema === 'ProcurementOperationReceipt';
+        $resource = $receipt ? 'procurement-operations' : 'supplier-followups';
+        $status = $response->getStatusCode();
+        $contract = $spec['paths']['/api/v1/chapters/{chapter_id}/'.$resource.$suffix][$method]['responses'][$status];
+        $response->assertHeader('Cache-Control', 'no-store');
+        if (isset($contract['headers']['X-Action-Replayed'])) {
+            $response->assertHeader('X-Action-Replayed', 'false');
+        }
+
+        $resultRef = $contract['content']['application/json']['schema']['$ref'];
+        $resultSchema = $schemas[basename($resultRef)];
+        $this->assertEqualsCanonicalizing($resultSchema['required'], array_keys($response->json()));
+        $data = $response->json('data');
+        foreach (array_is_list($data) ? $data : [$data] as $row) {
+            $this->assertEqualsCanonicalizing($schemas[$recordSchema]['required'], array_keys($row));
+            if ($receipt) {
+                $this->assertEqualsCanonicalizing($schemas['SupplierFollowup']['required'], array_keys($row['result']));
+            }
+        }
     }
 
     private function seedOfficer(string $chapterId, array $duties, string $name): string
