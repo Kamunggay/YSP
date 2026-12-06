@@ -16,8 +16,6 @@ use App\Models\Chapter;
 use App\Models\ChapterMembership;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
-use App\Models\EvidenceBlob;
-use App\Models\EvidenceRecord;
 use App\Models\InternalRf;
 use App\Models\InternalRfLine;
 use App\Models\InventoryLot;
@@ -44,12 +42,14 @@ use OTPHP\TOTP;
 use RuntimeException;
 use Symfony\Component\Yaml\Yaml;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
+use Tests\Feature\Concerns\UploadsStage4Evidence;
 use Tests\TestCase;
 
 final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 {
     use AuthenticatesBrowserOfficer;
     use RefreshDatabase;
+    use UploadsStage4Evidence;
 
     private string $chapterId;
 
@@ -971,7 +971,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 'transfer_reference' => 'CASH-1', 'verified_at' => $this->utc($this->boothOpen->addHours(1)), 'evidence' => $remEv,
             ])->assertCreated();
 
-        $outboxAfterRemittance = DomainNotificationOutbox::count();
+        $outboxAfterRemittance = DomainNotificationOutbox::where('event_name', 'like', 'stage4.%')->count();
         $this->assertSame('stage4.booth.changed.v1', DomainNotificationOutbox::where('resource_id', $boothId)
             ->where('resource_version', $boothVer + 1)->sole()->event_name);
         $newProof = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_remittance_proof', $boothId, withInk: true);
@@ -1004,7 +1004,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->get("{$base}/booth-operations/by-key?operation_name=recordBoothRemittance&action_key={$remKey}")
             ->assertStatus(404)->assertJsonPath('error.code', 'operation_not_found');
 
-        $this->assertSame($outboxAfterRemittance, DomainNotificationOutbox::count());
+        $this->assertSame($outboxAfterRemittance, DomainNotificationOutbox::where('event_name', 'like', 'stage4.%')->count());
 
         $countProof = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
@@ -1085,7 +1085,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 
         // Fault-injected late outbox rollback leaves zero booth_counts / adjs / outbox / action_receipt committed.
         $countBefore = BoothCount::count();
-        $outboxBefore = DomainNotificationOutbox::count();
+        $outboxBefore = DomainNotificationOutbox::where('event_name', 'like', 'stage4.%')->count();
         $faultKey = (string) Str::uuid();
         $this->app->instance(DomainNotificationOutboxService::class, new class extends DomainNotificationOutboxService
         {
@@ -1108,7 +1108,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 'evidence' => $faultEv,
             ])->assertInternalServerError();
         $this->assertSame($countBefore, BoothCount::count());
-        $this->assertSame($outboxBefore, DomainNotificationOutbox::count());
+        $this->assertSame($outboxBefore, DomainNotificationOutbox::where('event_name', 'like', 'stage4.%')->count());
     }
 
     public function test_adj_crud_reject_cancel_list_routes_and_midflow_revocations(): void
@@ -1240,6 +1240,14 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->asBrowserOfficer($this->headId)->get("{$base}/adj-operations/{$rejectOperation}")->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
         $headGrant->update(['status' => 'active']);
 
+        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => (int) Booth::findOrFail($boothId)->version,
+                'counted_at' => $this->utc($this->boothOpen->addHours(3)),
+                'lines' => [['variant_id' => $this->variantId, 'usable_quantity' => '8', 'damaged_quantity' => '0', 'unexplained_quantity' => '2', 'condition' => '2 missing on re-check']],
+                'evidence' => $countEv,
+            ])->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+
         // Fresh count & draft ADJ canceled by cancelAdj.
         $count2Ev = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
         $count2Key = (string) Str::uuid();
@@ -1337,7 +1345,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $ev = $this->storePngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $coId, withInk: true);
         $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/checkouts/{$coId}/acknowledgments", [
-                'expected_version' => 1, 'mode' => 'canvas_signature', 'recipient_id' => $this->custodianId,
+                'expected_version' => 1, 'mode' => 'signed_paper_scan', 'recipient_id' => $this->custodianId,
                 'acknowledged_at' => $this->utc($this->boothOpen), 'snapshot' => $prep->json('data.snapshot'), 'bytes' => $ev,
             ])->assertOk();
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
@@ -1466,29 +1474,6 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 'approvals' => [['authority' => $owner, 'user_id' => $officer]],
             ],
         ]);
-    }
-
-    private function storePngEvidence(string $chapterId, string $actorId, string $purpose, string $recordId, bool $withInk): array
-    {
-        $img = imagecreatetruecolor(64, 32);
-        if ($withInk) {
-            imageline($img, 4, 18, 50, 8, 0xFFFFFF);
-        }
-        ob_start();
-        imagepng($img);
-        $bytes = (string) ob_get_clean();
-        imagedestroy($img);
-        $sha = hash('sha256', $bytes);
-        $evId = (string) Str::uuid();
-        $verId = (string) Str::uuid();
-        $blobId = (string) Str::uuid();
-        $path = "uploads/{$actorId}/{$blobId}.png";
-        Storage::disk('evidence')->put($path, $bytes);
-
-        EvidenceRecord::create(['id' => $evId, 'chapter_id' => $chapterId, 'evidence_type' => 'paper', 'purpose' => $purpose, 'record_id' => $recordId, 'technical_state' => 'ready', 'created_by' => $actorId]);
-        EvidenceBlob::create(['id' => $blobId, 'evidence_id' => $evId, 'version_id' => $verId, 'version' => 1, 'position' => 1, 'sha256_hash' => $sha, 'mime_type' => 'image/png', 'file_size' => strlen($bytes), 'payload_path' => $path, 'created_by' => $actorId]);
-
-        return ['evidence_id' => $evId, 'version_id' => $verId, 'attachments' => [['attachment_id' => $blobId, 'sha256' => $sha]]];
     }
 
     private function assertLockedNullConflict(TestResponse $response, string $responseName, string $shape): void

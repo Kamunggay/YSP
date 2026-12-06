@@ -24,7 +24,7 @@ final class StageFourEvidenceTarget
         'booth_return_acknowledgment' => ['booth_returns', 'booth_returns.read', ['booth_returns.evidence_prepare'], ['prepared']],
         'booth_manual_or' => ['booth_manual_or_books', 'booth_manual_or.read', ['booth_manual_or.manage', 'booth_manual_or.reconcile'], ['open', 'missing_slips']],
         'booth_count_sheet' => ['booths', 'booth_counts.read', ['booth_counts.record'], self::ACTIVE_BOOTH_STATES],
-        'booth_remittance_proof' => ['booths', 'booth_remittances.read', ['booth_remittances.manage'], self::ACTIVE_BOOTH_STATES],
+        'booth_remittance_proof' => ['booths', 'booth_remittances.read', ['booth_remittances.manage', 'booth_remittances.independent_verify'], self::ACTIVE_BOOTH_STATES],
         'adj_inspection_evidence' => ['adjs', 'adjs.read', ['adjs.inspect'], ['pending_inspection']],
         'adj_variance_count_sheet' => ['adjs', 'adjs.read', ['adjs.recount'], ['pending_recount']],
         'adj_replacement_acknowledgment' => ['adjs', 'adjs.read', ['adjs.handover'], ['posted_pending_followup']],
