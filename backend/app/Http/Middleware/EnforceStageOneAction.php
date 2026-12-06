@@ -22,6 +22,10 @@ class EnforceStageOneAction
     {
         $authority = $request->attributes->get(ChapterAuthority::class);
         $flatActions = [];
+        $adjAlternateActions = $authority->hasAdjAlternate() ? ['adjs.read', 'adjs.approve', 'adj_operations.read'] : [];
+        if ($actions === ['adj_operations.read'] && ! $authority->allows('adj_operations.read') && $adjAlternateActions === []) {
+            throw new ContractException(404, 'operation_not_found', 'Operation not found.');
+        }
         foreach ($actions as $action) {
             $alts = explode('|', $action);
             $allowedDuties = [];
@@ -29,7 +33,7 @@ class EnforceStageOneAction
                 $allowedDuties = array_merge($allowedDuties, ChapterAuthority::dutiesForAction($alt));
                 $flatActions[] = $alt;
             }
-            if (! array_intersect($authority->duties(), $allowedDuties)) {
+            if (! array_intersect($authority->duties(), $allowedDuties) && ! array_intersect($alts, $adjAlternateActions)) {
                 throw new ContractException(403, 'duty_denied', 'Current duty does not permit this action.');
             }
         }
@@ -83,7 +87,7 @@ class EnforceStageOneAction
 
                     continue;
                 }
-                if (in_array($action, ['ipc.authorize', 'alerts.read', 'allocation_queue.read'], true) || ($action === 'rf.draft' && ! $rf) || ($action === 'rf.read' && $rf)) {
+                if (in_array($action, $adjAlternateActions, true) || in_array($action, ['ipc.authorize', 'alerts.read', 'allocation_queue.read'], true) || ($action === 'rf.draft' && ! $rf) || ($action === 'rf.read' && $rf)) {
                     continue;
                 }
                 if ($action === 'rf.approve' && $rf && $authority->routedRfApprover($rf)) {

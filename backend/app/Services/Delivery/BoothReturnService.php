@@ -390,10 +390,15 @@ final class BoothReturnService
                 throw BoothSupport::conflict('evidence_mismatch', 'recipient_id must match stockroom_receiver_id.', $this->serialize($return));
             }
 
+            if (! is_int($raw['snapshot']['material_version'] ?? null)
+                || CanonicalJson::encode($raw['snapshot']) !== CanonicalJson::encode($return->snapshot_json)) {
+                throw BoothSupport::conflict('evidence_mismatch', 'Acknowledgment snapshot does not match the prepared booth return.', $this->serialize($return));
+            }
+
             $binding = $this->evidence->recordMatch(
                 $chapterId,
                 $actor->id,
-                $raw['snapshot'],
+                $return->snapshot_json,
                 $raw['bytes'],
                 $recipientId,
                 $recipientId,

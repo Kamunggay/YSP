@@ -9,12 +9,15 @@ use App\Http\Requests\OpeningDraftInput;
 use App\Http\Requests\RepfInput;
 use App\Models\ActionReceipt;
 use App\Services\Authority\ChapterAuthority;
+use App\Services\Delivery\AdjService;
 use App\Services\Delivery\AdjSupport;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 final class AdjOperationController extends Controller
 {
+    public function __construct(private readonly AdjService $adjs) {}
+
     public function byKey(Request $request, string $chapterId): JsonResponse
     {
         $selectors = RepfInput::selectors($request, ['operation_name', 'action_key']);
@@ -48,7 +51,7 @@ final class AdjOperationController extends Controller
         if ($receipt === null
             || $requiredAction === null
             || ($receipt->result['data']['outcome'] ?? null) !== 'committed'
-            || ! $authority->allows($requiredAction)) {
+            || ! $this->adjs->canRecover($authority, $receipt, $requiredAction)) {
             throw new ContractException(404, 'operation_not_found', 'Operation not found.');
         }
 

@@ -296,6 +296,31 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertJsonPath('error.code', 'evidence_invalid');
 
         $inkCanvas = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'booth_return_acknowledgment', $ret2Id, withInk: true);
+        $acknowledgment = [
+            'expected_version' => 1,
+            'mode' => 'canvas_signature',
+            'recipient_id' => $this->dispatchId,
+            'acknowledged_at' => $this->utc($this->boothOpen->addHours(2)),
+            'snapshot' => $ret2->json('data.snapshot'),
+            'bytes' => $inkCanvas,
+        ];
+        foreach ([
+            ['sha256' => str_repeat('0', 64)] + $acknowledgment['snapshot'],
+            ['target' => ['purpose' => 'booth_return_acknowledgment']],
+            ['extra' => true] + $acknowledgment['snapshot'],
+        ] as $forgedSnapshot) {
+            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+                ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/acknowledgments", ['snapshot' => $forgedSnapshot] + $acknowledgment)
+                ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch')
+                ->assertJsonPath('current.id', $ret2Id);
+        }
+
+        $tampered = $acknowledgment;
+        $tampered['bytes']['attachments'][0]['sha256'] = str_repeat('0', 64);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/acknowledgments", $tampered)
+            ->assertConflict()->assertJsonPath('current.status', 'prepared');
+
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/returns/{$ret2Id}/acknowledgments", [
                 'expected_version' => 1,
@@ -618,8 +643,15 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->postJson("{$base}/adjs/{$varianceAdjId}/post", ['expected_version' => 5])
             ->assertStatus(409)->assertJsonPath('error.code', 'dual_approval_incomplete');
 
+        foreach (['return', 'reject'] as $decision) {
+            $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+                ->postJson("{$base}/adjs/{$varianceAdjId}/{$decision}", ['expected_version' => 5, 'reason' => 'No approval duty'])
+                ->assertForbidden()->assertJsonPath('error.code', 'duty_denied');
+        }
+
         // Return + revise keeps ADJ reference, increments material_version, and invalidates prior recount/approvals.
-        $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+        $returnKey = (string) Str::uuid();
+        $this->asBrowserOfficer($this->headId, $returnKey)
             ->postJson("{$base}/adjs/{$varianceAdjId}/return", ['expected_version' => 5, 'reason' => 'Confirm variance'])
             ->assertOk()->assertJsonPath('data.status', 'returned_for_revision');
         $revRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
@@ -645,47 +677,116 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->postJson("{$base}/adjs/{$varianceAdjId}/recount", ['expected_version' => 8, 'lines' => $recountLines, 'evidence' => ['snapshot' => $recountSnapshot2, 'bytes' => $recountEv2]])
             ->assertOk();
 
-        // Two distinct eligible approvers complete GOV-06 -> postAdj -> resolved.
-        $this->asBrowserOfficer($this->headId, (string) Str::uuid())
-            ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => 9, 'slot' => 'chapter_head', 'reason' => 'Head approved'])
-            ->assertOk();
-        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
-            ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => 10, 'slot' => 'finance', 'reason' => 'Finance approved'])
-            ->assertOk()->assertJsonPath('data.status', 'approved');
+        $alternateId = $this->seedOfficer($this->chapterId, [], 'Approved Alternate');
+        $alternate = DutyGrant::create([
+            'chapter_id' => $this->chapterId, 'user_id' => $alternateId, 'duty_code' => 'CHAPTER_HEAD',
+            'replaces_user_id' => $dualOfficerId, 'status' => 'active', 'is_alternate' => true,
+            'scope' => ['unit_id' => null], 'valid_from' => now()->subDay(), 'valid_until' => now()->addDay(),
+        ])->refresh();
+        AuditLog::create([
+            'chapter_id' => $this->chapterId, 'user_id' => $this->headId, 'action' => 'controlled:setAlternate',
+            'entity_type' => 'setAlternate', 'entity_id' => $alternate->id,
+            'details' => [
+                'grant_sha256' => $alternate->approvalDigest(), 'decision_scope_reference' => "adj:{$varianceAdjId}",
+                'approvals' => [['id' => (string) Str::uuid(), 'authority' => 'CHAPTER_HEAD']],
+            ],
+        ]);
+        $this->asBrowserOfficer($alternateId)->get("{$base}/adjs/{$varianceAdjId}")
+            ->assertOk()->assertJsonPath('data.approval_route.eligible_slots_for_actor', ['chapter_head']);
+        $this->asBrowserOfficer($alternateId)->get("{$base}/adjs/{$damageAdjId}")->assertNotFound();
+
+        $formerCashier = Booth::findOrFail($boothId)->cashier_id;
+        $newCustodian = $this->seedOfficer($this->chapterId, ['BOOTH_CUSTODIAN'], 'Replacement Custodian');
+        $newCashier = $this->seedOfficer($this->chapterId, ['BOOTH_CASHIER'], 'Replacement Cashier');
+        Booth::whereKey($boothId)->update(['custodian_id' => $newCustodian, 'cashier_id' => $newCashier]);
+        DutyGrant::create(['chapter_id' => $this->chapterId, 'user_id' => $formerCashier, 'duty_code' => 'CHAPTER_HEAD', 'status' => 'active']);
+        foreach ([$this->custodianId, $formerCashier] as $formerAssignee) {
+            $this->asBrowserOfficer($formerAssignee, (string) Str::uuid())
+                ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => 9, 'slot' => 'chapter_head', 'reason' => 'Former assignee'])
+                ->assertForbidden()->assertJsonPath('error.code', 'independence_required');
+        }
+
+        foreach (['chapter_head' => 9, 'finance' => 10] as $slot => $version) {
+            $this->asBrowserOfficer($dualOfficerId, (string) Str::uuid())
+                ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => $version, 'slot' => $slot, 'reason' => 'Material confirmed'])
+                ->assertOk()->assertJsonPath('data.status', 'pending_second_approval');
+        }
+        $this->asBrowserOfficer($alternateId)->get("{$base}/adjs/{$varianceAdjId}")
+            ->assertOk()->assertJsonPath('data.approval_route.eligible_slots_for_actor', ['independent_co_approver']);
+        $approvalKey = (string) Str::uuid();
+        $this->asBrowserOfficer($alternateId, $approvalKey)
+            ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => 11, 'slot' => 'independent_co_approver', 'reason' => 'Independent confirmation'])
+            ->assertOk()->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.approval_route.approvals.2.alternate_authorization_id', $alternate->id);
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
-            ->postJson("{$base}/adjs/{$varianceAdjId}/post", ['expected_version' => 11])
+            ->postJson("{$base}/adjs/{$varianceAdjId}/post", ['expected_version' => 12])
             ->assertOk()->assertJsonPath('data.status', 'resolved');
 
         // Post damage ADJ -> clears temporary hold and moves 2 units to QUARANTINE (posted_pending_followup).
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$damageAdjId}/submit", ['expected_version' => 1])
             ->assertOk();
-        $dmgRecountLines = [['source_line_id' => Adj::findOrFail($damageAdjId)->lines_json[0]['source_line_id'], 'recounted_quantity' => '0']];
-        $dmgEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $damageAdjId, withInk: true);
-        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
-            ->postJson("{$base}/adjs/{$damageAdjId}/recount", [
-                'expected_version' => 2,
-                'lines' => $dmgRecountLines,
-                'evidence' => [
-                    'snapshot' => ['target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $damageAdjId], 'material_version' => 1, 'sha256' => CanonicalJson::sha256(['adj_id' => $damageAdjId, 'material_version' => 1, 'lines' => $dmgRecountLines])],
-                    'bytes' => $dmgEv,
-                ],
-            ])->assertOk();
+        $originalLines = Adj::findOrFail($damageAdjId)->lines_json;
+        $damageRecount = function (int $version, int $materialVersion, string $quantity) use ($base, $damageAdjId, $originalLines) {
+            $lines = [['source_line_id' => $originalLines[0]['source_line_id'], 'recounted_quantity' => $quantity]];
+            $evidence = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $damageAdjId, withInk: true);
+
+            return $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+                ->postJson("{$base}/adjs/{$damageAdjId}/recount", [
+                    'expected_version' => $version,
+                    'lines' => $lines,
+                    'evidence' => [
+                        'snapshot' => ['target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $damageAdjId], 'material_version' => $materialVersion, 'sha256' => CanonicalJson::sha256(['adj_id' => $damageAdjId, 'material_version' => $materialVersion, 'lines' => $lines])],
+                        'bytes' => $evidence,
+                    ],
+                ]);
+        };
+        $damageRecount(2, 1, '1')->assertOk()
+            ->assertJsonPath('data.status', 'returned_for_revision')
+            ->assertJsonPath('data.lines', $originalLines)
+            ->assertJsonPath('data.recount.lines.0.recounted_quantity', '1');
         $this->asBrowserOfficer($this->headId, (string) Str::uuid())
-            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Damage confirmed'])
+            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Conflicting count'])
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/revise", ['expected_version' => 3, 'reason' => 'Recheck contradictory count'])
+            ->assertOk()->assertJsonPath('data.material_version', 2)->assertJsonPath('data.recount', null);
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/submit", ['expected_version' => 4])->assertOk();
+        $damageRecount(5, 2, '0')->assertOk()
+            ->assertJsonPath('data.status', 'pending_approval')
+            ->assertJsonPath('data.lines', $originalLines);
+        $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 6, 'slot' => 'chapter_head', 'reason' => 'Damage confirmed'])
             ->assertOk();
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
-            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 4, 'slot' => 'finance', 'reason' => 'Damage write-off approved'])
+            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 7, 'slot' => 'finance', 'reason' => 'Damage write-off approved'])
             ->assertOk();
         $postKey = (string) Str::uuid();
         $this->asBrowserOfficer($this->dispatchId, $postKey)
-            ->postJson("{$base}/adjs/{$damageAdjId}/post", ['expected_version' => 5])
+            ->postJson("{$base}/adjs/{$damageAdjId}/post", ['expected_version' => 8])
             ->assertOk()
             ->assertJsonPath('data.status', 'posted_pending_followup')
             ->assertJsonPath('data.followups.quarantine_pending', true);
 
         $this->assertSame('0', (string) StockHold::where('chapter_id', $this->chapterId)->where('status', 'active')->count());
         $this->assertSame('2', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('condition', 'QUARANTINE')->sum('quantity_on_hand'));
+
+        foreach ([
+            [$alternateId, 'approveAdj', $approvalKey, $alternate],
+            [$this->headId, 'returnAdjForRevision', $returnKey, DutyGrant::where('user_id', $this->headId)->where('duty_code', 'CHAPTER_HEAD')->firstOrFail()],
+        ] as [$actorId, $operation, $key, $grant]) {
+            $byKey = "{$base}/adj-operations/by-key?operation_name={$operation}&action_key={$key}";
+            $id = $this->asBrowserOfficer($actorId)->get($byKey)->assertOk()->json('data.operation_id');
+            $this->asBrowserOfficer($actorId)->get("{$base}/adj-operations/{$id}")->assertOk();
+            if ($actorId !== $alternateId) {
+                DutyGrant::create(['chapter_id' => $this->chapterId, 'user_id' => $actorId, 'duty_code' => 'COMMITTEE_REQUESTER', 'status' => 'active']);
+            }
+            $grant->update(['status' => 'revoked']);
+            $this->asBrowserOfficer($actorId)->get($byKey)->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+            $this->asBrowserOfficer($actorId)->get("{$base}/adj-operations/{$id}")->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+            $grant->update(['status' => 'active']);
+        }
 
         // Recovery via /adj-operations/by-key strictly restricted to original actor.
         $this->asBrowserOfficer($this->dispatchId)
@@ -894,14 +995,36 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 
         // Explicit createAdj -> replaceAdj -> cancelAdj -> createAdj -> submit -> recount -> rejectAdj, plus readAdj & listAdjs.
         $createKey = (string) Str::uuid();
+        $createBody = [
+            'adj_kind' => 'booth_count_variance',
+            'source' => ['booth_id' => $boothId, 'booth_closing_count_id' => $countId],
+            'reason' => 'Initial manual variance draft',
+            'lines' => [['source_line_id' => $countLineId, 'variant_id' => $this->variantId, 'stock_lot_id' => null, 'expected_quantity' => '10', 'counted_quantity' => '9']],
+        ];
+        $otherCustodian = $this->seedOfficer($this->chapterId, ['BOOTH_CUSTODIAN'], 'Other Booth Custodian');
+        $this->asBrowserOfficer($otherCustodian, (string) Str::uuid())->postJson("{$base}/adjs", $createBody)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
         $created = $this->asBrowserOfficer($this->inventoryId, $createKey)
-            ->postJson("{$base}/adjs", [
-                'adj_kind' => 'booth_count_variance',
-                'source' => ['booth_id' => $boothId, 'booth_closing_count_id' => $countId],
-                'reason' => 'Initial manual variance draft',
-                'lines' => [['source_line_id' => $countLineId, 'variant_id' => $this->variantId, 'stock_lot_id' => null, 'expected_quantity' => '10', 'counted_quantity' => '9']],
-            ])->assertCreated();
+            ->postJson("{$base}/adjs", $createBody)->assertCreated();
         $adjId = $created->json('data.id');
+        $this->asBrowserOfficer($otherCustodian)->get("{$base}/adjs?booth_id={$boothId}")->assertOk()->assertJsonCount(0, 'data');
+        $this->asBrowserOfficer($this->custodianId)->get("{$base}/adjs?booth_id={$boothId}")->assertOk()->assertJsonCount(1, 'data');
+        foreach (['', '/print', '/history', '/versions/1', '/related'] as $suffix) {
+            $this->asBrowserOfficer($otherCustodian)->get("{$base}/adjs/{$adjId}{$suffix}")
+                ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        }
+        $this->asBrowserOfficer($otherCustodian, (string) Str::uuid())
+            ->putJson("{$base}/adjs/{$adjId}", ['expected_version' => 1] + $createBody)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        foreach (['submit', 'revise', 'cancel'] as $transition) {
+            $body = ['expected_version' => 1];
+            if ($transition !== 'submit') {
+                $body['reason'] = 'Other booth';
+            }
+            $this->asBrowserOfficer($otherCustodian, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/{$transition}", $body)
+                ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        }
+
 
         $op = $this->asBrowserOfficer($this->inventoryId)
             ->get("{$base}/adj-operations/by-key?operation_name=createAdj&action_key={$createKey}")
@@ -933,9 +1056,17 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                     'bytes' => $recEv,
                 ],
             ])->assertOk();
-        $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+        $rejectKey = (string) Str::uuid();
+        $this->asBrowserOfficer($this->headId, $rejectKey)
             ->postJson("{$base}/adjs/{$adjId}/reject", ['expected_version' => 4, 'reason' => 'Count error ruled invalid'])
             ->assertOk()->assertJsonPath('data.status', 'rejected');
+        $rejectRecovery = "{$base}/adj-operations/by-key?operation_name=rejectAdj&action_key={$rejectKey}";
+        $rejectOperation = $this->asBrowserOfficer($this->headId)->get($rejectRecovery)->assertOk()->json('data.operation_id');
+        $headGrant = DutyGrant::where('user_id', $this->headId)->where('duty_code', 'CHAPTER_HEAD')->firstOrFail();
+        $headGrant->update(['status' => 'revoked']);
+        $this->asBrowserOfficer($this->headId)->get($rejectRecovery)->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+        $this->asBrowserOfficer($this->headId)->get("{$base}/adj-operations/{$rejectOperation}")->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+        $headGrant->update(['status' => 'active']);
 
         // Fresh count & draft ADJ canceled by cancelAdj.
         $count2Ev = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);

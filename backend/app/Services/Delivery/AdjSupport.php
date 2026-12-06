@@ -29,6 +29,19 @@ final class AdjSupport
 
     public const VARIANCE_KINDS = ['booth_count_variance', 'booth_damage'];
 
+    public static function approvalDuties(array $policy, ?string $slot = null): array
+    {
+        $fallback = array_values($policy['variance_fallback_approving_duties'] ?? ['INDEPENDENT_REVIEWER', 'BUDGET_APPROVER']);
+
+        return match ($slot) {
+            'chapter_head' => ['CHAPTER_HEAD'],
+            'finance' => ['FINANCE'],
+            'independent_co_approver' => $fallback,
+            null => array_merge(['CHAPTER_HEAD', 'FINANCE'], $fallback),
+            default => [],
+        };
+    }
+
     /**
      * @param  array<string, mixed>  $adjOperationalPolicy
      * @return array<string, mixed>
@@ -64,6 +77,7 @@ final class AdjSupport
         ];
 
         $adjArray = [
+            'id' => $adj->id,
             'adj_kind' => $adj->adj_kind,
             'source' => $adj->source_json,
             'booth_id' => $adj->booth_id,

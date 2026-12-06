@@ -544,6 +544,23 @@ final class ChapterAuthority
         });
     }
 
+    public function hasAdjAlternate(): bool
+    {
+        return $this->grants->contains(fn (DutyGrant $grant) => self::covers($grant, null)
+            && str_starts_with($this->alternateScopes[$grant->id] ?? '', 'adj:'));
+    }
+
+    /** @param list<string> $duties */
+    public function adjApprovalGrant(string $adjId, array $duties, bool $allowHeadFinanceAlternates = false): ?DutyGrant
+    {
+        return $this->grants->first(fn (DutyGrant $grant) => ! $grant->is_alternate
+            && in_array($grant->duty_code, $duties, true) && self::covers($grant, null))
+            ?? $this->grants->first(fn (DutyGrant $grant) => ($this->alternateScopes[$grant->id] ?? null) === 'adj:'.$adjId
+                && self::covers($grant, null)
+                && (in_array($grant->duty_code, $duties, true)
+                    || ($allowHeadFinanceAlternates && in_array($grant->duty_code, ['CHAPTER_HEAD', 'FINANCE'], true))));
+    }
+
     public function canReadBooth(Booth $booth, string $action = 'booths.read'): bool
     {
         if ($booth->chapter_id !== $this->chapter->id) {
@@ -563,8 +580,9 @@ final class ChapterAuthority
             && $isDraftStatus
             && $booth->prepared_by === $userId;
 
-        return $this->grants->contains(function (DutyGrant $grant) use ($actionDuties, $isCurrentAssignee, $isDraftStatus, $isDraftPreparer): bool {
-            if (! in_array($grant->duty_code, $actionDuties, true) || ! self::covers($grant, null)) {
+        return $this->grants->contains(function (DutyGrant $grant) use ($action, $actionDuties, $isCurrentAssignee, $isDraftStatus, $isDraftPreparer): bool {
+            if (! in_array($grant->duty_code, $actionDuties, true) || ! self::covers($grant, null)
+                || ($grant->is_alternate && str_starts_with($action, 'adjs.'))) {
                 return false;
             }
 

@@ -22,6 +22,7 @@ use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Inventory\AdjAndFinanceHistoryReadService;
 use App\Services\Inventory\Participants\PrepareAdjInventoryParticipant;
 use App\Services\Notifications\DomainNotificationOutboxService;
+use App\Services\Shared\BcMath;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use App\Services\Shared\SnapshotPage;
@@ -77,9 +78,15 @@ final class AdjService
                 ->sharedLock();
 
             $rows = $query->get();
+            $booths = Booth::where('chapter_id', $chapterId)
+                ->whereIn('id', $rows->pluck('booth_id')->filter()->unique())->get()->keyBy('id');
             $items = [];
             $maxVer = 1;
             foreach ($rows as $adj) {
+                if (! $this->canAccessAdj($authority, $adj, $booths->get($adj->booth_id), 'adjs.read', $policy)) {
+                    continue;
+                }
+
                 $maxVer = max($maxVer, (int) $adj->version);
                 if ($search !== null) {
                     $hay = strtolower(($adj->reference_number ?? '').' '.$adj->adj_kind.' '.$adj->reason);
@@ -110,7 +117,7 @@ final class AdjService
         $adjUuid = OpeningDraftInput::requireUuid($adjId, 'ADJ identifier');
 
         return DB::transaction(function () use ($authority, $chapterId, $adjUuid): JsonResponse {
-            $adj = $this->findAdj($chapterId, $adjUuid);
+            $adj = $this->findAdj($authority, $adjUuid);
             $policy = $this->effectiveOperationalPolicyRules($chapterId);
 
             return BoothSupport::createdOrOk(AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy), 200);
@@ -133,16 +140,15 @@ final class AdjService
 
         $fingerprint = CanonicalJson::sha256(['op' => 'createAdj', 'body' => $raw]);
         $scope = BoothSupport::actionScope($chapterId, $actor->id, 'createAdj', $actionKey);
-        if ($existing = ActionReceipt::where($scope)->first()) {
-            return BoothSupport::replay($existing, $fingerprint);
-        }
-
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $actor, $adjKind, $boothUuid, $countUuid, $reason, $raw): JsonResponse {
             $authority = ChapterAuthority::forChapter($actor, $chapterId);
             $authority->requireAction('adjs.manage');
             $authority->lockPoliciesFor(['adjs.manage']);
 
             $booth = BoothSupport::findBooth($chapterId, $boothUuid, forUpdate: true);
+            if (! $authority->canReadBooth($booth, 'adjs.manage')) {
+                throw new ContractException(404, 'resource_not_found', 'ADJ not found.');
+            }
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);
             }
@@ -215,16 +221,12 @@ final class AdjService
 
         $fingerprint = CanonicalJson::sha256(['op' => 'replaceAdj', 'adj_id' => $adjUuid, 'body' => $raw]);
         $scope = BoothSupport::actionScope($chapterId, $actor->id, 'replaceAdj', $actionKey);
-        if ($existing = ActionReceipt::where($scope)->first()) {
-            return BoothSupport::replay($existing, $fingerprint);
-        }
-
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $expectedVersion, $adjKind, $boothUuid, $countUuid, $reason, $raw): JsonResponse {
             $authority = ChapterAuthority::forChapter($actor, $chapterId);
             $authority->requireAction('adjs.manage');
             $authority->lockPoliciesFor(['adjs.manage']);
 
-            [$adj] = $this->lockBoothThenAdj($chapterId, $adjUuid);
+            [$adj] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.manage');
             $policy = $this->effectiveOperationalPolicyRules($chapterId);
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);
@@ -269,16 +271,12 @@ final class AdjService
 
         $fingerprint = CanonicalJson::sha256(['op' => 'submitAdj', 'adj_id' => $adjUuid, 'expected_version' => $expectedVersion]);
         $scope = BoothSupport::actionScope($chapterId, $actor->id, 'submitAdj', $actionKey);
-        if ($existing = ActionReceipt::where($scope)->first()) {
-            return BoothSupport::replay($existing, $fingerprint);
-        }
-
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $expectedVersion): JsonResponse {
             $authority = ChapterAuthority::forChapter($actor, $chapterId);
             $authority->requireAction('adjs.manage');
             $authority->lockPoliciesFor(['adjs.manage']);
 
-            [$adj] = $this->lockBoothThenAdj($chapterId, $adjUuid);
+            [$adj] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.manage');
             $policyRules = BoothSupport::requireAdjOperationalPolicy($chapterId);
             BoothSupport::requireChapterPolicy($chapterId, 'reference_series', 'CHAPTER_HEAD', 'AdjReferenceSeriesPolicyValue');
 
@@ -360,16 +358,12 @@ final class AdjService
 
         $fingerprint = CanonicalJson::sha256(['op' => 'recordAdjRecount', 'adj_id' => $adjUuid, 'body' => $raw]);
         $scope = BoothSupport::actionScope($chapterId, $actor->id, 'recordAdjRecount', $actionKey);
-        if ($existing = ActionReceipt::where($scope)->first()) {
-            return BoothSupport::replay($existing, $fingerprint);
-        }
-
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $expectedVersion, $raw, $evidenceBytes): JsonResponse {
             $authority = ChapterAuthority::forChapter($actor, $chapterId);
             $authority->requireAction('adjs.recount');
             $authority->lockPoliciesFor(['adjs.recount']);
 
-            [$adj, $booth] = $this->lockBoothThenAdj($chapterId, $adjUuid);
+            [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.recount');
             $policyRules = $this->effectiveOperationalPolicyRules($chapterId);
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);
@@ -398,6 +392,7 @@ final class AdjService
 
             $seenSourceLines = [];
             $parsedRecountLines = [];
+            $contradictory = false;
             foreach ($raw['lines'] as $idx => $rLine) {
                 if (! is_array($rLine)) {
                     throw BoothSupport::validationError("/lines/{$idx}", 'invalid_type', 'Recount line must be an object.');
@@ -411,6 +406,7 @@ final class AdjService
                 $vid = (string) $adjLinesById[$srcId]['variant_id'];
                 $scale = (int) ($variants->get($vid)?->quantity_scale ?? 0);
                 $recountedQty = BoothSupport::parseStockQuantity($rLine['recounted_quantity'] ?? null, $scale, "/lines/{$idx}/recounted_quantity");
+                $contradictory = $contradictory || BcMath::comp($recountedQty, $adjLinesById[$srcId]['counted_quantity'], $scale) !== 0;
                 $parsedRecountLines[] = ['source_line_id' => $srcId, 'recounted_quantity' => $recountedQty];
             }
 
@@ -462,18 +458,10 @@ final class AdjService
                 ],
             ];
             $adj->recount_evidence_version_id = $evidenceBytes['version_id'];
-            // Update counted_quantity on lines to reflect independently verified recount quantities.
-            $recountBySrc = array_column($parsedRecountLines, 'recounted_quantity', 'source_line_id');
-            $updatedLines = array_map(function (array $l) use ($recountBySrc): array {
-                $srcId = (string) $l['source_line_id'];
-                if (isset($recountBySrc[$srcId])) {
-                    $l['counted_quantity'] = $recountBySrc[$srcId];
-                }
-
-                return $l;
-            }, $adj->lines_json ?? []);
-            $adj->lines_json = $updatedLines;
-            $adj->status = 'pending_approval';
+            $adj->status = $contradictory ? 'returned_for_revision' : 'pending_approval';
+            if ($contradictory) {
+                $adj->latest_reason = 'Recount quantities differ from the original count.';
+            }
             $adj->version += 1;
             $adj->save();
 
@@ -502,24 +490,28 @@ final class AdjService
 
         $fingerprint = CanonicalJson::sha256(['op' => 'approveAdj', 'adj_id' => $adjUuid, 'body' => $raw]);
         $scope = BoothSupport::actionScope($chapterId, $actor->id, 'approveAdj', $actionKey);
-        if ($existing = ActionReceipt::where($scope)->first()) {
-            return BoothSupport::replay($existing, $fingerprint);
-        }
-
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $expectedVersion, $slot, $reason): JsonResponse {
             $authority = ChapterAuthority::forChapter($actor, $chapterId);
-            $authority->requireAction('adjs.approve');
             $authority->lockPoliciesFor(['adjs.approve']);
 
-            [$adj, $booth] = $this->lockBoothThenAdj($chapterId, $adjUuid);
+            [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.approve');
             $policyRules = BoothSupport::requireAdjOperationalPolicy($chapterId);
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
 
             $excludedActors = $this->excludedVarianceActors($adj, $booth);
             if (in_array($actor->id, $excludedActors, true)) {
                 throw new ContractException(403, 'independence_required', 'Adjustment intent denied.');
+            }
+
+            $duties = AdjSupport::approvalDuties($policyRules, $slot);
+            if ($duties === []) {
+                throw BoothSupport::conflict('invalid_transition', "Slot {$slot} is invalid for {$adj->adj_kind}.", AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+            }
+            $grant = $authority->adjApprovalGrant($adj->id, $duties, $slot === 'independent_co_approver');
+            if ($grant === null) {
+                throw new ContractException(403, 'duty_denied', "Actor is not authorized for {$slot} approval slot.");
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
 
             if ((int) $adj->version !== $expectedVersion) {
@@ -527,9 +519,6 @@ final class AdjService
             }
             if (! in_array($adj->status, ['pending_approval', 'pending_second_approval'], true)) {
                 throw BoothSupport::conflict('invalid_transition', 'ADJ is not awaiting approval.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
-            }
-            if (! in_array($slot, ['chapter_head', 'finance', 'independent_co_approver'], true)) {
-                throw BoothSupport::conflict('invalid_transition', "Slot {$slot} is invalid for {$adj->adj_kind}.", AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
             }
             if (($policyRules['require_recount_before_variance_approval'] ?? true) && $adj->recount_json === null) {
                 throw BoothSupport::conflict('recount_required', 'Independent recount is required before variance approval.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
@@ -553,17 +542,6 @@ final class AdjService
                 }
             }
 
-            $allowedDuties = match ($slot) {
-                'chapter_head' => ['CHAPTER_HEAD'],
-                'finance' => ['FINANCE'],
-                'independent_co_approver' => array_values($policyRules['variance_fallback_approving_duties'] ?? ['INDEPENDENT_REVIEWER', 'BUDGET_APPROVER']),
-            };
-
-            [$matchedDuty, $altGrantId] = $this->resolveEligibleSlotDuty($authority, $allowedDuties);
-            if ($matchedDuty === null) {
-                throw new ContractException(403, 'duty_denied', "Actor is not authorized for {$slot} approval slot.");
-            }
-
             $now = now('UTC');
             AdjApproval::create([
                 'id' => (string) Str::uuid(),
@@ -572,10 +550,10 @@ final class AdjService
                 'material_version' => (int) $adj->material_version,
                 'slot' => $slot,
                 'actor_user_id' => $actor->id,
-                'duty' => $matchedDuty,
+                'duty' => $grant->duty_code,
                 'reason' => $reason,
                 'approved_at' => $now,
-                'alternate_authorization_id' => $altGrantId,
+                'alternate_authorization_id' => $grant->is_alternate ? $grant->id : null,
             ]);
 
             $refreshed = $adj->approvals()->where('material_version', (int) $adj->material_version)->get();
@@ -613,16 +591,12 @@ final class AdjService
 
         $fingerprint = CanonicalJson::sha256(['op' => 'postAdj', 'adj_id' => $adjUuid, 'expected_version' => $expectedVersion]);
         $scope = BoothSupport::actionScope($chapterId, $actor->id, 'postAdj', $actionKey);
-        if ($existing = ActionReceipt::where($scope)->first()) {
-            return BoothSupport::replay($existing, $fingerprint);
-        }
-
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $expectedVersion): JsonResponse {
             $authority = ChapterAuthority::forChapter($actor, $chapterId);
             $authority->requireAction('adjs.post');
             $authority->lockPoliciesFor(['adjs.post']);
 
-            [$adj, $booth] = $this->lockBoothThenAdj($chapterId, $adjUuid, lockBoothForUpdate: true);
+            [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.post', lockBoothForUpdate: true);
             $policyRules = BoothSupport::requireAdjOperationalPolicy($chapterId);
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);
@@ -677,8 +651,8 @@ final class AdjService
         $selectors = RepfInput::selectors($request, ['limit', 'cursor']);
         $limit = BoothSupport::parseLimit($selectors['limit'] ?? null);
 
-        return DB::transaction(function () use ($request, $chapterId, $adjUuid, $selectors, $limit): JsonResponse {
-            $adj = $this->findAdj($chapterId, $adjUuid);
+        return DB::transaction(function () use ($request, $authority, $chapterId, $adjUuid, $selectors, $limit): JsonResponse {
+            $adj = $this->findAdj($authority, $adjUuid);
             $entries = $this->historyRead->projectAdjHistory($chapterId, $adj->id);
 
             return SnapshotPage::response(
@@ -703,8 +677,10 @@ final class AdjService
         }
         $verInt = (int) $version;
 
-        return DB::transaction(function () use ($chapterId, $adjUuid, $verInt): JsonResponse {
-            $adj = $this->findAdj($chapterId, $adjUuid);
+        $authority = $request->attributes->get(ChapterAuthority::class);
+
+        return DB::transaction(function () use ($authority, $chapterId, $adjUuid, $verInt): JsonResponse {
+            $adj = $this->findAdj($authority, $adjUuid);
             $hist = AdjHistory::where('chapter_id', $chapterId)
                 ->where('adj_id', $adj->id)
                 ->where('version', $verInt)
@@ -726,7 +702,7 @@ final class AdjService
         $limit = BoothSupport::parseLimit($selectors['limit'] ?? null);
 
         return DB::transaction(function () use ($request, $authority, $chapterId, $adjUuid, $selectors, $limit): JsonResponse {
-            $adj = $this->findAdj($chapterId, $adjUuid);
+            $adj = $this->findAdj($authority, $adjUuid);
             $records = [];
 
             if ($adj->booth_closing_count_id !== null && $authority->allows('booth_counts.read')) {
@@ -784,7 +760,7 @@ final class AdjService
     {
         RepfInput::selectors($request);
         $adjUuid = OpeningDraftInput::requireUuid($adjId, 'ADJ identifier');
-        $adj = $this->findAdj($chapterId, $adjUuid);
+        $adj = $this->findAdj($request->attributes->get(ChapterAuthority::class), $adjUuid);
 
         return BoothSupport::printHtml('Stock Adjustment '.($adj->reference_number ?? $adj->id), [
             'ADJ ID' => $adj->id,
@@ -823,22 +799,23 @@ final class AdjService
 
         $fingerprint = CanonicalJson::sha256(['op' => $operationName, 'adj_id' => $adjUuid, 'body' => $raw]);
         $scope = BoothSupport::actionScope($chapterId, $actor->id, $operationName, $actionKey);
-        if ($existing = ActionReceipt::where($scope)->first()) {
-            return BoothSupport::replay($existing, $fingerprint);
-        }
-
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $adjUuid, $actor, $operationName, $requiredAction, $fromStatuses, $toStatus, $bumpMaterial, $enforceIndependence, $expectedVersion, $reason): JsonResponse {
             $authority = ChapterAuthority::forChapter($actor, $chapterId);
-            $authority->requireAction($requiredAction);
+            if ($requiredAction !== 'adjs.approve') {
+                $authority->requireAction($requiredAction);
+            }
             $authority->lockPoliciesFor([$requiredAction]);
 
-            [$adj, $booth] = $this->lockBoothThenAdj($chapterId, $adjUuid);
+            [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjUuid, $requiredAction);
             $policy = $this->effectiveOperationalPolicyRules($chapterId);
-            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
-                return BoothSupport::replay($existing, $fingerprint);
-            }
             if ($enforceIndependence && in_array($actor->id, $this->excludedVarianceActors($adj, $booth), true)) {
                 throw new ContractException(403, 'independence_required', 'Adjustment intent denied.');
+            }
+            if ($requiredAction === 'adjs.approve' && ! $authority->adjApprovalGrant($adj->id, AdjSupport::approvalDuties($policy))) {
+                throw new ContractException(403, 'duty_denied', 'Current duty does not permit variance decisions.');
+            }
+            if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
+                return BoothSupport::replay($existing, $fingerprint);
             }
             if ((int) $adj->version !== $expectedVersion) {
                 throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy));
@@ -868,8 +845,9 @@ final class AdjService
     }
 
     /** @return array{0: Adj, 1: ?Booth} */
-    private function lockBoothThenAdj(string $chapterId, string $adjId, bool $lockBoothForUpdate = false): array
+    private function lockBoothThenAdj(ChapterAuthority $authority, string $adjId, string $action, bool $lockBoothForUpdate = false): array
     {
+        $chapterId = $authority->chapter->id;
         $adjRef = Adj::where('chapter_id', $chapterId)->whereKey($adjId)->first(['id', 'booth_id']);
         if (! $adjRef) {
             throw new ContractException(404, 'resource_not_found', 'ADJ not found.');
@@ -881,21 +859,36 @@ final class AdjService
             $booth = BoothSupport::findBooth($chapterId, $adjRef->booth_id, forUpdate: $lockBoothForUpdate);
         }
         $adj = Adj::where('chapter_id', $chapterId)->whereKey($adjId)->lockForUpdate()->first();
-        if (! $adj) {
+        if (! $adj || (($action !== 'adjs.approve' || $authority->allowsDuty('BOOTH_CUSTODIAN'))
+            && ! $this->canAccessAdj($authority, $adj, $booth, $action))) {
             throw new ContractException(404, 'resource_not_found', 'ADJ not found.');
         }
 
         return [$adj, $booth];
     }
 
-    private function findAdj(string $chapterId, string $adjId): Adj
+    private function findAdj(ChapterAuthority $authority, string $adjId): Adj
     {
+        $chapterId = $authority->chapter->id;
         $adj = Adj::where('chapter_id', $chapterId)->whereKey($adjId)->sharedLock()->first();
-        if (! $adj) {
+        $booth = $adj?->booth_id === null ? null : Booth::where('chapter_id', $chapterId)->find($adj->booth_id);
+        if (! $adj || ! $this->canAccessAdj($authority, $adj, $booth, 'adjs.read')) {
             throw new ContractException(404, 'resource_not_found', 'ADJ not found.');
         }
 
         return $adj;
+    }
+
+    private function canAccessAdj(ChapterAuthority $authority, Adj $adj, ?Booth $booth, string $action, ?array $policy = null): bool
+    {
+        if ($authority->allows($action) && ($adj->booth_id === null || ($booth && $authority->canReadBooth($booth, $action)))) {
+            return true;
+        }
+
+        return in_array($action, ['adjs.read', 'adjs.approve'], true)
+            && $authority->hasAdjAlternate()
+            && in_array($adj->adj_kind, AdjSupport::VARIANCE_KINDS, true)
+            && $authority->adjApprovalGrant($adj->id, AdjSupport::approvalDuties($policy ?? $this->effectiveOperationalPolicyRules($adj->chapter_id)))?->is_alternate === true;
     }
 
     /** @return array{0: string, 1: string} */
@@ -996,24 +989,38 @@ final class AdjService
         return array_values(array_unique(array_filter(array_map('strval', $ids))));
     }
 
-    /**
-     * @param  list<string>  $allowedDuties
-     * @return array{0: ?string, 1: ?string}
-     */
-    private function resolveEligibleSlotDuty(ChapterAuthority $authority, array $allowedDuties): array
+    public function canRecover(ChapterAuthority $authority, ActionReceipt $receipt, string $action): bool
     {
-        foreach ($allowedDuties as $duty) {
-            if ($authority->allowsDuty($duty)) {
-                return [$duty, null];
-            }
+        $data = $receipt->result['data'];
+        $chapterId = $authority->chapter->id;
+        $adj = Adj::where('chapter_id', $chapterId)->find($data['resource_id']);
+        if (! $adj) {
+            return false;
         }
-        // Check active approved alternate grants when primary duty did not match.
-        foreach ($authority->grants as $grant) {
-            if ($grant->is_alternate && in_array($grant->duty_code, $allowedDuties, true)) {
-                return [$grant->duty_code, $grant->id];
+
+        $booth = $adj->booth_id === null ? null : Booth::where('chapter_id', $chapterId)->find($adj->booth_id);
+        if ($action !== 'adjs.approve') {
+            return $this->canAccessAdj($authority, $adj, $booth, $action);
+        }
+
+        if (in_array($authority->membership->user_id, $this->excludedVarianceActors($adj, $booth), true)) {
+            return false;
+        }
+
+        $slot = null;
+        if ($receipt->operation === 'approveAdj') {
+            $previous = AdjHistory::where('adj_id', $adj->id)->where('version', $data['committed_version'] - 1)->first();
+            $filled = array_column($previous?->snapshot_json['approval_route']['approvals'] ?? [], 'slot');
+            $committed = $data['result']['approval_route']['approvals'] ?? [];
+            $slot = collect($committed)->first(fn (array $approval) => ! in_array($approval['slot'], $filled, true)
+                && $approval['actor']['user_id'] === $authority->membership->user_id)['slot'] ?? null;
+            if ($slot === null) {
+                return false;
             }
         }
 
-        return [null, null];
+        $policy = $this->effectiveOperationalPolicyRules($chapterId);
+
+        return $authority->adjApprovalGrant($adj->id, AdjSupport::approvalDuties($policy, $slot), $slot === 'independent_co_approver') !== null;
     }
 }

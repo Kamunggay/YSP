@@ -207,6 +207,13 @@ final class AdjAndFinanceHistoryReadService
                 if (isset($approversSeen[$actorId]) && (! $isGov06 || $slot === 'independent_co_approver')) {
                     continue;
                 }
+                if ($isGov06 && isset($adj['id'])) {
+                    if ($authority->adjApprovalGrant($adj['id'], $entry['allowed_duties'], $slot === 'independent_co_approver')) {
+                        $eligibleSlots[] = $slot;
+                    }
+
+                    continue;
+                }
                 foreach ($entry['allowed_duties'] as $duty) {
                     if ($authority->allowsDuty($duty)) {
                         $eligibleSlots[] = $slot;
