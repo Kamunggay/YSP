@@ -163,6 +163,7 @@ final class AdjService
                 $selectors['cursor'] ?? null,
                 $items,
                 $maxVer,
+                snapshotContext: ['return_window_days' => $windowDays],
                 filterMismatchIsStale: true,
             )->header('Cache-Control', 'no-store');
         });
@@ -980,6 +981,7 @@ final class AdjService
                 $selectors['cursor'] ?? null,
                 $records,
                 max(1, (int) $adj->version),
+                snapshotContext: ['adj_id' => $adj->id],
             )->header('Cache-Control', 'no-store');
         });
     }
@@ -1812,8 +1814,17 @@ final class AdjService
                 throw BoothSupport::conflict('invalid_transition', 'ADJ kind and source track cannot change on replace.');
             }
 
-            if ($srcSpec !== $this->validateClaimSourceInput($adj->source_json)) {
-                throw BoothSupport::conflict('invalid_transition', 'ADJ claim source cannot change on replace.');
+            if ($adj->source_record_id !== ($srcSpec['customer_dr_id'] ?? $srcSpec['booth_sale_id'])
+                || $adj->booth_id !== ($srcSpec['booth_id'] ?? null)) {
+                throw BoothSupport::conflict('invalid_transition', 'ADJ claim source record cannot change on replace.');
+            }
+            if ($srcSpec['source_track'] === 'track1') {
+                if ($srcSpec['signed_customer_dr_evidence_id'] !== $adj->source_json['signed_customer_dr_evidence_id']) {
+                    throw BoothSupport::conflict('evidence_missing', 'Customer DR lacks matching signed acknowledgment evidence.');
+                }
+                if ($srcSpec['official_receipt_id'] !== $adj->source_json['official_receipt_id']) {
+                    $this->requireVerifiedClaimReceipt($chapterId, $srcSpec['official_receipt_id'], $claimSource['so_id']);
+                }
             }
 
             $now = now('UTC');
@@ -2006,7 +2017,7 @@ final class AdjService
         throw BoothSupport::validationError('/source/source_track', 'invalid_format', 'source_track must be track1 or track2.');
     }
 
-    /** @return array{source_track: string, source_record_id: string, sold_at: CarbonImmutable, lines: array<string, array{variant_id: string, original_actual_quantity: string, unit_value_php: string, legacy_source_line_id?: string}>} */
+    /** @return array{source_track: string, source_record_id: string, so_id?: string, sold_at: CarbonImmutable, lines: array<string, array{variant_id: string, original_actual_quantity: string, unit_value_php: string, legacy_source_line_id?: string}>} */
     private function lockClaimSource(string $chapterId, array $srcSpec): array
     {
         if ($srcSpec['source_track'] === 'track1') {
@@ -2025,13 +2036,7 @@ final class AdjService
             if ($drEvidenceId !== $srcSpec['signed_customer_dr_evidence_id']) {
                 throw BoothSupport::conflict('evidence_missing', 'Customer DR lacks matching signed acknowledgment evidence.');
             }
-            $or = Payment::where('chapter_id', $chapterId)
-                ->whereKey($srcSpec['official_receipt_id'])
-                ->sharedLock()
-                ->first();
-            if (! $or || $or->status !== 'verified' || $or->or_reference === null || $or->so_id !== $dr->so_id) {
-                throw BoothSupport::conflict('invalid_transition', 'Official receipt must be verified and belong to the same Sales Order as the Customer DR.');
-            }
+            $this->requireVerifiedClaimReceipt($chapterId, $srcSpec['official_receipt_id'], $dr->so_id);
 
             $unitPriceBySoLine = [];
             foreach ($dr->material_json['lines'] ?? [] as $ml) {
@@ -2070,6 +2075,7 @@ final class AdjService
             return [
                 'source_track' => 'track1',
                 'source_record_id' => $dr->id,
+                'so_id' => $dr->so_id,
                 'sold_at' => $soldAt,
                 'lines' => $lines,
             ];
@@ -2107,6 +2113,17 @@ final class AdjService
             'sold_at' => $soldAt,
             'lines' => $lines,
         ];
+    }
+
+    private function requireVerifiedClaimReceipt(string $chapterId, string $receiptId, string $soId): void
+    {
+        $or = Payment::where('chapter_id', $chapterId)
+            ->whereKey($receiptId)
+            ->sharedLock()
+            ->first();
+        if (! $or || $or->status !== 'verified' || $or->or_reference === null || $or->so_id !== $soId) {
+            throw BoothSupport::conflict('invalid_transition', 'Official receipt must be verified and belong to the same Sales Order as the Customer DR.');
+        }
     }
 
     /** @return array{0: Adj, 1: ?Booth, 2: ?array<string, mixed>} */

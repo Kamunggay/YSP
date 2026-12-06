@@ -971,6 +971,7 @@ final class PrepareAdjInventoryParticipant
         $ranges = $this->stockView->loadLotRanges($lots->values(), protectSales: true, lock: true, observedAt: $observedAt);
 
         $postingMovements = [];
+        $consumedByLot = [];
         foreach ($lines as $line) {
             $lotId = (string) $line['stock_lot_id'];
             $lot = $lots->get($lotId);
@@ -985,6 +986,7 @@ final class PrepareAdjInventoryParticipant
             $qtyFmt = BcMath::format($qty, $scale);
             $this->requireReplacementRange($lot, $line['basis_segment_id'], $offset, $qty, $observedAt, $ranges[$lot->id]);
 
+            $consumedByLot[$lotId][] = ['offset' => $offset, 'quantity' => $qtyFmt];
             $postingMovements[] = [
                 'lot_id' => $lot->id,
                 'variant_id' => $lot->variant_id,
@@ -1006,6 +1008,12 @@ final class PrepareAdjInventoryParticipant
             "Replacement handover ADJ {$adj->reference_number}",
             $adj->reference_number,
         );
+
+        foreach ($consumedByLot as $lotId => $consumed) {
+            $lot = $lots->get($lotId);
+            $lot->replacement_consumed_ranges = [...($lot->replacement_consumed_ranges ?? []), ...$consumed];
+            $lot->save();
+        }
 
         $ropSnapshots = $this->refreshRopSnapshots($chapterId, $variantIds, $now);
         foreach ($lotIds as $lid) {

@@ -91,17 +91,13 @@ class StockViewQueryService
                 ->get()
             : collect();
 
-        $replacementIntervals = $this->replacementIntervalsByLot($chapterId, $ids->all(), $lock);
         $ranges = [];
         foreach ($lots as $lot) {
             $ranges[$lot->id] = [
                 'consumed' => $this->consumedIntervals(
                     $lot,
                     $issues->get($lot->id, collect()),
-                    [
-                        ...$this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
-                        ...($replacementIntervals[$lot->id] ?? []),
-                    ],
+                    $this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
                 )['consumed_intervals'],
                 'holds' => $holds->get($lot->id, collect())->map(fn (StockHoldRange $range) => [
                     'hold_id' => $range->hold_id,
@@ -710,10 +706,7 @@ class StockViewQueryService
         return $this->consumedIntervals(
             $lot,
             $postedLinesQuery->sharedLock()->get(),
-            [
-                ...$this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
-                ...($this->replacementIntervalsByLot($lot->chapter_id, [$lot->id], true)[$lot->id] ?? []),
-            ],
+            $this->customerReleaseIntervalsForLot($lot->id, $releaseMoves),
         );
     }
 
@@ -730,36 +723,6 @@ class StockViewQueryService
                     $intervals[] = [
                         'offset' => BcMath::str((string) ($iv['offset_quantity'] ?? '0')),
                         'quantity' => BcMath::str((string) $iv['quantity']),
-                    ];
-                }
-            }
-        }
-
-        return $intervals;
-    }
-
-    /** @return array<string, list<array{offset: string, quantity: string}>> */
-    private function replacementIntervalsByLot(string $chapterId, array $lotIds, bool $lock): array
-    {
-        if (! Schema::hasTable('adj_replacement_handovers')) {
-            return [];
-        }
-
-        $handovers = DB::table('inventory_postings as posting')
-            ->join('adj_replacement_handovers as handover', 'handover.inventory_posting_id', '=', 'posting.id')
-            ->where('posting.chapter_id', $chapterId)
-            ->where('posting.source_type', 'ADJ_REPLACEMENT')
-            ->orderBy('posting.id')
-            ->when($lock, fn ($query) => $query->sharedLock())
-            ->pluck('handover.material_json');
-
-        $intervals = [];
-        foreach ($handovers as $material) {
-            foreach (json_decode($material, true, flags: JSON_THROW_ON_ERROR)['lines'] ?? [] as $line) {
-                if (in_array($line['stock_lot_id'], $lotIds, true)) {
-                    $intervals[$line['stock_lot_id']][] = [
-                        'offset' => $line['offset_quantity'],
-                        'quantity' => $line['quantity'],
                     ];
                 }
             }
@@ -792,7 +755,7 @@ class StockViewQueryService
             }
         }
 
-        foreach ($indexedIntervals as $ri) {
+        foreach ([...$indexedIntervals, ...($lot->replacement_consumed_ranges ?? [])] as $ri) {
             $intervals[] = $ri;
             $explicitSum = BcMath::add($explicitSum, $ri['quantity']);
         }
