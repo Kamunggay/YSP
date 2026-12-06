@@ -131,8 +131,11 @@ class EnforceBrowserAuthority
         bool $countAccountAttempt = true,
         int $attempts = 1,
     ): Response {
+        $accountDelays = [];
+        $cacheConnection = config('cache.stores.database.connection');
+        $isolatedCache = $cacheConnection && $cacheConnection !== DB::getDefaultConnection();
         try {
-            $response = DB::transaction(function () use ($request, $next, $budget, $ipDelay, $namespace, $countAccountAttempt) {
+            $response = DB::transaction(function () use ($request, $next, $budget, $ipDelay, $namespace, $countAccountAttempt, $isolatedCache, &$accountDelays) {
                 $unsafe = ! $request->isMethodSafe();
 
                 if ($unsafe && (count($request->headers->all('Origin')) !== 1 || ! BrowserSessionHttp::originAllowed($request, true))) {
@@ -146,9 +149,13 @@ class EnforceBrowserAuthority
                 }
 
                 $user = $session?->expires_at?->isFuture() ? $session->currentUser() : null;
-                $accountDelay = $countAccountAttempt && $budget && $user ? BrowserSessionHttp::attempt(
-                    'account:'.$user->id, 60, namespace: $namespace
-                ) : null;
+                $accountDelay = null;
+                if ($countAccountAttempt && $budget && $user) {
+                    if (! $isolatedCache || ! array_key_exists($user->id, $accountDelays)) {
+                        $accountDelays[$user->id] = BrowserSessionHttp::attempt('account:'.$user->id, 60, namespace: $namespace);
+                    }
+                    $accountDelay = $accountDelays[$user->id];
+                }
 
                 if ($retry = max($ipDelay, $accountDelay)) {
                     return self::error(new ContractException(429, 'throttled', 'Try again after the indicated delay.'))

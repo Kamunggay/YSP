@@ -1889,9 +1889,12 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
     {
         $po = null;
         if (DB::getDriverName() === 'mysql' && getenv('MYSQL_ROOT_PASSWORD') && $moneyFirst) {
+            $selectionId = (string) Str::uuid();
+            $repf->update(['supplier_selection_json' => ['selections' => [$selectionId => ['id' => $selectionId]]]]);
             $po = PurchaseOrder::create([
+                'id' => (string) Str::uuid(),
                 'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'repf_id' => $repf->id,
-                'status' => 'draft', 'supplier_selection_id' => (string) Str::uuid(), 'supplier' => [],
+                'status' => 'draft', 'supplier_selection_id' => $selectionId, 'supplier' => [],
                 'delivery_location' => 'Stockroom', 'expected_delivery_date' => now('UTC')->toDateString(),
                 'payment_and_delivery_terms' => 'On delivery', 'total_amount_php' => '100.00',
             ]);
@@ -2005,6 +2008,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
     private function overlapReceivingCancellation(PurchaseOrder $po, string $actor, string $url, array $resolve): void
     {
         $rm = ReceivingReport::create([
+            'id' => (string) Str::uuid(),
             'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'status' => 'draft',
             'source_kind' => 'po', 'source_id' => $po->id, 'source_reference' => 'Test PO',
             'source_material_version' => 1, 'location_id' => $this->stockroomLocationId,
