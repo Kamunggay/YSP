@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Stage4C;
 
+use App\Models\ActionReceipt;
 use App\Models\Adj;
 use App\Models\AuditLog;
 use App\Models\Booth;
@@ -20,6 +21,7 @@ use App\Models\CustomerRelease;
 use App\Models\CustomerReleaseMovement;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
+use App\Models\EvidenceBinding;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
 use App\Models\FinancialResolution;
@@ -28,6 +30,7 @@ use App\Models\InventoryLot;
 use App\Models\OpeningCount;
 use App\Models\Payment;
 use App\Models\PaymentCreditAllocation;
+use App\Models\PaymentRefundAdjustment;
 use App\Models\PolicyRecord;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
@@ -38,6 +41,7 @@ use App\Models\SalesOrderLine;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Models\User;
+use App\Models\VerifiedPaymentReference;
 use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Notifications\NotificationSubjectRead;
@@ -621,12 +625,40 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'booth_id' => $t2['booth']->id, 'disbursed_at' => $this->utc(now('UTC')),
         ])->assertConflict()->assertJsonPath('error.code', 'evidence_missing');
 
-        // Execute with proof -> RFND allocated, Booth.version bumped, report updated.
         $proof = $this->storePngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $resId, withInk: true);
-        $exec = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions/{$resId}/execute", [
+        $refund = [
             'expected_version' => 2, 'disbursement_source' => 'booth_cash', 'disbursement_channel' => 'cash',
             'booth_id' => $t2['booth']->id, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
-        ])->assertOk()->assertJsonPath('data.status', 'executed');
+        ];
+        $execute = fn () => $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/financial-resolutions/{$resId}/execute", $refund);
+        $policy = PolicyRecord::where('policy_code', 'adj_financial_policy')->firstOrFail();
+        $rules = $policy->rules_json;
+        $audit = AuditLog::where('entity_id', $policy->id)->sole();
+        $setRules = function (array $rules) use ($policy, $audit): void {
+            $policy->update(['rules_json' => $rules]);
+            $audit->update(['details' => ['value_sha256' => CanonicalJson::sha256($rules)] + $audit->details]);
+        };
+        foreach ([
+            ['allowed_refund_disbursement_sources' => ['chapter_treasury']],
+            ['max_booth_cash_refund_php' => '499.00'],
+        ] as $overrides) {
+            $setRules($overrides + $rules);
+            $execute()->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        }
+        $setRules($rules);
+        $t2['booth']->update(['status' => 'closed']);
+        $execute()->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $t2['booth']->update(['status' => 'closing_in_progress']);
+        $t2['sale']->update(['total_php' => '499.00']);
+        $execute()->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $t2['sale']->update(['total_php' => '500.00']);
+        $this->assertSame(0, PaymentRefundAdjustment::where('financial_resolution_id', $resId)->count());
+
+        $exec = $execute()->assertOk()->assertJsonPath('data.status', 'executed');
+        $material = FinancialResolution::findOrFail($resId)->refund_json['material'];
+        $binding = EvidenceBinding::where('source_type', 'refund_execution_proof')->where('source_id', $resId)->sole();
+        $this->assertSame(CanonicalJson::sha256($material), $binding->item_fingerprint);
         $this->assertStringStartsWith('CEBRFND-', $exec->json('data.refund.refund_reference'));
         $this->assertSame('resolved', Adj::findOrFail($adjId)->status);
 
@@ -694,6 +726,30 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/approvals", ['expected_version' => 4, 'slot' => 'claim_finance', 'reason' => 'Fin OK.'])->assertOk();
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/post", ['expected_version' => 5])->assertOk();
 
+        $refund = [
+            'source_kind' => 'adj', 'adj_id' => $adjId, 'obligation_id' => null,
+            'resolution_mode' => 'refund_disbursement', 'reason' => 'Refund against the returned item.',
+        ];
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions", $refund + ['amount_php' => '50.01'])
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $key = (string) Str::uuid();
+        $rejectedId = $this->asBrowserOfficer($this->financeId, $key)->postJson("{$base}/financial-resolutions", $refund + ['amount_php' => '50.00'])
+            ->assertCreated()->json('data.id');
+        $this->asBrowserOfficer($this->secondFinanceId, (string) Str::uuid())
+            ->postJson("{$base}/financial-resolutions/{$rejectedId}/reject", ['expected_version' => 1, 'reason' => 'Check the requested exchange first.'])
+            ->assertOk()->assertJsonPath('data.rejection_reason', 'Check the requested exchange first.');
+        $this->assertSame(0, PaymentRefundAdjustment::where('financial_resolution_id', $rejectedId)->count());
+        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions", $refund + ['amount_php' => '50.00'])
+            ->assertCreated();
+        $byKey = "{$base}/finance-operations/by-key?operation_name=createFinancialResolution&action_key={$key}";
+        $operationId = $this->asBrowserOfficer($this->financeId)->get($byKey)->assertOk()
+            ->assertJsonPath('data.resource_id', $rejectedId)->json('data.operation_id');
+        $byId = "{$base}/finance-operations/{$operationId}";
+        $this->asBrowserOfficer($this->financeId)->get($byId)->assertOk()->assertJsonPath('data.resource_id', $rejectedId);
+        foreach ([$byKey, $byId] as $url) {
+            $this->asBrowserOfficer($this->secondFinanceId)->get($url)->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
+        }
+
         $resId = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions", [
             'source_kind' => 'adj', 'adj_id' => $adjId, 'obligation_id' => null,
             'resolution_mode' => 'additional_payment_collection', 'amount_php' => '10.00', 'reason' => 'PHP 10 upgrade balance.',
@@ -702,22 +758,32 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 
         // Replacement handover blocked before additional payment execution.
         $recipientId = $t1['buyer']->id;
+        $version = Adj::findOrFail($adjId)->version;
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/prepare", [
-            'expected_version' => 7,
+            'expected_version' => $version,
             'recipient_id' => $recipientId,
             'lines' => [['source_line_id' => $t1['line_id'], 'variant_id' => $this->higherVariantId, 'stock_lot_id' => $hoodieLot->id, 'basis_segment_id' => $hoodieLot->basis_segment_id, 'offset_quantity' => '0', 'quantity' => '1', 'unit_value_php' => '60.00']],
         ])->assertConflict()->assertJsonPath('error.code', 'additional_payment_unverified');
 
-        // Collect additional payment -> allocates OR and unlocks handover.
-        $collect = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions/{$resId}/collect-additional-payment", [
+        $collection = [
             'expected_version' => 2, 'amount_php' => '10.00', 'channel' => 'gcash',
             'received_at' => $this->utc(now('UTC')), 'payment_account_id' => $this->gcashAccountId,
             'channel_transaction_reference' => 'GCASH-EXCHANGE-2026-84',
-        ])->assertOk()->assertJsonPath('data.status', 'executed');
+        ];
+        $existingReference = VerifiedPaymentReference::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId,
+            'payment_account_id' => $this->gcashAccountId, 'payment_id' => $t1['payment']->id,
+            'channel_transaction_reference' => $collection['channel_transaction_reference'], 'verified_at' => now('UTC'),
+        ]);
+        $collectPayment = fn () => $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/financial-resolutions/{$resId}/collect-additional-payment", $collection);
+        $collectPayment()->assertConflict()->assertJsonPath('error.code', 'duplicate_payment_reference')->assertJsonPath('current', null);
+        $existingReference->delete();
+        $collect = $collectPayment()->assertOk()->assertJsonPath('data.status', 'executed');
         $this->assertStringStartsWith('CEBOR-', $collect->json('data.payment.official_receipt_reference'));
 
         $prep = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/prepare", [
-            'expected_version' => 8,
+            'expected_version' => $version + 1,
             'recipient_id' => $recipientId,
             'lines' => [['source_line_id' => $t1['line_id'], 'variant_id' => $this->higherVariantId, 'stock_lot_id' => $hoodieLot->id, 'basis_segment_id' => $hoodieLot->basis_segment_id, 'offset_quantity' => '0', 'quantity' => '1', 'unit_value_php' => '60.00']],
         ])->assertOk();
@@ -726,7 +792,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $signature = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $handoverId, withInk: true);
         $ackId = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$adjId}/replacement-handover/acknowledgments", [
-                'expected_version' => 9, 'handover_id' => $handoverId,
+                'expected_version' => $version + 2, 'handover_id' => $handoverId,
                 'recipient_id' => $recipientId, 'mode' => 'canvas_signature',
                 'acknowledged_at' => $this->utc(now('UTC')), 'bytes' => $signature,
                 'snapshot' => $prep->json('data.replacement_handover.snapshot'),
@@ -734,7 +800,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         FinancialResolution::whereKey($resId)->update(['status' => 'approved_pending_execution']);
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$adjId}/replacement-handover/post", [
-                'expected_version' => 10, 'handover_id' => $handoverId, 'acknowledgment_id' => $ackId,
+                'expected_version' => $version + 3, 'handover_id' => $handoverId, 'acknowledgment_id' => $ackId,
             ])->assertConflict()->assertJsonPath('error.code', 'additional_payment_unverified');
     }
 
@@ -780,19 +846,40 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $ob = FinancialResolutionObligation::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'so_id' => $t1['so']->id,
             'kind' => 'funded_so_cancellation', 'amount_php' => '300.00', 'or_ids' => [$t1['payment']->id],
-            'repf_id' => $repf->id, 'po_id' => $po->id, 'status' => 'pending_stage4_resolution',
+            'repf_id' => $repf->id, 'po_id' => null, 'status' => 'pending_stage4_resolution',
             'blocks_so_closure' => true, 'reason' => 'AC-20 funded cancellation', 'created_at' => now('UTC'),
         ]);
         $t1['so']->update(['blocks_so_closure' => true, 'financial_resolution_status' => 'pending_stage4_resolution']);
+
+        $selectors = "kind=funded_so_cancellation&so_id={$t1['so']->id}";
+        $this->asBrowserOfficer($this->financeId)->get("{$base}/candidates/financial-obligations?{$selectors}")->assertOk()
+            ->assertJsonPath('data.0.obligation_id', $ob->id)->assertJsonPath('data.0.buyer_label', 'Buyer 1');
+        $this->asBrowserOfficer($this->financeId)->get("{$base}/candidates/financial-obligations?kind=excess_credit_balance")
+            ->assertOk()->assertJsonCount(0, 'data');
 
         $resId = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions", [
             'source_kind' => 'financial_obligation', 'adj_id' => null, 'obligation_id' => $ob->id,
             'resolution_mode' => 'refund_disbursement', 'amount_php' => '300.00', 'reason' => 'Refund funded cancel.',
         ])->assertCreated()->json('data.id');
         $this->asBrowserOfficer($this->secondFinanceId, (string) Str::uuid())->postJson("{$base}/financial-resolutions/{$resId}/approve", ['expected_version' => 1])->assertOk();
+        $this->asBrowserOfficer($this->financeId)->get("{$base}/financial-resolutions?so_id={$t1['so']->id}")
+            ->assertOk()->assertJsonPath('data.0.id', $resId);
+        $this->asBrowserOfficer($this->financeId)->get("{$base}/financial-resolutions/{$resId}/history")
+            ->assertOk()->assertJsonPath('data.0.version', 2)->assertJsonPath('data.1.version', 1);
         $proof = $this->storePngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $resId, withInk: true);
 
-        // (1) Execute refund while supplier followup absent/open -> obligation STILL blocked!
+        $followupId = (string) Str::uuid();
+        DB::table('supplier_followups')->insert([
+            'id' => $followupId, 'chapter_id' => $this->chapterId, 'kind' => 'funded_so_cancellation',
+            'adj_id' => null, 'obligation_id' => $ob->id, 'repf_id' => $repf->id, 'po_id' => $po->id,
+            'status' => 'resolved', 'prepared_by' => $this->headId, 'updated_at' => now('UTC'),
+        ]);
+        $recompute = fn () => DB::transaction(fn () => app(Stage4ClosureRecomputeService::class)->recomputeObligation($ob->fresh()));
+        $recompute();
+        $this->assertTrue((bool) $ob->fresh()->blocks_so_closure);
+        $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
+
+        DB::table('supplier_followups')->where('id', $followupId)->update(['po_id' => null]);
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions/{$resId}/execute", [
             'expected_version' => 2, 'disbursement_source' => 'chapter_treasury', 'disbursement_channel' => 'gcash',
             'booth_id' => null, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
@@ -800,14 +887,8 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $this->assertTrue((bool) $ob->fresh()->blocks_so_closure);
         $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
 
-        // (2) Add resolved supplier followup -> Stage4ClosureRecomputeService resolves obligation and unblocks SO!
-        DB::table('supplier_followups')->insert([
-            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'kind' => 'funded_so_cancellation',
-            'adj_id' => null, 'obligation_id' => $ob->id, 'repf_id' => $repf->id, 'po_id' => $po->id,
-            'status' => 'resolved', 'prepared_by' => $this->headId, 'updated_at' => now('UTC'),
-        ]);
-        app(Stage4ClosureRecomputeService::class);
-        DB::transaction(fn () => app(Stage4ClosureRecomputeService::class)->recomputeObligation($ob->fresh()));
+        DB::table('supplier_followups')->where('id', $followupId)->update(['po_id' => $po->id]);
+        $recompute();
         $this->assertFalse((bool) $ob->fresh()->blocks_so_closure);
         $this->assertSame('resolved', $ob->fresh()->status);
         $this->assertFalse((bool) $t1['so']->fresh()->blocks_so_closure);
@@ -860,6 +941,124 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             ->assertStatus(500);
         $this->assertSame('draft', Adj::findOrFail($adjId)->status);
         $this->assertSame($beforeOutboxCount, DomainNotificationOutbox::count());
+    }
+
+    public function test_track1_refund_drains_coverage_and_keeps_receipt_amounts(): void
+    {
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $t1 = $this->seedTrack1Source(qty: '1', unitPricePhp: '100.00', postedAt: now('UTC')->subHour(), withUnconsumedCredit: '20.00');
+        $allocation = PaymentCreditAllocation::where('payment_id', $t1['payment']->id)->sole();
+        $allocation->update(['amount_php' => '90.00', 'consumed_release_coverage_php' => '70.00']);
+        $t1['payment']->update(['allocated_total_php' => '90.00', 'unallocated_credit_php' => '10.00']);
+        $adj = Adj::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'adj_kind' => 'claim_return_refund',
+            'status' => 'posted_pending_followup', 'prepared_by' => $this->salesOfficerId, 'reason' => 'Returned merchandise',
+            'affected_custodian_user_ids_json' => [], 'lines_json' => [], 'movement_ids_json' => [], 'followups_json' => [],
+            'source_json' => ['source_track' => 'track1', 'customer_dr_id' => $t1['dr']->id, 'official_receipt_id' => $t1['payment']->id],
+            'refundable_php' => '100.00',
+        ]);
+        $id = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions", [
+            'source_kind' => 'adj', 'adj_id' => $adj->id, 'resolution_mode' => 'refund_disbursement',
+            'amount_php' => '60.00', 'reason' => 'Buyer refund',
+        ])->assertCreated()->json('data.id');
+        $this->asBrowserOfficer($this->secondFinanceId, (string) Str::uuid())
+            ->postJson("{$base}/financial-resolutions/{$id}/approve", ['expected_version' => 1])->assertOk();
+        $proof = $this->storePngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $id, withInk: true);
+        $execute = fn () => $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/financial-resolutions/{$id}/execute", [
+                'expected_version' => 2, 'disbursement_source' => 'chapter_treasury', 'disbursement_channel' => 'cash',
+                'booth_id' => null, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
+            ]);
+        $t1['payment']->update(['status' => 'rejected']);
+        $execute()->assertConflict()->assertJsonPath('error.code', 'refund_exceeds_unconsumed_credit');
+        $t1['payment']->update(['status' => 'verified']);
+        $execute()->assertOk()->assertJsonPath('data.status', 'executed');
+        $this->assertSame('0.00', $allocation->fresh()->unconsumed_release_coverage_php);
+        $payment = $t1['payment']->fresh();
+        $this->assertSame('100.00', $payment->amount_php);
+        $this->assertSame('10.00', $payment->unallocated_credit_php);
+        $this->assertSame('0.00', $payment->availableUnallocatedCredit());
+        $adjustments = PaymentRefundAdjustment::where('financial_resolution_id', $id)->get();
+        $this->assertEqualsCanonicalizing(['20.00', '10.00', '30.00'], $adjustments->map(fn ($row) => $row->adjusted_amount_php)->all());
+    }
+
+    public function test_track2_cash_collection_persists_receipt_and_invalidates_booth(): void
+    {
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $t2 = $this->seedTrack2Sale(qty: '1', unitPricePhp: '50.00', soldAt: now('UTC')->subHour());
+        $adj = Adj::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'adj_kind' => 'claim_unequal_exchange',
+            'status' => 'posted_pending_followup', 'prepared_by' => $this->salesOfficerId, 'reason' => 'Upgrade',
+            'affected_custodian_user_ids_json' => [], 'lines_json' => [], 'movement_ids_json' => [],
+            'source_json' => ['source_track' => 'track2', 'booth_id' => $t2['booth']->id, 'booth_sale_id' => $t2['sale']->id],
+            'booth_id' => $t2['booth']->id, 'followups_json' => ['replacement_pending' => true, 'financial_pending' => true],
+        ]);
+        $id = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions", [
+            'source_kind' => 'adj', 'adj_id' => $adj->id, 'resolution_mode' => 'additional_payment_collection',
+            'amount_php' => '10.00', 'reason' => 'Upgrade balance',
+        ])->assertCreated()->json('data.id');
+        $this->asBrowserOfficer($this->secondFinanceId, (string) Str::uuid())
+            ->postJson("{$base}/financial-resolutions/{$id}/approve", ['expected_version' => 1])->assertOk();
+        $response = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/financial-resolutions/{$id}/collect-additional-payment", [
+                'expected_version' => 2, 'amount_php' => '10.00', 'received_at' => $this->utc(now('UTC')), 'channel' => 'cash',
+            ])->assertOk()->assertJsonPath('data.status', 'executed');
+        $payment = Payment::findOrFail($response->json('data.payment.official_receipt_id'));
+        $this->assertNull($payment->so_id);
+        $this->assertSame('10.00', $payment->amount_php);
+        $this->assertSame('CASH-MAIN', $payment->payment_account_snapshot['account_code']);
+        $this->assertDatabaseHas('domain_notification_outbox', ['event_name' => 'stage4.booth.changed.v1', 'resource_id' => $t2['booth']->id]);
+        $this->asBrowserOfficer($this->financeId)->get("{$base}/financial-resolutions/{$id}/related")
+            ->assertOk()->assertJsonPath('data.0.kind', 'adj')->assertJsonFragment(['kind' => 'official_receipt', 'id' => $payment->id]);
+
+        foreach ([[$this->salesOfficerId, 'SALES_OFFICER', "adjs/{$adj->id}", ['history', 'related']],
+            [$this->financeId, 'FINANCE', "financial-resolutions/{$id}", ['history', 'related', 'print']]] as [$actor, $duty, $path, $suffixes]) {
+            $membership = ChapterMembership::where('chapter_id', $this->chapterId)->where('user_id', $actor)->sole();
+            $membership->replicate()->forceFill(['id' => (string) Str::uuid(), 'chapter_id' => $this->otherChapterId])->save();
+            $grant = DutyGrant::where('chapter_id', $this->chapterId)->where('user_id', $actor)->where('duty_code', $duty)->sole();
+            $grant->replicate()->forceFill(['id' => (string) Str::uuid(), 'chapter_id' => $this->otherChapterId])->save();
+            $foreignUrl = "/api/v1/chapters/{$this->otherChapterId}/{$path}";
+            foreach ([$foreignUrl, ...array_map(fn ($suffix) => "{$foreignUrl}/{$suffix}", $suffixes)] as $url) {
+                $this->asBrowserOfficer($actor)->get($url)->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+            }
+        }
+
+    }
+
+    public function test_finance_mutation_rechecks_membership_and_duty_after_route_admission(): void
+    {
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $t1 = $this->seedTrack1Source(qty: '1', unitPricePhp: '50.00', postedAt: now('UTC')->subHour());
+        $obligation = FinancialResolutionObligation::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'so_id' => $t1['so']->id,
+            'kind' => 'excess_credit_balance', 'amount_php' => '50.00', 'or_ids' => [$t1['payment']->id],
+            'status' => 'pending_stage4_resolution', 'blocks_so_closure' => true, 'reason' => 'Excess credit', 'created_at' => now('UTC'),
+        ]);
+        $membership = ChapterMembership::where('chapter_id', $this->chapterId)->where('user_id', $this->financeId)->sole();
+        $duty = DutyGrant::where('chapter_id', $this->chapterId)->where('user_id', $this->financeId)->where('duty_code', 'FINANCE')->sole();
+        $router = app('router');
+        $router->getRoutes()->getByName('createFinancialResolution')->middleware('test.revoke-finance');
+        $before = [FinancialResolution::count(), ActionReceipt::count(), DomainNotificationOutbox::count()];
+
+        foreach ([[$duty, 'status', 403], [$membership, 'membership_status', 404]] as [$record, $status, $expectedHttp]) {
+            app()->instance('test.revoke-finance', new class($record, $status)
+            {
+                public function __construct(private object $record, private string $status) {}
+
+                public function handle($request, $next)
+                {
+                    $this->record->update([$this->status => 'revoked']);
+
+                    return $next($request);
+                }
+            });
+            $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions", [
+                'source_kind' => 'financial_obligation', 'obligation_id' => $obligation->id, 'resolution_mode' => 'refund_disbursement',
+                'amount_php' => '50.00', 'reason' => 'Authority can change after admission.',
+            ])->assertStatus($expectedHttp);
+            $record->update([$status => 'active']);
+            $this->assertSame($before, [FinancialResolution::count(), ActionReceipt::count(), DomainNotificationOutbox::count()]);
+        }
     }
 
     private function seedTrack1Source(string $qty, string $unitPricePhp, CarbonInterface $postedAt, string $withUnconsumedCredit = '0.00'): array
@@ -1020,6 +1219,9 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $this->seedPolicy('payment_accounts', 'FINANCE', 'PaymentAccountsPolicyValue', ['accounts' => [[
             'payment_account_id' => $this->gcashAccountId, 'channel' => 'gcash', 'account_code' => 'GCASH-MAIN',
             'label' => 'YSP Cebu GCash', 'treasury_or_account_holder' => 'YSP Cebu', 'masked_account_number' => '0917****890', 'active' => true,
+        ], [
+            'payment_account_id' => (string) Str::uuid(), 'channel' => 'cash', 'account_code' => 'CASH-MAIN',
+            'label' => 'YSP Cebu Treasury', 'treasury_or_account_holder' => 'YSP Cebu', 'masked_account_number' => null, 'active' => true,
         ]]]);
     }
 

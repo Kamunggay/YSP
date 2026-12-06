@@ -164,6 +164,7 @@ final class PaymentWorkflow
         }
 
         $query = Payment::where('chapter_id', $chapterId)
+            ->whereNotNull('so_id')
             ->with(['allocations'])
             ->orderByDesc('submitted_at')
             ->orderBy('id');
@@ -384,14 +385,14 @@ final class PaymentWorkflow
         foreach ($verifiedPayments as $vp) {
             $verifiedTotal = BcMath::add($verifiedTotal, (string) $vp->amount_php);
             $allocatedTotal = BcMath::add($allocatedTotal, (string) $vp->allocated_total_php);
-            $unallocatedTotal = BcMath::add($unallocatedTotal, (string) $vp->unallocated_credit_php);
+            $unallocatedTotal = BcMath::add($unallocatedTotal, $vp->availableUnallocatedCredit());
             $verifiedReceipts[] = [
                 'payment_id' => $vp->id,
                 'or_reference' => $vp->or_reference,
                 'channel' => $vp->channel,
                 'amount_php' => BcMath::format((string) $vp->amount_php, 2),
                 'allocated_amount_php' => BcMath::format((string) $vp->allocated_total_php, 2),
-                'unallocated_amount_php' => BcMath::format((string) $vp->unallocated_credit_php, 2),
+                'unallocated_amount_php' => BcMath::format($vp->availableUnallocatedCredit(), 2),
                 'actual_received_at' => $vp->actual_received_at->utc()->format('Y-m-d\TH:i:s.u\Z'),
                 'independent_reconciliation_required' => (bool) $vp->independent_reconciliation_required,
             ];
@@ -1233,6 +1234,14 @@ final class PaymentWorkflow
                     ->with(['allocations'])
                     ->lockForUpdate()
                     ->firstOrFail();
+                $allVerifiedSoAllocs = PaymentCreditAllocation::where('chapter_id', $chapterId)
+                    ->where('so_id', $payment->so_id)
+                    ->whereHas('payment', fn ($q) => $q->where('status', 'verified'))
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->groupBy('so_line_id');
+
                 $so = SalesOrder::where('chapter_id', $chapterId)->whereKey($payment->so_id)->lockForUpdate()->firstOrFail();
                 $lines = SalesOrderLine::where('so_id', $so->id)
                     ->orderBy('id')
@@ -1244,14 +1253,6 @@ final class PaymentWorkflow
                     ->lockForUpdate()
                     ->get()
                     ->groupBy('so_line_id');
-                $allVerifiedSoAllocs = PaymentCreditAllocation::where('chapter_id', $chapterId)
-                    ->where('so_id', $so->id)
-                    ->whereHas('payment', fn ($q) => $q->where('status', 'verified'))
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get()
-                    ->groupBy('so_line_id');
-
                 $current = PaymentResource::serialize($payment, $authority);
 
                 if ((int) $payment->version !== (int) $input['expected_version']) {
@@ -1292,7 +1293,7 @@ final class PaymentWorkflow
                     $reqTotal = BcMath::add($reqTotal, BcMath::format($item['amount_php'], 2));
                 }
 
-                if (BcMath::comp($reqTotal, BcMath::format((string) $payment->unallocated_credit_php, 2)) > 0) {
+                if (BcMath::comp($reqTotal, $payment->availableUnallocatedCredit(lock: true)) > 0) {
                     throw SalesFinancePolicyResolver::conflict(
                         'allocation_exceeds_credit',
                         'Requested credit allocation total exceeds payment unallocated_credit_php.',
@@ -1628,6 +1629,7 @@ final class PaymentWorkflow
         $id = OpeningDraftInput::requireUuid($paymentId, 'payment identifier');
         $authority = $request->attributes->get(ChapterAuthority::class);
         $query = Payment::where('chapter_id', $authority->chapter->id)
+            ->whereNotNull('so_id')
             ->whereKey($id)
             ->with(['allocations']);
 
@@ -1643,7 +1645,7 @@ final class PaymentWorkflow
     {
         return match ($eligibleFor) {
             'verify', 'reject' => $payment->status === 'pending_verification',
-            'allocate' => $payment->status === 'verified' && BcMath::isPositive((string) $payment->unallocated_credit_php),
+            'allocate' => $payment->status === 'verified' && BcMath::isPositive($payment->availableUnallocatedCredit()),
             'print' => $payment->status === 'verified',
             default => false,
         };
