@@ -214,6 +214,10 @@ test('Stage 4 realtime envelopes validate closed 8-field schema, delegate across
     if (eventName === 'stage4.financial-resolution.changed.v1') {
       assert.ok(s3Mapped.includes('sales_orders'));
       assert.ok(s3Mapped.includes('payments'));
+    } else if (eventName === 'stage4.adj.changed.v1') {
+      assert.ok(s3Mapped.includes('sales_orders'));
+      assert.ok(s3Mapped.includes('customer_releases'));
+      assert.ok(s3Mapped.includes('finance_summary'));
     } else if (eventName === 'stage4.booth.changed.v1' || eventName === 'stage4.booth-sale.changed.v1') {
       assert.ok(s3Mapped.includes('reports'));
     }
@@ -431,8 +435,13 @@ test('End-to-end Stage 4 workflow via Stage4PreviewAdapter: S-14 through S-20, c
     const rfs = await listStage4InternalRfs(STAGE4_TEST_IDS.chapterId, {
       purpose: 'booth_checkout',
       booth_id: STAGE4_TEST_IDS.boothId,
+      requesting_unit_id: STAGE4_TEST_IDS.chapterId,
     });
     assert.equal(rfs.data[0]?.fulfillment, 'open');
+    const getRfReq = recordedRequests.find(
+      (r) => r.method === 'GET' && r.path.includes('/internal-rfs?'),
+    );
+    assert.ok(getRfReq?.path.includes(`requesting_unit_id=${STAGE4_TEST_IDS.chapterId}`));
 
     await createStage4InternalRf(STAGE4_TEST_IDS.chapterId, {
       purpose: 'internal_use',
@@ -441,13 +450,23 @@ test('End-to-end Stage 4 workflow via Stage4PreviewAdapter: S-14 through S-20, c
       booth_id: STAGE4_TEST_IDS.boothId,
       needed_at: null,
       justification: 'Internal use without booth_id',
-      lines: [],
+      lines: [
+        {
+          variant_id: STAGE4_TEST_IDS.variantKgId,
+          unit_id: STAGE4_TEST_IDS.chapterId,
+          requested_quantity: '1',
+        },
+      ],
     });
     const postInternalRfReq = recordedRequests.find(
       (r) => r.method === 'POST' && r.path.endsWith('/internal-rfs'),
     );
     assert.ok(postInternalRfReq);
     assert.equal('booth_id' in (postInternalRfReq.body as Record<string, unknown>), false);
+    assert.equal(
+      ((postInternalRfReq.body as { lines?: Array<{ line_id?: unknown }> })?.lines?.[0])?.line_id,
+      null,
+    );
 
     await replaceStage4InternalRfDraft(STAGE4_TEST_IDS.chapterId, STAGE4_TEST_IDS.rfId, {
       expected_version: 1,

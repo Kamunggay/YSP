@@ -506,7 +506,14 @@ function actionToWorkspaceTab(action: string): WorkspaceTab {
   if (action.startsWith('da.')) {
     return 'donations_restrictions';
   }
-  if (action.startsWith('allocation_queue.') || action.startsWith('alerts.') || (action.startsWith('reports.') && !action.startsWith('reports.finance.'))) {
+  if (
+    action.startsWith('allocation_queue.') ||
+    action.startsWith('alerts.') ||
+    (action.startsWith('reports.') &&
+      !action.startsWith('reports.finance.') &&
+      !action.startsWith('reports.booths.') &&
+      !action.startsWith('reports.control.'))
+  ) {
     return 'stage2_alerts_reports';
   }
   if (
@@ -535,7 +542,6 @@ function actionToWorkspaceTab(action: string): WorkspaceTab {
   }
   if (
     action === 'booths.close' ||
-    action === 'booths.record_closeout_review' ||
     action.startsWith('booth_counts.') ||
     action.startsWith('booth_returns.') ||
     action.startsWith('booth_remittances.') ||

@@ -23,6 +23,7 @@ import type {
   Stage4ConflictPayload,
 } from '../api/stage4Types.ts';
 import type { WorkspaceTab } from '../api/types.ts';
+import type { RealtimeStatus } from '../realtime/reverbClient.ts';
 
 export type Stage4RecoveryDomain = 'booth' | 'adj' | 'finance' | 'procurement';
 
@@ -315,9 +316,21 @@ export function Stage4OperationRecoveryPanel({
           ? FINANCE_STAGE4_OPS
           : PROCUREMENT_STAGE4_OPS;
 
-  const [operationName, setOperationName] = useState<string>(defaultOperationName ?? opChoices[0]);
-  const [actionKey, setActionKey] = useState<string>(lastActionKey ?? '');
-  const [operationId, setOperationId] = useState<string>(lastOperationId ?? '');
+  const [opDraft, setOpDraft] = useState<{ prop: string | undefined; value: string }>({
+    prop: defaultOperationName,
+    value: defaultOperationName ?? opChoices[0],
+  });
+  const [keyDraft, setKeyDraft] = useState<{ prop: string | null | undefined; value: string }>({
+    prop: lastActionKey,
+    value: lastActionKey ?? '',
+  });
+  const [idDraft, setIdDraft] = useState<{ prop: string | null | undefined; value: string }>({
+    prop: lastOperationId,
+    value: lastOperationId ?? '',
+  });
+  const operationName = opDraft.prop === defaultOperationName ? opDraft.value : (defaultOperationName ?? opChoices[0]);
+  const actionKey = keyDraft.prop === lastActionKey ? keyDraft.value : (lastActionKey ?? '');
+  const operationId = idDraft.prop === lastOperationId ? idDraft.value : (lastOperationId ?? '');
   const [busy, setBusy] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [receiptJson, setReceiptJson] = useState<unknown>(null);
@@ -408,7 +421,7 @@ export function Stage4OperationRecoveryPanel({
           <select
             className="form-control"
             value={operationName}
-            onChange={(e) => setOperationName(e.target.value)}
+            onChange={(e) => setOpDraft({ prop: defaultOperationName, value: e.target.value })}
           >
             {opChoices.map((op) => (
               <option key={op} value={op}>
@@ -424,7 +437,7 @@ export function Stage4OperationRecoveryPanel({
               type="text"
               className="form-control"
               value={actionKey}
-              onChange={(e) => setActionKey(e.target.value)}
+              onChange={(e) => setKeyDraft({ prop: lastActionKey, value: e.target.value })}
               placeholder={lastActionKey ?? 'Action key UUID'}
             />
             <button
@@ -446,7 +459,7 @@ export function Stage4OperationRecoveryPanel({
               type="text"
               className="form-control"
               value={operationId}
-              onChange={(e) => setOperationId(e.target.value)}
+              onChange={(e) => setIdDraft({ prop: lastOperationId, value: e.target.value })}
               placeholder={lastOperationId ?? 'Operation receipt UUID'}
             />
             <button
@@ -466,7 +479,7 @@ export function Stage4OperationRecoveryPanel({
         </div>
       )}
       {receiptJson !== null && (
-        <pre className="p03-code-pre">{JSON.stringify(receiptJson, null, 2)}</pre>
+        <pre className="s2-json-pre">{JSON.stringify(receiptJson, null, 2)}</pre>
       )}
     </details>
   );
@@ -488,5 +501,27 @@ export function Stage4RouteJumpNote({
     >
       {label}
     </button>
+  );
+}
+
+export function Stage4RealtimeStatusBanner({
+  realtimeStatus = 'connected',
+}: {
+  realtimeStatus?: RealtimeStatus;
+}) {
+  if (realtimeStatus === 'connected') {
+    return null;
+  }
+  const tone = realtimeStatus === 'denied' ? 'is-danger' : 'is-warning';
+  const label =
+    realtimeStatus === 'denied'
+      ? 'Live channel subscription denied: refresh session or verify chapter access before committing consequential actions.'
+      : realtimeStatus === 'stale_reconnect'
+        ? 'Live connection dropped (stale_reconnect): resyncing HTTP state before new commits.'
+        : 'Live updates connecting or offline: verify latest server versions before committing changes.';
+  return (
+    <div className={`s2-inline-alert ${tone}`} role="status">
+      <strong>Realtime Notice ({realtimeStatus}):</strong> {label}
+    </div>
   );
 }

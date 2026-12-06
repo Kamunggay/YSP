@@ -116,6 +116,7 @@ export interface CreateStage4InternalRfInput {
   needed_at: string | null;
   justification: string | null;
   lines: Array<{
+    line_id?: string | null;
     variant_id: string;
     unit_id: string;
     requested_quantity: string;

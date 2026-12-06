@@ -30,11 +30,14 @@ import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
+import { Stage4RealtimeStatusBanner } from '../components/Stage4SharedComponents.tsx';
+import type { RealtimeStatus } from '../realtime/reverbClient.ts';
 
 interface Stage4AlertsReportsWorkspaceProps {
   chapterId: string;
   refreshSignal: number;
   domainSignal?: number;
+  realtimeStatus?: RealtimeStatus;
   chapterAccess: ChapterAccessSnapshot | null;
   onNavigateTab: (
     tab: WorkspaceTab,
@@ -46,6 +49,7 @@ interface Stage4AlertsReportsWorkspaceProps {
       soId?: string;
       paymentId?: string;
       section?: 'closeout' | 'adj' | 'finance' | 'supplier';
+      posSection?: 'pos' | 'manual_or' | 'sales';
     },
   ) => void;
   onBackToDashboard: () => void;
@@ -55,6 +59,7 @@ export function Stage4AlertsReportsWorkspace({
   chapterId,
   refreshSignal,
   domainSignal = 0,
+  realtimeStatus = 'connected',
   chapterAccess,
   onNavigateTab,
   onBackToDashboard,
@@ -98,6 +103,12 @@ export function Stage4AlertsReportsWorkspace({
 
   const [printHtmlPreview, setPrintHtmlPreview] = useState<string | null>(null);
   const loadGenRef = useRef(0);
+  const reportGenRef = useRef(0);
+  const loadedReportsRef = useRef<{ booths: boolean; finance: boolean; control: boolean }>({
+    booths: false,
+    finance: false,
+    control: false,
+  });
 
   const loadAlerts = useCallback(
     async (cursor?: string) => {
@@ -129,20 +140,82 @@ export function Stage4AlertsReportsWorkspace({
     [alertTypeFilter, canReadAlerts, chapterId, dutyFilter, severityFilter],
   );
 
+  const refreshMountedReports = useCallback(async () => {
+    if (!chapterId) {
+      return;
+    }
+    const gen = ++reportGenRef.current;
+    const tasks: Array<Promise<void>> = [];
+    if (loadedReportsRef.current.booths && canReadBoothsReport && !validateStage4ReportDateRange(dateFrom, dateTo)) {
+      tasks.push(
+        readBoothsReport(chapterId, {
+          date_from: dateFrom,
+          date_to: dateTo,
+          booth_id: boothFilterId.trim() || undefined,
+        }).then((rpt) => {
+          if (reportGenRef.current === gen) setBoothsReport(rpt);
+        }),
+      );
+    }
+    if (loadedReportsRef.current.finance && canReadFinanceReport && !validateStage4ReportDateRange(dateFrom, dateTo)) {
+      tasks.push(
+        readStage4FinanceReport(chapterId, {
+          date_from: dateFrom,
+          date_to: dateTo,
+          status: soStatusFilter || undefined,
+        }).then((rpt) => {
+          if (reportGenRef.current === gen) setFinanceReport(rpt);
+        }),
+      );
+    }
+    if (loadedReportsRef.current.control && canReadControlReport && !validateStage4ReportDateRange(dateFrom, dateTo)) {
+      tasks.push(
+        readStage4ControlReport(chapterId, {
+          date_from: dateFrom,
+          date_to: dateTo,
+          status: ctrlStatus,
+          variant_id: ctrlVariantId || undefined,
+          limit: 50,
+        }).then((rpt) => {
+          if (reportGenRef.current === gen) {
+            setControlReport(rpt);
+            setControlCursor(rpt.page?.next_cursor ?? null);
+          }
+        }),
+      );
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }, [
+    boothFilterId,
+    canReadBoothsReport,
+    canReadControlReport,
+    canReadFinanceReport,
+    chapterId,
+    ctrlStatus,
+    ctrlVariantId,
+    dateFrom,
+    dateTo,
+    soStatusFilter,
+  ]);
+
   useEffect(() => {
     void (async () => {
       await loadAlerts();
+      await refreshMountedReports();
     })();
-  }, [loadAlerts, refreshSignal, domainSignal]);
+  }, [loadAlerts, refreshMountedReports, refreshSignal, domainSignal]);
 
-  // Refresh derived alerts on focus per notifications.md line 31
+  // Refresh derived alerts & mounted reports on focus per notifications.md
   useEffect(() => {
     const onFocus = () => {
       void loadAlerts();
+      void refreshMountedReports();
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [loadAlerts]);
+  }, [loadAlerts, refreshMountedReports]);
 
   async function handleRunBoothsReport() {
     const msg = validateStage4ReportDateRange(dateFrom, dateTo);
@@ -158,6 +231,7 @@ export function Stage4AlertsReportsWorkspace({
         date_to: dateTo,
         booth_id: boothFilterId.trim() || undefined,
       });
+      loadedReportsRef.current.booths = true;
       setBoothsReport(rpt);
     } catch (err) {
       setError(err);
@@ -180,6 +254,7 @@ export function Stage4AlertsReportsWorkspace({
         date_to: dateTo,
         status: soStatusFilter || undefined,
       });
+      loadedReportsRef.current.finance = true;
       setFinanceReport(rpt);
     } catch (err) {
       setError(err);
@@ -205,6 +280,7 @@ export function Stage4AlertsReportsWorkspace({
         limit: 50,
         cursor,
       });
+      loadedReportsRef.current.control = true;
       setControlReport(rpt);
       setControlCursor(rpt.page?.next_cursor ?? null);
     } catch (err) {
@@ -231,7 +307,7 @@ export function Stage4AlertsReportsWorkspace({
         if (alert.alert_type === 'booth_pending_approval') {
           onNavigateTab('booth_setup_checkout', { boothId: alert.record_id });
         } else if (alert.alert_type === 'booth_manual_or_reconciliation_pending') {
-          onNavigateTab('booth_pos_manual', { boothId: alert.record_id });
+          onNavigateTab('booth_pos_manual', { boothId: alert.record_id, posSection: 'manual_or' });
         } else {
           onNavigateTab('booth_closeout_adj', { boothId: alert.record_id, section: 'closeout' });
         }
@@ -249,8 +325,10 @@ export function Stage4AlertsReportsWorkspace({
         onNavigateTab('booth_closeout_adj', { section: 'finance' });
         return;
       case 'sales_order':
-      case 'sales_order_line':
         onNavigateTab('sales_buyers_orders', { soId: alert.record_id });
+        return;
+      case 'sales_order_line':
+        onNavigateTab('sales_finance_clocks');
         return;
       case 'payment':
         onNavigateTab('sales_finance_clocks', { paymentId: alert.record_id });
@@ -271,6 +349,8 @@ export function Stage4AlertsReportsWorkspace({
         />
 
         <OperationBanner error={error} />
+
+        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} />
 
         <section className="p03-card surface-card form-stack">
           <div className="p03-filter-pill-bar" role="tablist" aria-label="Stage 4 Alerts and Reports tabs">

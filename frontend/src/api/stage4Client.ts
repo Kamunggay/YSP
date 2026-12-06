@@ -561,7 +561,7 @@ export async function listStage4InternalRfs(
   chapterId: string,
   params: {
     status?: string;
-    unit_id?: string;
+    requesting_unit_id?: string;
     purpose?: 'internal_use' | 'booth_checkout';
     booth_id?: string;
     event_id?: string;
@@ -579,7 +579,7 @@ export async function listAllStage4InternalRfs(
   chapterId: string,
   params: {
     status?: string;
-    unit_id?: string;
+    requesting_unit_id?: string;
     purpose?: 'internal_use' | 'booth_checkout';
     booth_id?: string;
     event_id?: string;
@@ -596,8 +596,12 @@ export async function createStage4InternalRf(
   input: CreateStage4InternalRfInput,
   actionKey?: string,
 ) {
-  const { booth_id: boothId, ...rest } = input;
-  const payload = input.purpose === 'booth_checkout' ? { ...rest, booth_id: boothId } : rest;
+  const { booth_id: boothId, lines, ...rest } = input;
+  const normalized = {
+    ...rest,
+    lines: lines.map((line) => ({ line_id: line.line_id ?? null, ...line })),
+  };
+  const payload = input.purpose === 'booth_checkout' ? { ...normalized, booth_id: boothId } : normalized;
   return s4Mutate<Stage4InternalRfRecord>('POST', `/chapters/${chapterId}/internal-rfs`, payload, actionKey);
 }
 
@@ -607,8 +611,12 @@ export async function replaceStage4InternalRfDraft(
   input: ReplaceStage4InternalRfDraftInput,
   actionKey?: string,
 ) {
-  const { booth_id: boothId, ...rest } = input;
-  const payload = input.purpose === 'booth_checkout' ? { ...rest, booth_id: boothId } : rest;
+  const { booth_id: boothId, lines, ...rest } = input;
+  const normalized = {
+    ...rest,
+    lines: lines.map((line) => ({ line_id: line.line_id ?? null, ...line })),
+  };
+  const payload = input.purpose === 'booth_checkout' ? { ...normalized, booth_id: boothId } : normalized;
   return s4Mutate<Stage4InternalRfRecord>(
     'PUT',
     `/chapters/${chapterId}/internal-rfs/${rfId}`,

@@ -44,7 +44,9 @@ import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import {
   Stage4ConflictAlert,
   Stage4OperationRecoveryPanel,
+  Stage4RealtimeStatusBanner,
 } from '../components/Stage4SharedComponents.tsx';
+import type { RealtimeStatus } from '../realtime/reverbClient.ts';
 
 interface BoothPosManualWorkspaceProps {
   userId: string;
@@ -52,9 +54,14 @@ interface BoothPosManualWorkspaceProps {
   refreshSignal: number;
   domainSignal?: number;
   evidenceSignal?: number;
+  realtimeStatus?: RealtimeStatus;
   chapterAccess: ChapterAccessSnapshot | null;
   initialBoothId?: string | null;
-  onNavigateTab?: (tab: WorkspaceTab, opts?: { boothId?: string; soId?: string }) => void;
+  initialSection?: 'pos' | 'manual_or' | 'sales';
+  onNavigateTab?: (
+    tab: WorkspaceTab,
+    opts?: { boothId?: string; soId?: string; posSection?: 'pos' | 'manual_or' | 'sales' },
+  ) => void;
   onBackToDashboard: () => void;
 }
 
@@ -69,19 +76,22 @@ export function BoothPosManualWorkspace({
   refreshSignal,
   domainSignal = 0,
   evidenceSignal = 0,
+  realtimeStatus = 'connected',
   chapterAccess,
   initialBoothId = null,
+  initialSection = 'pos',
   onNavigateTab,
   onBackToDashboard,
 }: BoothPosManualWorkspaceProps) {
   const canReadStock = isActionPermitted(chapterAccess, 'booth_sales.read');
+  const canReadManualOr = isActionPermitted(chapterAccess, 'booth_manual_or.read');
   const canRecordSale = isActionPermitted(chapterAccess, 'booth_sales.record');
   const canAllocateBook = isActionPermitted(chapterAccess, 'booth_manual_or.allocate');
   const canManageBook = isActionPermitted(chapterAccess, 'booth_manual_or.manage');
   const canReconcileBook = isActionPermitted(chapterAccess, 'booth_manual_or.reconcile');
   const canRecordManualSale = isActionPermitted(chapterAccess, 'booth_manual_or.record_sale');
 
-  const [section, setSection] = useState<'pos' | 'manual_or' | 'sales'>('pos');
+  const [section, setSection] = useState<'pos' | 'manual_or' | 'sales'>(initialSection);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState<Stage4ConflictPayload<unknown> | null>(null);
@@ -109,7 +119,12 @@ export function BoothPosManualWorkspace({
   const [gcashRef, setGcashRef] = useState('');
   const [pendingSaleAttempt, setPendingSaleAttempt] = useState<{
     actionKey: string;
-    operationName: 'recordBoothLiveSale' | 'recordBoothManualSale';
+    operationName:
+      | 'recordBoothLiveSale'
+      | 'recordBoothManualSale'
+      | 'allocateBoothManualOrBook'
+      | 'voidBoothManualOrReceipt'
+      | 'reconcileBoothManualOrBook';
     state: 'submitting' | 'uncertain' | 'committed';
     committedSale?: BoothSale;
   } | null>(null);
@@ -176,13 +191,17 @@ export function BoothPosManualWorkspace({
       if (!selectedBoothId && activeBoothId) {
         setSelectedBoothId(activeBoothId);
       }
-      if (activeBoothId && canReadStock) {
+      if (activeBoothId && (canReadStock || canReadManualOr)) {
         const [stockRows, saleRes, bookRes] = await Promise.all([
-          listAllBoothEligibleStock(chapterId, activeBoothId, stockQuery.trim() || undefined).catch(
-            () => [],
-          ),
-          listBoothSales(chapterId, activeBoothId, { limit: 50 }).then((r) => r.data).catch(() => []),
-          isActionPermitted(chapterAccess, 'booth_manual_or.read')
+          canReadStock
+            ? listAllBoothEligibleStock(chapterId, activeBoothId, stockQuery.trim() || undefined).catch(
+                () => [],
+              )
+            : Promise.resolve([]),
+          canReadStock
+            ? listBoothSales(chapterId, activeBoothId, { limit: 50 }).then((r) => r.data).catch(() => [])
+            : Promise.resolve([]),
+          canReadManualOr
             ? listBoothManualOrBooks(chapterId, activeBoothId).then((r) => r.data).catch(() => [])
             : Promise.resolve([]),
         ]);
@@ -192,7 +211,7 @@ export function BoothPosManualWorkspace({
         setEligibleStock(stockRows);
         setSales(saleRes);
         setBooks(bookRes);
-        if (bookRes.length > 0 && !selectedBookId) {
+        if (bookRes.length > 0 && (!selectedBookId || !bookRes.some((b) => b.id === selectedBookId))) {
           setSelectedBookId(bookRes[0].id);
         }
       }
@@ -201,7 +220,7 @@ export function BoothPosManualWorkspace({
         handleInlineMutationError(err);
       }
     }
-  }, [canReadStock, chapterAccess, chapterId, handleInlineMutationError, selectedBookId, selectedBoothId, stockQuery]);
+  }, [canReadManualOr, canReadStock, chapterAccess, chapterId, handleInlineMutationError, selectedBookId, selectedBoothId, stockQuery]);
 
   const issuedToOfficerOptions = useMemo(
     () =>
@@ -339,12 +358,12 @@ export function BoothPosManualWorkspace({
     };
   }
 
-  async function handleSubmitLiveSale(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSubmitLiveSale(e?: React.FormEvent, reuseActionKey?: string) {
+    e?.preventDefault();
     if (!selectedBoothId || !cartValidation.valid) {
       return;
     }
-    const key = newActionKey();
+    const key = reuseActionKey ?? newActionKey();
     setBusy(true);
     setError(null);
     setConflict(null);
@@ -396,15 +415,17 @@ export function BoothPosManualWorkspace({
     }
   }
 
-  async function handleSubmitManualSale(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedBoothId || !selectedBookId || !manualEvidence || !cartValidation.valid) {
+  async function handleSubmitManualSale(e?: React.FormEvent, reuseActionKey?: string) {
+    e?.preventDefault();
+    const parsedNum = Number.parseInt(manualNumber, 10);
+    if (!selectedBoothId || !selectedBookId || !manualEvidence || !cartValidation.valid || !Number.isInteger(parsedNum) || parsedNum < 1) {
       return;
     }
-    const key = newActionKey();
+    const key = reuseActionKey ?? newActionKey();
     setBusy(true);
     setError(null);
     setConflict(null);
+    setReplayed(false);
     setPendingSaleAttempt({
       actionKey: key,
       operationName: 'recordBoothManualSale',
@@ -422,7 +443,7 @@ export function BoothPosManualWorkspace({
           })),
           payment: buildPaymentPayload(),
           manual_or_book_id: selectedBookId,
-          manual_or_number: Number.parseInt(manualNumber, 10),
+          manual_or_number: parsedNum,
           original_sold_at: localDateTimeToUtcInstant(manualSoldAtLocal),
           evidence: manualEvidence,
         },
@@ -506,6 +527,35 @@ export function BoothPosManualWorkspace({
           onDismiss={() => setStatusMessage(null)}
         />
 
+        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} />
+
+        {pendingSaleAttempt?.state === 'uncertain' && (
+          <div className="s2-inline-alert is-warning" role="alert">
+            <div className="p03-card-header-row">
+              <div>
+                <strong>Uncertain Outcome ({pendingSaleAttempt.operationName}):</strong> Verify the receipt below or retry with the same idempotency key (<code>{pendingSaleAttempt.actionKey}</code>) so duplicate ORs cannot be created.
+              </div>
+              {(pendingSaleAttempt.operationName === 'recordBoothLiveSale' ||
+                pendingSaleAttempt.operationName === 'recordBoothManualSale') && (
+                <button
+                  type="button"
+                  className="btn-batcave-primary p02-compact-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    if (pendingSaleAttempt.operationName === 'recordBoothLiveSale') {
+                      void handleSubmitLiveSale(undefined, pendingSaleAttempt.actionKey);
+                    } else {
+                      void handleSubmitManualSale(undefined, pendingSaleAttempt.actionKey);
+                    }
+                  }}
+                >
+                  Retry Same Key
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <Stage4ConflictAlert
           conflict={conflict}
           onSyncLatest={() => {
@@ -523,11 +573,19 @@ export function BoothPosManualWorkspace({
               valueId={selectedBoothId}
               onSelect={(opt) => {
                 setSelectedBoothId(opt?.id ?? '');
+                setSelectedBookId('');
+                setBooks([]);
+                setEligibleStock([]);
+                setSales([]);
+                setManualEvidence(null);
+                setVoidEvidence(null);
+                setMissingEvidence(null);
+                setPendingSaleAttempt(null);
                 setCart({});
               }}
               placeholder="Choose booth to trade or enter manual sales"
             />
-            <div className="p03-filter-pill-bar">
+            <div className="p03-filter-pill-bar" role="tablist" aria-label="Booth POS and manual OR views">
               {[
                 { id: 'pos', label: 'S-15 Live POS Cart' },
                 { id: 'manual_or', label: `S-16 Manual OR (${books.length})` },
@@ -536,6 +594,8 @@ export function BoothPosManualWorkspace({
                 <button
                   key={t.id}
                   type="button"
+                  role="tab"
+                  aria-selected={section === t.id}
                   className={`p03-filter-pill ${section === t.id ? 'is-active' : ''}`}
                   onClick={() => setSection(t.id as typeof section)}
                 >
@@ -885,10 +945,25 @@ export function BoothPosManualWorkspace({
                   <button
                     type="button"
                     className="btn-batcave-primary p02-compact-btn"
-                    disabled={busy || !canAllocateBook}
+                    disabled={
+                      busy ||
+                      !canAllocateBook ||
+                      !bookPrefix.trim() ||
+                      !issuedToUserId.trim() ||
+                      !Number.isInteger(Number.parseInt(bookStart, 10)) ||
+                      !Number.isInteger(Number.parseInt(bookEnd, 10)) ||
+                      Number.parseInt(bookEnd, 10) < Number.parseInt(bookStart, 10)
+                    }
+                    title={actionBlockReason(chapterAccess, 'booth_manual_or.allocate') ?? undefined}
                     onClick={() => {
                       const key = newActionKey();
                       setBusy(true);
+                      setReplayed(false);
+                      setPendingSaleAttempt({
+                        actionKey: key,
+                        operationName: 'allocateBoothManualOrBook',
+                        state: 'submitting',
+                      });
                       void allocateBoothManualOrBook(
                         chapterId,
                         selectedBoothId,
@@ -901,11 +976,23 @@ export function BoothPosManualWorkspace({
                         key,
                       )
                         .then((r) => {
+                          setReplayed(r.replayed);
+                          setPendingSaleAttempt({
+                            actionKey: r.actionKey,
+                            operationName: 'allocateBoothManualOrBook',
+                            state: 'committed',
+                          });
                           setStatusMessage(`Manual booklet ${r.data.series_prefix} (${r.data.start_number}–${r.data.end_number}) allocated.`);
                           setSelectedBookId(r.data.id);
+                          setManualEvidence(null);
+                          setVoidEvidence(null);
+                          setMissingEvidence(null);
                           return loadBoothWorkspaceData();
                         })
-                        .catch(handleInlineMutationError)
+                        .catch((err) => {
+                          handleInlineMutationError(err);
+                          setPendingSaleAttempt((prev) => (prev ? { ...prev, state: 'uncertain' } : null));
+                        })
                         .finally(() => setBusy(false));
                     }}
                   >
@@ -919,7 +1006,12 @@ export function BoothPosManualWorkspace({
                         <select
                           className="form-control"
                           value={selectedBookId}
-                          onChange={(e) => setSelectedBookId(e.target.value)}
+                          onChange={(e) => {
+                            setSelectedBookId(e.target.value);
+                            setManualEvidence(null);
+                            setVoidEvidence(null);
+                            setMissingEvidence(null);
+                          }}
                         >
                           {books.map((b) => (
                             <option key={b.id} value={b.id}>
@@ -973,16 +1065,28 @@ export function BoothPosManualWorkspace({
                     <Stage2EvidenceUploader
                       chapterId={chapterId}
                       purpose="booth_manual_or"
-                      recordId={selectedBookId || selectedBoothId}
+                      recordId={selectedBookId}
                       recordLabel={`Manual OR #${manualNumber}`}
                       selectedBinding={manualEvidence}
                       onSelectBinding={setManualEvidence}
+                      disabled={!selectedBookId || !canRecordManualSale}
                       reloadToken={evidenceSignal}
                     />
                     <button
                       type="submit"
                       className="btn-batcave-primary"
-                      disabled={busy || !canRecordManualSale || !selectedBookId || !manualEvidence || !cartValidation.valid}
+                      disabled={
+                        busy ||
+                        !canRecordManualSale ||
+                        !selectedBookId ||
+                        !manualEvidence ||
+                        !cartValidation.valid ||
+                        !Number.isInteger(Number.parseInt(manualNumber, 10)) ||
+                        Number.parseInt(manualNumber, 10) < 1 ||
+                        pendingSaleAttempt?.state === 'uncertain' ||
+                        (payChannel === 'gcash' && (!gcashAccountId || !gcashRef.trim()))
+                      }
+                      title={actionBlockReason(chapterAccess, 'booth_manual_or.record_sale') ?? undefined}
                     >
                       Post Delayed Manual Sale (No Second Electronic OR)
                     </button>
@@ -1024,10 +1128,22 @@ export function BoothPosManualWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !canManageBook || !voidEvidence || !voidReason.trim()}
+                          disabled={
+                            busy ||
+                            !canManageBook ||
+                            !voidEvidence ||
+                            !voidReason.trim() ||
+                            !Number.isInteger(Number.parseInt(voidOrNumber, 10))
+                          }
+                          title={actionBlockReason(chapterAccess, 'booth_manual_or.manage') ?? undefined}
                           onClick={() => {
                             const key = newActionKey();
                             setBusy(true);
+                            setPendingSaleAttempt({
+                              actionKey: key,
+                              operationName: 'voidBoothManualOrReceipt',
+                              state: 'submitting',
+                            });
                             void voidBoothManualOrReceipt(
                               chapterId,
                               selectedBoothId,
@@ -1040,11 +1156,21 @@ export function BoothPosManualWorkspace({
                               },
                               key,
                             )
-                              .then(() => {
+                              .then((res) => {
+                                setReplayed(res.replayed);
+                                setPendingSaleAttempt({
+                                  actionKey: res.actionKey,
+                                  operationName: 'voidBoothManualOrReceipt',
+                                  state: 'committed',
+                                });
+                                setVoidEvidence(null);
                                 setStatusMessage(`Manual OR #${voidOrNumber} marked voided.`);
                                 return loadBoothWorkspaceData();
                               })
-                              .catch(handleInlineMutationError)
+                              .catch((err) => {
+                                handleInlineMutationError(err);
+                                setPendingSaleAttempt((prev) => (prev ? { ...prev, state: 'uncertain' } : null));
+                              })
                               .finally(() => setBusy(false));
                           }}
                         >
@@ -1076,10 +1202,20 @@ export function BoothPosManualWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !canReconcileBook}
+                          disabled={
+                            busy ||
+                            !canReconcileBook ||
+                            (!tailAllUsed && !Number.isInteger(Number.parseInt(firstUnusedNumber, 10)))
+                          }
+                          title={actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? undefined}
                           onClick={() => {
                             const key = newActionKey();
                             setBusy(true);
+                            setPendingSaleAttempt({
+                              actionKey: key,
+                              operationName: 'reconcileBoothManualOrBook',
+                              state: 'submitting',
+                            });
                             void reconcileBoothManualOrBook(
                               chapterId,
                               selectedBoothId,
@@ -1096,11 +1232,20 @@ export function BoothPosManualWorkspace({
                               },
                               key,
                             )
-                              .then(() => {
+                              .then((res) => {
+                                setReplayed(res.replayed);
+                                setPendingSaleAttempt({
+                                  actionKey: res.actionKey,
+                                  operationName: 'reconcileBoothManualOrBook',
+                                  state: 'committed',
+                                });
                                 setStatusMessage('Unused manual OR tail verified.');
                                 return loadBoothWorkspaceData();
                               })
-                              .catch(handleInlineMutationError)
+                              .catch((err) => {
+                                handleInlineMutationError(err);
+                                setPendingSaleAttempt((prev) => (prev ? { ...prev, state: 'uncertain' } : null));
+                              })
                               .finally(() => setBusy(false));
                           }}
                         >
@@ -1139,10 +1284,22 @@ export function BoothPosManualWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-primary p02-compact-btn"
-                          disabled={busy || !canReconcileBook || !missingEvidence || !missingReason.trim()}
+                          disabled={
+                            busy ||
+                            !canReconcileBook ||
+                            !missingEvidence ||
+                            !missingReason.trim() ||
+                            !Number.isInteger(Number.parseInt(missingOrNumber, 10))
+                          }
+                          title={actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? undefined}
                           onClick={() => {
                             const key = newActionKey();
                             setBusy(true);
+                            setPendingSaleAttempt({
+                              actionKey: key,
+                              operationName: 'reconcileBoothManualOrBook',
+                              state: 'submitting',
+                            });
                             void reconcileBoothManualOrBook(
                               chapterId,
                               selectedBoothId,
@@ -1156,11 +1313,21 @@ export function BoothPosManualWorkspace({
                               },
                               key,
                             )
-                              .then(() => {
+                              .then((res) => {
+                                setReplayed(res.replayed);
+                                setPendingSaleAttempt({
+                                  actionKey: res.actionKey,
+                                  operationName: 'reconcileBoothManualOrBook',
+                                  state: 'committed',
+                                });
+                                setMissingEvidence(null);
                                 setStatusMessage(`Missing slip #${missingOrNumber} independently resolved.`);
                                 return loadBoothWorkspaceData();
                               })
-                              .catch(handleInlineMutationError)
+                              .catch((err) => {
+                                handleInlineMutationError(err);
+                                setPendingSaleAttempt((prev) => (prev ? { ...prev, state: 'uncertain' } : null));
+                              })
                               .finally(() => setBusy(false));
                           }}
                         >

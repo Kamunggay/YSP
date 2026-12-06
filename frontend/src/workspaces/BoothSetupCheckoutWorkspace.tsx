@@ -66,7 +66,9 @@ import {
 import {
   Stage4ConflictAlert,
   Stage4OperationRecoveryPanel,
+  Stage4RealtimeStatusBanner,
 } from '../components/Stage4SharedComponents.tsx';
+import type { RealtimeStatus } from '../realtime/reverbClient.ts';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 
 interface RfReservationRow {
@@ -98,6 +100,7 @@ interface BoothSetupCheckoutWorkspaceProps {
   refreshSignal: number;
   domainSignal?: number;
   evidenceSignal?: number;
+  realtimeStatus?: RealtimeStatus;
   chapterAccess: ChapterAccessSnapshot | null;
   initialBoothId?: string | null;
   onNavigateTab?: (tab: WorkspaceTab, opts?: { boothId?: string; rfId?: string }) => void;
@@ -110,6 +113,7 @@ export function BoothSetupCheckoutWorkspace({
   refreshSignal,
   domainSignal = 0,
   evidenceSignal = 0,
+  realtimeStatus = 'connected',
   chapterAccess,
   initialBoothId = null,
   onNavigateTab,
@@ -188,6 +192,7 @@ export function BoothSetupCheckoutWorkspace({
   const [floatAtLocal, setFloatAtLocal] = useState(() => utcInstantToLocalDateTimeInput(nowUtcInstant()));
 
   const loadGenRef = useRef(0);
+  const detailGenRef = useRef(0);
   const formKey = `stage4_booth_setup::${editingBoothId ?? 'new'}`;
 
   const hydrateFormFromBooth = useCallback((b: Booth) => {
@@ -242,6 +247,7 @@ export function BoothSetupCheckoutWorkspace({
       if (!chapterId || !boothId || !canReadBooths) {
         return;
       }
+      const detailGen = ++detailGenRef.current;
       try {
         const [detail, coList, flList, histList, relList] = await Promise.all([
           readBooth(chapterId, boothId),
@@ -254,9 +260,12 @@ export function BoothSetupCheckoutWorkspace({
           listBoothHistory(chapterId, boothId).then((r) => r.data).catch(() => []),
           listBoothRelatedRecords(chapterId, boothId).then((r) => r.data).catch(() => []),
         ]);
+        if (detailGenRef.current !== detailGen) {
+          return;
+        }
         setSelectedBooth(detail);
         setCheckouts(coList);
-        if (coList.length > 0 && !selectedCheckoutId) {
+        if (coList.length > 0 && !coList.some((c) => c.id === selectedCheckoutId)) {
           setSelectedCheckoutId(coList[0].id);
         }
         setFloatMovements(flList);
@@ -270,13 +279,18 @@ export function BoothSetupCheckoutWorkspace({
             event_id: detail.setup.event_id,
             status: 'approved',
           }).catch(() => [] as Stage4InternalRfRecord[]);
+          if (detailGenRef.current !== detailGen) {
+            return;
+          }
           setBoothRfs(rfRows);
-          if (rfRows.length > 0 && !selectedRfId) {
+          if (rfRows.length > 0 && !rfRows.some((r) => r.id === selectedRfId)) {
             setSelectedRfId(rfRows[0].id);
           }
         }
       } catch (err) {
-        setError(err);
+        if (detailGenRef.current === detailGen) {
+          setError(err);
+        }
       }
     },
     [canReadBooths, chapterAccess, chapterId, selectedCheckoutId, selectedRfId],
@@ -572,16 +586,26 @@ export function BoothSetupCheckoutWorkspace({
       return;
     }
 
+    const missingSegment = rfReservations.some((rsv) =>
+      rsv.allocations.some((a) => !(a.basis_segment_id ?? a.id)),
+    );
+    if (missingSegment) {
+      setStatusMessage(
+        'Selected RF reservation is missing exact stock segment IDs (`basis_segment_id`). Refresh reservations before preparing checkout.',
+      );
+      return;
+    }
+
     const lineSelections: IssueLineSelectionInput[] = rfReservations.map((rsv) => ({
       rf_line_id: rsv.rf_line_id,
       reservation_id: rsv.id,
       expected_reservation_version: rsv.version,
       expected_reservation_material_version: rsv.material_version,
-      targets: rsv.allocations.map((a, idx) => {
+      targets: rsv.allocations.map((a) => {
         const lotInfo = lotVersions.get(a.stock_lot_id)!;
         return {
           stock_lot_id: a.stock_lot_id,
-          basis_segment_id: a.basis_segment_id ?? a.id ?? `${a.stock_lot_id.slice(0, 24)}00000000000${idx}`.slice(0, 36),
+          basis_segment_id: (a.basis_segment_id ?? a.id)!,
           offset_quantity: a.offset_quantity,
           quantity: a.quantity,
           expected_lot_material_version: lotInfo.material_version,
@@ -687,6 +711,8 @@ export function BoothSetupCheckoutWorkspace({
           replayed={replayed}
           onDismiss={() => setStatusMessage(null)}
         />
+
+        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} />
 
         <Stage4ConflictAlert
           conflict={conflict}
@@ -799,6 +825,14 @@ export function BoothSetupCheckoutWorkspace({
                           type="button"
                           className="p02-compact-btn"
                           onClick={() => {
+                            setSelectedRfId('');
+                            setSelectedCheckoutId('');
+                            setRfReservations([]);
+                            setLotVersions(new Map());
+                            setAckBinding(null);
+                            setCheckouts([]);
+                            setFloatMovements([]);
+                            setBoothRfs([]);
                             setSelectedBoothId(b.id);
                             hydrateFormFromBooth(b);
                           }}
@@ -1087,7 +1121,17 @@ export function BoothSetupCheckoutWorkspace({
                     <button
                       type="submit"
                       className="btn-batcave-primary"
-                      disabled={busy || !canManageBooth}
+                      disabled={
+                        busy ||
+                        !canManageBooth ||
+                        !boothName.trim() ||
+                        !boothEventId.trim() ||
+                        !boothLocationId.trim() ||
+                        !custodianId.trim() ||
+                        !cashierId.trim() ||
+                        prices.length === 0 ||
+                        prices.some((p) => !p.variant_id.trim() || !p.price_php.trim())
+                      }
                       title={actionBlockReason(chapterAccess, 'booths.manage') ?? undefined}
                     >
                       {editingBoothId ? 'Save Booth Changes' : 'Create Booth Draft'}
@@ -1099,6 +1143,34 @@ export function BoothSetupCheckoutWorkspace({
                     >
                       Buffer in RAM
                     </button>
+                    {memoryDraftStore.getDraft(userId, chapterId, formKey) && (
+                      <button
+                        type="button"
+                        className="btn-batcave-secondary"
+                        onClick={() => {
+                          const saved = memoryDraftStore.getDraft(userId, chapterId, formKey);
+                          if (!saved?.payloadJson) return;
+                          try {
+                            const parsed = JSON.parse(saved.payloadJson) as Record<string, unknown>;
+                            if (typeof parsed.boothName === 'string') setBoothName(parsed.boothName);
+                            if (typeof parsed.boothEventId === 'string') setBoothEventId(parsed.boothEventId);
+                            if (typeof parsed.boothLocationId === 'string') setBoothLocationId(parsed.boothLocationId);
+                            if (typeof parsed.custodianId === 'string') setCustodianId(parsed.custodianId);
+                            if (typeof parsed.cashierId === 'string') setCashierId(parsed.cashierId);
+                            if (typeof parsed.opensAtLocal === 'string') setOpensAtLocal(parsed.opensAtLocal);
+                            if (typeof parsed.closesAtLocal === 'string') setClosesAtLocal(parsed.closesAtLocal);
+                            if (typeof parsed.remittanceDueLocal === 'string') setRemittanceDueLocal(parsed.remittanceDueLocal);
+                            if (typeof parsed.authorizedFloatPhp === 'string') setAuthorizedFloatPhp(parsed.authorizedFloatPhp);
+                            if (Array.isArray(parsed.prices)) setPrices(parsed.prices as BoothEventPrice[]);
+                            setStatusMessage('Restored buffered booth draft from session memory.');
+                          } catch {
+                            setStatusMessage('Unable to parse buffered booth draft.');
+                          }
+                        }}
+                      >
+                        Restore RAM Buffer
+                      </button>
+                    )}
                     {selectedBooth && (
                       <>
                         <button
@@ -1177,6 +1249,12 @@ export function BoothSetupCheckoutWorkspace({
                             type="button"
                             className="btn-batcave-secondary p02-compact-btn"
                             disabled={busy || (!canApproveOp && !canApproveFin) || !actionReason.trim()}
+                            title={
+                              (!canApproveOp && !canApproveFin
+                                ? actionBlockReason(chapterAccess, 'booths.approve_operational') ??
+                                  actionBlockReason(chapterAccess, 'booths.approve_financial')
+                                : undefined) ?? undefined
+                            }
                             onClick={() =>
                               void runBoothMutation(
                                 'returnBoothForRevision',

@@ -97,7 +97,9 @@ import {
   Gov06ApprovalRouteCard,
   Stage4ConflictAlert,
   Stage4OperationRecoveryPanel,
+  Stage4RealtimeStatusBanner,
 } from '../components/Stage4SharedComponents.tsx';
+import type { RealtimeStatus } from '../realtime/reverbClient.ts';
 
 interface BoothCloseoutAdjWorkspaceProps {
   userId: string;
@@ -105,13 +107,17 @@ interface BoothCloseoutAdjWorkspaceProps {
   refreshSignal: number;
   domainSignal?: number;
   evidenceSignal?: number;
+  realtimeStatus?: RealtimeStatus;
   chapterAccess: ChapterAccessSnapshot | null;
   initialSection?: 'closeout' | 'adj' | 'finance' | 'supplier';
   initialBoothId?: string | null;
   initialAdjId?: string | null;
   initialResolutionId?: string | null;
   initialFollowupId?: string | null;
-  onNavigateTab?: (tab: WorkspaceTab, opts?: { boothId?: string; soId?: string }) => void;
+  onNavigateTab?: (
+    tab: WorkspaceTab,
+    opts?: { boothId?: string; soId?: string; posSection?: 'pos' | 'manual_or' | 'sales' },
+  ) => void;
   onBackToDashboard: () => void;
 }
 
@@ -130,6 +136,7 @@ export function BoothCloseoutAdjWorkspace({
   refreshSignal,
   domainSignal = 0,
   evidenceSignal = 0,
+  realtimeStatus = 'connected',
   chapterAccess,
   initialSection = 'closeout',
   initialBoothId = null,
@@ -139,6 +146,23 @@ export function BoothCloseoutAdjWorkspace({
   onNavigateTab,
   onBackToDashboard,
 }: BoothCloseoutAdjWorkspaceProps) {
+  const canAckReturn = isActionPermitted(chapterAccess, 'booth_returns.acknowledge');
+  const canPostReturn = isActionPermitted(chapterAccess, 'booth_returns.post');
+  const canPrepareReturn = isActionPermitted(chapterAccess, 'booth_returns.prepare');
+  const canManageRemit = isActionPermitted(chapterAccess, 'booth_remittances.manage');
+  const canManageAdj = isActionPermitted(chapterAccess, 'adjs.manage');
+  const canInspectAdj = isActionPermitted(chapterAccess, 'adjs.inspect');
+  const canRecountAdj = isActionPermitted(chapterAccess, 'adjs.recount');
+  const canApproveAdj = isActionPermitted(chapterAccess, 'adjs.approve');
+  const canPostAdj = isActionPermitted(chapterAccess, 'adjs.post');
+  const canHandoverAdj = isActionPermitted(chapterAccess, 'adjs.handover');
+  const canDisposeQuarantine = isActionPermitted(chapterAccess, 'adjs.dispose_quarantine');
+  const canManageFin = isActionPermitted(chapterAccess, 'financial_resolutions.manage');
+  const canApproveFin = isActionPermitted(chapterAccess, 'financial_resolutions.approve');
+  const canExecuteFin = isActionPermitted(chapterAccess, 'financial_resolutions.execute');
+  const canManageSup = isActionPermitted(chapterAccess, 'supplier_followups.manage');
+  const canResolveSup = isActionPermitted(chapterAccess, 'supplier_followups.resolve');
+
   const candidates = useStage2Candidates(chapterId, refreshSignal, chapterAccess);
   const [section, setSection] = useState<'closeout' | 'adj' | 'finance' | 'supplier'>(initialSection);
   const [busy, setBusy] = useState(false);
@@ -195,6 +219,8 @@ export function BoothCloseoutAdjWorkspace({
   const [adjReason, setAdjReason] = useState('');
   const [claimLineQty, setClaimLineQty] = useState('1');
   const [claimEvidence, setClaimEvidence] = useState<Stage2EvidenceByteBinding | null>(null);
+  const [varianceBoothId, setVarianceBoothId] = useState(initialBoothId ?? '');
+  const [varianceClosingCountId, setVarianceClosingCountId] = useState('');
   const [varianceCountRecordId, setVarianceCountRecordId] = useState('');
   const [varianceOpeningIpcId, setVarianceOpeningIpcId] = useState('');
   const [varianceExpectedQty, setVarianceExpectedQty] = useState('0');
@@ -208,6 +234,8 @@ export function BoothCloseoutAdjWorkspace({
   const [approvalSlot, setApprovalSlot] = useState<AdjApprovalSlot>('ordinary_claim');
   const [approvalReason, setApprovalReason] = useState('');
   const [replRecipientId, setReplRecipientId] = useState(userId);
+  const [replLotId, setReplLotId] = useState('');
+  const [replBasisSegmentId, setReplBasisSegmentId] = useState('');
   const [replAckMode, setReplAckMode] = useState<'canvas_signature' | 'signed_paper_scan'>('canvas_signature');
   const [replAckBinding, setReplAckBinding] = useState<Stage2EvidenceByteBinding | null>(null);
   const [quarantineLotId, setQuarantineLotId] = useState('');
@@ -322,16 +350,19 @@ export function BoothCloseoutAdjWorkspace({
         }
         setSelectedBooth(bDetail);
         setCounts(cList);
-        if (cList.length > 0 && !selectedCountId) {
+        if (cList.length > 0 && (!selectedCountId || !cList.some((c) => c.id === selectedCountId))) {
           setSelectedCountId(cList[0].id);
         }
         setReturnsList(rList);
-        if (rList.length > 0 && !selectedReturnId) {
+        if (rList.length > 0 && (!selectedReturnId || !rList.some((r) => r.id === selectedReturnId))) {
           setSelectedReturnId(rList[0].id);
         }
         if (remList) {
           setRemittances(remList.data);
           setRemittanceSummary(remList.reconciliation);
+        } else {
+          setRemittances([]);
+          setRemittanceSummary(null);
         }
         const firstPostedLine = coList.find((c) => c.status === 'posted')?.material.lines[0];
         if (firstPostedLine) {
@@ -475,12 +506,15 @@ export function BoothCloseoutAdjWorkspace({
       return;
     }
     if (blocker.code === 'manual_or_unreconciled' || blocker.code === 'manual_or_missing_numbers') {
-      onNavigateTab?.('booth_pos_manual', { boothId: selectedBoothId });
+      onNavigateTab?.('booth_pos_manual', { boothId: selectedBoothId, posSection: 'manual_or' });
       return;
     }
   }
 
-  const activeAdj = selectedAdj ?? adjs.find((a) => a.id === selectedAdjId) ?? adjs[0] ?? null;
+  const activeAdj =
+    (selectedAdj?.id === selectedAdjId ? selectedAdj : null) ??
+    adjs.find((a) => a.id === selectedAdjId) ??
+    (selectedAdjId ? null : (adjs[0] ?? null));
 
   return (
     <main className="p03-workspace-shell" data-testid="booth-closeout-adj-workspace">
@@ -509,6 +543,8 @@ export function BoothCloseoutAdjWorkspace({
           replayed={replayed}
           onDismiss={() => setStatusMessage(null)}
         />
+
+        <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} />
 
         <Stage4ConflictAlert
           conflict={conflict}
@@ -553,7 +589,21 @@ export function BoothCloseoutAdjWorkspace({
               }))}
               valueId={selectedBoothId}
               onSelect={(opt) => {
-                setSelectedBoothId(opt?.id ?? '');
+                const nextId = opt?.id ?? '';
+                setSelectedBoothId(nextId);
+                setVarianceBoothId((prev) => prev || nextId);
+                setSelectedBooth(null);
+                setCounts([]);
+                setReturnsList([]);
+                setRemittances([]);
+                setRemittanceSummary(null);
+                setSelectedCountId('');
+                setSelectedReturnId('');
+                setReturnLotId('');
+                setReturnBasisSegmentId('');
+                setCountEvidence(null);
+                setReturnAckBinding(null);
+                setRemitEvidence(null);
                 setClosureBlockers([]);
               }}
               placeholder="Choose booth to count, return, reconcile & close"
@@ -881,7 +931,8 @@ export function BoothCloseoutAdjWorkspace({
                             <button
                               type="button"
                               className="btn-batcave-primary p02-compact-btn"
-                              disabled={busy || !returnAckBinding}
+                              disabled={busy || !canAckReturn || !returnAckBinding}
+                              title={actionBlockReason(chapterAccess, 'booth_returns.acknowledge') ?? undefined}
                               onClick={() =>
                                 void executeStage4Op(
                                   (key) =>
@@ -911,7 +962,8 @@ export function BoothCloseoutAdjWorkspace({
                           <button
                             type="button"
                             className="btn-batcave-primary p02-compact-btn"
-                            disabled={busy || selectedReturn.status !== 'acknowledgment_matched'}
+                            disabled={busy || !canPostReturn || selectedReturn.status !== 'acknowledgment_matched'}
+                            title={actionBlockReason(chapterAccess, 'booth_returns.post') ?? undefined}
                             onClick={() =>
                               void executeStage4Op(
                                 (key) =>
@@ -932,7 +984,8 @@ export function BoothCloseoutAdjWorkspace({
                             <button
                               type="button"
                               className="btn-batcave-secondary p02-compact-btn"
-                              disabled={busy}
+                              disabled={busy || !canPrepareReturn}
+                              title={actionBlockReason(chapterAccess, 'booth_returns.prepare') ?? undefined}
                               onClick={() =>
                                 void executeStage4Op(
                                   (key) =>
@@ -1013,7 +1066,8 @@ export function BoothCloseoutAdjWorkspace({
                     <button
                       type="button"
                       className="btn-batcave-primary"
-                      disabled={busy || !remitEvidence || !remitRef.trim()}
+                      disabled={busy || !canManageRemit || !remitEvidence || !remitRef.trim()}
+                      title={actionBlockReason(chapterAccess, 'booth_remittances.manage') ?? undefined}
                       onClick={() =>
                         void executeStage4Op(
                           (key) =>
@@ -1089,6 +1143,12 @@ export function BoothCloseoutAdjWorkspace({
                 </div>
               </>
             )}
+            <Stage4OperationRecoveryPanel
+              chapterId={chapterId}
+              domain="booth"
+              defaultOperationName="closeBooth"
+              lastActionKey={lastKey}
+            />
           </section>
         )}
 
@@ -1130,7 +1190,13 @@ export function BoothCloseoutAdjWorkspace({
                       <button
                         type="button"
                         className="p02-compact-btn"
-                        onClick={() => setSelectedAdjId(a.id)}
+                        onClick={() => {
+                          setSelectedAdjId(a.id);
+                          setInspEvidence(null);
+                          setRecountEvidence(null);
+                          setReplAckBinding(null);
+                          setQuarantineEvidence(null);
+                        }}
                       >
                         Open
                       </button>
@@ -1185,7 +1251,10 @@ export function BoothCloseoutAdjWorkspace({
                         };
                       })}
                       valueId={selectedSourceKey}
-                      onSelect={(opt) => setSelectedSourceKey(opt?.id ?? '')}
+                      onSelect={(opt) => {
+                        setSelectedSourceKey(opt?.id ?? '');
+                        setClaimEvidence(null);
+                      }}
                       placeholder="Select verified Track 1 DR+OR or Track 2 booth OR"
                     />
                     <label className="form-group">
@@ -1213,6 +1282,45 @@ export function BoothCloseoutAdjWorkspace({
                       />
                     )}
                   </>
+                ) : adjKind === 'booth_count_variance' || adjKind === 'booth_damage' ? (
+                  <div className="p03-two-col">
+                    <label className="form-group">
+                      <span className="form-label">Booth ID</span>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={varianceBoothId || selectedBoothId}
+                        onChange={(e) => setVarianceBoothId(e.target.value)}
+                      />
+                    </label>
+                    <label className="form-group">
+                      <span className="form-label">Booth Closing Count ID</span>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={varianceClosingCountId || selectedCountId}
+                        onChange={(e) => setVarianceClosingCountId(e.target.value)}
+                      />
+                    </label>
+                    <label className="form-group">
+                      <span className="form-label">Expected Qty</span>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={varianceExpectedQty}
+                        onChange={(e) => setVarianceExpectedQty(e.target.value)}
+                      />
+                    </label>
+                    <label className="form-group">
+                      <span className="form-label">Counted Qty</span>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={varianceCountedQty}
+                        onChange={(e) => setVarianceCountedQty(e.target.value)}
+                      />
+                    </label>
+                  </div>
                 ) : (
                   <div className="p03-two-col">
                     <label className="form-group">
@@ -1266,7 +1374,19 @@ export function BoothCloseoutAdjWorkspace({
                 <button
                   type="button"
                   className="btn-batcave-primary"
-                  disabled={busy || !adjReason.trim()}
+                  disabled={
+                    busy ||
+                    !canManageAdj ||
+                    !adjReason.trim() ||
+                    (adjKind.startsWith('claim_')
+                      ? !selectedClaimSource || !selectedClaimSource.lines[0] || !claimEvidence
+                      : adjKind === 'stockroom_count_variance'
+                        ? !varianceCountRecordId.trim() || !(countVariantId || candidates.variantOptions[0]?.id)
+                        : !(varianceBoothId || selectedBoothId).trim() ||
+                          !(varianceClosingCountId || selectedCountId).trim() ||
+                          !(countVariantId || candidates.variantOptions[0]?.id))
+                  }
+                  title={actionBlockReason(chapterAccess, 'adjs.manage') ?? undefined}
                   onClick={() => {
                     if (adjKind.startsWith('claim_') && selectedClaimSource && claimEvidence) {
                       const firstLine = selectedClaimSource.lines[0];
@@ -1300,6 +1420,39 @@ export function BoothCloseoutAdjWorkspace({
                             key,
                           ),
                         'Source-linked ADJ draft created.',
+                        (created) => setSelectedAdjId(created.id),
+                      );
+                    } else if (adjKind === 'booth_count_variance' || adjKind === 'booth_damage') {
+                      const bId = (varianceBoothId || selectedBoothId).trim();
+                      const cId = (varianceClosingCountId || selectedCountId).trim();
+                      const vId = countVariantId || candidates.variantOptions[0]?.id || '';
+                      if (!bId || !cId || !vId) {
+                        return;
+                      }
+                      void executeStage4Op(
+                        (key) =>
+                          createAdj(
+                            chapterId,
+                            {
+                              adj_kind: adjKind,
+                              source: {
+                                booth_id: bId,
+                                booth_closing_count_id: cId,
+                              },
+                              reason: adjReason.trim(),
+                              lines: [
+                                {
+                                  source_line_id: cId,
+                                  variant_id: vId,
+                                  stock_lot_id: null,
+                                  expected_quantity: varianceExpectedQty.trim(),
+                                  counted_quantity: varianceCountedQty.trim(),
+                                },
+                              ],
+                            },
+                            key,
+                          ),
+                        `Booth ${adjKind} ADJ draft created.`,
                         (created) => setSelectedAdjId(created.id),
                       );
                     } else if (adjKind === 'stockroom_count_variance' && varianceCountRecordId.trim()) {
@@ -1370,7 +1523,8 @@ export function BoothCloseoutAdjWorkspace({
                       <button
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
-                        disabled={busy}
+                        disabled={busy || !canManageAdj}
+                        title={actionBlockReason(chapterAccess, 'adjs.manage') ?? undefined}
                         onClick={() =>
                           void executeStage4Op(
                             (key) => submitAdj(chapterId, activeAdj.id, activeAdj.version, key),
@@ -1383,7 +1537,8 @@ export function BoothCloseoutAdjWorkspace({
                       <button
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
-                        disabled={busy || activeAdj.status !== 'approved'}
+                        disabled={busy || !canPostAdj || activeAdj.status !== 'approved'}
+                        title={actionBlockReason(chapterAccess, 'adjs.post') ?? undefined}
                         onClick={() =>
                           void executeStage4Op(
                             (key) => postAdj(chapterId, activeAdj.id, activeAdj.version, key),
@@ -1425,8 +1580,9 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !inspEvidence}
-                          onClick={async () => {
+                          disabled={busy || !canInspectAdj || !inspEvidence}
+                          title={actionBlockReason(chapterAccess, 'adjs.inspect') ?? undefined}
+                          onClick={() => {
                             if (activeAdj.adj_kind.startsWith('claim_')) {
                               const lines = activeAdj.lines.map((l) => ({
                                 source_line_id: l.source_line_id,
@@ -1434,32 +1590,30 @@ export function BoothCloseoutAdjWorkspace({
                                 unsalable_nondefective_quantity: inspUnsalable.trim(),
                                 defective_quantity: inspDefective.trim(),
                               }));
-                              const sha256 = await computeCanonicalSnapshotSha256({
-                                adj_id: activeAdj.id,
-                                material_version: activeAdj.material_version,
-                                lines,
-                              });
-                              void executeStage4Op(
-                                (key) =>
-                                  recordAdjInspection(
-                                    chapterId,
-                                    activeAdj.id,
-                                    {
-                                      expected_version: activeAdj.version,
-                                      lines,
-                                      evidence: {
-                                        snapshot: {
-                                          target: { purpose: 'adj_inspection_evidence', record_id: activeAdj.id },
-                                          material_version: activeAdj.material_version,
-                                          sha256,
-                                        },
-                                        bytes: inspEvidence!,
+                              void executeStage4Op(async (key) => {
+                                const sha256 = await computeCanonicalSnapshotSha256({
+                                  adj_id: activeAdj.id,
+                                  material_version: activeAdj.material_version,
+                                  lines,
+                                });
+                                return recordAdjInspection(
+                                  chapterId,
+                                  activeAdj.id,
+                                  {
+                                    expected_version: activeAdj.version,
+                                    lines,
+                                    evidence: {
+                                      snapshot: {
+                                        target: { purpose: 'adj_inspection_evidence', record_id: activeAdj.id },
+                                        material_version: activeAdj.material_version,
+                                        sha256,
                                       },
+                                      bytes: inspEvidence!,
                                     },
-                                    key,
-                                  ),
-                                'Pre-approval claim inspection recorded.',
-                              );
+                                  },
+                                  key,
+                                );
+                              }, 'Pre-approval claim inspection recorded.');
                             }
                           }}
                         >
@@ -1485,38 +1639,37 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !recountEvidence}
-                          onClick={async () => {
+                          disabled={busy || !canRecountAdj || !recountEvidence}
+                          title={actionBlockReason(chapterAccess, 'adjs.recount') ?? undefined}
+                          onClick={() => {
                             const lines = activeAdj.lines.map((l) => ({
                               source_line_id: l.source_line_id,
                               recounted_quantity: recountQty.trim(),
                             }));
-                            const sha256 = await computeCanonicalSnapshotSha256({
-                              adj_id: activeAdj.id,
-                              material_version: activeAdj.material_version,
-                              lines,
-                            });
-                            void executeStage4Op(
-                              (key) =>
-                                recordAdjRecount(
-                                  chapterId,
-                                  activeAdj.id,
-                                  {
-                                    expected_version: activeAdj.version,
-                                    lines,
-                                    evidence: {
-                                      snapshot: {
-                                        target: { purpose: 'adj_variance_count_sheet', record_id: activeAdj.id },
-                                        material_version: activeAdj.material_version,
-                                        sha256,
-                                      },
-                                      bytes: recountEvidence!,
+                            void executeStage4Op(async (key) => {
+                              const sha256 = await computeCanonicalSnapshotSha256({
+                                adj_id: activeAdj.id,
+                                material_version: activeAdj.material_version,
+                                lines,
+                              });
+                              return recordAdjRecount(
+                                chapterId,
+                                activeAdj.id,
+                                {
+                                  expected_version: activeAdj.version,
+                                  lines,
+                                  evidence: {
+                                    snapshot: {
+                                      target: { purpose: 'adj_variance_count_sheet', record_id: activeAdj.id },
+                                      material_version: activeAdj.material_version,
+                                      sha256,
                                     },
+                                    bytes: recountEvidence!,
                                   },
-                                  key,
-                                ),
-                              'Independent recount recorded.',
-                            );
+                                },
+                                key,
+                              );
+                            }, 'Independent recount recorded.');
                           }}
                         >
                           Record Independent Recount
@@ -1560,7 +1713,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-primary p02-compact-btn"
-                          disabled={busy || !approvalReason.trim()}
+                          disabled={busy || !canApproveAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.approve') ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) =>
@@ -1583,7 +1737,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !approvalReason.trim()}
+                          disabled={busy || !canApproveAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.approve') ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) =>
@@ -1597,7 +1752,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !approvalReason.trim()}
+                          disabled={busy || !canApproveAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.approve') ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) => rejectAdj(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
@@ -1610,7 +1766,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !approvalReason.trim()}
+                          disabled={busy || !canManageAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.manage') ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) => reviseAdj(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
@@ -1623,7 +1780,8 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
-                          disabled={busy || !approvalReason.trim()}
+                          disabled={busy || !canManageAdj || !approvalReason.trim()}
+                          title={actionBlockReason(chapterAccess, 'adjs.manage') ?? undefined}
                           onClick={() =>
                             void executeStage4Op(
                               (key) => cancelAdj(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
@@ -1669,37 +1827,68 @@ export function BoothCloseoutAdjWorkspace({
                           </label>
                         )}
                         {!activeAdj.replacement_handover ? (
-                          <button
-                            type="button"
-                            className="btn-batcave-secondary p02-compact-btn"
-                            disabled={busy}
-                            onClick={() =>
-                              void executeStage4Op(
-                                (key) =>
-                                  prepareAdjReplacementHandover(
-                                    chapterId,
-                                    activeAdj.id,
-                                    {
-                                      expected_version: activeAdj.version,
-                                      recipient_id: replRecipientId.trim(),
-                                      lines: activeAdj.replacement_entitlement.map((ent) => ({
-                                        source_line_id: ent.source_line_id,
-                                        variant_id: ent.variant_id,
-                                        stock_lot_id: returnLotId.trim(),
-                                        basis_segment_id: ent.source_line_id,
-                                        offset_quantity: '0',
-                                        quantity: ent.quantity,
-                                        unit_value_php: ent.unit_value_php,
-                                      })),
-                                    },
-                                    key,
-                                  ),
-                                'Replacement handover prepared.',
-                              )
-                            }
-                          >
-                            Prepare Replacement Handover
-                          </button>
+                          <>
+                            <div className="p03-two-col">
+                              <label className="form-group">
+                                <span className="form-label">Eligible Stockroom Lot ID</span>
+                                <input
+                                  type="text"
+                                  className="form-control"
+                                  value={replLotId}
+                                  onChange={(e) => setReplLotId(e.target.value)}
+                                  placeholder="Verified STOCKROOM USABLE lot UUID"
+                                />
+                              </label>
+                              <label className="form-group">
+                                <span className="form-label">Stock Basis Segment ID</span>
+                                <input
+                                  type="text"
+                                  className="form-control"
+                                  value={replBasisSegmentId}
+                                  onChange={(e) => setReplBasisSegmentId(e.target.value)}
+                                  placeholder="Verified StockRange basis_segment_id UUID"
+                                />
+                              </label>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn-batcave-secondary p02-compact-btn"
+                              disabled={
+                                busy ||
+                                !canHandoverAdj ||
+                                !replRecipientId.trim() ||
+                                !replLotId.trim() ||
+                                !replBasisSegmentId.trim()
+                              }
+                              title={actionBlockReason(chapterAccess, 'adjs.handover') ?? undefined}
+                              onClick={() =>
+                                void executeStage4Op(
+                                  (key) =>
+                                    prepareAdjReplacementHandover(
+                                      chapterId,
+                                      activeAdj.id,
+                                      {
+                                        expected_version: activeAdj.version,
+                                        recipient_id: replRecipientId.trim(),
+                                        lines: activeAdj.replacement_entitlement.map((ent) => ({
+                                          source_line_id: ent.source_line_id,
+                                          variant_id: ent.variant_id,
+                                          stock_lot_id: replLotId.trim(),
+                                          basis_segment_id: replBasisSegmentId.trim(),
+                                          offset_quantity: '0',
+                                          quantity: ent.quantity,
+                                          unit_value_php: ent.unit_value_php,
+                                        })),
+                                      },
+                                      key,
+                                    ),
+                                  'Replacement handover prepared.',
+                                )
+                              }
+                            >
+                              Prepare Replacement Handover
+                            </button>
+                          </>
                         ) : (
                           <>
                             {activeAdj.replacement_handover.status === 'prepared' && (
@@ -1723,7 +1912,7 @@ export function BoothCloseoutAdjWorkspace({
                                 {replAckMode === 'canvas_signature' ? (
                                   <CustomerDrSignaturePad
                                     chapterId={chapterId}
-                                    releaseId={activeAdj.id}
+                                    releaseId={activeAdj.replacement_handover.id}
                                     recordLabel={`ADJ Replacement ${activeAdj.reference_number ?? activeAdj.id}`}
                                     purpose="adj_replacement_acknowledgment"
                                     onUploaded={(r) => setReplAckBinding(r.binding)}
@@ -1732,7 +1921,7 @@ export function BoothCloseoutAdjWorkspace({
                                   <Stage2EvidenceUploader
                                     chapterId={chapterId}
                                     purpose="adj_replacement_acknowledgment"
-                                    recordId={activeAdj.id}
+                                    recordId={activeAdj.replacement_handover.id}
                                     recordLabel={`ADJ Replacement`}
                                     selectedBinding={replAckBinding}
                                     onSelectBinding={setReplAckBinding}
@@ -1742,7 +1931,16 @@ export function BoothCloseoutAdjWorkspace({
                                 <button
                                   type="button"
                                   className="btn-batcave-primary p02-compact-btn"
-                                  disabled={busy || !replAckBinding}
+                                  disabled={
+                                    busy ||
+                                    !canHandoverAdj ||
+                                    !replAckBinding ||
+                                    !(
+                                      activeAdj.replacement_handover.material.recipient_id ||
+                                      replRecipientId.trim()
+                                    )
+                                  }
+                                  title={actionBlockReason(chapterAccess, 'adjs.handover') ?? undefined}
                                   onClick={() =>
                                     void executeStage4Op(
                                       (key) =>
@@ -1752,7 +1950,9 @@ export function BoothCloseoutAdjWorkspace({
                                           {
                                             expected_version: activeAdj.version,
                                             mode: replAckMode,
-                                            recipient_id: replRecipientId.trim(),
+                                            recipient_id:
+                                              activeAdj.replacement_handover!.material.recipient_id ||
+                                              replRecipientId.trim(),
                                             acknowledged_at: nowUtcInstant(),
                                             snapshot: activeAdj.replacement_handover!.snapshot,
                                             bytes: replAckBinding!,
@@ -1773,7 +1973,8 @@ export function BoothCloseoutAdjWorkspace({
                                 <button
                                   type="button"
                                   className="btn-batcave-primary p02-compact-btn"
-                                  disabled={busy}
+                                  disabled={busy || !canHandoverAdj}
+                                  title={actionBlockReason(chapterAccess, 'adjs.handover') ?? undefined}
                                   onClick={() =>
                                     void executeStage4Op(
                                       (key) =>
@@ -1843,39 +2044,46 @@ export function BoothCloseoutAdjWorkspace({
                         <button
                           type="button"
                           className="btn-batcave-primary p02-compact-btn"
-                          disabled={busy || !quarantineEvidence || !quarantineLotId.trim() || !quarantineReason.trim()}
-                          onClick={async () => {
-                            const sha256 = await computeCanonicalSnapshotSha256({
-                              adj_id: activeAdj.id,
-                              stock_lot_id: quarantineLotId.trim(),
-                              quantity: quarantineQty.trim(),
-                              disposition: quarantineDisp,
-                              reason: quarantineReason.trim(),
-                            });
-                            void executeStage4Op(
-                              (key) =>
-                                recordAdjQuarantineDisposition(
-                                  chapterId,
-                                  activeAdj.id,
-                                  {
-                                    expected_version: activeAdj.version,
-                                    stock_lot_id: quarantineLotId.trim(),
-                                    quantity: quarantineQty.trim(),
-                                    disposition: quarantineDisp,
-                                    reason: quarantineReason.trim(),
-                                    evidence: {
-                                      snapshot: {
-                                        target: { purpose: 'adj_quarantine_disposition', record_id: activeAdj.id },
-                                        material_version: activeAdj.material_version,
-                                        sha256,
-                                      },
-                                      bytes: quarantineEvidence!,
+                          disabled={
+                            busy ||
+                            !canDisposeQuarantine ||
+                            !quarantineEvidence ||
+                            !quarantineLotId.trim() ||
+                            !quarantineQty.trim() ||
+                            !quarantineReason.trim()
+                          }
+                          title={actionBlockReason(chapterAccess, 'adjs.dispose_quarantine') ?? undefined}
+                          onClick={() => {
+                            void executeStage4Op(async (key) => {
+                              const sha256 = await computeCanonicalSnapshotSha256({
+                                adj_id: activeAdj.id,
+                                material_version: activeAdj.material_version,
+                                stock_lot_id: quarantineLotId.trim(),
+                                quantity: quarantineQty.trim(),
+                                disposition: quarantineDisp,
+                                reason: quarantineReason.trim(),
+                              });
+                              return recordAdjQuarantineDisposition(
+                                chapterId,
+                                activeAdj.id,
+                                {
+                                  expected_version: activeAdj.version,
+                                  stock_lot_id: quarantineLotId.trim(),
+                                  quantity: quarantineQty.trim(),
+                                  disposition: quarantineDisp,
+                                  reason: quarantineReason.trim(),
+                                  evidence: {
+                                    snapshot: {
+                                      target: { purpose: 'adj_quarantine_disposition', record_id: activeAdj.id },
+                                      material_version: activeAdj.material_version,
+                                      sha256,
                                     },
+                                    bytes: quarantineEvidence!,
                                   },
-                                  key,
-                                ),
-                              'Signed quarantine disposition posted.',
-                            );
+                                },
+                                key,
+                              );
+                            }, 'Signed quarantine disposition posted.');
                           }}
                         >
                           Post Quarantine Disposition
@@ -1936,7 +2144,10 @@ export function BoothCloseoutAdjWorkspace({
                       <button
                         type="button"
                         className="p02-compact-btn"
-                        onClick={() => setSelectedResolutionId(res.id)}
+                        onClick={() => {
+                          setSelectedResolutionId(res.id);
+                          setExecProof(null);
+                        }}
                       >
                         Inspect
                       </button>
@@ -1995,7 +2206,14 @@ export function BoothCloseoutAdjWorkspace({
                 <button
                   type="button"
                   className="btn-batcave-primary"
-                  disabled={busy || !finReason.trim()}
+                  disabled={
+                    busy ||
+                    !canManageFin ||
+                    !finReason.trim() ||
+                    !finAmountPhp.trim() ||
+                    (finSourceKind === 'adj' ? !finAdjId.trim() : !finObligationId.trim())
+                  }
+                  title={actionBlockReason(chapterAccess, 'financial_resolutions.manage') ?? undefined}
                   onClick={() =>
                     void executeStage4Op(
                       (key) =>
@@ -2071,7 +2289,8 @@ export function BoothCloseoutAdjWorkspace({
                       <button
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
-                        disabled={busy || selectedResolution.status !== 'pending_finance_approval'}
+                        disabled={busy || !canApproveFin || selectedResolution.status !== 'pending_finance_approval'}
+                        title={actionBlockReason(chapterAccess, 'financial_resolutions.approve') ?? undefined}
                         onClick={() =>
                           void executeStage4Op(
                             (key) => approveFinancialResolution(chapterId, selectedResolution.id, selectedResolution.version, key),
@@ -2084,7 +2303,8 @@ export function BoothCloseoutAdjWorkspace({
                       <button
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
-                        disabled={busy || selectedResolution.status !== 'pending_finance_approval' || !finReason.trim()}
+                        disabled={busy || !canApproveFin || selectedResolution.status !== 'pending_finance_approval' || !finReason.trim()}
+                        title={actionBlockReason(chapterAccess, 'financial_resolutions.approve') ?? undefined}
                         onClick={() =>
                           void executeStage4Op(
                             (key) => rejectFinancialResolution(chapterId, selectedResolution.id, selectedResolution.version, finReason.trim(), key),
@@ -2106,7 +2326,13 @@ export function BoothCloseoutAdjWorkspace({
                               <select
                                 className="form-control"
                                 value={execDisbSource}
-                                onChange={(e) => setExecDisbSource(e.target.value as 'chapter_treasury' | 'booth_cash')}
+                                onChange={(e) => {
+                                  const nextSource = e.target.value as 'chapter_treasury' | 'booth_cash';
+                                  setExecDisbSource(nextSource);
+                                  if (nextSource === 'booth_cash') {
+                                    setExecChannel('cash');
+                                  }
+                                }}
                               >
                                 <option value="booth_cash">Booth Cash Drawer</option>
                                 <option value="chapter_treasury">Chapter Treasury</option>
@@ -2116,11 +2342,13 @@ export function BoothCloseoutAdjWorkspace({
                               <span className="form-label">Channel</span>
                               <select
                                 className="form-control"
-                                value={execChannel}
+                                value={execDisbSource === 'booth_cash' ? 'cash' : execChannel}
                                 onChange={(e) => setExecChannel(e.target.value as PaymentChannel)}
                               >
                                 <option value="cash">Cash</option>
-                                <option value="gcash">GCash</option>
+                                <option value="gcash" disabled={execDisbSource === 'booth_cash'}>
+                                  GCash{execDisbSource === 'booth_cash' ? ' (Chapter Treasury only)' : ''}
+                                </option>
                               </select>
                             </label>
                           </div>
@@ -2142,7 +2370,13 @@ export function BoothCloseoutAdjWorkspace({
                           <button
                             type="button"
                             className="btn-batcave-primary"
-                            disabled={busy || !execProof}
+                            disabled={
+                              busy ||
+                              !canExecuteFin ||
+                              !execProof ||
+                              (execDisbSource === 'booth_cash' && (!execBoothId.trim() || execChannel !== 'cash'))
+                            }
+                            title={actionBlockReason(chapterAccess, 'financial_resolutions.execute') ?? undefined}
                             onClick={() =>
                               void executeStage4Op(
                                 (key) =>
@@ -2152,7 +2386,7 @@ export function BoothCloseoutAdjWorkspace({
                                     {
                                       expected_version: selectedResolution.version,
                                       disbursement_source: execDisbSource,
-                                      disbursement_channel: execChannel,
+                                      disbursement_channel: execDisbSource === 'booth_cash' ? 'cash' : execChannel,
                                       booth_id: execDisbSource === 'booth_cash' ? execBoothId.trim() : null,
                                       disbursed_at: nowUtcInstant(),
                                       refund_execution_proof: execProof!,
@@ -2178,7 +2412,8 @@ export function BoothCloseoutAdjWorkspace({
                           <button
                             type="button"
                             className="btn-batcave-primary"
-                            disabled={busy || !execTargetSoId.trim()}
+                            disabled={busy || !canExecuteFin || !execTargetSoId.trim()}
+                            title={actionBlockReason(chapterAccess, 'financial_resolutions.execute') ?? undefined}
                             onClick={() =>
                               void executeStage4Op(
                                 (key) =>
@@ -2240,7 +2475,12 @@ export function BoothCloseoutAdjWorkspace({
                           <button
                             type="button"
                             className="btn-batcave-primary"
-                            disabled={busy}
+                            disabled={
+                              busy ||
+                              !canExecuteFin ||
+                              (extraPayChannel === 'gcash' && (!extraPayAcctId.trim() || !extraPayRef.trim()))
+                            }
+                            title={actionBlockReason(chapterAccess, 'financial_resolutions.execute') ?? undefined}
                             onClick={() =>
                               void executeStage4Op(
                                 (key) =>
@@ -2292,7 +2532,14 @@ export function BoothCloseoutAdjWorkspace({
                     <div className="p03-history-head">
                       <strong>{f.kind}</strong>
                       <span className={`s2-badge ${f.status === 'resolved' ? 'is-ready' : 'is-warning'}`}>{f.status}</span>
-                      <button type="button" className="p02-compact-btn" onClick={() => setSelectedFollowupId(f.id)}>
+                      <button
+                        type="button"
+                        className="p02-compact-btn"
+                        onClick={() => {
+                          setSelectedFollowupId(f.id);
+                          setSupEvidence(null);
+                        }}
+                      >
                         Open
                       </button>
                     </div>
@@ -2326,7 +2573,15 @@ export function BoothCloseoutAdjWorkspace({
                 <button
                   type="button"
                   className="btn-batcave-primary"
-                  disabled={busy || !supReason.trim()}
+                  disabled={
+                    busy ||
+                    !canManageSup ||
+                    !supReason.trim() ||
+                    (supKind === 'defective_return_claim'
+                      ? !supAdjId.trim() || !supLotId.trim()
+                      : !supObligationId.trim() || (!supPoId.trim() && !supRepfId.trim()))
+                  }
+                  title={actionBlockReason(chapterAccess, 'supplier_followups.manage') ?? undefined}
                   onClick={() =>
                     void executeStage4Op(
                       (key) =>
@@ -2382,7 +2637,8 @@ export function BoothCloseoutAdjWorkspace({
                     <button
                       type="button"
                       className="btn-batcave-secondary p02-compact-btn"
-                      disabled={busy || !supContactNotes.trim()}
+                      disabled={busy || !canManageSup || !supContactNotes.trim()}
+                      title={actionBlockReason(chapterAccess, 'supplier_followups.manage') ?? undefined}
                       onClick={() =>
                         void executeStage4Op(
                           (key) =>
@@ -2431,7 +2687,8 @@ export function BoothCloseoutAdjWorkspace({
                     <button
                       type="button"
                       className="btn-batcave-primary"
-                      disabled={busy || !supEvidence || !supResolveReason.trim()}
+                      disabled={busy || !canResolveSup || !supEvidence || !supResolveReason.trim()}
+                      title={actionBlockReason(chapterAccess, 'supplier_followups.resolve') ?? undefined}
                       onClick={() =>
                         void executeStage4Op(
                           (key) =>

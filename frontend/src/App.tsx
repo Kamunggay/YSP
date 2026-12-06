@@ -76,6 +76,7 @@ export function App() {
     resolutionId?: string;
     followupId?: string;
     section?: 'closeout' | 'adj' | 'finance' | 'supplier';
+    posSection?: 'pos' | 'manual_or' | 'sales';
   }>({});
   const [rfHandoff, setRfHandoff] = useState<{
     rfId: string;
@@ -120,6 +121,7 @@ export function App() {
   const clearProtectedState = useCallback((purgeUserId?: string) => {
     contextGenRef.current += 1;
     reverbRef.current?.disconnect();
+    reverbRef.current = null;
     if (purgeUserId) {
       memoryDraftStore.purgeUser(purgeUserId);
     } else {
@@ -204,17 +206,33 @@ export function App() {
     };
   }, []);
 
+  const sessionState = session?.state ?? null;
+  const sessionUserId = session?.state === 'authenticated' ? session.user.id : null;
+  const selectedChapterIdRef = useRef<string | null>(selectedChapterId);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  const loadMembershipsRef = useRef(loadMemberships);
+  const loadChapterStateRef = useRef(loadChapterState);
+  const clearProtectedStateRef = useRef(clearProtectedState);
+
   useEffect(() => {
-    if (!session || session.state !== 'authenticated') {
+    selectedChapterIdRef.current = selectedChapterId;
+    soundEnabledRef.current = soundEnabled;
+    loadMembershipsRef.current = loadMemberships;
+    loadChapterStateRef.current = loadChapterState;
+    clearProtectedStateRef.current = clearProtectedState;
+  }, [clearProtectedState, loadChapterState, loadMemberships, selectedChapterId, soundEnabled]);
+
+  useEffect(() => {
+    if (sessionState !== 'authenticated' || !sessionUserId) {
       return;
     }
     return memoryDraftStore.subscribe(() => {
-      setDrafts(memoryDraftStore.listAllForUser(session.user.id));
+      setDrafts(memoryDraftStore.listAllForUser(sessionUserId));
     });
-  }, [session]);
+  }, [sessionState, sessionUserId]);
 
   useEffect(() => {
-    if (!session || session.state !== 'authenticated') {
+    if (sessionState !== 'authenticated') {
       return;
     }
     let active = true;
@@ -230,10 +248,10 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [session, loadMemberships]);
+  }, [sessionState, sessionUserId, loadMemberships]);
 
   useEffect(() => {
-    if (!session || session.state !== 'authenticated' || !selectedChapterId) {
+    if (sessionState !== 'authenticated' || !selectedChapterId) {
       return;
     }
     contextGenRef.current += 1;
@@ -247,94 +265,123 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [session, selectedChapterId, loadChapterState]);
+  }, [sessionState, sessionUserId, selectedChapterId, loadChapterState]);
 
   useEffect(() => {
-    if (!session || session.state !== 'authenticated') {
+    if (sessionState !== 'authenticated' || !sessionUserId) {
       reverbRef.current?.disconnect();
+      reverbRef.current = null;
       return;
     }
-    if (!reverbRef.current) {
-      reverbRef.current = new Stage1ReverbClient({
-        onStatus: (st, detail) => {
-          setRealtimeStatus(st);
-          setRealtimeDetail(detail);
-        },
-        onNotice: (notice) => {
-          playOutageSwitch(soundEnabled);
-          setRecentNotices((prev) => [notice, ...prev].slice(0, 25));
-          if (notice.event_name === 'stage1.authority.changed.v1') {
-            void loadMemberships().catch((err: unknown) => setGlobalError(err));
-            if (selectedChapterId) {
-              void loadChapterState(selectedChapterId, contextGenRef.current);
-            }
+    const client = new Stage1ReverbClient({
+      onStatus: (st, detail) => {
+        setRealtimeStatus(st);
+        setRealtimeDetail(detail);
+      },
+      onNotice: (notice) => {
+        playOutageSwitch(soundEnabledRef.current);
+        setRecentNotices((prev) => [notice, ...prev].slice(0, 25));
+        const currentChapterId = selectedChapterIdRef.current;
+        if (notice.event_name === 'stage1.authority.changed.v1') {
+          void loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
+          if (currentChapterId) {
+            void loadChapterStateRef.current(currentChapterId, contextGenRef.current);
           }
-          if (notice.chapter_id && notice.chapter_id === selectedChapterId) {
-            setRefreshSignal((s) => s + 1);
-            const domains = getRefreshDomainsForNotice(notice);
-            if (domains.length > 0) {
-              setStage2DomainSignals((prev) => {
-                const next = { ...prev };
-                for (const d of domains) {
-                  next[d] = (next[d] ?? 0) + 1;
-                }
-                return next;
-              });
-            }
-            const s3Domains = getStage3RefreshDomainsForNotice(notice);
-            if (s3Domains.length > 0) {
-              setStage3DomainSignals((prev) => {
-                const next = { ...prev };
-                for (const d of s3Domains) {
-                  next[d] = (next[d] ?? 0) + 1;
-                }
-                return next;
-              });
-            }
-            const s4Domains = getStage4RefreshDomainsForNotice(notice);
-            if (s4Domains.length > 0) {
-              setStage4DomainSignals((prev) => {
-                const next = { ...prev };
-                for (const d of s4Domains) {
-                  next[d] = (next[d] ?? 0) + 1;
-                }
-                return next;
-              });
-            }
-          }
-        },
-        onResyncNeeded: () => {
-          void apiGet<SessionProjection>('/api/v1/auth/session')
-            .then((s) => {
-              setSession(s.data);
-              if (s.data.state === 'authenticated') {
-                void loadMemberships().catch((err: unknown) => setGlobalError(err));
-                if (selectedChapterId) {
-                  return loadChapterState(selectedChapterId, contextGenRef.current);
-                }
+        } else if (
+          notice.event_name === 'stage1.chapter-setup.changed.v1' &&
+          currentChapterId &&
+          notice.chapter_id === currentChapterId
+        ) {
+          void loadChapterStateRef.current(currentChapterId, contextGenRef.current);
+        }
+        if (notice.chapter_id && notice.chapter_id === currentChapterId) {
+          setRefreshSignal((s) => s + 1);
+          const domains = getRefreshDomainsForNotice(notice);
+          if (domains.length > 0) {
+            setStage2DomainSignals((prev) => {
+              const next = { ...prev };
+              for (const d of domains) {
+                next[d] = (next[d] ?? 0) + 1;
               }
-              return undefined;
-            })
-            .catch(() => {
-              setSession(null);
-              clearProtectedState();
+              return next;
             });
-        },
-      });
-    }
-    reverbRef.current.connect(session.user.id, selectedChapterId);
+          }
+          const s3Domains = getStage3RefreshDomainsForNotice(notice);
+          if (s3Domains.length > 0) {
+            setStage3DomainSignals((prev) => {
+              const next = { ...prev };
+              for (const d of s3Domains) {
+                next[d] = (next[d] ?? 0) + 1;
+              }
+              return next;
+            });
+          }
+          const s4Domains = getStage4RefreshDomainsForNotice(notice);
+          if (s4Domains.length > 0) {
+            setStage4DomainSignals((prev) => {
+              const next = { ...prev };
+              for (const d of s4Domains) {
+                next[d] = (next[d] ?? 0) + 1;
+              }
+              return next;
+            });
+          }
+        }
+      },
+      onResyncNeeded: () => {
+        void apiGet<SessionProjection>('/api/v1/auth/session')
+          .then(async (s) => {
+            setSession(s.data);
+            if (s.data.state === 'authenticated') {
+              await loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
+              const currentChapterId = selectedChapterIdRef.current;
+              if (currentChapterId) {
+                await loadChapterStateRef.current(currentChapterId, contextGenRef.current);
+              }
+              setRefreshSignal((sig) => sig + 1);
+            }
+          })
+          .catch(() => {
+            setSession(null);
+            clearProtectedStateRef.current();
+          });
+      },
+    });
+    reverbRef.current = client;
+    client.connect(sessionUserId, selectedChapterIdRef.current);
     return () => {
-      reverbRef.current?.disconnect();
+      client.disconnect();
+      if (reverbRef.current === client) {
+        reverbRef.current = null;
+      }
     };
-  }, [session, selectedChapterId, loadMemberships, loadChapterState, clearProtectedState, soundEnabled]);
+  }, [sessionState, sessionUserId]);
 
   useEffect(() => {
-    if (!session || session.state !== 'authenticated' || !selectedChapterId) {
+    if (sessionState !== 'authenticated' || !sessionUserId) {
+      return;
+    }
+    reverbRef.current?.connect(sessionUserId, selectedChapterId);
+  }, [sessionState, sessionUserId, selectedChapterId]);
+
+  useEffect(() => {
+    if (sessionState !== 'authenticated' || !selectedChapterId) {
       return undefined;
     }
     const handleResyncCheck = () => {
       if (realtimeStatus !== 'connected') {
-        void loadChapterState(selectedChapterId, contextGenRef.current);
+        void apiGet<SessionProjection>('/api/v1/auth/session')
+          .then(async (s) => {
+            setSession(s.data);
+            if (s.data.state === 'authenticated') {
+              await loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
+              await loadChapterStateRef.current(selectedChapterId, contextGenRef.current);
+              setRefreshSignal((sig) => sig + 1);
+            }
+          })
+          .catch(() => {
+            void loadChapterStateRef.current(selectedChapterId, contextGenRef.current);
+          });
       }
     };
     window.addEventListener('focus', handleResyncCheck);
@@ -343,7 +390,7 @@ export function App() {
       window.removeEventListener('focus', handleResyncCheck);
       window.removeEventListener('online', handleResyncCheck);
     };
-  }, [loadChapterState, realtimeStatus, selectedChapterId, session]);
+  }, [realtimeStatus, selectedChapterId, sessionState]);
 
   function handleSessionUpdated(next: SessionProjection | null) {
     const prevUserId = session?.user.id;
@@ -363,11 +410,13 @@ export function App() {
 
   function handleSelectTab(nextTab: WorkspaceTab) {
     playClickPen(soundEnabled);
+    setStage4DeepLink({});
     setActiveTab(nextTab);
   }
 
   function handleBackToDashboard() {
     playClickPen(soundEnabled);
+    setStage4DeepLink({});
     setActiveTab('my_work');
   }
 
@@ -741,6 +790,7 @@ export function App() {
                   chapterId={selectedChapterId}
                   refreshSignal={refreshSignal}
                   domainSignal={
+                    (stage4DomainSignals.chapter_setup ?? 0) +
                     (stage4DomainSignals.booths ?? 0) +
                     (stage4DomainSignals.booth_checkouts ?? 0) +
                     (stage4DomainSignals.booth_float ?? 0) +
@@ -748,6 +798,7 @@ export function App() {
                     (stage4DomainSignals.rf_reservations ?? 0)
                   }
                   evidenceSignal={stage4DomainSignals.evidence ?? 0}
+                  realtimeStatus={realtimeStatus}
                   chapterAccess={chapterAccess}
                   initialBoothId={stage4DeepLink.boothId ?? null}
                   onNavigateTab={(tab, opts) => {
@@ -760,19 +811,22 @@ export function App() {
               )}
               {activeTab === 'booth_pos_manual' && (
                 <BoothPosManualWorkspace
-                  key={`${session.user.id}::${selectedChapterId}::s4pos::${stage4DeepLink.boothId ?? ''}`}
+                  key={`${session.user.id}::${selectedChapterId}::s4pos::${stage4DeepLink.boothId ?? ''}::${stage4DeepLink.posSection ?? 'pos'}`}
                   userId={session.user.id}
                   chapterId={selectedChapterId}
                   refreshSignal={refreshSignal}
                   domainSignal={
+                    (stage4DomainSignals.chapter_setup ?? 0) +
                     (stage4DomainSignals.booths ?? 0) +
                     (stage4DomainSignals.booth_eligible_stock ?? 0) +
                     (stage4DomainSignals.booth_sales ?? 0) +
                     (stage4DomainSignals.booth_manual_or ?? 0)
                   }
                   evidenceSignal={stage4DomainSignals.evidence ?? 0}
+                  realtimeStatus={realtimeStatus}
                   chapterAccess={chapterAccess}
                   initialBoothId={stage4DeepLink.boothId ?? null}
+                  initialSection={stage4DeepLink.posSection ?? 'pos'}
                   onNavigateTab={(tab, opts) => {
                     if (opts?.soId) setStage3DeepLink({ soId: opts.soId });
                     if (opts?.boothId) setStage4DeepLink({ boothId: opts.boothId });
@@ -788,6 +842,7 @@ export function App() {
                   chapterId={selectedChapterId}
                   refreshSignal={refreshSignal}
                   domainSignal={
+                    (stage4DomainSignals.chapter_setup ?? 0) +
                     (stage4DomainSignals.booths ?? 0) +
                     (stage4DomainSignals.booth_counts ?? 0) +
                     (stage4DomainSignals.booth_returns ?? 0) +
@@ -800,6 +855,7 @@ export function App() {
                     (stage4DomainSignals.supplier_followups ?? 0)
                   }
                   evidenceSignal={stage4DomainSignals.evidence ?? 0}
+                  realtimeStatus={realtimeStatus}
                   chapterAccess={chapterAccess}
                   initialSection={stage4DeepLink.section ?? 'closeout'}
                   initialBoothId={stage4DeepLink.boothId ?? null}
@@ -808,7 +864,9 @@ export function App() {
                   initialFollowupId={stage4DeepLink.followupId ?? null}
                   onNavigateTab={(tab, opts) => {
                     if (opts?.soId) setStage3DeepLink({ soId: opts.soId });
-                    if (opts?.boothId) setStage4DeepLink({ boothId: opts.boothId });
+                    if (opts?.boothId || opts?.posSection) {
+                      setStage4DeepLink({ boothId: opts.boothId, posSection: opts.posSection });
+                    }
                     setActiveTab(tab);
                   }}
                   onBackToDashboard={handleBackToDashboard}
@@ -820,6 +878,7 @@ export function App() {
                   chapterId={selectedChapterId}
                   refreshSignal={refreshSignal}
                   domainSignal={
+                    (stage4DomainSignals.chapter_setup ?? 0) +
                     (stage4DomainSignals.alerts ?? 0) +
                     (stage4DomainSignals.reports_booths ?? 0) +
                     (stage4DomainSignals.reports_finance ?? 0) +
@@ -829,6 +888,7 @@ export function App() {
                     (stage4DomainSignals.financial_resolutions ?? 0) +
                     (stage4DomainSignals.supplier_followups ?? 0)
                   }
+                  realtimeStatus={realtimeStatus}
                   chapterAccess={chapterAccess}
                   onNavigateTab={(tab, opts) => {
                     if (opts?.soId || opts?.paymentId) {
@@ -842,7 +902,8 @@ export function App() {
                       opts?.adjId ||
                       opts?.resolutionId ||
                       opts?.followupId ||
-                      opts?.section
+                      opts?.section ||
+                      opts?.posSection
                     ) {
                       setStage4DeepLink({
                         boothId: opts.boothId,
@@ -850,6 +911,7 @@ export function App() {
                         resolutionId: opts.resolutionId,
                         followupId: opts.followupId,
                         section: opts.section,
+                        posSection: opts.posSection,
                       });
                     }
                     setActiveTab(tab);

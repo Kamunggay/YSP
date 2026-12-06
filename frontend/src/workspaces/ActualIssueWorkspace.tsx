@@ -340,9 +340,11 @@ export function ActualIssueWorkspace({
     void readAuthorizedPages<Rf>(base + '/internal-rfs', () => active)
       .then((rows) => {
         if (!active) return;
-        const approved = rows.filter((row) => row.status === 'approved');
-        setRfs(approved);
-        revalidateRf(approved);
+        const approvedOrClosed = rows.filter(
+          (row) => row.status === 'approved' || row.status === 'closed',
+        );
+        setRfs(approvedOrClosed);
+        revalidateRf(approvedOrClosed);
       })
       .catch((failure: unknown) => {
         if (!active) return;
