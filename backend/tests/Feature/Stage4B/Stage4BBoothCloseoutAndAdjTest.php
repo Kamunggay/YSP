@@ -24,12 +24,14 @@ use App\Models\InternalRfLine;
 use App\Models\InventoryLot;
 use App\Models\InventoryPosting;
 use App\Models\PolicyRecord;
+use App\Models\PurchaseOrder;
 use App\Models\Repf;
 use App\Models\RfReservationAllocation;
 use App\Models\SalesOrder;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Models\StockReservation;
+use App\Models\SupplierFollowup;
 use App\Models\SupplierFollowupHistory;
 use App\Models\User;
 use App\Services\Notifications\DomainNotificationOutboxService;
@@ -37,6 +39,7 @@ use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Sales\BoothReconciliationReadService;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Stage4\BoothReconciliationDataSourceInterface;
+use App\Services\Stage4\SupplierObligationClosureCoordinator;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
@@ -44,6 +47,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -53,6 +57,7 @@ use RuntimeException;
 use Symfony\Component\Yaml\Yaml;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\Feature\Concerns\ConnectsToNotificationGateway;
+use Tests\Feature\Concerns\RunsOverlappingMysqlWorkers;
 use Tests\Feature\Concerns\UploadsStage4Evidence;
 use Tests\TestCase;
 
@@ -61,11 +66,14 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
     use AuthenticatesBrowserOfficer;
     use ConnectsToNotificationGateway;
     use RefreshDatabase { connectionsToTransact as private transactionalTestConnections; }
+    use RunsOverlappingMysqlWorkers;
     use UploadsStage4Evidence;
 
     private const PASSWORD = 'synthetic stage4 notification password';
 
     private bool $liveNotifications = false;
+
+    private bool $supplierClosure = false;
 
     private string $chapterId;
 
@@ -111,7 +119,21 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         if ($this->liveNotifications && ! getenv('NOTIFICATION_TEST_GATEWAY')) {
             $this->markTestSkipped('Requires the isolated gateway, Reverb and MySQL test services.');
         }
+        $this->supplierClosure = $this->name() === 'test_supplier_followup_closes_funded_obligation_after_both_legs';
+        if ($this->supplierClosure) {
+            RefreshDatabaseState::$migrated = false;
+        }
         parent::setUp();
+        if ($this->supplierClosure) {
+            RefreshDatabaseState::$migrated = false;
+            Schema::create('financial_resolutions', function ($table): void {
+                $table->uuid('id')->primary();
+                $table->uuid('chapter_id');
+                $table->uuid('obligation_id');
+                $table->string('status');
+            });
+            $this->beforeApplicationDestroyed(fn () => Schema::drop('financial_resolutions'));
+        }
         if ($this->liveNotifications) {
             RefreshDatabaseState::$migrated = false;
             $this->useNotificationGateway();
@@ -206,7 +228,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
     protected function connectionsToTransact(): array
     {
         // Reverb and the gateway must see committed rows for this test.
-        return $this->liveNotifications ? [] : $this->transactionalTestConnections();
+        return $this->liveNotifications || $this->supplierClosure ? [] : $this->transactionalTestConnections();
     }
 
     public function test_ac05_exact_100_30_70_reconciliation_and_clean_closure(): void
@@ -1564,7 +1586,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 
     public function test_supplier_followup_contact_keeps_immutable_snapshots_and_recoverable_receipts(): void
     {
-        $actor = $this->seedOfficer($this->chapterId, ['PURCHASING'], 'Purchaser');
+        $actor = $this->seedOfficer($this->chapterId, ['PURCHASING', 'INVENTORY'], 'Purchaser');
         $adj = Adj::create([
             'chapter_id' => $this->chapterId, 'adj_kind' => 'claim_return_refund', 'reference_number' => 'CEBADJ-2026-000987',
             'status' => 'posted_pending_followup', 'prepared_by' => $this->headId,
@@ -1599,6 +1621,14 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertCreated()->assertHeader('X-Action-Replayed', 'false')->assertJsonPath('data.status', 'open');
         $this->assertSupplierContract($created, 'post', '', 'SupplierFollowup');
         $id = $created->json('data.id');
+        $proof = $this->uploadAndPickPngEvidence($this->chapterId, $actor, 'supplier_followup_evidence', $id, withInk: true);
+        $resolution = [
+            'expected_version' => 1, 'disposition' => 'approved_write_off', 'rm_id' => null,
+            'supplier_followup_evidence' => $proof, 'reason' => 'Supplier accepted the write-off.',
+        ];
+        $resolveKey = (string) Str::uuid();
+        $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", $resolution)
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
         $this->asBrowserOfficer($actor, (string) Str::uuid())->postJson($register, $input)
             ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
         $this->assertTrue($adj->refresh()->followups_json['supplier_pending']);
@@ -1649,6 +1679,29 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->asBrowserOfficer($this->headId)->get($byKey)
             ->assertNotFound()->assertJsonPath('error.code', 'operation_not_found');
         $this->assertSame(3, DomainNotificationOutbox::where('event_name', 'stage4.supplier-followup.changed.v1')->count());
+        $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", $resolution)
+            ->assertConflict()->assertJsonPath('error.code', 'version_conflict');
+        $resolution['expected_version'] = 3;
+        $missing = array_replace($proof, ['evidence_id' => (string) Str::uuid()]);
+        $mismatch = array_replace($proof, ['version_id' => (string) Str::uuid()]);
+        foreach (['evidence_missing' => $missing, 'evidence_mismatch' => $mismatch] as $code => $binding) {
+            $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", array_replace($resolution, [
+                'supplier_followup_evidence' => $binding,
+            ]))->assertConflict()->assertJsonPath('error.code', $code);
+        }
+        $this->assertSame(3, SupplierFollowupHistory::where('followup_id', $id)->count());
+        $this->assertSame(3, DomainNotificationOutbox::where('event_name', 'stage4.supplier-followup.changed.v1')->count());
+        $resolved = $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", $resolution)
+            ->assertOk()->assertJsonPath('data.status', 'resolved')->assertJsonPath('data.version', 4);
+        $this->assertSupplierContract($resolved, 'post', '/{followup_id}/resolve', 'SupplierFollowup');
+        $this->asBrowserOfficer($actor, $resolveKey)->postJson("$register/$id/resolve", $resolution)
+            ->assertOk()->assertHeader('X-Action-Replayed', 'true')->assertExactJson($resolved->json());
+        $this->asBrowserOfficer($actor, (string) Str::uuid())->postJson("$register/$id/resolve", array_replace($resolution, [
+            'expected_version' => 4,
+        ]))->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $this->assertFalse($adj->refresh()->followups_json['supplier_pending']);
+        $this->assertSame('posted_pending_followup', $adj->status);
+        $this->assertSame(4, DomainNotificationOutbox::where('event_name', 'stage4.supplier-followup.changed.v1')->count());
     }
 
     public function test_supplier_followup_requires_a_live_funded_cancellation_commitment(): void
@@ -1706,6 +1759,129 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             }
         }
         $this->assertSame(1, $history->count());
+    }
+
+    public function test_supplier_followup_closes_funded_obligation_after_both_legs(): void
+    {
+        $actor = $this->seedOfficer($this->chapterId, ['PURCHASING', 'INVENTORY'], 'Purchaser');
+        $url = "/api/v1/chapters/{$this->chapterId}/supplier-followups";
+        foreach ([true, false] as $moneyFirst) {
+            $buyer = Buyer::create(['chapter_id' => $this->chapterId, 'name' => 'Funded buyer']);
+            $so = SalesOrder::create([
+                'chapter_id' => $this->chapterId, 'buyer_id' => $buyer->id, 'status' => 'canceled',
+                'blocks_so_closure' => true, 'financial_resolution_status' => 'pending_stage4_resolution',
+            ]);
+            $repf = Repf::create(['chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'status' => 'approved']);
+            $obligation = FinancialResolutionObligation::create([
+                'chapter_id' => $this->chapterId, 'so_id' => $so->id, 'kind' => 'funded_so_cancellation',
+                'amount_php' => '100.00', 'or_ids' => [], 'repf_id' => $repf->id, 'reason' => 'Canceled funded SO',
+                'created_at' => now('UTC'),
+            ]);
+            $this->settleSupplierClosureFixture($actor, $url, $so, $obligation, $repf, $moneyFirst);
+        }
+    }
+
+    private function settleSupplierClosureFixture(string $actor, string $url, SalesOrder $so, FinancialResolutionObligation $obligation, Repf $repf, bool $moneyFirst): void
+    {
+        $po = null;
+        if (DB::getDriverName() === 'mysql' && getenv('MYSQL_ROOT_PASSWORD') && $moneyFirst) {
+            $po = PurchaseOrder::create([
+                'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'repf_id' => $repf->id,
+                'status' => 'issued', 'supplier_selection_id' => (string) Str::uuid(), 'supplier' => [],
+                'delivery_location' => 'Stockroom', 'expected_delivery_date' => now('UTC')->toDateString(),
+                'payment_and_delivery_terms' => 'On delivery', 'total_amount_php' => '100.00',
+            ]);
+            $obligation->update(['po_id' => $po->id]);
+        }
+        $input = [
+            'kind' => 'funded_cancellation_commitment', 'adj_id' => null, 'quarantine_lot_id' => null,
+            'obligation_id' => $obligation->id, 'repf_id' => $repf->id, 'po_id' => $po?->id, 'reason' => 'Confirm cancellation',
+        ];
+        if ($po !== null) {
+            $results = $this->overlapSupplierWorkers($so, $actor, $url, $input, [(string) Str::uuid(), (string) Str::uuid()]);
+            $this->assertEqualsCanonicalizing([201, 409], array_column($results, 'status'), json_encode($results));
+            $this->assertSame('supplier_followup_pending', collect($results)->firstWhere('status', 409)['body']['error']['code']);
+            $id = collect($results)->firstWhere('status', 201)['body']['data']['id'];
+        } else {
+            $id = $this->asBrowserOfficer($actor, (string) Str::uuid())->postJson($url, $input)->assertCreated()->json('data.id');
+        }
+        $this->asBrowserOfficer($actor, (string) Str::uuid())->postJson("$url/$id/contact", [
+            'expected_version' => 1, 'status' => 'supplier_contacted', 'notes' => 'Called supplier',
+        ])->assertOk();
+        [, , $proof] = $this->storeReadyPaperEvidence($this->chapterId, $actor, 'supplier_followup_evidence', $id);
+        $resolve = [
+            'expected_version' => 2, 'disposition' => 'po_canceled', 'rm_id' => null,
+            'supplier_followup_evidence' => $proof, 'reason' => 'Supplier confirmed cancellation',
+        ];
+        $key = (string) Str::uuid();
+        $this->asBrowserOfficer($actor, $key)->postJson("$url/$id/resolve", $resolve)
+            ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
+        $repf->update(['status' => 'canceled']);
+        $this->finishSupplierClosureFixture($resolve, $actor, "$url/$id/resolve", $key, $so, $obligation, $moneyFirst, $po?->id);
+    }
+
+    private function finishSupplierClosureFixture(array $resolve, string $actor, string $url, string $key,
+        SalesOrder $so, FinancialResolutionObligation $obligation, bool $moneyFirst, ?string $poId): void
+    {
+        $financial = DB::table('financial_resolutions')->where('obligation_id', $obligation->id);
+        $financial->insert([
+            'id' => (string) Str::uuid(), 'chapter_id' => $so->chapter_id, 'obligation_id' => $obligation->id,
+            'status' => $moneyFirst ? 'executed' : 'approved_pending_execution',
+        ]);
+        $this->assertTrue($so->refresh()->blocks_so_closure);
+        if ($poId !== null) {
+            $results = $this->overlapSupplierWorkers($so, $actor, $url, $resolve, [$key, $key], $poId);
+            $this->assertSame([200, 200], array_column($results, 'status'), json_encode($results));
+            $this->assertEqualsCanonicalizing(['false', 'true'], array_column($results, 'replayed'));
+            $this->assertSame($results[0]['body'], $results[1]['body']);
+        } else {
+            $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve)->assertOk();
+        }
+        if (! $moneyFirst) {
+            $this->assertTrue($obligation->refresh()->blocks_so_closure);
+            DB::transaction(function () use ($so, $financial, $obligation, $actor): void {
+                $lockedSo = SalesOrder::whereKey($so->id)->lockForUpdate()->firstOrFail();
+                $closure = app(SupplierObligationClosureCoordinator::class);
+                $obligations = $closure->lockObligations($lockedSo);
+                $locked = $obligations[$obligation->id];
+                $closure->lockFinancialResolutions($lockedSo, $obligations);
+                $financial->update(['status' => 'executed']);
+                $settlements = $closure->lockFinancialResolutions($lockedSo, $obligations);
+                $followups = SupplierFollowup::where('obligation_id', $locked->id)->orderBy('id')->lockForUpdate()->get();
+                $sources = $closure->lockCommitments($lockedSo->chapter_id, $obligations, $followups, null);
+                $closure->recalculate($lockedSo, $obligations, $settlements, $followups, $sources, $actor, now('UTC'));
+            });
+        }
+        $this->assertFalse($so->refresh()->blocks_so_closure);
+        $this->assertSame('none', $so->financial_resolution_status);
+        $this->assertSame('resolved', $obligation->refresh()->status);
+        $this->assertFalse($obligation->blocks_so_closure);
+        $this->assertSame($actor, $obligation->resolved_by);
+    }
+
+    private function overlapSupplierWorkers(SalesOrder $so, string $actor, string $path, array $body, array $keys, ?string $poId = null): array
+    {
+        $jobs = [];
+        foreach ($keys as $key) {
+            $jobs[] = $this->browserSessionFor($actor) + [
+                'origin' => $this->browserOrigin, 'path' => $path, 'body' => $body, 'action_key' => $key,
+                'evidence_root' => Storage::disk('evidence')->path(''),
+            ];
+        }
+        $mysql = config('database.connections.mysql');
+        $observer = new PDO("mysql:host={$mysql['host']};port={$mysql['port']}", 'root', getenv('MYSQL_ROOT_PASSWORD'));
+        $deadlocks = static fn () => $observer->query("SELECT count FROM information_schema.innodb_metrics WHERE name = 'lock_deadlocks'")->fetchColumn();
+        $before = $deadlocks();
+        [$results, $waiters] = $poId === null
+            ? $this->runOverlappingWorkers('SELECT id FROM sales_orders WHERE id = ? FOR UPDATE', [$so->id], $jobs)
+            : $this->runOverlappingWorkers('SELECT id FROM purchase_orders WHERE id = ? FOR UPDATE', [$poId], $jobs,
+                beforeUnlock: static function (\PDO $holder) use ($poId): void {
+                    $holder->prepare("UPDATE purchase_orders SET status = 'canceled' WHERE id = ?")->execute([$poId]);
+                });
+        $this->assertSame(2, $waiters);
+        $this->assertSame($before, $deadlocks());
+
+        return $results;
     }
 
     public function test_supplier_followup_resolved_receipt_requires_current_duties_and_evidence_read(): void

@@ -109,6 +109,16 @@ final class SupplierFollowupController
         return $workflow->mutate($request, $chapterId, $key, $input, $id);
     }
 
+    public function resolve(Request $request, string $chapterId, string $id, SupplierFollowupWorkflow $workflow): JsonResponse
+    {
+        if (! preg_match(AuthInput::UUID, $id)) {
+            throw OpeningDraftInput::malformed('Invalid supplier follow-up identifier.');
+        }
+        [$key, $input] = SupplierFollowupInput::resolve($request);
+
+        return $workflow->mutate($request, $chapterId, $key, $input, $id, resolve: true);
+    }
+
     private function find(string $chapterId, string $id): SupplierFollowup
     {
         $followup = SupplierFollowup::where('supplier_followups.chapter_id', $chapterId)->whereKey(OpeningDraftInput::requireUuid($id))->first();

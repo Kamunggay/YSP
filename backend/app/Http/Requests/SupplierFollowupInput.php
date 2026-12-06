@@ -10,6 +10,25 @@ use stdClass;
 
 final class SupplierFollowupInput
 {
+    public static function resolve(Request $request): array
+    {
+        return OpeningDraftInput::parseWrite($request, static function (stdClass $raw, array &$errors): array {
+            $rules = [
+                'expected_version' => ['required', 'integer:strict', 'between:1,2147483647'],
+                'disposition' => ['required', Rule::in([
+                    'po_canceled', 'po_closed_short', 'supplier_replacement_received',
+                    'reallocated_to_chapter_stock', 'supplier_credit_received', 'approved_write_off',
+                ])],
+                'rm_id' => ['present', 'nullable', 'string', 'regex:'.AuthInput::UUID],
+                'supplier_followup_evidence' => ['required', 'array:evidence_id,version_id,attachments'],
+                'reason' => ['required', 'string', 'max:500', 'regex:/\S/u'],
+            ];
+            QuotationInput::checkEvidenceBinding($raw->supplier_followup_evidence ?? null, '/supplier_followup_evidence', $rules, $errors);
+
+            return QuotationInput::finishValidation($raw, $rules, $errors);
+        });
+    }
+
     public static function write(Request $request, bool $create): array
     {
         return OpeningDraftInput::parseWrite($request, static function (stdClass $raw, array &$errors) use ($create): array {

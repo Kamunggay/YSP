@@ -545,6 +545,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/booths/{booth_id}/close', [BoothCloseoutController::class, 'close'])->name('closeBooth')->middleware('stage-one.action:booths.close');
     Route::post('/supplier-followups', [SupplierFollowupController::class, 'store'])->name('createSupplierFollowup')->middleware('stage-one.action:supplier_followups.manage');
     Route::post('/supplier-followups/{followup_id}/contact', [SupplierFollowupController::class, 'contact'])->name('recordSupplierFollowupContact')->middleware('stage-one.action:supplier_followups.manage');
+    Route::post('/supplier-followups/{followup_id}/resolve', [SupplierFollowupController::class, 'resolve'])->name('resolveSupplierFollowup')->middleware('stage-one.action:supplier_followups.resolve');
     Route::post('/adjs', [AdjController::class, 'store'])->name('createAdj')->middleware('stage-one.action:adjs.manage');
     Route::put('/adjs/{adj_id}', [AdjController::class, 'replace'])->name('replaceAdj')->middleware('stage-one.action:adjs.manage');
     Route::post('/adjs/{adj_id}/submit', [AdjController::class, 'submit'])->name('submitAdj')->middleware('stage-one.action:adjs.manage');

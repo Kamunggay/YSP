@@ -228,6 +228,7 @@ class CombinedBackendMergeVerificationTest extends TestCase
         'GET /api/v1/chapters/{}/supplier-followups/{}/history',
         'POST /api/v1/chapters/{}/supplier-followups',
         'POST /api/v1/chapters/{}/supplier-followups/{}/contact',
+        'POST /api/v1/chapters/{}/supplier-followups/{}/resolve',
         'GET /api/v1/chapters/{}/adjs',
         'GET /api/v1/chapters/{}/adjs/{}',
         'GET /api/v1/chapters/{}/adjs/{}/history',
