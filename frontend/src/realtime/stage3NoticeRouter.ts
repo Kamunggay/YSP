@@ -181,6 +181,11 @@ const CROSS_STAGE_DOMAINS: Record<string, Stage3RefreshDomain[]> = {
   ],
   'stage2.receiving-discrepancy.changed.v1': ['sales_orders', 'stock', 'alerts', 'reports'],
   'stage2.receiving-hold.changed.v1': ['sales_orders', 'stock', 'alerts', 'reports'],
+  'stage4.booth.changed.v1': ['alerts', 'reports'],
+  'stage4.booth-sale.changed.v1': ['alerts', 'reports'],
+  'stage4.adj.changed.v1': ['stock', 'alerts', 'reports'],
+  'stage4.financial-resolution.changed.v1': ['sales_orders', 'payments', 'finance_summary', 'alerts', 'reports'],
+  'stage4.supplier-followup.changed.v1': ['sales_orders', 'purchase_order', 'finance_summary', 'alerts', 'reports'],
 };
 
 function isPositiveInt32(value: unknown): value is number {

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { actionBlockReason, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiGetText, apiMutate, buildQuery, ContractApiError, formatManilaTime, newActionKey } from '../api/client.ts';
-import type { ChapterAccessSnapshot } from '../api/types.ts';
+import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { readAuthorizedPages } from '../api/pagination.ts';
 import { SearchableRecordPicker } from '../components/SearchableRecordPicker.tsx';
 import { useSelectionGuard } from '../state/useSelectionGuard.ts';
@@ -34,6 +34,8 @@ interface Rf extends Versions {
   id: string;
   reference: string;
   status: string;
+  purpose?: string | null;
+  booth_id?: string | null;
   justification: string;
   requesting_unit_id: string | null;
   progress_version: number;
@@ -172,6 +174,7 @@ interface ActualIssueWorkspaceProps {
   chapterAccess: ChapterAccessSnapshot | null;
   initialRfId?: string | null;
   initialRfLineId?: string | null;
+  onNavigateTab?: (tab: WorkspaceTab, opts?: { boothId?: string }) => void;
   onBackToDashboard?: () => void;
 }
 
@@ -230,6 +233,7 @@ export function ActualIssueWorkspace({
   chapterAccess,
   initialRfId = null,
   initialRfLineId = null,
+  onNavigateTab,
   onBackToDashboard,
 }: ActualIssueWorkspaceProps) {
   const [viewTab, setViewTab] = useState<'workflow' | 'inspect' | 'status'>('workflow');
@@ -285,9 +289,15 @@ export function ActualIssueWorkspace({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [replayed, setReplayed] = useState(false);
 
-  const opBlockReason = actionBlockReason(chapterAccess, ...ISSUE_REQUIRED_ACTIONS[opKind]);
-
   const rf = workflow?.rf.id === rfId ? workflow.rf : undefined;
+  const isBoothCheckoutRf = rf?.purpose === 'booth_checkout';
+  const boothIssueBlockReason =
+    isBoothCheckoutRf && opKind !== 'reconcile'
+      ? 'Booth checkout requisitions must be prepared, signed, and posted in Booth Setup & Checkout (generic Actual Issue handover actions are disabled for booth_checkout RFs).'
+      : null;
+  const opBlockReason =
+    boothIssueBlockReason ?? actionBlockReason(chapterAccess, ...ISSUE_REQUIRED_ACTIONS[opKind]);
+
   const issues = rf ? workflow?.issues ?? [] : [];
   const reservations = rf ? workflow?.reservations ?? [] : [];
   const selectedIssue = rf && issueDetail?.rf_id === rf.id && issueDetail.id === issueId ? issueDetail : undefined;
@@ -330,7 +340,7 @@ export function ActualIssueWorkspace({
     void readAuthorizedPages<Rf>(base + '/internal-rfs', () => active)
       .then((rows) => {
         if (!active) return;
-        const approved = rows.filter((row) => row.status === 'approved' || row.status === 'closed');
+        const approved = rows.filter((row) => row.status === 'approved');
         setRfs(approved);
         revalidateRf(approved);
       })
@@ -796,6 +806,30 @@ export function ActualIssueWorkspace({
             replayed={replayed}
             onDismiss={() => setStatusMessage(null)}
           />
+          {rf?.purpose === 'booth_checkout' && (
+            <div className="p02-callout" role="note">
+              <div className="p03-card-header-row">
+                <div>
+                  <strong>Connector E — Booth Checkout Route:</strong>{' '}
+                  This requisition is tagged for booth checkout. After stock reservation, continue in{' '}
+                  <strong>S-14 Booth Setup &amp; Checkouts</strong> rather than regular internal issue handover.
+                </div>
+                {onNavigateTab && (
+                  <button
+                    type="button"
+                    className="btn-batcave-secondary p03-shrink-btn"
+                    onClick={() =>
+                      onNavigateTab('booth_setup_checkout', {
+                        boothId: rf.booth_id ?? undefined,
+                      })
+                    }
+                  >
+                    Open Booth Setup &amp; Checkouts →
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </section>
 
         {viewTab === 'workflow' && (

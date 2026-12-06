@@ -40,6 +40,7 @@ export interface CandidateLocation {
   id: string;
   code?: string;
   name: string;
+  kind?: 'stockroom' | 'quarantine' | 'booth' | string;
   location_type?: string;
   is_active?: boolean;
 }

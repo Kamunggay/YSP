@@ -25,6 +25,7 @@ export class Stage1ReverbClient {
   private reconnectTimer: number | null = null;
   private intentionalClose = false;
   private subscribedChannels = new Set<string>();
+  private reconnecting = false;
 
   private readonly onStatus: (status: RealtimeStatus, detail?: string) => void;
   private readonly onNotice: (notice: Stage1EventNotice) => void;
@@ -98,6 +99,10 @@ export class Stage1ReverbClient {
 
         if (frame.event === 'pusher_internal:subscription_succeeded') {
           this.onStatus('connected', frame.channel);
+          if (this.reconnecting) {
+            this.reconnecting = false;
+            this.onResyncNeeded();
+          }
           return;
         }
 
@@ -126,6 +131,7 @@ export class Stage1ReverbClient {
         }
         this.socketId = null;
         this.subscribedChannels.clear();
+        this.reconnecting = true;
         this.onStatus('stale_reconnect', 'WebSocket closed; refreshing HTTP state before retry.');
         this.onResyncNeeded();
         if (this.reconnectTimer !== null) {
@@ -151,6 +157,7 @@ export class Stage1ReverbClient {
   disconnect(): void {
     this.generation += 1;
     this.intentionalClose = true;
+    this.reconnecting = false;
     this.userId = null;
     this.chapterId = null;
     this.noticeTracker.clear();

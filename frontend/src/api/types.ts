@@ -20,7 +20,11 @@ export type WorkspaceTab =
   | 'stage2_alerts_reports'
   | 'sales_buyers_orders'
   | 'sales_finance_clocks'
-  | 'sales_customer_releases';
+  | 'sales_customer_releases'
+  | 'booth_setup_checkout'
+  | 'booth_pos_manual'
+  | 'booth_closeout_adj'
+  | 'stage4_alerts_reports';
 
 export interface FieldError {
   pointer: string;
@@ -39,6 +43,12 @@ export interface ApiErrorEnvelope {
   failed_intent_committed?: boolean;
   current?: unknown;
   setup_blockers?: SettingBlocker[];
+  closure_blockers?: Array<{
+    code: string;
+    resource_kind?: string;
+    resource_id: string;
+    message: string;
+  }>;
 }
 
 export type SessionState = 'continuation' | 'authenticated';

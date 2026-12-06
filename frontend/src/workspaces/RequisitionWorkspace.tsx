@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { actionBlockReason, unwrapMutationData } from '../api/access.ts';
+import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiMutate, buildQuery, formatManilaTime, newActionKey } from '../api/client.ts';
+import { listAllBoothCandidates, listAllStage4Events } from '../api/stage4Client.ts';
+import type {
+  BoothCandidate,
+  ChapterEventCandidate,
+  Stage4InternalRfRecord,
+} from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
+import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 
 interface RfLineRow {
@@ -12,21 +19,7 @@ interface RfLineRow {
   requested_quantity: string | null;
 }
 
-interface InternalRfRecord {
-  id: string;
-  reference: string | null;
-  status: string;
-  fulfillment_status: string;
-  version: number;
-  material_version: number;
-  progress_version: number;
-  purpose: string;
-  requesting_unit_id: string | null;
-  event_id: string | null;
-  needed_at: string | null;
-  justification: string | null;
-  lines?: RfLineRow[];
-}
+type InternalRfRecord = Stage4InternalRfRecord;
 
 interface CatalogueVariantOption {
   id: string;
@@ -70,6 +63,8 @@ export function RequisitionWorkspace({
   const approveReason = actionBlockReason(chapterAccess, 'rf.approve');
 
   function readSavedRfDraft(): {
+    rfPurpose?: 'internal_use' | 'booth_checkout';
+    boothId?: string;
     requestingUnitId?: string;
     eventId?: string;
     neededAt?: string;
@@ -83,6 +78,8 @@ export function RequisitionWorkspace({
     }
     try {
       return JSON.parse(saved.payloadJson) as {
+        rfPurpose?: 'internal_use' | 'booth_checkout';
+        boothId?: string;
         requestingUnitId?: string;
         eventId?: string;
         neededAt?: string;
@@ -106,7 +103,13 @@ export function RequisitionWorkspace({
 
   const [variants, setVariants] = useState<CatalogueVariantOption[]>([]);
   const [units, setUnits] = useState<CatalogueUnitOption[]>([]);
+  const [boothCandidates, setBoothCandidates] = useState<BoothCandidate[]>([]);
+  const [events, setEvents] = useState<ChapterEventCandidate[]>([]);
 
+  const [rfPurpose, setRfPurpose] = useState<'internal_use' | 'booth_checkout'>(
+    initialRf.rfPurpose ?? 'internal_use',
+  );
+  const [boothId, setBoothId] = useState(initialRf.boothId ?? '');
   const [requestingUnitId, setRequestingUnitId] = useState(initialRf.requestingUnitId ?? '');
   const [eventId, setEventId] = useState(initialRf.eventId ?? '');
   const [neededAt, setNeededAt] = useState(initialRf.neededAt ?? '');
@@ -168,11 +171,29 @@ export function RequisitionWorkspace({
       } catch {
         // user may have rf.draft without catalogue.read; manual UUID entry remains available
       }
+      if (isActionPermitted(chapterAccess, 'booths.read')) {
+        try {
+          const bRows = await listAllBoothCandidates(chapterId, { eligible_for: 'rf' });
+          if (active) {
+            setBoothCandidates(bRows);
+          }
+        } catch {
+          // ignore if booths policy blocked
+        }
+      }
+      try {
+        const evRows = await listAllStage4Events(chapterId);
+        if (active) {
+          setEvents(evRows);
+        }
+      } catch {
+        // fallback manual UUID input remains available when candidates.read is unpermitted
+      }
     })();
     return () => {
       active = false;
     };
-  }, [chapterId, refreshSignal]);
+  }, [chapterAccess, chapterId, refreshSignal]);
 
   function updateLine(idx: number, patch: Partial<RfLineRow>) {
     setLines((prev) =>
@@ -200,7 +221,7 @@ export function RequisitionWorkspace({
       label: selectedRf ? `RF ${selectedRf.reference ?? selectedRf.id}` : 'New Internal RF Draft',
       baseVersion: selectedRf?.version ?? null,
       pendingActionKey: null,
-      payloadJson: JSON.stringify({ requestingUnitId, eventId, neededAt, justification, lines, reason }),
+      payloadJson: JSON.stringify({ rfPurpose, boothId, requestingUnitId, eventId, neededAt, justification, lines, reason }),
     });
     setStatusMessage('Requisition changes saved as a temporary draft for this chapter during your current session.');
   }
@@ -211,6 +232,8 @@ export function RequisitionWorkspace({
       const res = await apiGet<InternalRfRecord>(`/api/v1/chapters/${chapterId}/internal-rfs/${id}`);
       const r = res.data;
       setSelectedRf(r);
+      setRfPurpose(r.purpose?.toLowerCase() === 'booth_checkout' ? 'booth_checkout' : 'internal_use');
+      setBoothId(r.booth_id ?? '');
       setRequestingUnitId(r.requesting_unit_id ?? '');
       setEventId(r.event_id ?? '');
       setNeededAt(r.needed_at ?? '');
@@ -218,7 +241,7 @@ export function RequisitionWorkspace({
       setLines(
         r.lines && r.lines.length > 0
           ? r.lines.map((l) => ({
-              line_id: l.line_id ?? null,
+              line_id: l.line_id ?? l.id ?? null,
               variant_id: l.variant_id ?? null,
               unit_id: l.unit_id ?? null,
               requested_quantity: l.requested_quantity ?? null,
@@ -266,6 +289,12 @@ export function RequisitionWorkspace({
   }
 
   async function submitDraftOrReplace(mode: 'create' | 'replace' | 'revise') {
+    if (rfPurpose === 'booth_checkout' && (!boothId.trim() || !eventId.trim())) {
+      setError(
+        new Error('Booth checkout requisitions require both an approved Target Booth and matching Chapter Event.'),
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
     setReplayed(false);
@@ -278,9 +307,10 @@ export function RequisitionWorkspace({
     }));
 
     const basePayload = {
-      purpose: 'internal_use',
+      purpose: rfPurpose,
       requesting_unit_id: requestingUnitId.trim() || null,
       event_id: eventId.trim() || null,
+      ...(rfPurpose === 'booth_checkout' && boothId.trim() ? { booth_id: boothId.trim() } : {}),
       needed_at: neededAt.trim() || null,
       justification: justification.trim() || null,
       lines: normalizedLines,
@@ -595,7 +625,7 @@ export function RequisitionWorkspace({
                           </button>
                         </div>
                         <div className="p03-history-meta">
-                          <span>Fulfillment: {r.fulfillment_status.replace(/_/g, ' ')}</span>
+                          <span>Fulfillment: {(r.fulfillment ?? r.fulfillment_status ?? 'open').replace(/_/g, ' ')}</span>
                           <span>Needed: {formatManilaTime(r.needed_at)}</span>
                         </div>
                       </article>
@@ -633,6 +663,52 @@ export function RequisitionWorkspace({
                 </div>
 
                 <div className="form-stack">
+                  <div className="p03-two-col">
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="rf-purpose">
+                        Requisition Purpose
+                      </label>
+                      <select
+                        id="rf-purpose"
+                        className="form-control"
+                        value={rfPurpose}
+                        onChange={(e) => {
+                          const next = e.target.value as 'internal_use' | 'booth_checkout';
+                          setRfPurpose(next);
+                          if (next === 'internal_use') {
+                            setBoothId('');
+                          }
+                        }}
+                      >
+                        <option value="internal_use">Internal Chapter Use (IS/AR)</option>
+                        <option value="booth_checkout">Event Booth Custody Checkout</option>
+                      </select>
+                    </div>
+                    {rfPurpose === 'booth_checkout' && (
+                      <SearchableRecordPicker
+                        id="rf-target-booth"
+                        label="Target Booth (required for booth checkout)"
+                        options={boothCandidates.map((b) => ({
+                          id: b.id,
+                          primaryLabel: `${b.name} (${b.reference ?? 'Draft'})`,
+                          secondaryLabel: `${b.status} · v${b.version}`,
+                          searchText: `${b.name} ${b.reference ?? ''}`,
+                          meta: b,
+                        }))}
+                        valueId={boothId}
+                        onSelect={(opt) => {
+                          const nextId = opt?.id ?? '';
+                          setBoothId(nextId);
+                          const matched = boothCandidates.find((b) => b.id === nextId);
+                          if (matched) {
+                            setEventId(matched.event_id);
+                          }
+                        }}
+                        placeholder="Search approved RF-eligible booth"
+                      />
+                    )}
+                  </div>
+
                   <div className="form-group">
                     <label className="form-label" htmlFor="rf-unit">
                       Requesting Unit (optional for draft)
@@ -646,17 +722,43 @@ export function RequisitionWorkspace({
                   </div>
 
                   <div className="p03-two-col">
-                    <div className="form-group">
-                      <label className="form-label" htmlFor="rf-event">
-                        Event Reference (optional)
-                      </label>
-                      <input
+                    {events.length > 0 ? (
+                      <SearchableRecordPicker
                         id="rf-event"
-                        className="form-control"
-                        value={eventId}
-                        onChange={(e) => setEventId(e.target.value)}
+                        label={
+                          rfPurpose === 'booth_checkout'
+                            ? 'Chapter Event (required for booth checkout)'
+                            : 'Chapter Event (optional)'
+                        }
+                        options={events.map((ev) => ({
+                          id: ev.event_id,
+                          primaryLabel: `${ev.code} — ${ev.name}`,
+                          secondaryLabel: ev.starts_at ? `${ev.status} · ${formatManilaTime(ev.starts_at)}` : ev.status,
+                          badge: ev.status,
+                          badgeTone: ev.status === 'active' ? 'ready' : 'neutral',
+                          searchText: `${ev.code} ${ev.name} ${ev.event_id}`,
+                          meta: ev,
+                        }))}
+                        valueId={eventId}
+                        onSelect={(opt) => setEventId(opt?.id ?? '')}
+                        placeholder="Select planned/active chapter event"
                       />
-                    </div>
+                    ) : (
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="rf-event">
+                          {rfPurpose === 'booth_checkout'
+                            ? 'Chapter Event UUID (required for booth checkout)'
+                            : 'Event Reference (optional)'}
+                        </label>
+                        <input
+                          id="rf-event"
+                          className="form-control"
+                          required={rfPurpose === 'booth_checkout'}
+                          value={eventId}
+                          onChange={(e) => setEventId(e.target.value)}
+                        />
+                      </div>
+                    )}
                     <div className="form-group">
                       <label className="form-label" htmlFor="rf-needed">
                         Date &amp; Time Needed

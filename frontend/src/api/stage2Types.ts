@@ -31,6 +31,20 @@ export type Stage2EvidencePurpose =
   | 'receiving_discrepancy'
   | 'missing_source_hold';
 
+export type Stage4EvidencePurpose =
+  | 'booth_checkout_acknowledgment'
+  | 'booth_return_acknowledgment'
+  | 'adj_replacement_acknowledgment'
+  | 'booth_manual_or'
+  | 'booth_count_sheet'
+  | 'booth_remittance_proof'
+  | 'adj_claim_evidence'
+  | 'adj_inspection_evidence'
+  | 'adj_variance_count_sheet'
+  | 'adj_quarantine_disposition'
+  | 'refund_execution_proof'
+  | 'supplier_followup_evidence';
+
 export type AllEvidencePurpose =
   | 'opening_receipt'
   | 'hold_clearance'
@@ -39,7 +53,8 @@ export type AllEvidencePurpose =
   | 'payment_submission_proof'
   | 'payment_verification_proof'
   | 'customer_dr_acknowledgment'
-  | 'so_buyer_acceptance_evidence';
+  | 'so_buyer_acceptance_evidence'
+  | Stage4EvidencePurpose;
 
 export interface Stage2EvidenceTarget {
   purpose: AllEvidencePurpose;
@@ -1125,7 +1140,16 @@ export type OfficerAlertType =
   | 'so_reservation_expired_notify_buyer'
   | 'so_backorder_funding_lapsed'
   | 'so_pickup_overdue'
-  | 'so_financial_resolution_pending';
+  | 'so_financial_resolution_pending'
+  | 'booth_pending_approval'
+  | 'booth_manual_or_reconciliation_pending'
+  | 'booth_open_variance_or_damage'
+  | 'booth_remittance_discrepancy'
+  | 'adj_pending_inspection_or_recount'
+  | 'adj_pending_approval'
+  | 'adj_variance_pending_second_approval'
+  | 'refund_approved_pending_execution'
+  | 'supplier_followup_pending';
 
 export type OfficerAlertSeverity = 'critical' | 'warning' | 'info';
 
@@ -1144,7 +1168,11 @@ export interface OfficerAlert {
     | 'sales_order'
     | 'sales_order_line'
     | 'payment'
-    | 'financial_resolution_obligation';
+    | 'financial_resolution_obligation'
+    | 'booth'
+    | 'adj'
+    | 'financial_resolution'
+    | 'supplier_followup';
   record_id: string;
   record_reference: string | null;
   responsible_duty: Stage2Duty;

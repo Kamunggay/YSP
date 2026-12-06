@@ -108,7 +108,52 @@ const ACTION_LABELS: Record<string, string> = {
   'customer_releases.post': 'Posting covered customer releases',
   'customer_releases.reconcile': 'Recording post-handover release reconciliation findings',
   'customer_release_operations.read': 'Recovering committed customer release operation receipts',
-  'reports.finance.read': 'Viewing Track 1 finance reconciliation reports',
+  'reports.finance.read': 'Viewing Track 1 & booth finance reconciliation reports',
+  // Stage 4 action keys (contracts/stage4/openapi.yaml x-stage4-action-duties)
+  'booths.read': 'Viewing booth events, pricing & closure blockers',
+  'booths.manage': 'Creating, editing, submitting & canceling booth events',
+  'booths.approve_operational': 'Recording Chapter Head operational approval for booths',
+  'booths.approve_financial': 'Recording Finance approval for booth budgets & float',
+  'booths.close': 'Closing reconciled booth events',
+  'booth_operations.read': 'Recovering committed booth operation receipts',
+  'booth_checkouts.read': 'Viewing signed booth checkouts',
+  'booth_checkouts.prepare': 'Preparing or canceling booth checkout batches',
+  'booth_checkouts.acknowledge': 'Matching signed booth checkout acknowledgments',
+  'booth_checkouts.post': 'Posting signed booth custody checkouts',
+  'booth_sales.read': 'Viewing booth eligible stock & recorded sales',
+  'booth_sales.record': 'Recording immediate paid booth sales & issuing ORs',
+  'booth_manual_or.read': 'Viewing allocated manual OR booklets & slip status',
+  'booth_manual_or.allocate': 'Allocating manual OR receipt number ranges',
+  'booth_manual_or.manage': 'Voiding spoiled manual OR slips with evidence',
+  'booth_manual_or.reconcile': 'Reconciling unused manual OR tails & missing slips',
+  'booth_manual_or.record_sale': 'Entering delayed manual outage booth sales',
+  'booth_counts.read': 'Viewing independent booth closing counts',
+  'booth_counts.record': 'Recording independent booth closing counts',
+  'booth_returns.read': 'Viewing usable booth-to-stockroom return batches',
+  'booth_returns.prepare': 'Preparing or canceling usable booth return batches',
+  'booth_returns.acknowledge': 'Matching signed usable booth return acknowledgments',
+  'booth_returns.post': 'Posting verified usable booth-to-stockroom returns',
+  'booth_remittances.read': 'Viewing booth float movements & cash/GCash remittances',
+  'booth_remittances.manage': 'Recording verified booth float movements & remittances',
+  'booth_remittances.independent_verify': 'Independently verifying booth remittances',
+  'booth_remittances.review': 'Recording independent booth closeout reviews',
+  'reports.booths.read': 'Viewing booth reconciliation reports',
+  'adjs.read': 'Viewing stock adjustment & return slips (ADJ)',
+  'adjs.manage': 'Drafting, submitting, revising & canceling ADJ slips',
+  'adjs.inspect': 'Recording pre-approval claim inspections on returned stock',
+  'adjs.recount': 'Recording independent recounts on variance or damage ADJs',
+  'adjs.approve': 'Approving, returning or rejecting ADJ slips',
+  'adjs.post': 'Posting approved ADJ stock or variance movements',
+  'adjs.handover': 'Preparing, signing & posting ADJ replacement handovers',
+  'adjs.dispose_quarantine': 'Recording authorized quarantine stock dispositions',
+  'adj_operations.read': 'Recovering committed ADJ operation receipts',
+  'financial_resolutions.read': 'Viewing financial resolutions & open obligations',
+  'financial_resolutions.manage': 'Preparing financial resolution proposals',
+  'financial_resolutions.approve': 'Independently approving or rejecting financial resolutions',
+  'financial_resolutions.execute': 'Executing refunds, credit reapplications & extra collections',
+  'supplier_followups.read': 'Viewing supplier follow-ups on defective claims & cancellations',
+  'supplier_followups.manage': 'Opening & recording supplier contact updates',
+  'supplier_followups.resolve': 'Resolving supplier follow-ups against Stage 2 outcomes',
 };
 
 const DUTY_LABELS: Record<string, string> = {
@@ -168,10 +213,15 @@ export function formatSettingKey(key: string): string {
     .replace(/\bda_authorization\b/g, 'donation authorization policy')
     .replace(/\bso_sales_policy\b/g, 'sales order discount and terms policy')
     .replace(/\bpayment_accounts\b/g, 'approved chapter payment accounts policy')
+    .replace(/\bbooth_policy\b/g, 'booth trading, float, and manual OR policy')
+    .replace(/\badj_operational_policy\b/g, 'ADJ return window and approval policy')
+    .replace(/\badj_financial_policy\b/g, 'ADJ booth cash and refund execution policy')
     .replace(/_/g, ' ')
     .replace(/\brepf\b/gi, 'replenishment form')
     .replace(/\bpo\b/gi, 'purchase order')
     .replace(/\bda\b/gi, 'donation acknowledgment')
+    .replace(/\brfnd\b/gi, 'refund execution receipt series')
+    .replace(/\badj\b/g, 'stock adjustment slip')
     .replace(/\brf\b/gi, 'requisition')
     .replace(/\bipc\b/gi, 'opening count')
     .replace(/\brm\b/gi, 'receiving report')

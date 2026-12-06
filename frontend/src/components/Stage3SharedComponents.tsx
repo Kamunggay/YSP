@@ -12,7 +12,10 @@ import type {
   SoStockReservation,
   Stage3ConflictPayload,
 } from '../api/stage3Types.ts';
-import type { Stage2EvidenceByteBinding } from '../api/stage2Types.ts';
+import type {
+  AllEvidencePurpose,
+  Stage2EvidenceByteBinding,
+} from '../api/stage2Types.ts';
 import { stage2EvidenceStore } from '../state/stage2EvidenceStore.ts';
 
 function formatRemainingDuration(remainingMs: number | null): string {
@@ -388,12 +391,14 @@ export function CustomerDrSignaturePad({
   chapterId,
   releaseId,
   recordLabel,
+  purpose = 'customer_dr_acknowledgment',
   disabled = false,
   onUploaded,
 }: {
   chapterId: string;
   releaseId: string;
   recordLabel: string;
+  purpose?: AllEvidencePurpose;
   disabled?: boolean;
   onUploaded: (result: CustomerDrCanvasUploadResult) => void;
 }) {
@@ -542,9 +547,9 @@ export function CustomerDrSignaturePad({
         throw new Error('Could not export signature PNG.');
       }
       const fd = new FormData();
-      fd.append('purpose', 'customer_dr_acknowledgment');
+      fd.append('purpose', purpose);
       fd.append('record_id', releaseId);
-      fd.append('attachments', blob, `dr-signature-${releaseId.slice(0, 8)}.png`);
+      fd.append('attachments', blob, `signature-${releaseId.slice(0, 8)}.png`);
 
       const { result } = await apiMutate<{
         evidence_id: string;
@@ -563,7 +568,7 @@ export function CustomerDrSignaturePad({
       };
       stage2EvidenceStore.record({
         chapterId,
-        purpose: 'customer_dr_acknowledgment',
+        purpose,
         recordId: releaseId,
         label: `${recordLabel} — Canvas Signature (PNG)`,
         version: result.data.version ?? 1,
