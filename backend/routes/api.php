@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\ActualIssueController;
 use App\Http\Controllers\BackorderCostController;
+use App\Http\Controllers\BoothController;
 use App\Http\Controllers\BoothOperationController;
 use App\Http\Controllers\BrowserSessionController;
 use App\Http\Controllers\BuyerController;
@@ -445,6 +446,13 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
 
     Route::get('/booth-operations/by-key', [BoothOperationController::class, 'byKey'])->middleware('stage-one.action:booth_operations.read');
     Route::get('/booth-operations/{operation_id}', [BoothOperationController::class, 'show'])->middleware('stage-one.action:booth_operations.read');
+    Route::get('/candidates/booths', [BoothController::class, 'candidates'])->middleware('stage-one.action:booths.read');
+    Route::get('/booths', [BoothController::class, 'index'])->middleware('stage-one.action:booths.read');
+    Route::get('/booths/{booth_id}', [BoothController::class, 'show'])->middleware('stage-one.action:booths.read');
+    Route::get('/booths/{booth_id}/history', [BoothController::class, 'history'])->middleware('stage-one.action:booths.read');
+    Route::get('/booths/{booth_id}/related', [BoothController::class, 'related'])->middleware('stage-one.action:booths.read');
+    Route::get('/booths/{booth_id}/print', [BoothController::class, 'print'])->middleware('stage-one.action:booths.read');
+    Route::get('/booths/{booth_id}/float-movements', [BoothController::class, 'listFloatMovements'])->middleware('stage-one.action:booth_remittances.read');
 });
 
 // The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
@@ -473,4 +481,14 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/customer-releases/{release_id}/acknowledgments', [CustomerReleaseController::class, 'acknowledge'])->name('matchCustomerReleaseAcknowledgment')->middleware('stage-one.action:customer_releases.acknowledge');
     Route::post('/customer-releases/{release_id}/post', [CustomerReleaseController::class, 'post'])->name('postCustomerRelease')->middleware('stage-one.action:customer_releases.post');
     Route::post('/customer-releases/{release_id}/reconciliations', [CustomerReleaseController::class, 'recordReconciliation'])->name('recordCustomerReleaseReconciliation')->middleware('stage-one.action:customer_releases.reconcile');
+
+    Route::post('/booths', [BoothController::class, 'store'])->name('createBooth')->middleware('stage-one.action:booths.manage');
+    Route::put('/booths/{booth_id}', [BoothController::class, 'update'])->name('replaceBooth')->middleware('stage-one.action:booths.manage');
+    Route::post('/booths/{booth_id}/submit', [BoothController::class, 'submit'])->name('submitBooth')->middleware('stage-one.action:booths.manage');
+    Route::post('/booths/{booth_id}/approve-operational', [BoothController::class, 'approveOperational'])->name('approveBoothOperational')->middleware('stage-one.action:booths.approve_operational');
+    Route::post('/booths/{booth_id}/approve-financial', [BoothController::class, 'approveFinancial'])->name('approveBoothFinancial')->middleware('stage-one.action:booths.approve_financial');
+    Route::post('/booths/{booth_id}/return', [BoothController::class, 'returnForRevision'])->name('returnBoothForRevision')->middleware('stage-one.action:booths.approve_operational');
+    Route::post('/booths/{booth_id}/revise', [BoothController::class, 'revise'])->name('reviseBooth')->middleware('stage-one.action:booths.manage');
+    Route::post('/booths/{booth_id}/cancel', [BoothController::class, 'cancel'])->name('cancelBooth')->middleware('stage-one.action:booths.manage');
+    Route::post('/booths/{booth_id}/float-movements', [BoothController::class, 'recordFloatMovement'])->name('recordBoothFloatMovement')->middleware('stage-one.action:booth_remittances.manage');
 });
