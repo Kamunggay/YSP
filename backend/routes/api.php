@@ -5,6 +5,7 @@ use App\Http\Controllers\AdjOperationController;
 use App\Http\Controllers\BackorderCostController;
 use App\Http\Controllers\BoothCheckoutController;
 use App\Http\Controllers\BoothController;
+use App\Http\Controllers\BoothCountController;
 use App\Http\Controllers\BoothOperationController;
 use App\Http\Controllers\BoothQueryController;
 use App\Http\Controllers\BoothSaleController;
@@ -467,6 +468,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/booths/{booth_id}/sales/{sale_id}', [BoothSaleController::class, 'show'])->middleware('stage-one.action:booth_sales.read');
     Route::get('/booths/{booth_id}/sales/{sale_id}/print', [BoothSaleController::class, 'print'])->middleware('stage-one.action:booth_sales.read');
     Route::get('/booths/{booth_id}/manual-or-books', [BoothSaleController::class, 'listManualOrBooks'])->middleware('stage-one.action:booth_manual_or.read');
+    Route::get('/booths/{booth_id}/counts', [BoothCountController::class, 'index'])->middleware('stage-one.action:booth_counts.read');
 });
 
 // The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
@@ -514,4 +516,5 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/booths/{booth_id}/manual-or-books/{book_id}/void-receipt', [BoothSaleController::class, 'voidManualOrReceipt'])->name('voidBoothManualOrReceipt')->middleware('stage-one.action:booth_manual_or.manage');
     Route::post('/booths/{booth_id}/manual-or-books/{book_id}/reconcile', [BoothSaleController::class, 'reconcileManualOrBook'])->name('reconcileBoothManualOrBook')->middleware('stage-one.action:booth_manual_or.reconcile');
     Route::post('/booths/{booth_id}/manual-sales', [BoothSaleController::class, 'storeManualSale'])->name('recordBoothManualSale')->middleware('stage-one.action:booth_manual_or.record_sale');
+    Route::post('/booths/{booth_id}/counts', [BoothCountController::class, 'store'])->name('recordBoothClosingCount')->middleware('stage-one.action:booth_counts.record');
 });

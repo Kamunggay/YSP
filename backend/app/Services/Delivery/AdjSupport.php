@@ -4,6 +4,14 @@ declare(strict_types=1);
 
 namespace App\Services\Delivery;
 
+use App\Models\Adj;
+use App\Models\AdjHistory;
+use App\Models\User;
+use App\Services\Authority\ChapterAuthority;
+use App\Services\Inventory\AdjAndFinanceHistoryReadService;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Str;
+
 final class AdjSupport
 {
     public const ACTIONS = [
@@ -18,4 +26,107 @@ final class AdjSupport
         'cancelAdj' => 'adjs.manage',
         'postAdj' => 'adjs.post',
     ];
+
+    public const VARIANCE_KINDS = ['booth_count_variance', 'booth_damage'];
+
+    /**
+     * @param  array<string, mixed>  $adjOperationalPolicy
+     * @return array<string, mixed>
+     */
+    public static function serializeAdj(
+        Adj $adj,
+        AdjAndFinanceHistoryReadService $historyRead,
+        ?ChapterAuthority $authority = null,
+        array $adjOperationalPolicy = [],
+    ): array {
+        $preparer = User::whereKey($adj->prepared_by)->first(['id', 'display_name']);
+        $approvals = $adj->approvals()->orderBy('approved_at')->orderBy('id')->get()->map(function ($app): array {
+            $actor = User::whereKey($app->actor_user_id)->first(['id', 'display_name']);
+
+            return [
+                'slot' => $app->slot,
+                'actor_user_id' => $app->actor_user_id,
+                'actor_display_name' => $actor?->display_name ?? 'Officer',
+                'duty' => $app->duty,
+                'material_version' => (int) $app->material_version,
+                'approved_at' => BoothSupport::formatUtc($app->approved_at),
+                'reason' => $app->reason,
+                'alternate_authorization_id' => $app->alternate_authorization_id,
+            ];
+        })->all();
+
+        $followups = is_array($adj->followups_json) ? $adj->followups_json : [];
+        $publicFollowups = [
+            'replacement_pending' => (bool) ($followups['replacement_pending'] ?? false),
+            'quarantine_pending' => (bool) ($followups['quarantine_pending'] ?? false),
+            'financial_pending' => (bool) ($followups['financial_pending'] ?? false),
+            'supplier_pending' => (bool) ($followups['supplier_pending'] ?? false),
+        ];
+
+        $adjArray = [
+            'adj_kind' => $adj->adj_kind,
+            'source' => $adj->source_json,
+            'booth_id' => $adj->booth_id,
+            'count_id' => $adj->booth_closing_count_id,
+            'material_version' => (int) $adj->material_version,
+            'prepared_by_id' => $adj->prepared_by,
+            'affected_custodian_user_ids' => array_values($adj->affected_custodian_user_ids_json ?? []),
+            'recount' => $adj->recount_json,
+        ];
+
+        $route = $historyRead->projectApprovalRoute($authority, $adjArray, $approvals, $adjOperationalPolicy);
+
+        return [
+            'adj_kind' => $adj->adj_kind,
+            'source' => [
+                'booth_id' => (string) ($adj->source_json['booth_id'] ?? $adj->booth_id),
+                'booth_closing_count_id' => (string) ($adj->source_json['booth_closing_count_id'] ?? $adj->booth_closing_count_id),
+            ],
+            'reason' => $adj->reason,
+            'lines' => array_values($adj->lines_json ?? []),
+            'id' => $adj->id,
+            'reference_number' => $adj->reference_number,
+            'status' => $adj->status,
+            'version' => (int) $adj->version,
+            'material_version' => (int) $adj->material_version,
+            'prepared_by' => [
+                'user_id' => $adj->prepared_by,
+                'display_name' => $preparer?->display_name ?? 'Officer',
+            ],
+            'affected_custodian_user_ids' => array_values($adj->affected_custodian_user_ids_json ?? []),
+            'approval_route' => $route,
+            'movement_ids' => array_values($adj->movement_ids_json ?? []),
+            'followups' => $publicFollowups,
+            'posted_at' => BoothSupport::formatUtc($adj->posted_at),
+            'updated_at' => BoothSupport::formatUtc($adj->updated_at),
+            'latest_reason' => $adj->latest_reason,
+            'recount' => $adj->recount_json,
+            'quarantine_dispositions' => [],
+        ];
+    }
+
+    public static function recordHistory(
+        Adj $adj,
+        string $operationName,
+        string $actorId,
+        CarbonInterface $at,
+        ?string $reason,
+        AdjAndFinanceHistoryReadService $historyRead,
+        ?ChapterAuthority $authority = null,
+        array $adjOperationalPolicy = [],
+    ): void {
+        AdjHistory::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $adj->chapter_id,
+            'adj_id' => $adj->id,
+            'operation_name' => $operationName,
+            'actor_user_id' => $actorId,
+            'occurred_at' => $at,
+            'reason' => $reason,
+            'version' => (int) $adj->version,
+            'material_version' => (int) $adj->material_version,
+            'status' => $adj->status,
+            'snapshot_json' => self::serializeAdj($adj, $historyRead, $authority, $adjOperationalPolicy),
+        ]);
+    }
 }

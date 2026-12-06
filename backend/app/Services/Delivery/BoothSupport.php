@@ -298,6 +298,76 @@ final class BoothSupport
         return self::requireChapterPolicy($chapterId, 'adj_operational_policy', 'CHAPTER_HEAD', 'AdjOperationalPolicyValue')['rules'];
     }
 
+    public static function findBooth(string $chapterId, string $boothId, bool $forUpdate = false): Booth
+    {
+        $query = Booth::where('chapter_id', $chapterId)->whereKey($boothId);
+        $booth = ($forUpdate ? $query->lockForUpdate() : $query->sharedLock())->first();
+        if (! $booth) {
+            throw new ContractException(404, 'resource_not_found', 'Booth not found.');
+        }
+
+        return $booth;
+    }
+
+    /** @return list<string> */
+    public static function historicalBoothActorIds(Booth $booth): array
+    {
+        $ids = array_filter([$booth->custodian_id, $booth->cashier_id]);
+        $histories = BoothHistory::where('booth_id', $booth->id)->orderBy('version')->get(['snapshot_json']);
+        foreach ($histories as $h) {
+            $setup = $h->snapshot_json['setup'] ?? [];
+            foreach (['custodian_id', 'cashier_id'] as $field) {
+                if (! empty($setup[$field]) && is_string($setup[$field])) {
+                    $ids[] = $setup[$field];
+                }
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    public static function parseStockQuantity(mixed $value, int $scale, string $pointer): string
+    {
+        if (! is_string($value) || preg_match('/\A(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\z/', $value) !== 1) {
+            throw self::validationError($pointer, 'invalid_format', "{$pointer} must be a valid non-negative stock quantity.");
+        }
+        $frac = explode('.', $value, 2)[1] ?? '';
+        if (strlen($frac) > $scale) {
+            throw self::validationError($pointer, 'invalid_format', "{$pointer} precision exceeds variant quantity_scale.");
+        }
+
+        return BcMath::format($value, $scale);
+    }
+
+    /** @return array<string, mixed> */
+    public static function validateEvidenceBytes(mixed $raw, string $pointer): array
+    {
+        if (! is_array($raw)) {
+            throw self::validationError($pointer, 'required', 'evidence is required.');
+        }
+        self::rejectUnexpectedFields($raw, ['evidence_id', 'version_id', 'attachments'], $pointer);
+        $evId = self::requireUuid($raw['evidence_id'] ?? null, "{$pointer}/evidence_id", 'evidence_id');
+        $verId = self::requireUuid($raw['version_id'] ?? null, "{$pointer}/version_id", 'version_id');
+        if (! is_array($raw['attachments'] ?? null) || ! array_is_list($raw['attachments']) || $raw['attachments'] === []) {
+            throw self::validationError("{$pointer}/attachments", 'required', 'attachments must be a non-empty list.');
+        }
+        $atts = [];
+        foreach ($raw['attachments'] as $i => $att) {
+            if (! is_array($att)) {
+                throw self::validationError("{$pointer}/attachments/{$i}", 'invalid_type', 'attachment must be an object.');
+            }
+            self::rejectUnexpectedFields($att, ['attachment_id', 'sha256'], "{$pointer}/attachments/{$i}");
+            $attId = self::requireUuid($att['attachment_id'] ?? null, "{$pointer}/attachments/{$i}/attachment_id", 'attachment_id');
+            $sha = $att['sha256'] ?? null;
+            if (! is_string($sha) || preg_match('/\A[a-f0-9]{64}\z/', $sha) !== 1) {
+                throw self::validationError("{$pointer}/attachments/{$i}/sha256", 'invalid_format', 'sha256 must be 64 lowercase hex characters.');
+            }
+            $atts[] = ['attachment_id' => $attId, 'sha256' => $sha];
+        }
+
+        return ['evidence_id' => $evId, 'version_id' => $verId, 'attachments' => $atts];
+    }
+
     public static function requireVariantPricePolicy(string $chapterId, string $variantId): ?array
     {
         $at = now();
