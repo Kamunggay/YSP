@@ -150,8 +150,10 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
     public function test_claim_sources_track1_vs_track2_separation_window_and_cumulative_cap(): void
     {
         $base = "/api/v1/chapters/{$this->chapterId}";
-        $t1 = $this->seedTrack1Source(qty: '2', unitPricePhp: '50.00', postedAt: now('UTC')->subDays(2));
-        $t2 = $this->seedTrack2Sale(qty: '2', unitPricePhp: '50.00', soldAt: now('UTC')->subDays(2));
+        $time = now('UTC')->subDays(2)->startOfSecond()->toImmutable();
+        $t1 = $this->seedTrack1Source(qty: '2', unitPricePhp: '50.00', postedAt: $time);
+        $t2 = $this->seedTrack2Sale(qty: '2', unitPricePhp: '50.00', soldAt: $time);
+        $latest = $this->seedTrack2Sale(qty: '2', unitPricePhp: '50.00', soldAt: $time->copy()->addHour());
         $expiredT2 = $this->seedTrack2Sale(qty: '1', unitPricePhp: '50.00', soldAt: now('UTC')->subDays(20));
 
         // Unsigned / unposted Customer DR must NEVER appear in claim candidates or createAdj.
@@ -179,6 +181,26 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $this->assertNull($t2Cand['customer_dr_reference']);
         $this->assertNull($candidates->firstWhere('customer_dr_id', $unsignedDr->id));
 
+        $candidatePath = "{$base}/candidates/claim-sources";
+        $tiedIds = [$t1['dr']->id, $t2['sale']->id];
+        sort($tiedIds);
+        $this->assertSame(
+            [$latest['sale']->id, ...$tiedIds],
+            $candidates->map(fn (array $row) => $row['customer_dr_id'] ?? $row['booth_sale_id'])->all(),
+        );
+        foreach (['tee-m', 'medium'] as $search) {
+            $this->asBrowserOfficer($this->salesOfficerId)->get("{$candidatePath}?q={$search}")
+                ->assertOk()->assertJsonCount(3, 'data');
+        }
+        $this->asBrowserOfficer($this->salesOfficerId)->get("{$candidatePath}?booth_id={$t2['booth']->id}")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.booth_sale_id', $t2['sale']->id);
+        $this->asBrowserOfficer($this->salesOfficerId)->get("{$candidatePath}?buyer_id={$t1['buyer']->id}")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.customer_dr_id', $t1['dr']->id);
+        foreach (['booth_id', 'buyer_id'] as $selector) {
+            $this->asBrowserOfficer($this->salesOfficerId)->get("{$candidatePath}?{$selector}=invalid")
+                ->assertBadRequest()->assertJsonPath('error.code', 'invalid_selector');
+        }
+
         // Reject unsigned/unposted DR claim.
         $ev1 = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t1['payment']->id, withInk: true);
         $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs", [
@@ -193,6 +215,34 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'lines' => [['source_line_id' => $t1['line_id'], 'claimed_quantity' => '1']],
             'claim_evidence' => $ev1,
         ])->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+
+        $claim = [
+            'adj_kind' => 'claim_return_refund',
+            'source' => [
+                'source_track' => 'track1',
+                'official_receipt_id' => $t1['payment']->id,
+                'customer_dr_id' => $t1['dr']->id,
+                'signed_customer_dr_evidence_id' => $t1['signed_dr_ev_id'],
+            ],
+            'reason' => 'Track 1 return.',
+            'lines' => [['source_line_id' => $t1['line_id'], 'claimed_quantity' => '2']],
+            'claim_evidence' => $ev1,
+        ];
+        $track1AdjId = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+            ->postJson("{$base}/adjs", $claim)->assertCreated()
+            ->assertJsonPath('data.buyer_balance_due_php', '0.00')
+            ->assertJsonPath('data.refundable_php', '0.00')
+            ->assertJsonPath('data.replacement_entitlement', [])->json('data.id');
+        $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+            ->postJson("{$base}/adjs", $claim)->assertConflict()->assertJsonPath('error.code', 'claim_quantity_exceeds_original');
+        $claim['lines'][] = ['source_line_id' => $t1['so_line']->id, 'claimed_quantity' => '1'];
+        $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())
+            ->postJson("{$base}/adjs", $claim)->assertUnprocessable();
+        $kinds = $this->asBrowserOfficer($this->headId)->get("{$base}/adjs/{$track1AdjId}/related")
+            ->assertOk()->json('data.*.kind');
+        $this->assertContains('official_receipt', $kinds);
+        $this->assertContains('customer_dr', $kinds);
+        $this->assertSame([], array_diff($kinds, ['official_receipt', 'customer_dr', 'evidence']));
 
         // Reject expired claim past return_window_days.
         $evExp = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $expiredT2['sale']->id, withInk: true);
@@ -311,9 +361,9 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 
         // Prepare, match (reject blank ink first), and post replacement handover.
         $recipientId = (string) Str::uuid();
-        $prep = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/prepare", [
+        $prepare = [
             'expected_version' => 5,
-            'recipient_id' => $recipientId,
+            'recipient_id' => (string) Str::uuid(),
             'lines' => [[
                 'source_line_id' => $t2['line']->id,
                 'variant_id' => $this->variantId,
@@ -323,7 +373,27 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
                 'quantity' => '1',
                 'unit_value_php' => '50.00',
             ]],
-        ])->assertOk();
+        ];
+        $preparePath = "{$base}/adjs/{$adjId}/replacement-handover/prepare";
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($preparePath, $prepare)
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $t2['sale']->update(['payment_json' => [...$t2['sale']->payment_json, 'buyer_id' => $recipientId]]);
+        $prepare['recipient_id'] = $recipientId;
+        $prepare['lines'][0]['offset_quantity'] = '5';
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($preparePath, $prepare)
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $prepare['lines'][0]['offset_quantity'] = '0';
+        $restriction = [
+            'state' => 'bounded', 'allowed_uses' => ['internal_use'],
+            'event_ids' => [], 'requesting_unit_ids' => [],
+            'effective_from' => null, 'effective_until' => null,
+            'interpretation_id' => null, 'source_condition_reference' => 'Donation for internal use.',
+        ];
+        $repLot->update(['restrictions_json' => $restriction]);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($preparePath, $prepare)
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $repLot->update(['restrictions_json' => null]);
+        $prep = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($preparePath, $prepare)->assertOk();
         $handoverId = $prep->json('data.replacement_handover.id');
         $snapshot = $prep->json('data.replacement_handover.snapshot');
 
@@ -350,13 +420,33 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         ])->assertOk();
         $ackId = $matched->json('data.replacement_handover.acknowledgment.acknowledgment_id');
 
-        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/post", [
-            'expected_version' => 7,
-            'handover_id' => $handoverId,
-            'acknowledgment_id' => $ackId,
-        ])->assertOk()
+        $postPath = "{$base}/adjs/{$adjId}/replacement-handover/post";
+        $post = ['expected_version' => 7, 'handover_id' => $handoverId, 'acknowledgment_id' => $ackId];
+        $segments = $repLot->segments;
+        $repLot->update(['segments' => [[
+            'basis_segment_id' => $repLot->basis_segment_id, 'offset_quantity' => '1', 'quantity' => '4',
+        ]]]);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($postPath, $post)
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $repLot->update(['segments' => [[
+            'basis_segment_id' => $repLot->basis_segment_id, 'offset_quantity' => '0', 'quantity' => '5',
+            'restrictions' => $restriction,
+        ]]]);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($postPath, $post)
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $repLot->update(['segments' => $segments]);
+
+        $buyerPayment = $t2['sale']->payment_json;
+        $t2['sale']->update(['payment_json' => array_diff_key($buyerPayment, ['buyer_id' => true])]);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($postPath, $post)
+            ->assertConflict()->assertJsonPath('error.code', 'invalid_transition');
+        $t2['sale']->update(['payment_json' => $buyerPayment]);
+        $boothEvents = DomainNotificationOutbox::where('event_name', 'stage4.booth.changed.v1')->where('resource_id', $t2['booth']->id);
+        $priorBoothEvents = $boothEvents->count();
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson($postPath, $post)->assertOk()
             ->assertJsonPath('data.status', 'resolved')
             ->assertJsonPath('data.followups.replacement_pending', false);
+        $this->assertSame($priorBoothEvents + 1, $boothEvents->count());
         $this->assertSame('4.000000', (string) $repLot->fresh()->quantity_on_hand);
     }
 
@@ -400,7 +490,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         // Hold blocks replacement prepare with 409 stock_held.
         $hold = StockHold::create(['id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'reason_code' => 'audit', 'reason' => 'Audit hold', 'status' => 'active', 'placed_by_user_id' => $this->inventoryId, 'placed_at' => now('UTC'), 'version' => 1, 'material_version' => 1]);
         StockHoldRange::create(['id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'hold_id' => $hold->id, 'lot_id' => $repLot->id, 'basis_segment_id' => $repLot->basis_segment_id, 'offset_quantity' => '0', 'quantity' => '3']);
-        $recipientId = (string) Str::uuid();
+        $recipientId = $t1['buyer']->id;
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/prepare", [
             'expected_version' => 5,
             'recipient_id' => $recipientId,
@@ -458,9 +548,13 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'expected_version' => 2, 'lines' => $recMat['lines'],
             'evidence' => ['snapshot' => ['target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $varAdjId], 'material_version' => 1, 'sha256' => CanonicalJson::sha256($recMat)], 'bytes' => $recEv],
         ])->assertOk();
-        $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Head approved.'])->assertOk();
-        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/approvals", ['expected_version' => 4, 'slot' => 'finance', 'reason' => 'Finance approved.'])->assertOk();
-        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/post", ['expected_version' => 5])->assertOk()->assertJsonPath('data.status', 'resolved');
+        $overlap = $this->seedUser('overlap@ysp.invalid', ['CHAPTER_HEAD', 'FINANCE']);
+        $this->asBrowserOfficer($overlap, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Head approved.'])->assertOk();
+        $this->asBrowserOfficer($overlap, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/approvals", ['expected_version' => 4, 'slot' => 'finance', 'reason' => 'Finance approved.'])
+            ->assertOk()->assertJsonPath('data.status', 'pending_approval');
+        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/approvals", ['expected_version' => 5, 'slot' => 'independent_co_approver', 'reason' => 'Independent approval.'])
+            ->assertOk()->assertJsonPath('data.status', 'approved');
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/post", ['expected_version' => 6])->assertOk()->assertJsonPath('data.status', 'resolved');
         $this->assertSame('4.000000', (string) $repLot->fresh()->quantity_on_hand); // 3 - 1 + 2 = 4
         $this->assertSame(1, (int) $ipc->fresh()->revision);
     }
@@ -599,7 +693,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $this->asBrowserOfficer($this->secondFinanceId, (string) Str::uuid())->postJson("{$base}/financial-resolutions/{$resId}/approve", ['expected_version' => 1])->assertOk();
 
         // Replacement handover blocked before additional payment execution.
-        $recipientId = (string) Str::uuid();
+        $recipientId = $t1['buyer']->id;
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/prepare", [
             'expected_version' => 7,
             'recipient_id' => $recipientId,

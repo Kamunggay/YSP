@@ -10,6 +10,7 @@ use App\Models\Booth;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Inventory\AdjAndFinanceHistoryReadService;
+use App\Services\Stage4\Stage4Value;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Str;
 
@@ -150,10 +151,10 @@ final class AdjSupport
                 'source' => $adj->source_json,
                 'claim_evidence' => $adj->claim_evidence_json,
                 'inspection' => $adj->inspection_json,
-                'buyer_balance_due_php' => $adj->buyer_balance_due_php !== null ? number_format((float) $adj->buyer_balance_due_php, 2, '.', '') : null,
-                'refundable_php' => $adj->refundable_php !== null ? number_format((float) $adj->refundable_php, 2, '.', '') : null,
+                'buyer_balance_due_php' => Stage4Value::php($adj->buyer_balance_due_php ?? '0.00'),
+                'refundable_php' => Stage4Value::php($adj->refundable_php ?? '0.00'),
                 'financial_resolution_id' => $adj->financial_resolution_id,
-                'replacement_entitlement' => $adj->replacement_entitlement_json,
+                'replacement_entitlement' => array_values($adj->replacement_entitlement_json ?? []),
                 'replacement_handover' => $serializedHandover,
             ];
         }

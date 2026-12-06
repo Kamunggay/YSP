@@ -34,7 +34,6 @@ use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Inventory\AdjAndFinanceHistoryReadService;
 use App\Services\Inventory\Participants\PrepareAdjInventoryParticipant;
-use App\Services\Inventory\StockEligibilityEvaluator;
 use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
@@ -60,7 +59,6 @@ final class AdjService
         private readonly PrepareAdjInventoryParticipant $inventory,
         private readonly AdjAndFinanceHistoryReadService $historyRead,
         private readonly DomainNotificationOutboxService $outbox,
-        private readonly StockEligibilityEvaluator $eligibility,
         private readonly StockViewQueryService $stockView,
         private readonly Stage4ClosureRecomputeService $closureRecompute,
     ) {}
@@ -857,18 +855,6 @@ final class AdjService
             $adj = $this->findAdj($authority, $adjUuid);
             $records = [];
 
-            if ($adj->booth_id !== null && $authority->allows('booths.read')) {
-                $boothRec = Booth::where('chapter_id', $chapterId)->whereKey($adj->booth_id)->sharedLock()->first();
-                if ($boothRec && $authority->canReadBooth($boothRec, 'booths.read')) {
-                    $records[] = [
-                        'kind' => 'booth',
-                        'id' => $boothRec->id,
-                        'reference_number' => $boothRec->reference,
-                        'label' => 'Booth',
-                    ];
-                }
-            }
-
             if ($adj->booth_closing_count_id !== null && $authority->allows('booth_counts.read')) {
                 $count = BoothCount::where('chapter_id', $chapterId)->whereKey($adj->booth_closing_count_id)->sharedLock()->first();
                 if ($count) {
@@ -887,7 +873,7 @@ final class AdjService
                     $pay = Payment::where('chapter_id', $chapterId)->whereKey($src['official_receipt_id'])->sharedLock()->first();
                     if ($pay) {
                         $records[] = [
-                            'kind' => 'payment',
+                            'kind' => 'official_receipt',
                             'id' => $pay->id,
                             'reference_number' => $pay->or_reference,
                             'label' => 'Original Official Receipt',
@@ -898,7 +884,7 @@ final class AdjService
                     $dr = CustomerRelease::where('chapter_id', $chapterId)->whereKey($src['customer_dr_id'])->sharedLock()->first();
                     if ($dr) {
                         $records[] = [
-                            'kind' => 'customer_release',
+                            'kind' => 'customer_dr',
                             'id' => $dr->id,
                             'reference_number' => $dr->dr_reference,
                             'label' => 'Original Customer DR',
@@ -1319,7 +1305,7 @@ final class AdjService
     public function claimSourceCandidates(Request $request, string $chapterId): JsonResponse
     {
         $authority = $request->attributes->get(ChapterAuthority::class);
-        $selectors = RepfInput::selectors($request, ['limit', 'cursor', 'q', 'source_track']);
+        $selectors = RepfInput::selectors($request, ['limit', 'cursor', 'q', 'source_track', 'booth_id', 'buyer_id']);
         $limit = BoothSupport::parseLimit($selectors['limit'] ?? null);
         $search = BoothSupport::parseSearch($selectors['q'] ?? null);
         $sourceTrack = $selectors['source_track'] ?? null;
@@ -1327,16 +1313,28 @@ final class AdjService
             throw new ContractException(400, 'invalid_selector', 'Invalid source_track selector.');
         }
 
-        return DB::transaction(function () use ($request, $authority, $chapterId, $selectors, $limit, $search, $sourceTrack): JsonResponse {
+        $filters = ['q' => $search, 'source_track' => $sourceTrack];
+        foreach (['booth_id', 'buyer_id'] as $key) {
+            $filters[$key] = null;
+            if (isset($selectors[$key])) {
+                try {
+                    $filters[$key] = OpeningDraftInput::requireUuid($selectors[$key], $key);
+                } catch (ContractException) {
+                    throw new ContractException(400, 'invalid_selector', "Invalid {$key} selector.");
+                }
+            }
+        }
+
+        return DB::transaction(function () use ($request, $authority, $chapterId, $selectors, $limit, $search, $sourceTrack, $filters): JsonResponse {
             $authority->lockPoliciesFor(['adjs.manage']);
             $policyRules = BoothSupport::requireAdjOperationalPolicy($chapterId);
+            $now = now('UTC');
             $windowDays = (int) ($policyRules['return_window_days'] ?? 0);
 
             $activeClaims = Adj::where('chapter_id', $chapterId)
                 ->whereIn('adj_kind', AdjSupport::CLAIM_KINDS)
                 ->whereNotIn('status', ['rejected', 'canceled'])
                 ->orderBy('id')
-                ->sharedLock()
                 ->get(['id', 'source_track', 'source_record_id', 'lines_json']);
 
             $claimedByKey = [];
@@ -1359,13 +1357,12 @@ final class AdjService
             $candidates = [];
             $maxVer = 1;
 
-            if ($sourceTrack === null || $sourceTrack === 'track1') {
+            if ($filters['booth_id'] === null && ($sourceTrack === null || $sourceTrack === 'track1')) {
                 $paymentsBySo = Payment::where('chapter_id', $chapterId)
                     ->where('status', 'verified')
                     ->whereNotNull('or_reference')
                     ->orderBy('verified_at')
                     ->orderBy('id')
-                    ->sharedLock()
                     ->get()
                     ->groupBy('so_id');
 
@@ -1374,17 +1371,18 @@ final class AdjService
                     ->whereNotNull('posted_at')
                     ->orderByDesc('posted_at')
                     ->orderByDesc('id')
-                    ->sharedLock()
                     ->get();
 
                 $movementsByRelease = $releases->isEmpty() ? collect() : CustomerReleaseMovement::where('chapter_id', $chapterId)
                     ->whereIn('release_id', $releases->pluck('id')->all())
                     ->orderBy('id')
-                    ->sharedLock()
                     ->get()
                     ->groupBy('release_id');
 
                 foreach ($releases as $dr) {
+                    if ($filters['buyer_id'] !== null && $filters['buyer_id'] !== ($dr->buyer_snapshot['id'] ?? null)) {
+                        continue;
+                    }
                     $signedEvidenceId = $dr->acknowledgment_json['bytes']['evidence_id'] ?? null;
                     /** @var Payment|null $or */
                     $or = $paymentsBySo->get($dr->so_id)?->first();
@@ -1396,6 +1394,9 @@ final class AdjService
                         ? $dr->posted_at->utc()
                         : CarbonImmutable::parse((string) $dr->posted_at)->utc();
                     $deadline = $soldAt->addDays($windowDays);
+                    if ($now->gt($deadline)) {
+                        continue;
+                    }
 
                     $lines = [];
                     $drMovements = $movementsByRelease->get($dr->id, collect());
@@ -1455,13 +1456,17 @@ final class AdjService
             if ($sourceTrack === null || $sourceTrack === 'track2') {
                 $sales = BoothSale::with('lines')
                     ->where('chapter_id', $chapterId)
+                    ->when($filters['booth_id'] !== null, fn ($query) => $query->where('booth_id', $filters['booth_id']))
                     ->whereNotNull('inventory_posting_id')
                     ->orderByDesc('original_sold_at')
                     ->orderByDesc('id')
-                    ->sharedLock()
                     ->get();
 
                 foreach ($sales as $sale) {
+                    $buyerId = $sale->payment_json['buyer_id'] ?? null;
+                    if ($filters['buyer_id'] !== null && $filters['buyer_id'] !== $buyerId) {
+                        continue;
+                    }
                     if (($sale->payment_json['verified'] ?? false) !== true) {
                         continue;
                     }
@@ -1473,6 +1478,9 @@ final class AdjService
                         ? $sale->original_sold_at->utc()
                         : CarbonImmutable::parse((string) $sale->original_sold_at)->utc();
                     $deadline = $soldAt->addDays($windowDays);
+                    if ($now->gt($deadline)) {
+                        continue;
+                    }
 
                     $lines = [];
                     foreach ($sale->lines as $sl) {
@@ -1498,7 +1506,7 @@ final class AdjService
                         'booth_sale_id' => $sale->id,
                         'receipt_reference' => (string) $sale->receipt_reference,
                         'customer_dr_reference' => null,
-                        'buyer_id' => null,
+                        'buyer_id' => $buyerId,
                         'buyer_label' => is_string($payerName) && trim($payerName) !== '' ? trim($payerName) : null,
                         'sold_or_handed_over_at' => BoothSupport::formatUtc($soldAt),
                         'claim_deadline_at' => BoothSupport::formatUtc($deadline),
@@ -1513,17 +1521,22 @@ final class AdjService
                         $cand['receipt_reference'] ?? '',
                         $cand['customer_dr_reference'] ?? '',
                         $cand['buyer_label'] ?? '',
+                        ...array_column($cand['lines'], 'variant_code'),
+                        ...array_column($cand['lines'], 'variant_label'),
                     ])));
 
                     return str_contains($hay, $search);
                 }));
             }
 
+            usort($candidates, static fn (array $a, array $b): int => strcmp($b['sold_or_handed_over_at'], $a['sold_or_handed_over_at'])
+                ?: strcmp($a['customer_dr_id'] ?? $a['booth_sale_id'], $b['customer_dr_id'] ?? $b['booth_sale_id']));
+
             return SnapshotPage::response(
                 $request,
                 $chapterId,
                 'adjs.claim_source_candidates',
-                ['q' => $search, 'source_track' => $sourceTrack],
+                $filters,
                 $limit,
                 $selectors['cursor'] ?? null,
                 $candidates,
@@ -1777,7 +1790,7 @@ final class AdjService
             $authority->requireAction('adjs.manage');
             $authority->lockPoliciesFor(['adjs.manage']);
 
-            [$adj, , $claimSource] = $this->lockClaimSourceAndAdj($authority, $adjUuid, 'adjs.manage');
+            [$adj, , $claimSource] = $this->lockClaimSourceAndAdj($authority, $adjUuid, 'adjs.manage', $srcSpec);
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);
             }
@@ -1793,8 +1806,8 @@ final class AdjService
                 throw BoothSupport::conflict('invalid_transition', 'ADJ kind and source track cannot change on replace.');
             }
 
-            $claimSource = $this->lockClaimSource($chapterId, $srcSpec);
-            if ($adj->source_record_id !== $claimSource['source_record_id']) {
+            if ($adj->source_record_id !== ($srcSpec['customer_dr_id'] ?? $srcSpec['booth_sale_id'])
+                || $adj->booth_id !== ($srcSpec['booth_id'] ?? null)) {
                 throw BoothSupport::conflict('invalid_transition', 'ADJ claim source record cannot change on replace.');
             }
 
@@ -1988,7 +2001,7 @@ final class AdjService
         throw BoothSupport::validationError('/source/source_track', 'invalid_format', 'source_track must be track1 or track2.');
     }
 
-    /** @return array{source_track: string, source_record_id: string, sold_at: CarbonImmutable, lines: array<string, array{variant_id: string, original_actual_quantity: string, unit_value_php: string}>} */
+    /** @return array{source_track: string, source_record_id: string, sold_at: CarbonImmutable, lines: array<string, array{variant_id: string, original_actual_quantity: string, unit_value_php: string, legacy_source_line_id?: string}>} */
     private function lockClaimSource(string $chapterId, array $srcSpec): array
     {
         if ($srcSpec['source_track'] === 'track1') {
@@ -2030,9 +2043,9 @@ final class AdjService
                     'variant_id' => $m->variant_id,
                     'original_actual_quantity' => BcMath::str((string) $m->quantity),
                     'unit_value_php' => $price,
+                    'legacy_source_line_id' => $m->so_line_id,
                 ];
                 $lines[$m->id] = $entry;
-                $lines[$m->so_line_id] = $entry;
             }
             if ($lines === []) {
                 foreach ($dr->material_json['lines'] ?? [] as $ml) {
@@ -2091,7 +2104,7 @@ final class AdjService
     }
 
     /** @return array{0: Adj, 1: ?Booth, 2: ?array<string, mixed>} */
-    private function lockClaimSourceAndAdj(ChapterAuthority $authority, string $adjId, string $action): array
+    private function lockClaimSourceAndAdj(ChapterAuthority $authority, string $adjId, string $action, ?array $replacementSource = null): array
     {
         $chapterId = $authority->chapter->id;
         $adjRef = Adj::where('chapter_id', $chapterId)->whereKey($adjId)->first(['id', 'adj_kind', 'booth_id', 'source_json']);
@@ -2101,7 +2114,12 @@ final class AdjService
 
         $claimSource = null;
         if (in_array($adjRef->adj_kind, AdjSupport::CLAIM_KINDS, true) && is_array($adjRef->source_json)) {
-            $claimSource = $this->lockClaimSource($chapterId, $adjRef->source_json);
+            $currentSource = $adjRef->source_json;
+            $sameRecord = $replacementSource !== null
+                && ($replacementSource['customer_dr_id'] ?? null) === ($currentSource['customer_dr_id'] ?? null)
+                && ($replacementSource['booth_id'] ?? null) === ($currentSource['booth_id'] ?? null)
+                && ($replacementSource['booth_sale_id'] ?? null) === ($currentSource['booth_sale_id'] ?? null);
+            $claimSource = $this->lockClaimSource($chapterId, $sameRecord ? $replacementSource : $currentSource);
         }
 
         [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjId, $action);
@@ -2187,7 +2205,10 @@ final class AdjService
         foreach ($lines as $line) {
             $lid = (string) $line['source_line_id'];
             $orig = (string) ($claimSource['lines'][$lid]['original_actual_quantity'] ?? '0');
-            $totalClaimed = BcMath::add($priorByLine[$lid] ?? '0', (string) $line['claimed_quantity']);
+            // Existing claims may predate canonical movement IDs.
+            $legacyId = $claimSource['lines'][$lid]['legacy_source_line_id'] ?? '';
+            $prior = BcMath::add($priorByLine[$lid] ?? '0', $priorByLine[$legacyId] ?? '0');
+            $totalClaimed = BcMath::add($prior, (string) $line['claimed_quantity']);
             if (BcMath::comp($totalClaimed, $orig) > 0) {
                 throw BoothSupport::conflict('claim_quantity_exceeds_original', 'Cumulative claimed quantity exceeds original released/sold quantity.');
             }
@@ -2279,7 +2300,9 @@ final class AdjService
             foreach ($movements as $m) {
                 $entry = ['variant_id' => $m->variant_id, 'unit_value_php' => $priceBySoLine[$m->so_line_id] ?? '0.00'];
                 $out[$m->id] = $entry;
-                $out[$m->so_line_id] = $entry;
+            }
+            if ($movements->isNotEmpty()) {
+                return $out;
             }
             foreach ($dr->material_json['lines'] ?? [] as $ml) {
                 $sid = (string) ($ml['so_line_id'] ?? '');
@@ -2410,6 +2433,7 @@ final class AdjService
                 }
             }
 
+            $this->requireReplacementRecipient($adj, $recipientId);
             $now = now('UTC');
             $parsedLines = $this->validateReplacementHandoverLines($chapterId, $adj, $raw['lines'], $verifiedAdditionalPhp, $approvedRefundPhp, $now);
 
@@ -2565,7 +2589,7 @@ final class AdjService
             $authority->requireAction('adjs.handover');
             $authority->lockPoliciesFor(['adjs.handover']);
 
-            [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.handover');
+            [$adj, $booth] = $this->lockBoothThenAdj($authority, $adjUuid, 'adjs.handover', lockBoothForUpdate: true);
             $handover = AdjReplacementHandover::where('chapter_id', $chapterId)
                 ->where('adj_id', $adj->id)
                 ->whereKey($handoverId)
@@ -2613,6 +2637,8 @@ final class AdjService
                 }
             }
 
+            $this->requireReplacementRecipient($adj, $handover->material_json['recipient_id'] ?? null);
+
             $mediaType = $handover->mode === 'canvas_signature' ? 'image/png' : null;
             $canvas = $handover->mode === 'canvas_signature';
             $this->evidence->verifyMatch(
@@ -2650,6 +2676,9 @@ final class AdjService
             $serialized = AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules);
             BoothSupport::storeReceipt($scope, $fingerprint, 'adj', $adj->id, (int) $adj->version, (int) $adj->material_version, $serialized, 200, $now, (string) Str::uuid());
             $this->outbox->recordIntent('stage4.adj.changed.v1', $chapterId, $adj->id, (int) $adj->version, (int) $adj->material_version, committedAt: $now);
+            if ($booth !== null) {
+                $this->outbox->recordIntent('stage4.booth.changed.v1', $chapterId, $booth->id, (int) $booth->version, (int) $booth->material_version, committedAt: $now);
+            }
 
             return BoothSupport::createdOrOk($serialized, 200);
         });
@@ -2828,6 +2857,22 @@ final class AdjService
     }
 
     /** @return list<array<string, mixed>> */
+    private function requireReplacementRecipient(Adj $adj, ?string $recipientId): void
+    {
+        if ($adj->source_track === 'track1') {
+            $release = CustomerRelease::where('chapter_id', $adj->chapter_id)->find($adj->source_record_id);
+            $allowed = [$release?->buyer_snapshot['id'] ?? null, $release?->recipient_id_presented];
+        } else {
+            $sale = BoothSale::where('chapter_id', $adj->chapter_id)
+                ->where('booth_id', $adj->booth_id)->find($adj->source_record_id);
+            $allowed = [$sale?->payment_json['buyer_id'] ?? null, $sale?->payment_json['recipient_id'] ?? null];
+        }
+
+        if ($recipientId === null || ! in_array($recipientId, $allowed, true)) {
+            throw BoothSupport::conflict('invalid_transition', 'Recipient is not authorized for the claim source.');
+        }
+    }
+
     private function validateReplacementHandoverLines(
         string $chapterId,
         Adj $adj,
@@ -2903,7 +2948,6 @@ final class AdjService
         $ranges = $this->stockView->loadLotRanges($lots->values(), protectSales: true, lock: true, observedAt: $now);
 
         $seenIntervalsByLot = [];
-        $usedByLot = [];
         $qtyBySourceLine = [];
         $replacementTotalVal = BigDecimal::of('0.00');
         $normalized = [];
@@ -2924,18 +2968,8 @@ final class AdjService
             $lot = $lots->get($p['stock_lot_id']);
             if (! $lot || $lot->variant_id !== $p['variant_id']
                 || strtoupper($lot->condition) !== 'USABLE' || strtoupper($lot->custody) !== 'STOCKROOM') {
-                throw BoothSupport::conflict('reservation_ineligible', 'Target replacement lot must be USABLE STOCKROOM stock matching variant.');
+                throw BoothSupport::conflict('invalid_transition', 'Target replacement lot must be USABLE STOCKROOM stock matching variant.');
             }
-            $segments = $this->eligibility->segments($lot);
-            $validSeg = collect($segments)->contains(fn (array $s): bool => $s['basis_segment_id'] === $p['basis_segment_id']);
-            if (! $validSeg) {
-                throw BoothSupport::conflict('reservation_ineligible', 'basis_segment_id does not match target stock lot.');
-            }
-            $restrictionState = $this->eligibility->restrictionState($lot, $lot->restrictions_json, false, 'sale', $now);
-            if (! in_array($restrictionState, ['unrestricted', 'bounded'], true)) {
-                throw BoothSupport::conflict('reservation_ineligible', 'Target stock lot is not sale-eligible under ADR 0004.');
-            }
-
             foreach ($seenIntervalsByLot[$lot->id] ?? [] as $prev) {
                 if (BcMath::intervalsOverlap($offset, $qty, $prev['offset'], $prev['qty'])) {
                     throw BoothSupport::validationError("/lines/{$idx}", 'overlap', 'Replacement lines must use disjoint lot intervals.');
@@ -2949,12 +2983,7 @@ final class AdjService
                 }
             }
 
-            $usedByLot[$lot->id] = BcMath::add($usedByLot[$lot->id] ?? '0', $qty, $scale);
-            $proj = $this->stockView->getLotAvailability($lot, $now, null, null, null, null, null, $ranges[$lot->id] ?? null);
-            $free = BcMath::str((string) ($proj['eligible_free_quantity'] ?? '0'));
-            if (BcMath::comp($free, $usedByLot[$lot->id], $scale) < 0) {
-                throw BoothSupport::conflict('stock_held', 'Insufficient unheld sale-eligible stockroom quantity for replacement handover.');
-            }
+            $this->inventory->requireReplacementRange($lot, $p['basis_segment_id'], $offset, $qty, $now, $ranges[$lot->id]);
 
             if ($adj->adj_kind !== 'claim_unequal_exchange' && $p['variant_id'] !== $entitlementByLine[$p['source_line_id']]['variant_id']) {
                 throw BoothSupport::validationError("/lines/{$idx}/variant_id", 'invalid_format', 'Ordinary/defective replacement must match original variant_id.');

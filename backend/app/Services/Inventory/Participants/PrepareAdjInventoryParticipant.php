@@ -10,6 +10,7 @@ use App\Models\Booth;
 use App\Models\BoothSaleLine;
 use App\Models\CatalogueLocation;
 use App\Models\CatalogueVariant;
+use App\Models\CustomerRelease;
 use App\Models\CustomerReleaseMovement;
 use App\Models\InventoryLot;
 use App\Models\LotRestrictionAssignment;
@@ -465,7 +466,18 @@ final class PrepareAdjInventoryParticipant
                 $origLotId = $m->intervals_json[0]['lot_id'] ?? null;
                 $entry = ['variant_id' => $m->variant_id, 'unit_id' => $m->unit_id, 'orig_lot_id' => $origLotId];
                 $out[$m->id] = $entry;
-                $out[$m->so_line_id] = $entry;
+
+            }
+
+            if ($movements->isEmpty()) {
+                $release = CustomerRelease::where('chapter_id', $chapterId)->whereKey($releaseId)->sharedLock()->first();
+                foreach ($release?->material_json['lines'] ?? [] as $line) {
+                    $out[$line['so_line_id']] = [
+                        'variant_id' => $line['variant_id'],
+                        'unit_id' => $line['unit_id'] ?? null,
+                        'orig_lot_id' => $line['intervals'][0]['lot_id'] ?? null,
+                    ];
+                }
             }
 
             return $out;
@@ -890,6 +902,37 @@ final class PrepareAdjInventoryParticipant
         return $snapshots;
     }
 
+    public function requireReplacementRange(
+        InventoryLot $lot,
+        string $segmentId,
+        string $offset,
+        string $quantity,
+        CarbonInterface $at,
+        array $ranges,
+    ): void {
+        $segment = collect($this->eligibility->segments($lot))->firstWhere('basis_segment_id', $segmentId);
+        if ($segment === null || ! BcMath::intervalContains($segment['offset'], $segment['quantity'], $offset, $quantity)) {
+            throw BoothSupport::conflict('invalid_transition', 'Replacement range is outside the selected basis segment.');
+        }
+
+        foreach ([$lot->restrictions_json, $segment['restrictions']] as $restriction) {
+            $state = $this->eligibility->restrictionState($lot, $restriction, false, 'sale', $at);
+            if (! in_array($state, ['unrestricted', 'bounded'], true)) {
+                throw BoothSupport::conflict('invalid_transition', 'Replacement range is not sale-eligible under ADR 0004.');
+            }
+        }
+
+        $projection = $this->stockView->getLotAvailability($lot, $at, 'sale', ranges: $ranges);
+        foreach ($projection['free_intervals'] as $free) {
+            if ($free['basis_segment_id'] === $segmentId
+                && BcMath::intervalContains($free['offset_quantity'], $free['quantity'], $offset, $quantity)) {
+                return;
+            }
+        }
+
+        throw BoothSupport::conflict('stock_held', 'Replacement range is no longer free.');
+    }
+
     /** @return array<string, mixed> */
     public function postReplacementHandover(
         Adj $adj,
@@ -929,20 +972,14 @@ final class PrepareAdjInventoryParticipant
         $ranges = $this->stockView->loadLotRanges($lots->values(), protectSales: true, lock: true, observedAt: $observedAt);
 
         $postingMovements = [];
-        $usedPerLot = [];
         foreach ($lines as $line) {
             $lotId = (string) $line['stock_lot_id'];
             $lot = $lots->get($lotId);
             if (! $lot || $lot->variant_id !== $line['variant_id']
                 || strtoupper($lot->condition) !== 'USABLE'
                 || strtoupper($lot->custody) !== 'STOCKROOM') {
-                throw BoothSupport::conflict('reservation_ineligible', 'Replacement stock lot is not eligible USABLE STOCKROOM stock.');
+                throw BoothSupport::conflict('invalid_transition', 'Replacement stock lot is not eligible USABLE STOCKROOM stock.');
             }
-            $restrictionState = $this->eligibility->restrictionState($lot, $lot->restrictions_json, false, 'sale', $observedAt);
-            if (! in_array($restrictionState, ['unrestricted', 'bounded'], true)) {
-                throw BoothSupport::conflict('reservation_ineligible', 'Target stock lot is not sale-eligible under ADR 0004.');
-            }
-
             $offset = (string) $line['offset_quantity'];
             $qty = (string) $line['quantity'];
             foreach ($activeHoldRanges->where('lot_id', $lot->id) as $hr) {
@@ -953,12 +990,7 @@ final class PrepareAdjInventoryParticipant
 
             $scale = (int) ($variants->get($lot->variant_id)?->quantity_scale ?? 0);
             $qtyFmt = BcMath::format($qty, $scale);
-            $usedPerLot[$lot->id] = BcMath::add($usedPerLot[$lot->id] ?? '0', $qtyFmt, $scale);
-            $proj = $this->stockView->getLotAvailability($lot, $observedAt, null, null, null, null, null, $ranges[$lot->id] ?? null);
-            $free = BcMath::str((string) ($proj['eligible_free_quantity'] ?? '0'));
-            if (BcMath::comp($free, $usedPerLot[$lot->id], $scale) < 0) {
-                throw BoothSupport::conflict('stock_held', 'Insufficient unheld sale-eligible stockroom quantity for replacement handover.');
-            }
+            $this->requireReplacementRange($lot, $line['basis_segment_id'], $offset, $qty, $observedAt, $ranges[$lot->id]);
 
             $postingMovements[] = [
                 'lot_id' => $lot->id,
