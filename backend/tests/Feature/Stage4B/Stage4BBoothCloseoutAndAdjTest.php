@@ -859,7 +859,6 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertOk()->assertHeader('X-Action-Replayed', 'true');
         $this->assertSame($outboxAfterPost, DomainNotificationOutbox::count());
 
-
         $this->assertSame('0', (string) StockHold::where('chapter_id', $this->chapterId)->where('status', 'active')->count());
         $this->assertSame('2', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('condition', 'QUARANTINE')->sum('quantity_on_hand'));
 
@@ -1174,7 +1173,6 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             $this->asBrowserOfficer($otherCustodian, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/{$transition}", $body)
                 ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
         }
-
 
         $foreignBase = "/api/v1/chapters/{$this->otherChapterId}";
         $foreignOfficer = $this->seedOfficer($this->otherChapterId, ['INVENTORY', 'FINANCE'], 'Foreign Officer');
