@@ -1047,4 +1047,34 @@ final class AdjService
 
         return $authority->adjApprovalGrant($adj->id, ChapterAuthority::varianceApprovalDuties($policy, $slot), $slot === 'independent_co_approver') !== null;
     }
+
+    public function claimSourceCandidates(Request $request, string $chapterId): JsonResponse
+    {
+        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+    }
+
+    public function inspect(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+    }
+
+    public function prepareReplacementHandover(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+    }
+
+    public function matchReplacementAcknowledgment(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+    }
+
+    public function postReplacementHandover(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+    }
+
+    public function disposeQuarantine(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        throw new ContractException(501, 'not_implemented', 'Not implemented yet.');
+    }
 }

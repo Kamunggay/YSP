@@ -26,6 +26,11 @@ final class AdjSupport
         'reviseAdj' => 'adjs.manage',
         'cancelAdj' => 'adjs.manage',
         'postAdj' => 'adjs.post',
+        'recordAdjInspection' => 'adjs.inspect',
+        'prepareAdjReplacementHandover' => 'adjs.handover',
+        'matchAdjReplacementAcknowledgment' => 'adjs.handover',
+        'postAdjReplacementHandover' => 'adjs.handover',
+        'recordAdjQuarantineDisposition' => 'adjs.dispose_quarantine',
     ];
 
     public const VARIANCE_KINDS = ['booth_count_variance', 'booth_damage'];

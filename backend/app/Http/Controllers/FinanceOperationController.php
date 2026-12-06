@@ -11,6 +11,7 @@ use App\Http\Resources\PaymentResource;
 use App\Models\ActionReceipt;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Sales\BackorderCostWorkflow;
+use App\Services\Sales\FinancialResolutionService;
 use App\Services\Sales\PaymentWorkflow;
 use App\Services\Sales\SalesInvoiceWorkflow;
 use Illuminate\Http\JsonResponse;
@@ -18,7 +19,10 @@ use Illuminate\Http\Request;
 
 class FinanceOperationController extends Controller
 {
-    private const ACTIONS = SalesInvoiceWorkflow::ACTIONS + PaymentWorkflow::ACTIONS + BackorderCostWorkflow::ACTIONS;
+    private const ACTIONS = SalesInvoiceWorkflow::ACTIONS
+        + PaymentWorkflow::ACTIONS
+        + BackorderCostWorkflow::ACTIONS
+        + FinancialResolutionService::ACTIONS;
 
     public function byKey(Request $request, string $chapterId): JsonResponse
     {
