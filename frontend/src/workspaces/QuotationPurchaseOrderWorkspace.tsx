@@ -463,7 +463,9 @@ export function QuotationPurchaseOrderWorkspace({
       (activeRepf?.lines ?? []).map((l) => ({
         id: l.id,
         primaryLabel: `#${l.line_number} ${l.variant_code} — Remaining ${l.remaining_to_order_quantity} ${l.unit_code}`,
-        secondaryLabel: `${l.trigger_kind.replaceAll('_', ' ')} · Est PHP ${l.estimated_unit_cost_php}`,
+        secondaryLabel: `${l.trigger_kind.replaceAll('_', ' ')}${l.so_reference ? ` · SO ${l.so_reference}` : ''} · Est PHP ${l.estimated_unit_cost_php}`,
+        badge: l.linked_demand_canceled ? 'Demand Canceled' : undefined,
+        badgeTone: l.linked_demand_canceled ? 'danger' : undefined,
         meta: l.id,
       })),
     [activeRepf],

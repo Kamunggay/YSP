@@ -43,7 +43,7 @@ interface Stage2AlertsReportsWorkspaceProps {
     rfId: string;
     rfLineId: string;
   }) => void;
-  onNavigateTab: (tab: WorkspaceTab) => void;
+  onNavigateTab: (tab: WorkspaceTab, opts?: { soId?: string; paymentId?: string }) => void;
   onBackToDashboard?: () => void;
 }
 
@@ -358,7 +358,38 @@ export function Stage2AlertsReportsWorkspace({
   }
 
   function jumpFromAlert(alert: OfficerAlert) {
-    if (alert.record_kind === 'repf' || alert.alert_type === 'low_stock_rop' || alert.alert_type === 'open_rf_shortage') {
+    const deepLinkOpts =
+      alert.record_kind === 'sales_order'
+        ? { soId: alert.record_id }
+        : alert.record_kind === 'payment'
+          ? { paymentId: alert.record_id }
+          : undefined;
+
+    if (
+      alert.alert_type === 'so_pending_review' ||
+      alert.alert_type === 'so_reservation_expired_notify_buyer' ||
+      alert.alert_type === 'so_financial_resolution_pending' ||
+      alert.record_kind === 'financial_resolution_obligation'
+    ) {
+      onNavigateTab('sales_buyers_orders', deepLinkOpts);
+    } else if (
+      alert.alert_type === 'so_backorder_cost_pending' ||
+      alert.alert_type === 'so_backorder_cost_exceeded' ||
+      alert.alert_type === 'so_payment_verification_pending' ||
+      alert.alert_type === 'so_backorder_funding_lapsed' ||
+      alert.record_kind === 'payment' ||
+      alert.record_kind === 'sales_order_line'
+    ) {
+      onNavigateTab('sales_finance_clocks', deepLinkOpts);
+    } else if (alert.alert_type === 'so_pickup_overdue') {
+      onNavigateTab('sales_customer_releases', deepLinkOpts);
+    } else if (alert.record_kind === 'sales_order') {
+      onNavigateTab('sales_buyers_orders', deepLinkOpts);
+    } else if (
+      alert.record_kind === 'repf' ||
+      alert.alert_type === 'low_stock_rop' ||
+      alert.alert_type === 'open_rf_shortage'
+    ) {
       onNavigateTab('replenishment_repf');
     } else if (alert.record_kind === 'purchase_order') {
       onNavigateTab('quotations_po');
@@ -438,6 +469,18 @@ export function Stage2AlertsReportsWorkspace({
                 <option value="demand_changed">Linked Demand Canceled</option>
                 <option value="open_receiving_discrepancy">Open Receiving Discrepancy</option>
                 <option value="active_missing_source_hold">Active Missing-Source Hold</option>
+                <option value="so_pending_review">SO Pending Review</option>
+                <option value="so_backorder_cost_pending">SO Backorder Cost Pending</option>
+                <option value="so_backorder_cost_exceeded">SO Backorder Cost Exceeded</option>
+                <option value="so_payment_verification_pending">SO Payment Verification Pending</option>
+                <option value="so_reservation_expired_notify_buyer">
+                  SO Reservation Expired (Notify Buyer)
+                </option>
+                <option value="so_backorder_funding_lapsed">SO Backorder Funding Lapsed</option>
+                <option value="so_pickup_overdue">SO Pickup Overdue</option>
+                <option value="so_financial_resolution_pending">
+                  SO Financial Resolution Pending (Stage 4)
+                </option>
               </select>
             </div>
             <div className="form-group">
@@ -467,6 +510,11 @@ export function Stage2AlertsReportsWorkspace({
                 <option value="RECEIVING">Receiving</option>
                 <option value="DISPATCH">Dispatch</option>
                 <option value="CHAPTER_HEAD">Chapter Head</option>
+                <option value="SALES_OFFICER">Sales Officer</option>
+                <option value="SALES_REVIEWER">Sales Reviewer</option>
+                <option value="FINANCE">Finance / Treasury</option>
+                <option value="BOOTH_CUSTODIAN">Booth Custodian</option>
+                <option value="INDEPENDENT_REVIEWER">Independent Reviewer</option>
               </select>
             </div>
           </div>

@@ -17,7 +17,10 @@ export type WorkspaceTab =
   | 'quotations_po'
   | 'receiving_discrepancies'
   | 'donations_restrictions'
-  | 'stage2_alerts_reports';
+  | 'stage2_alerts_reports'
+  | 'sales_buyers_orders'
+  | 'sales_finance_clocks'
+  | 'sales_customer_releases';
 
 export interface FieldError {
   pointer: string;
@@ -30,10 +33,12 @@ export interface ApiErrorEnvelope {
     code: string;
     message: string;
     fields?: FieldError[];
+    blockers?: SettingBlocker[];
   };
   request_id?: string;
   failed_intent_committed?: boolean;
   current?: unknown;
+  setup_blockers?: SettingBlocker[];
 }
 
 export type SessionState = 'continuation' | 'authenticated';

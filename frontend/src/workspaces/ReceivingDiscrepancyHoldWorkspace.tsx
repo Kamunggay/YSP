@@ -44,6 +44,7 @@ import type {
   ReceivingHoldItemInput,
   ReceivingMovement,
   ReceivingOperationName,
+  ReceivingPostingSummary,
   ReceivingReport,
   ReceivingReportHistoryEntry,
   ReceivingReportLineInput,
@@ -140,6 +141,8 @@ export function ReceivingDiscrepancyHoldWorkspace({
   const [selectedRmId, setSelectedRmId] = useState('');
   const [selectedRm, setSelectedRm] = useState<ReceivingReport | null>(null);
   const [movements, setMovements] = useState<ReceivingMovement[]>([]);
+  const [lastPostingSummary, setLastPostingSummary] =
+    useState<ReceivingPostingSummary | null>(null);
   const [rmDiscrepancies, setRmDiscrepancies] = useState<ReceivingDiscrepancy[]>([]);
   const [rmHistory, setRmHistory] = useState<ReceivingReportHistoryEntry[]>([]);
   const [rmRelated, setRmRelated] = useState<ReceivingReportRelatedRecord[]>([]);
@@ -701,7 +704,13 @@ export function ReceivingDiscrepancyHoldWorkspace({
 
   async function runReceivingAction(
     opName: ReceivingOperationName,
-    fn: () => Promise<{ data: { operation_id: string }; actionKey: string }>,
+    fn: () => Promise<{
+      data: {
+        operation_id: string;
+        posting?: ReceivingPostingSummary | null;
+      };
+      actionKey: string;
+    }>,
     msg: string,
   ) {
     setBusy(true);
@@ -711,6 +720,9 @@ export function ReceivingDiscrepancyHoldWorkspace({
       const { data, actionKey } = await fn();
       setPendingActionKey(actionKey);
       setLastOpHint({ operationName: opName, actionKey, operationId: data.operation_id });
+      if (data.posting) {
+        setLastPostingSummary(data.posting);
+      }
       setStatusMessage(msg);
       await loadAll();
       if (selectedRmId) {
@@ -1062,6 +1074,37 @@ export function ReceivingDiscrepancyHoldWorkspace({
                     />
                   </div>
                 )}
+
+                {lastPostingSummary &&
+                  ((lastPostingSummary.funded_so_protections?.length ?? 0) > 0 ||
+                    (lastPostingSummary.allocations?.length ?? 0) > 0) && (
+                    <div className="s2-inline-alert is-info">
+                      <strong>Funded SO Backorder Protection Applied:</strong>{' '}
+                      {(
+                        lastPostingSummary.funded_so_protections ??
+                        lastPostingSummary.allocations ??
+                        []
+                      ).map((p, idx) => {
+                        const qty =
+                          p.protected_so_quantity ??
+                          p.protected_quantity ??
+                          p.reservation?.quantity ??
+                          p.quantity ??
+                          '—';
+                        const mode = p.to_demand_state ?? p.reservation?.status ?? p.protection_mode;
+                        return (
+                          <div key={`${p.so_line_id ?? 'line'}-${idx}`} className="s2-muted-sm">
+                            {p.so_reference ? `SO ${p.so_reference}` : `SO ${p.so_id?.slice(0, 8) ?? ''}`} ·
+                            Line {p.so_line_id?.slice(0, 8) ?? '—'} · Protected Qty {qty}
+                            {p.excess_to_unrestricted_stockroom_quantity
+                              ? ` · Excess to Stockroom ${p.excess_to_unrestricted_stockroom_quantity}`
+                              : ''}
+                            {mode ? ` (${mode})` : ''}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                 {movements.length > 0 && (
                   <div className="s2-breakdown-box">

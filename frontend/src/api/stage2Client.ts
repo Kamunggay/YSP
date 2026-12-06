@@ -56,6 +56,7 @@ import type {
   ReceivingSourceKind,
   Repf,
   RepfBudgetDecision,
+  RepfFundingSource,
   RepfHistoryEntry,
   RepfLineInput,
   RepfQuotation,
@@ -365,7 +366,7 @@ export interface ListRepfsQuery {
 }
 
 export interface CreateRepfPayload {
-  funding_source: 'chapter_funds';
+  funding_source: RepfFundingSource;
   urgency: RepfUrgency;
   justification: string;
   lines: RepfLineInput[];

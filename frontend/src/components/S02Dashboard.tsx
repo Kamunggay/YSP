@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { actionBlockReason, formatActionName, formatDutyName, formatSettingKey } from '../api/access.ts';
 import { apiGet, formatManilaTime } from '../api/client.ts';
+import { listSalesOrders } from '../api/stage3Client.ts';
+import type { SalesOrder } from '../api/stage3Types.ts';
 import type {
   ChapterAccessSnapshot,
   ChapterContext,
@@ -166,6 +168,31 @@ const WORKSPACE_GROUPS: NavGroupConfig[] = [
       },
     ],
   },
+  {
+    id: 'stage3_sales',
+    label: 'Sales & Track 1 Releases',
+    tone: 'operations',
+    items: [
+      {
+        tab: 'sales_buyers_orders',
+        label: 'Buyers & Sales Orders',
+        subtitle: 'Counterparties, split reservations & buyer comms',
+        requiredActions: ['sales_orders.read', 'buyers.read'],
+      },
+      {
+        tab: 'sales_finance_clocks',
+        label: 'SI, ORs & Backorder Clocks',
+        subtitle: 'Invoices, verified payments, credit split & cost gate',
+        requiredActions: ['sales_invoices.read', 'payments.read'],
+      },
+      {
+        tab: 'sales_customer_releases',
+        label: 'Customer DR & Finance Report',
+        subtitle: 'Canvas/scan ack, release post & Track 1 reconciliation',
+        requiredActions: ['customer_releases.read', 'reports.finance.read'],
+      },
+    ],
+  },
 ];
 
 function computeInitials(name: string): string {
@@ -184,7 +211,7 @@ function computeInitials(name: string): string {
 
 function formatEventTitle(eventName: string): string {
   const cleaned = eventName
-    .replace(/^(stage1|stage2)\./i, '')
+    .replace(/^(stage1|stage2|stage3)\./i, '')
     .replace(/\.v\d+$/i, '')
     .replace(/[._-]/g, ' ')
     .replace(/\bipc\b/gi, 'opening count')
@@ -195,6 +222,12 @@ function formatEventTitle(eventName: string): string {
 }
 
 function formatDraftTab(formKey: string): { tab: WorkspaceTab; workspaceLabel: string } {
+  if (formKey.startsWith('stage3_buyer') || formKey.startsWith('stage3_sales_order')) {
+    return { tab: 'sales_buyers_orders', workspaceLabel: 'Buyers & Sales Orders' };
+  }
+  if (formKey.startsWith('stage3_customer_release')) {
+    return { tab: 'sales_customer_releases', workspaceLabel: 'Customer DR & Finance Report' };
+  }
   if (formKey.includes('repf')) {
     return { tab: 'replenishment_repf', workspaceLabel: 'Replenishment & RepF' };
   }
@@ -282,6 +315,7 @@ export function S02Dashboard({
     requests: true,
     custody: true,
     stage2_procurement: true,
+    stage3_sales: true,
   });
   const [searchQuery, setSearchQuery] = useState('');
   const [activeQueueTab, setActiveQueueTab] = useState<'priority' | 'updates' | 'drafts'>('priority');
@@ -292,6 +326,7 @@ export function S02Dashboard({
   const [stocks, setStocks] = useState<StockSummaryRow[] | null>(null);
   const [holds, setHolds] = useState<StockHoldSummaryRow[] | null>(null);
   const [ipcs, setIpcs] = useState<OpeningCountSummaryRow[] | null>(null);
+  const [salesOrders, setSalesOrders] = useState<SalesOrder[] | null>(null);
 
   const fetchOverview = useCallback(async () => {
     if (!selectedChapterId) {
@@ -299,19 +334,21 @@ export function S02Dashboard({
     }
     setLoadingSnapshot(true);
     const neededAtNow = new Date().toISOString().replace(/\.\d+Z$/, '.000000Z');
-    const [rfRes, stockRes, holdRes, ipcRes] = await Promise.allSettled([
+    const [rfRes, stockRes, holdRes, ipcRes, soRes] = await Promise.allSettled([
       apiGet<RfSummaryRow[]>(`/api/v1/chapters/${selectedChapterId}/internal-rfs?limit=25`),
       apiGet<StockSummaryRow[]>(
         `/api/v1/chapters/${selectedChapterId}/stock?intended_use=internal_use&needed_at=${encodeURIComponent(neededAtNow)}&limit=25`,
       ),
       apiGet<StockHoldSummaryRow[]>(`/api/v1/chapters/${selectedChapterId}/stock-holds?limit=25`),
       apiGet<OpeningCountSummaryRow[]>(`/api/v1/chapters/${selectedChapterId}/ipcs?limit=25`),
+      listSalesOrders(selectedChapterId, { limit: 25 }),
     ]);
 
     setRfs(rfRes.status === 'fulfilled' ? rfRes.value.data : null);
     setStocks(stockRes.status === 'fulfilled' ? stockRes.value.data : null);
     setHolds(holdRes.status === 'fulfilled' ? holdRes.value.data : null);
     setIpcs(ipcRes.status === 'fulfilled' ? ipcRes.value.data : null);
+    setSalesOrders(soRes.status === 'fulfilled' ? soRes.value.data : null);
     setLoadingSnapshot(false);
   }, [selectedChapterId]);
 
@@ -344,6 +381,7 @@ export function S02Dashboard({
       requests: nextState,
       custody: nextState,
       stage2_procurement: nextState,
+      stage3_sales: nextState,
     });
   }
 
@@ -415,8 +453,32 @@ function actionToWorkspaceTab(action: string): WorkspaceTab {
   if (action.startsWith('da.')) {
     return 'donations_restrictions';
   }
-  if (action.startsWith('allocation_queue.') || action.startsWith('alerts.') || action.startsWith('reports.')) {
+  if (action.startsWith('allocation_queue.') || action.startsWith('alerts.') || (action.startsWith('reports.') && !action.startsWith('reports.finance.'))) {
     return 'stage2_alerts_reports';
+  }
+  if (
+    action === 'sales_orders.approve_backorder_cost' ||
+    action === 'sales_orders.resolve_backorder_cost' ||
+    action.startsWith('sales_invoices.') ||
+    action.startsWith('payments.') ||
+    action.startsWith('payment_accounts.') ||
+    action.startsWith('finance_operations.')
+  ) {
+    return 'sales_finance_clocks';
+  }
+  if (
+    action.startsWith('buyers.') ||
+    action.startsWith('sales_orders.') ||
+    action.startsWith('sales_operations.')
+  ) {
+    return 'sales_buyers_orders';
+  }
+  if (
+    action.startsWith('customer_releases.') ||
+    action.startsWith('customer_release_operations.') ||
+    action.startsWith('reports.finance.')
+  ) {
+    return 'sales_customer_releases';
   }
   return 'stock';
 }
@@ -524,6 +586,22 @@ interface PriorityItem {
       });
     }
 
+    for (const so of (salesOrders ?? [])
+      .filter((o) => !['closed', 'canceled', 'fulfilled'].includes(o.status))
+      .slice(0, 4)) {
+      items.push({
+        id: `so-${so.id}`,
+        pill: so.so_reference ?? 'Draft SO',
+        title: `Sales Order — ${so.buyer_snapshot.display_name}`,
+        tagLabel: so.status.replace(/_/g, ' '),
+        tagTone: so.blocks_so_closure || so.status === 'pending_review' ? 'is-overdue' : '',
+        summary: `${so.order_kind} · ${so.lines.length} line(s)${so.net_total_php ? ` · ₱${so.net_total_php}` : ''}`,
+        meta: 'Track 1 Sales',
+        actionLabel: 'Open Sales Order',
+        onAction: () => onSelectTab('sales_buyers_orders'),
+      });
+    }
+
     if (!q) {
       return items;
     }
@@ -534,7 +612,7 @@ interface PriorityItem {
         i.pill.toLowerCase().includes(q) ||
         i.tagLabel.toLowerCase().includes(q),
     );
-  }, [activeHoldList, blockedActions, lowStockList, onSelectTab, openIpcList, openRfList, searchQuery]);
+  }, [activeHoldList, blockedActions, lowStockList, onSelectTab, openIpcList, openRfList, salesOrders, searchQuery]);
 
   const dutySummaryText =
     assignedDuties.length > 0 ? assignedDuties.map(formatDutyName).join(' · ') : 'Chapter Member';

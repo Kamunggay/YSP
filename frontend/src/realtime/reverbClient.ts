@@ -102,10 +102,14 @@ export class Stage1ReverbClient {
         }
 
         if (isSupportedStageEventName(frame.event)) {
-          const payload =
-            typeof frame.data === 'string'
-              ? (JSON.parse(frame.data) as unknown)
-              : frame.data;
+          let payload: unknown = frame.data;
+          if (typeof frame.data === 'string') {
+            try {
+              payload = JSON.parse(frame.data) as unknown;
+            } catch {
+              return;
+            }
+          }
           const evaluated = this.noticeTracker.evaluate(payload, this.chapterId);
           if (evaluated.accepted) {
             if (evaluated.notice.event_name === 'stage1.authority.changed.v1') {
