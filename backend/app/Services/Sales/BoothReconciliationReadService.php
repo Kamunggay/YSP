@@ -55,7 +55,7 @@ final class BoothReconciliationReadService
         return $this->computeCashReconciliation(
             $sales,
             [],
-            $this->defaultSource->remittances($booth->chapter_id, $booth->id, lock: true),
+            $this->verifiedRemittances($this->defaultSource->remittances($booth->chapter_id, $booth->id, lock: true)),
             $this->defaultSource->boothFinancialResolutions($booth->chapter_id, $booth->id, lock: true),
             null,
         )['sales_cash_still_due_php'];
@@ -130,10 +130,7 @@ final class BoothReconciliationReadService
             'revenue_recognized_php' => '0.00',
         ], $activeFloats);
 
-        $verifiedRemittances = array_values(array_filter(
-            $remittances,
-            fn (array $rem): bool => ($rem['status'] ?? 'verified') === 'verified',
-        ));
+        $verifiedRemittances = $this->verifiedRemittances($remittances);
         $projectedRemittances = array_map(fn (array $rem): array => [
             'id' => (string) $rem['id'],
             'channel' => (string) $rem['channel'],
@@ -354,6 +351,15 @@ final class BoothReconciliationReadService
             'resolved_exceptions' => array_values($exceptions),
             'reconciliation' => $recon,
         ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $remittances
+     * @return list<array<string, mixed>>
+     */
+    private function verifiedRemittances(array $remittances): array
+    {
+        return array_values(array_filter($remittances, fn (array $rem): bool => ($rem['status'] ?? 'verified') === 'verified'));
     }
 
     /**

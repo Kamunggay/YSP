@@ -958,7 +958,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $t1 = $this->seedTrack1Source(qty: '1', unitPricePhp: '100.00', postedAt: now('UTC')->subHour(), withUnconsumedCredit: '20.00');
         $allocation = PaymentCreditAllocation::where('payment_id', $t1['payment']->id)->sole();
         $allocation->update(['amount_php' => '90.00', 'consumed_release_coverage_php' => '70.00']);
-        $t1['payment']->update(['allocated_total_php' => '90.00', 'unallocated_credit_php' => '10.00']);
+        $t1['payment']->update(['amount_php' => '150.00', 'allocated_total_php' => '90.00', 'unallocated_credit_php' => '10.00']);
         $adj = Adj::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'adj_kind' => 'claim_return_refund',
             'status' => 'posted_pending_followup', 'prepared_by' => $this->salesOfficerId, 'reason' => 'Returned merchandise',
@@ -970,6 +970,15 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'source_kind' => 'adj', 'adj_id' => $adj->id, 'resolution_mode' => 'refund_disbursement',
             'amount_php' => '60.00', 'reason' => 'Buyer refund',
         ])->assertCreated()->json('data.id');
+        $priorRefund = FinancialResolution::findOrFail($id)->replicate()->forceFill([
+            'adj_id' => null, 'amount_php' => '50.00', 'status' => 'executed',
+        ]);
+        $priorRefund->save();
+        PaymentRefundAdjustment::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'financial_resolution_id' => $priorRefund->id,
+            'payment_id' => $t1['payment']->id, 'adjusted_amount_php' => '50.00', 'remaining_unconsumed_credit_php' => '30.00',
+            'recorded_by' => $this->financeId, 'recorded_at' => now('UTC')->subMinute(),
+        ]);
         $this->asBrowserOfficer($this->secondFinanceId, (string) Str::uuid())
             ->postJson("{$base}/financial-resolutions/{$id}/approve", ['expected_version' => 1])->assertOk();
         $proof = $this->storePngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $id, withInk: true);
@@ -984,7 +993,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $execute()->assertOk()->assertJsonPath('data.status', 'executed');
         $this->assertSame('0.00', $allocation->fresh()->unconsumed_release_coverage_php);
         $payment = $t1['payment']->fresh();
-        $this->assertSame('100.00', $payment->amount_php);
+        $this->assertSame('150.00', $payment->amount_php);
         $this->assertSame('10.00', $payment->unallocated_credit_php);
         $this->assertSame('0.00', $payment->availableUnallocatedCredit());
         $adjustments = PaymentRefundAdjustment::where('financial_resolution_id', $id)->get();

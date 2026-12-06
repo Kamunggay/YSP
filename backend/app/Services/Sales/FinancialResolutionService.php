@@ -1331,8 +1331,12 @@ final class FinancialResolutionService
                 ->lockForUpdate()
                 ->get(['allocation_id', 'adjusted_amount_php', 'unallocated_credit_reduction_php']);
             $receiptTotal = '0.00';
+            $legacyUnallocatedRefunds = '0.00';
             foreach ($payments as $payment) {
-                $receiptTotal = BcMath::add($receiptTotal, Stage4Value::php($payment->amount_php), 2);
+                $receiptTotal = BcMath::add($receiptTotal, $payment->amount_php, 2);
+                // Older refunds debited the stored unallocated balance before adjustments tracked that split.
+                $legacyDebit = BcMath::sub(BcMath::sub($payment->amount_php, $payment->allocated_total_php, 2), $payment->unallocated_credit_php, 2);
+                $legacyUnallocatedRefunds = BcMath::add($legacyUnallocatedRefunds, BcMath::max('0.00', $legacyDebit, 2), 2);
             }
             $netReceiptTotal = $receiptTotal;
             foreach ($priorRefunds as $adjustment) {
@@ -1349,11 +1353,12 @@ final class FinancialResolutionService
             foreach ($allocations->where('so_id', $soId) as $allocation) {
                 $consumedCoverage = BcMath::add($consumedCoverage, $allocation->consumed_release_coverage_php, 2);
             }
+            $unlinkedRefunds = '0.00';
             foreach ($priorRefunds->whereNull('allocation_id') as $adjustment) {
-                $consumedRefund = BcMath::sub($adjustment->adjusted_amount_php, $adjustment->unallocated_credit_reduction_php, 2);
-                $consumedCoverage = BcMath::sub($consumedCoverage, $consumedRefund, 2);
+                $unlinkedRefunds = BcMath::add($unlinkedRefunds, BcMath::sub($adjustment->adjusted_amount_php, $adjustment->unallocated_credit_reduction_php, 2), 2);
             }
-            $releaseReturnPool = BcMath::max('0.00', $consumedCoverage, 2);
+            $consumedRefunds = BcMath::max('0.00', BcMath::sub($unlinkedRefunds, $legacyUnallocatedRefunds, 2), 2);
+            $releaseReturnPool = BcMath::max('0.00', BcMath::sub($consumedCoverage, $consumedRefunds, 2), 2);
         }
 
         if (BcMath::comp($amountPhp, BcMath::add($totalUnconsumed, $releaseReturnPool, 2), 2) > 0) {
