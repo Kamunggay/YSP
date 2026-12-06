@@ -6,7 +6,6 @@ namespace App\Services\Delivery;
 
 use App\Exceptions\ContractException;
 use App\Http\Requests\AuthInput;
-use App\Http\Requests\OpeningDraftInput;
 use App\Models\ActionReceipt;
 use App\Models\Booth;
 use App\Models\BoothFloatMovement;
@@ -14,7 +13,6 @@ use App\Models\BoothHistory;
 use App\Models\PolicyRecord;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Shared\BcMath;
-use App\Services\Shared\CanonicalJson;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
@@ -264,9 +262,9 @@ final class BoothSupport
         return self::requireChapterPolicy($chapterId, 'booth_policy', 'FINANCE', 'BoothPolicyValue')['rules'];
     }
 
-    public static function requirePaymentAccountsPolicy(string $chapterId): array
+    public static function requirePaymentAccountsPolicy(string $chapterId): PolicyRecord
     {
-        return self::requireChapterPolicy($chapterId, 'payment_accounts', 'FINANCE', 'PaymentAccountsPolicyValue')['rules'];
+        return self::requireChapterPolicy($chapterId, 'payment_accounts', 'FINANCE', 'PaymentAccountsPolicyValue')['policy'];
     }
 
     public static function requireVariantPricePolicy(string $chapterId, string $variantId): ?array

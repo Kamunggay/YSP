@@ -13,7 +13,9 @@ use App\Models\BoothFloatMovement;
 use App\Models\BoothHistory;
 use App\Models\CatalogueLocation;
 use App\Models\CatalogueVariant;
+use App\Models\DutyGrant;
 use App\Models\InternalRf;
+use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
@@ -21,6 +23,7 @@ use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use App\Services\Shared\SnapshotPage;
 use Brick\Math\BigDecimal;
+use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -538,7 +541,7 @@ final class BoothService
         });
     }
 
-    /** @param callable(Booth, string, string, \Carbon\CarbonInterface, ?string): void $apply */
+    /** @param callable(Booth, string, string, CarbonInterface, ?string): void $apply */
     private function transition(Request $request, string $boothId, string $operation, string $dutyAction, bool $requiresReason, callable $apply): JsonResponse
     {
         $actionKey = BoothSupport::requireActionKey($request);
@@ -704,6 +707,7 @@ final class BoothService
                 if (! ($boothPolicy['allow_event_price_override'] ?? false)) {
                     throw BoothSupport::setupBlocked([ChapterAuthority::setupBlocker('booth_policy', 'FINANCE', 'unapproved')], 'Event price override is disabled by booth_policy.');
                 }
+
                 continue;
             }
             $priceRule = BoothSupport::requireVariantPricePolicy($chapterId, $entry['variant_id']);
@@ -725,20 +729,24 @@ final class BoothService
 
     private function assertDutyAssigned(string $chapterId, string $userId, string $duty, array $instants, string $pointer): void
     {
-        $user = \App\Models\User::whereKey($userId)->sharedLock()->first();
+        $user = User::whereKey($userId)->sharedLock()->first();
         $membership = $user?->memberships()->where('chapter_id', $chapterId)->current()->sharedLock()->first();
         if (! $user || ! in_array($user->status, ['active', 'enabled'], true) || ! $membership) {
             throw BoothSupport::validationError($pointer, 'invalid_format', "Assigned {$duty} must hold an active chapter membership.");
         }
-        $grants = \App\Models\DutyGrant::where('chapter_id', $chapterId)
+        $grants = DutyGrant::where('chapter_id', $chapterId)
             ->where('user_id', $userId)
             ->where('duty_code', $duty)
             ->where('is_alternate', false)
             ->sharedLock()
             ->get();
-        $valid = $grants->contains(function (\App\Models\DutyGrant $g) use ($instants): bool {
+        $valid = $grants->contains(function (DutyGrant $g) use ($instants): bool {
+            if ($g->status !== 'active') {
+                return false;
+            }
             foreach ($instants as $at) {
-                if (! ChapterAuthority::current($g, $at)) {
+                if (($g->valid_from !== null && $g->valid_from > $at)
+                    || ($g->valid_until !== null && $g->valid_until <= $at)) {
                     return false;
                 }
             }

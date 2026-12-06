@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Inventory\Participants;
 
-use App\Exceptions\ContractException;
 use App\Models\Booth;
 use App\Models\BoothCheckout;
 use App\Models\BoothCheckoutMovement;
