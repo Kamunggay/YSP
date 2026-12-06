@@ -42,6 +42,14 @@ final class BoothSupport
         'voidBoothManualOrReceipt' => 'booth_manual_or.manage',
         'reconcileBoothManualOrBook' => 'booth_manual_or.reconcile',
         'recordBoothManualSale' => 'booth_manual_or.record_sale',
+        'recordBoothClosingCount' => 'booth_counts.record',
+        'prepareBoothReturn' => 'booth_returns.prepare',
+        'matchBoothReturnAcknowledgment' => 'booth_returns.acknowledge',
+        'postBoothReturn' => 'booth_returns.post',
+        'cancelBoothReturn' => 'booth_returns.prepare',
+        'recordBoothRemittance' => ['booth_remittances.manage', 'booth_remittances.independent_verify'],
+        'recordBoothCloseoutReview' => 'booth_remittances.review',
+        'closeBooth' => 'booths.close',
     ];
 
     public const SETUP_BOOTH_STATUSES = [
@@ -283,6 +291,11 @@ final class BoothSupport
     public static function requirePaymentAccountsPolicy(string $chapterId): PolicyRecord
     {
         return self::requireChapterPolicy($chapterId, 'payment_accounts', 'FINANCE', 'PaymentAccountsPolicyValue')['policy'];
+    }
+
+    public static function requireAdjOperationalPolicy(string $chapterId): array
+    {
+        return self::requireChapterPolicy($chapterId, 'adj_operational_policy', 'CHAPTER_HEAD', 'AdjOperationalPolicyValue')['rules'];
     }
 
     public static function requireVariantPricePolicy(string $chapterId, string $variantId): ?array

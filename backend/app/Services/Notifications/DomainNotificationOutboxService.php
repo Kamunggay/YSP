@@ -46,6 +46,7 @@ class DomainNotificationOutboxService
         'stage3.customer-release.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'customer_release'],
         'stage4.booth.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'booth'],
         'stage4.booth-sale.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'booth_sale'],
+        'stage4.adj.changed.v1' => ['channel' => 'chapter', 'resource_kind' => 'adj'],
     ];
 
     /**

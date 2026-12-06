@@ -22,13 +22,14 @@ class ReferenceSequenceService
         'OR' => 'OrReferenceSeriesPolicyValue',
         'DR' => 'DrReferenceSeriesPolicyValue',
         'BOOTH' => 'BoothReferenceSeriesPolicyValue',
+        'ADJ' => 'AdjReferenceSeriesPolicyValue',
     ];
 
     private const STAGE_2_SERIES = ['REPF', 'PO', 'DA'];
 
     private const STAGE_3_DELIVERY_SERIES = ['DR'];
 
-    private const STAGE_4_SERIES = ['BOOTH'];
+    private const STAGE_4_SERIES = ['BOOTH', 'ADJ'];
 
     private const FINANCIAL_SERIES = ['SI', 'OR'];
 
