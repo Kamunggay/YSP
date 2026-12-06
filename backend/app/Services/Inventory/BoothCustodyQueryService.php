@@ -89,15 +89,19 @@ final class BoothCustodyQueryService
             fn (InventoryLot $lot): bool => strtoupper($lot->custody) === 'BOOTH'
         )->values();
 
+        $now = CarbonImmutable::now('UTC');
+        $eventIdsByLot = $boothLots
+            ->mapWithKeys(fn (InventoryLot $lot): array => [$lot->id => $boothsByLocation->get($lot->location_id)?->event_id])
+            ->all();
+
         $stockRanges = $this->stockViews->loadLotRanges($stockroomLots, lock: $lock);
-        $boothRanges = $this->stockViews->loadBoothLotRanges($boothLots, lock: $lock);
+        $boothRanges = $this->stockViews->loadBoothLotRanges($boothLots, lock: $lock, at: $now, eventIdsByLot: $eventIdsByLot);
         $holdsByLot = $this->loadActiveHoldTotals($chapterId, $lots->pluck('id')->all(), $lock);
         $rfResByLot = $this->loadActiveRfReservedByLot($chapterId, $lots->pluck('id')->all(), $lock);
         $soResByLot = $this->loadActiveSoReservedByLot($chapterId, $lots->pluck('id')->all(), $lock);
         $movementTotals = $this->loadPostedBoothMovements($chapterId, $variantId, $locationId, $locations, $boothsByLocation, $lock);
         $unexplained = $this->loadUnexplainedShortages($chapterId, $boothsByLocation, $variantId, $lock);
 
-        $now = CarbonImmutable::now('UTC');
         $buckets = [];
 
         $initBucket = function (string $locId, string $varId) use (&$buckets, $chapterId, $locations, $boothsByLocation, $variants): array {
@@ -303,7 +307,7 @@ final class BoothCustodyQueryService
             'booth_policy',
             'price',
         ]);
-        $allowEventOverride = $this->allowEventPriceOverride($authority, $policies);
+        $allowEventOverride = $this->allowEventPriceOverride($policies, $at);
         $approvedPrices = $this->approvedBoothPrices($authority, $booth, $policies, $allowEventOverride, $at);
 
         $lotsQuery = InventoryLot::where('chapter_id', $chapterId)
@@ -333,7 +337,8 @@ final class BoothCustodyQueryService
             ->get()
             ->keyBy('id');
 
-        $ranges = $this->stockViews->loadBoothLotRanges($lots, lock: $lock);
+        $eventIdsByLot = $lots->mapWithKeys(fn (InventoryLot $lot): array => [$lot->id => (string) $booth->event_id])->all();
+        $ranges = $this->stockViews->loadBoothLotRanges($lots, lock: $lock, at: $at, eventIdsByLot: $eventIdsByLot);
 
         $eligibleByVariant = [];
         $excluded = [];
@@ -433,16 +438,13 @@ final class BoothCustodyQueryService
     }
 
     /** @param Collection<int, PolicyRecord> $policies */
-    private function allowEventPriceOverride(ChapterAuthority $authority, Collection $policies): bool
+    private function allowEventPriceOverride(Collection $policies, CarbonImmutable $at): bool
     {
         $matching = $policies->where('policy_code', 'booth_policy')->sortByDesc('policy_version')->values();
-        if ($matching->isEmpty()) {
-            return true;
-        }
 
         foreach ($matching as $policy) {
-            if (ChapterAuthority::policyState($policy, 'FINANCE', 'BoothPolicyValue') === 'effective') {
-                return (bool) ($policy->rules_json['allow_event_price_override'] ?? true);
+            if (ChapterAuthority::policyState($policy, 'FINANCE', 'BoothPolicyValue', null, $at) === 'effective') {
+                return ($policy->rules_json['allow_event_price_override'] ?? false) === true;
             }
         }
 
@@ -507,17 +509,14 @@ final class BoothCustodyQueryService
             ->filter(fn (PolicyRecord $p): bool => ($p->setupEvidence()['subject_id'] ?? null) === $variantId)
             ->sortByDesc('policy_version')
             ->values();
-        if ($forVariant->isEmpty()) {
-            return true;
-        }
 
         foreach ($forVariant as $policy) {
             if (ChapterAuthority::policyState($policy, 'FINANCE', 'CataloguePricePolicyValue', $variantId, $at) !== 'effective') {
                 continue;
             }
             $policyAmount = $policy->rules_json['amount'] ?? null;
-            if ($policyAmount === null) {
-                return true;
+            if ($policyAmount === null || (is_string($policyAmount) && trim($policyAmount) === '')) {
+                return false;
             }
 
             try {

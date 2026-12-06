@@ -113,32 +113,43 @@ class InternalRfController extends Controller
 
             $data = $rfs->map(fn (InternalRf $rf): array => $this->rfService->formatRf($rf))->all();
 
-            return SnapshotPage::response(
-                $request,
-                $chapterId,
-                'internal_rfs',
-                [
-                    'status' => $status,
-                    'requesting_unit_id' => $unitId,
-                    'purpose' => $purpose,
-                    'booth_id' => $boothId,
-                    'event_id' => $eventId,
-                ],
-                $limit,
-                $selectors['cursor'] ?? null,
-                $data,
-                max(1, (int) $authority->chapter->version),
-                array_map(fn (array $row): array => [
-                    $row['id'],
-                    $row['version'],
-                    $row['material_version'],
-                    $row['progress_version'],
-                    $row['status'],
-                    $row['purpose'],
-                    $row['booth_id'] ?? null,
-                    $row['event_id'] ?? null,
-                ], $data),
-            );
+            try {
+                return SnapshotPage::response(
+                    $request,
+                    $chapterId,
+                    'internal_rfs',
+                    [
+                        'status' => $status,
+                        'requesting_unit_id' => $unitId,
+                        'purpose' => $purpose,
+                        'booth_id' => $boothId,
+                        'event_id' => $eventId,
+                    ],
+                    $limit,
+                    $selectors['cursor'] ?? null,
+                    $data,
+                    max(1, (int) $authority->chapter->version),
+                    array_map(fn (array $row): array => [
+                        $row['id'],
+                        $row['version'],
+                        $row['material_version'],
+                        $row['progress_version'],
+                        $row['status'],
+                        $row['purpose'],
+                        $row['booth_id'] ?? null,
+                        $row['event_id'] ?? null,
+                    ], $data),
+                );
+            } catch (ContractException $e) {
+                if ($e->statusCode === 409 && $e->errorCode === 'snapshot_stale') {
+                    throw new ContractException(409, 'snapshot_stale', $e->getMessage(), [
+                        'current' => null,
+                        'setup_blockers' => [],
+                    ]);
+                }
+
+                throw $e;
+            }
         });
     }
 

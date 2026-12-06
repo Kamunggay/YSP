@@ -89,7 +89,7 @@ final class AdjAndFinanceHistoryReadService
      * @return array<string, mixed>
      */
     public function projectApprovalRoute(
-        ChapterAuthority $authority,
+        ?ChapterAuthority $authority,
         array $adj,
         array $approvals,
         array $adjOperationalPolicy = [],
@@ -105,16 +105,38 @@ final class AdjAndFinanceHistoryReadService
         $ordinaryDuties = $adjOperationalPolicy['ordinary_claim_approving_duties'] ?? ['INVENTORY', 'SALES_REVIEWER'];
         $fallbackDuties = $adjOperationalPolicy['variance_fallback_approving_duties'] ?? ['INDEPENDENT_REVIEWER', 'BUDGET_APPROVER'];
 
-        $currentApprovals = array_values(array_filter(
-            $approvals,
-            fn (array $a): bool => (int) ($a['material_version'] ?? 0) === $matVersion,
+        $currentApprovals = array_values(array_map(
+            function (array $app) use ($matVersion): array {
+                $slot = (string) ($app['slot'] ?? '');
+                $actor = $this->normalizeActor($app);
+                $reason = trim((string) ($app['reason'] ?? ''));
+
+                return [
+                    'slot' => $slot,
+                    'actor' => $actor,
+                    'duty' => (string) ($app['duty'] ?? match ($slot) {
+                        'chapter_head' => 'CHAPTER_HEAD',
+                        'finance', 'claim_finance' => 'FINANCE',
+                        'independent_co_approver' => 'INDEPENDENT_REVIEWER',
+                        default => 'INVENTORY',
+                    }),
+                    'material_version' => (int) ($app['material_version'] ?? $matVersion),
+                    'approved_at' => Stage4Value::instant($app['approved_at'] ?? null),
+                    'reason' => $reason !== '' ? mb_substr($reason, 0, 500) : 'Approved',
+                    'alternate_authorization_id' => $app['alternate_authorization_id'] ?? null,
+                ];
+            },
+            array_filter(
+                $approvals,
+                fn (array $a): bool => (int) ($a['material_version'] ?? 0) === $matVersion,
+            ),
         ));
         $filledSlots = [];
         $approversSeen = [];
         foreach ($currentApprovals as $app) {
-            $slot = (string) ($app['slot'] ?? '');
+            $slot = (string) $app['slot'];
             $filledSlots[$slot] = true;
-            $approversSeen[(string) ($app['actor_id'] ?? '')] = true;
+            $approversSeen[(string) $app['actor']['user_id']] = true;
         }
 
         if ($isGov06) {
@@ -162,8 +184,8 @@ final class AdjAndFinanceHistoryReadService
             $blockers[] = 'inspection_required';
         }
 
-        $actorId = $authority->membership->user_id;
-        $isExcludedActor = in_array($actorId, $excludedActors, true);
+        $actorId = $authority?->membership->user_id;
+        $isExcludedActor = $actorId !== null && in_array($actorId, $excludedActors, true);
         if ($isExcludedActor && $remainingSlots !== []) {
             $blockers[] = 'independence_required';
         }
@@ -174,7 +196,7 @@ final class AdjAndFinanceHistoryReadService
         }
 
         $eligibleSlots = [];
-        if (! $isExcludedActor && ! isset($approversSeen[$actorId])) {
+        if ($authority !== null && ! $isExcludedActor && ! isset($approversSeen[$actorId])) {
             foreach ($slotAuthority as $entry) {
                 $slot = $entry['slot'];
                 if (isset($filledSlots[$slot])) {
@@ -395,6 +417,7 @@ final class AdjAndFinanceHistoryReadService
         array $filters,
         CarbonImmutable $now,
         ?Stage4HistoryDataSourceInterface $source = null,
+        ?ChapterAuthority $authority = null,
     ): array {
         $src = $source ?? $this->defaultSource;
         $fromUtc = CarbonImmutable::parse((string) $filters['date_from'], 'Asia/Manila')->startOfDay()->utc();
@@ -421,12 +444,11 @@ final class AdjAndFinanceHistoryReadService
                 'adj_kind' => (string) $adj['adj_kind'],
                 'reference_number' => $adj['reference_number'] ?? null,
                 'status' => (string) $adj['status'],
-                'source' => $this->projectAdjSource($adj),
                 'reason' => (string) ($adj['reason'] ?? ''),
                 'prepared_by' => $this->normalizeActor($adj, 'prepared_by'),
                 'affected_custodian_user_ids' => array_values($adj['affected_custodian_user_ids'] ?? []),
                 'material_version' => (int) ($adj['material_version'] ?? 1),
-                'approvals' => $adjApps,
+                'approval_route' => $this->projectApprovalRoute($authority, $adj, $adjApps),
                 'posted_at' => ($adj['posted_at'] ?? null) !== null ? Stage4Value::instant($adj['posted_at']) : null,
                 'updated_at' => Stage4Value::instant($updated),
                 'quarantine_dispositions' => array_values($adj['quarantine_dispositions'] ?? []),
@@ -462,6 +484,19 @@ final class AdjAndFinanceHistoryReadService
             $src->supplierFollowups($chapterId),
             fn (array $f): bool => Stage4Value::inOptionalPeriod($f['updated_at'] ?? null, $fromUtc, $untilUtc),
         ));
+        $supplierFollowups = array_map(fn (array $f): array => [
+            'id' => (string) $f['id'],
+            'kind' => (string) $f['kind'],
+            'adj_id' => $f['adj_id'] ?? null,
+            'obligation_id' => $f['obligation_id'] ?? null,
+            'repf_id' => $f['repf_id'] ?? null,
+            'po_id' => $f['po_id'] ?? null,
+            'status' => (string) $f['status'],
+            'prepared_by' => (string) $f['prepared_by'],
+            'updated_at' => Stage4Value::instant($f['updated_at'] ?? null),
+            'last_contact' => $f['last_contact'] ?? null,
+            'resolution' => $f['resolution'] ?? null,
+        ], $supplierFollowups);
 
         $ipcHistory = $this->loadLockedIpcHistory($chapterId, $fromUtc, $untilUtc);
 
@@ -484,10 +519,11 @@ final class AdjAndFinanceHistoryReadService
         $headActor = null;
         $finActor = null;
         foreach ($currentApprovals as $app) {
+            $actorId = (string) ($app['actor']['user_id'] ?? $app['actor_id'] ?? '');
             if (($app['slot'] ?? null) === 'chapter_head') {
-                $headActor = (string) ($app['actor_id'] ?? '');
+                $headActor = $actorId;
             } elseif (($app['slot'] ?? null) === 'finance') {
-                $finActor = (string) ($app['actor_id'] ?? '');
+                $finActor = $actorId;
             }
         }
 

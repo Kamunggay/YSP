@@ -603,6 +603,7 @@ class InternalRfService
                 ->exists())) {
             throw new ContractException(409, 'state_conflict', 'Booth checkout RF requires an approved same-chapter booth matching event_id.', [
                 'current' => $existing ? $this->formatRf($existing) : null,
+                'setup_blockers' => [],
             ]);
         }
 
@@ -663,6 +664,7 @@ class InternalRfService
                     ->exists())) {
                 throw new ContractException(409, 'state_conflict', 'Booth checkout RF requires an approved same-chapter booth matching event_id.', [
                     'current' => $this->formatRf($rf),
+                    'setup_blockers' => [],
                 ]);
             }
         }

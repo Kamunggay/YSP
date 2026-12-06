@@ -34,13 +34,30 @@ final class BoothReconciliationReadService
         bool $lock = false,
         ?BoothReconciliationDataSourceInterface $source = null,
     ): array {
-        $src = $source ?? $this->defaultSource;
+        return $this->buildBoothProjection(
+            $booth,
+            $fromUtc,
+            $untilUtc,
+            $lock,
+            $source ?? $this->defaultSource,
+        )['row'];
+    }
+
+    /**
+     * @return array{row: array<string, mixed>, period_executed_refunds_php: string}
+     */
+    private function buildBoothProjection(
+        Booth $booth,
+        ?CarbonImmutable $fromUtc,
+        ?CarbonImmutable $untilUtc,
+        bool $lock,
+        BoothReconciliationDataSourceInterface $src,
+    ): array {
         $chapterId = $booth->chapter_id;
 
         $checkouts = $src->checkouts($chapterId, $booth->id, $lock);
         $allSales = $src->sales($chapterId, $booth->id, $lock);
         $manualBooks = $src->manualOrBooks($chapterId, $booth->id, $lock);
-        $counts = $src->counts($chapterId, $booth->id, $lock);
         $returns = $src->returns($chapterId, $booth->id, $lock);
         $floats = $src->floatMovements($chapterId, $booth->id, $lock);
         $remittances = $src->remittances($chapterId, $booth->id, $lock);
@@ -140,43 +157,31 @@ final class BoothReconciliationReadService
         }
 
         return [
-            'booth_id' => $booth->id,
-            'event_id' => $booth->event_id,
-            'status' => (string) $booth->status,
-            'checkouts' => array_map(fn (array $chk): array => [
-                'id' => (string) $chk['id'],
-                'posted_at' => Stage4Value::instant($chk['posted_at'] ?? null),
-                'lines' => $this->normalizeLines($chk['lines'] ?? []),
-            ], array_values(array_filter($checkouts, fn (array $c): bool => ($c['status'] ?? 'posted') === 'posted'))),
-            'sales' => $projectedSales,
-            'sales_totals' => [
-                'live_sales_php' => Stage4Value::php((string) $liveTotal),
-                'manual_sales_php' => Stage4Value::php((string) $manualTotal),
-                'gross_sales_php' => Stage4Value::php((string) $grossTotal),
+            'row' => [
+                'booth_id' => $booth->id,
+                'event_id' => $booth->event_id,
+                'status' => (string) $booth->status,
+                'checkouts' => array_map(fn (array $chk): array => [
+                    'id' => (string) $chk['id'],
+                    'posted_at' => Stage4Value::instant($chk['posted_at'] ?? null),
+                    'lines' => $this->normalizeLines($chk['lines'] ?? []),
+                ], array_values(array_filter($checkouts, fn (array $c): bool => ($c['status'] ?? 'posted') === 'posted'))),
+                'sales' => $projectedSales,
+                'sales_totals' => [
+                    'live_sales_php' => Stage4Value::php((string) $liveTotal),
+                    'manual_sales_php' => Stage4Value::php((string) $manualTotal),
+                    'gross_sales_php' => Stage4Value::php((string) $grossTotal),
+                ],
+                'manual_or_books' => $projectedManualBooks,
+                'verified_returns' => $projectedReturns,
+                'open_damage_or_variance_adj_ids' => $openAdjIds,
+                'float_movements' => $projectedFloats,
+                'verified_remittances' => $projectedRemittances,
+                'closure_ready' => $closureBlockers === [],
+                'closure_blockers' => $closureBlockers,
+                'cash_reconciliation' => $reconciliation,
             ],
-            'manual_or_books' => $projectedManualBooks,
-            'counts' => array_map(fn (array $c): array => [
-                'id' => (string) $c['id'],
-                'booth_id' => (string) ($c['booth_id'] ?? $booth->id),
-                'counted_at' => Stage4Value::instant($c['counted_at'] ?? null),
-                'recorded_by' => (string) $c['recorded_by'],
-                'lines' => $this->normalizeLines($c['lines'] ?? []),
-            ], $counts),
-            'verified_returns' => $projectedReturns,
-            'open_damage_or_variance_adj_ids' => $openAdjIds,
-            'float_movements' => $projectedFloats,
-            'verified_remittances' => $projectedRemittances,
             'period_executed_refunds_php' => Stage4Value::php((string) $executedRefundsPeriod),
-            'closure_ready' => $closureBlockers === [],
-            'closure_blockers' => $closureBlockers,
-            'cash_reconciliation' => $reconciliation,
-            'independent_review' => $review === null ? null : [
-                'id' => (string) $review['id'],
-                'reviewed_by' => (string) $review['reviewed_by'],
-                'reviewed_at' => Stage4Value::instant($review['reviewed_at'] ?? null),
-                'reviewed_booth_version' => (int) ($review['reviewed_booth_version'] ?? 0),
-                'is_current' => (int) ($review['reviewed_booth_version'] ?? 0) === (int) $booth->version,
-            ],
         ];
     }
 
@@ -203,11 +208,12 @@ final class BoothReconciliationReadService
         $verifiedGcashRem = BigDecimal::of('0.00');
 
         foreach ($booths as $booth) {
-            $row = $this->projectBooth($booth, $fromUtc, $untilUtc, $lock, $src);
+            $bundle = $this->buildBoothProjection($booth, $fromUtc, $untilUtc, $lock, $src);
+            $row = $bundle['row'];
             $rows[] = $row;
             $liveTotals = $liveTotals->plus($row['sales_totals']['live_sales_php']);
             $manualTotals = $manualTotals->plus($row['sales_totals']['manual_sales_php']);
-            $executedRefunds = $executedRefunds->plus($row['period_executed_refunds_php']);
+            $executedRefunds = $executedRefunds->plus($bundle['period_executed_refunds_php']);
 
             foreach ($row['verified_remittances'] as $rem) {
                 if (! Stage4Value::inOptionalPeriod($rem['verified_at'] ?? null, $fromUtc, $untilUtc)) {
@@ -245,7 +251,6 @@ final class BoothReconciliationReadService
             'id' => (string) $sale['id'],
             'entry_mode' => $entryMode,
             'receipt_reference' => (string) $sale['receipt_reference'],
-            'electronic_or_issued' => (bool) ($sale['electronic_or_issued'] ?? ! $isManual),
             'original_sold_at' => Stage4Value::instant($sale['original_sold_at'] ?? null),
             'entered_at' => Stage4Value::instant($sale['entered_at'] ?? $sale['original_sold_at'] ?? null),
             'manual_or_book_id' => $isManual ? ($sale['manual_or_book_id'] ?? null) : null,
@@ -461,7 +466,7 @@ final class BoothReconciliationReadService
             $net = BigDecimal::of('0');
             foreach ($checkouts as $chk) {
                 foreach ($chk['lines'] ?? [] as $l) {
-                    $net = $net->plus((string) ($l['quantity'] ?? '0'));
+                    $net = $net->plus((string) ($l['actual_quantity'] ?? $l['quantity'] ?? '0'));
                 }
             }
             foreach ($sales as $sale) {

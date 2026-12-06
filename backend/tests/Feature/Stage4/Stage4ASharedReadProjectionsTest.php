@@ -32,6 +32,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Symfony\Component\Yaml\Yaml;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
 
@@ -65,6 +66,9 @@ class Stage4ASharedReadProjectionsTest extends TestCase
     private string $requesterId;
 
     private Booth $booth;
+
+    /** @var array<string, mixed>|null */
+    private static ?array $stage4Schemas = null;
 
     protected function setUp(): void
     {
@@ -162,11 +166,28 @@ class Stage4ASharedReadProjectionsTest extends TestCase
 
             public function checkouts(string $chapterId, string $boothId, bool $lock = false): array
             {
+                $lotId = (string) Str::uuid();
+
                 return [[
                     'id' => (string) Str::uuid(),
                     'status' => 'posted',
                     'posted_at' => '2026-12-05T01:30:00.000000Z',
-                    'lines' => [['variant_id' => $this->variantId, 'quantity' => '100']],
+                    'lines' => [[
+                        'reservation_id' => (string) Str::uuid(),
+                        'rf_line_id' => (string) Str::uuid(),
+                        'lot_id' => $lotId,
+                        'variant_id' => $this->variantId,
+                        'unit_id' => (string) Str::uuid(),
+                        'reservation_material_version' => 1,
+                        'ranges' => [[
+                            'stock_lot_id' => $lotId,
+                            'basis_segment_id' => $lotId,
+                            'offset_quantity' => '0',
+                            'quantity' => '100',
+                        ]],
+                        'actual_quantity' => '100',
+                        'price_php' => '150.00',
+                    ]],
                 ]];
             }
 
@@ -250,7 +271,17 @@ class Stage4ASharedReadProjectionsTest extends TestCase
                     'series_prefix' => 'MAN',
                     'start_number' => 101,
                     'end_number' => 105,
-                    'voided_receipts' => [['manual_or_number' => 102, 'reason' => 'Spoiled carbon']],
+                    'voided_receipts' => [[
+                        'manual_or_number' => 102,
+                        'reason' => 'Spoiled carbon',
+                        'evidence' => [
+                            'evidence_id' => (string) Str::uuid(),
+                            'version_id' => (string) Str::uuid(),
+                            'attachments' => [['attachment_id' => (string) Str::uuid(), 'sha256' => str_repeat('a', 64)]],
+                        ],
+                        'voided_by' => $this->cashierId,
+                        'voided_at' => '2026-12-05T04:30:00.000000Z',
+                    ]],
                     'resolved_exceptions' => [],
                     'reconciliation' => [
                         'tail' => ['all_used' => false, 'first_unused_number' => 104],
@@ -267,17 +298,38 @@ class Stage4ASharedReadProjectionsTest extends TestCase
                     'booth_id' => $boothId,
                     'counted_at' => '2026-12-05T07:30:00.000000Z',
                     'recorded_by' => $this->reviewerId,
-                    'lines' => [['variant_id' => $this->variantId, 'usable_quantity' => '60', 'damaged_quantity' => '5', 'unexplained_quantity' => '5', 'expected_quantity' => '70']],
+                    'lines' => [[
+                        'variant_id' => $this->variantId,
+                        'usable_quantity' => '60',
+                        'damaged_quantity' => '5',
+                        'unexplained_quantity' => '5',
+                        'condition' => '5 units water-damaged, 5 units unexplained',
+                        'expected_quantity' => '70',
+                        'damage_adj_id' => $this->damageAdjId,
+                        'variance_adj_id' => $this->varianceAdjId,
+                    ]],
                 ]];
             }
 
             public function returns(string $chapterId, string $boothId, bool $lock = false): array
             {
+                $lotId = (string) Str::uuid();
+
                 return [[
                     'id' => (string) Str::uuid(),
                     'status' => 'posted',
                     'posted_at' => '2026-12-05T08:00:00.000000Z',
-                    'lines' => [['variant_id' => $this->variantId, 'quantity' => '60']],
+                    'lines' => [[
+                        'variant_id' => $this->variantId,
+                        'lot_id' => $lotId,
+                        'quantity' => '60',
+                        'ranges' => [[
+                            'stock_lot_id' => $lotId,
+                            'basis_segment_id' => $lotId,
+                            'offset_quantity' => '0',
+                            'quantity' => '60',
+                        ]],
+                    ]],
                 ]];
             }
 
@@ -350,14 +402,20 @@ class Stage4ASharedReadProjectionsTest extends TestCase
             source: $fakeSource,
         );
 
-        // Live + Manual sales remain separated with original vs entered time & electronic OR flag
+        // Live + Manual sales remain separated with original vs entered time & manual OR link (closed BoothReportSale)
         $this->assertSame('6000.00', $projected['sales_totals']['live_sales_php']);
         $this->assertSame('1500.00', $projected['sales_totals']['manual_sales_php']);
         $this->assertSame('7500.00', $projected['sales_totals']['gross_sales_php']);
         $manualSale = collect($projected['sales'])->firstWhere('entry_mode', 'manual_outage');
-        $this->assertFalse($manualSale['electronic_or_issued']);
+        $this->assertArrayNotHasKey('electronic_or_issued', $manualSale);
+        $this->assertSame($bookId, $manualSale['manual_or_book_id']);
+        $this->assertSame(101, $manualSale['manual_or_number']);
         $this->assertSame('2026-12-05T04:15:00.000000Z', $manualSale['original_sold_at']);
         $this->assertSame('2026-12-05T06:45:00.000000Z', $manualSale['entered_at']);
+        $this->assertArrayNotHasKey('counts', $projected);
+        $this->assertArrayNotHasKey('period_executed_refunds_php', $projected);
+        $this->assertArrayNotHasKey('independent_review', $projected);
+        $this->assertMatchesStage4Schema($projected, 'BoothReportRow');
 
         // Missing manual OR 103 caught below tail 104
         $this->assertSame([103], $projected['manual_or_books'][0]['missing_numbers']);
@@ -408,6 +466,7 @@ class Stage4ASharedReadProjectionsTest extends TestCase
         $this->assertSame('500.00', $finStage4['booth_executed_refunds_php']);
         $this->assertSame('1000.00', $finStage4['booth_verified_cash_remittances_php']);
         $this->assertSame('3000.00', $finStage4['booth_verified_gcash_remittances_php']);
+        $this->assertMatchesStage4Schema($finStage4, 'FinanceReport');
     }
 
     public function test_adj_track1_vs_track2_gov06_slots_obligations_and_related_record_visibility(): void
@@ -451,7 +510,7 @@ class Stage4ASharedReadProjectionsTest extends TestCase
         $track2AdjId = (string) Str::uuid();
         $varAdjId = (string) Str::uuid();
 
-        $fakeHistory = new class($track1AdjId, $track2AdjId, $varAdjId, $this->custodianId, $this->cashierId, $this->headId, $overlapActorId, $this->reviewerId, $this->booth->id, $obStillOpen->id, $obSettled->id, $so->id) implements Stage4HistoryDataSourceInterface
+        $fakeHistory = new class($track1AdjId, $track2AdjId, $varAdjId, $this->custodianId, $this->cashierId, $this->headId, $this->financeId, $overlapActorId, $this->reviewerId, $this->booth->id, $this->variantId, $obStillOpen->id, $obSettled->id, $so->id) implements Stage4HistoryDataSourceInterface
         {
             public function __construct(
                 private string $track1AdjId,
@@ -460,9 +519,11 @@ class Stage4ASharedReadProjectionsTest extends TestCase
                 private string $custodianId,
                 private string $cashierId,
                 private string $headId,
+                private string $financeId,
                 private string $overlapActorId,
                 private string $reviewerId,
                 private string $boothId,
+                private string $variantId,
                 private string $obOpenId,
                 private string $obSettledId,
                 private string $soId,
@@ -470,6 +531,11 @@ class Stage4ASharedReadProjectionsTest extends TestCase
 
             public function adjs(string $chapterId, bool $lock = false): array
             {
+                $dispEvId = (string) Str::uuid();
+                $dispVerId = (string) Str::uuid();
+                $dispAttId = (string) Str::uuid();
+                $dispSha = str_repeat('b', 64);
+
                 return [
                     [
                         'id' => $this->track1AdjId,
@@ -483,25 +549,46 @@ class Stage4ASharedReadProjectionsTest extends TestCase
                             'signed_customer_dr_evidence_id' => (string) Str::uuid(),
                         ],
                         'reason' => 'Track 1 defective seam',
-                        'prepared_by' => ['user_id' => $this->custodianId],
+                        'prepared_by' => ['user_id' => $this->custodianId, 'display_name' => 'Custodian'],
                         'affected_custodian_user_ids' => [],
                         'material_version' => 1,
                         'posted_at' => '2026-12-05T06:00:00.000000Z',
                         'updated_at' => '2026-12-05T06:00:00.000000Z',
-                        'quarantine_dispositions' => [['id' => (string) Str::uuid(), 'quantity' => '2', 'disposition' => 'supplier_return']],
+                        'quarantine_dispositions' => [[
+                            'id' => (string) Str::uuid(),
+                            'stock_lot_id' => (string) Str::uuid(),
+                            'quantity' => '2',
+                            'disposition' => 'returned_to_supplier',
+                            'reason' => 'Defective zipper batch',
+                            'evidence' => [
+                                'snapshot' => [
+                                    'target' => ['purpose' => 'adj_quarantine_disposition', 'record_id' => $this->track1AdjId],
+                                    'material_version' => 1,
+                                    'sha256' => $dispSha,
+                                ],
+                                'bytes' => [
+                                    'evidence_id' => $dispEvId,
+                                    'version_id' => $dispVerId,
+                                    'attachments' => [['attachment_id' => $dispAttId, 'sha256' => $dispSha]],
+                                ],
+                            ],
+                            'authorized_by' => ['user_id' => $this->headId, 'display_name' => 'Head'],
+                            'authorized_at' => '2026-12-05T06:00:00.000000Z',
+                            'movement_id' => (string) Str::uuid(),
+                        ]],
                     ],
                     [
                         'id' => $this->track2AdjId,
                         'adj_kind' => 'claim_even_exchange',
                         'reference_number' => 'CEB-ADJ-2026-0002',
-                        'status' => 'posted',
+                        'status' => 'resolved',
                         'source' => [
                             'source_track' => 'track2',
                             'booth_id' => $this->boothId,
                             'booth_sale_id' => (string) Str::uuid(),
                         ],
                         'reason' => 'Track 2 booth OR exchange',
-                        'prepared_by' => ['user_id' => $this->cashierId],
+                        'prepared_by' => ['user_id' => $this->cashierId, 'display_name' => 'Cashier'],
                         'affected_custodian_user_ids' => [$this->custodianId],
                         'material_version' => 1,
                         'posted_at' => '2026-12-05T06:30:00.000000Z',
@@ -515,7 +602,7 @@ class Stage4ASharedReadProjectionsTest extends TestCase
                         'status' => 'pending_approval',
                         'source' => ['booth_id' => $this->boothId, 'count_id' => (string) Str::uuid()],
                         'reason' => 'Unexplained booth shortage',
-                        'prepared_by' => ['user_id' => $this->reviewerId],
+                        'prepared_by' => ['user_id' => $this->reviewerId, 'display_name' => 'Reviewer'],
                         'affected_custodian_user_ids' => [$this->custodianId, $this->cashierId],
                         'material_version' => 2,
                         'recount' => ['id' => (string) Str::uuid()],
@@ -556,16 +643,38 @@ class Stage4ASharedReadProjectionsTest extends TestCase
             public function adjApprovals(string $chapterId, ?string $adjId = null, bool $lock = false): array
             {
                 return [
-                    ['adj_id' => $this->varAdjId, 'material_version' => 2, 'slot' => 'chapter_head', 'actor_id' => $this->overlapActorId, 'approved_at' => '2026-12-05T08:05:00.000000Z'],
-                    ['adj_id' => $this->varAdjId, 'material_version' => 2, 'slot' => 'finance', 'actor_id' => $this->overlapActorId, 'approved_at' => '2026-12-05T08:06:00.000000Z'],
+                    [
+                        'adj_id' => $this->varAdjId,
+                        'material_version' => 2,
+                        'slot' => 'chapter_head',
+                        'duty' => 'CHAPTER_HEAD',
+                        'actor_id' => $this->overlapActorId,
+                        'approved_at' => '2026-12-05T08:05:00.000000Z',
+                        'reason' => 'Approved chapter head slot',
+                        'alternate_authorization_id' => null,
+                    ],
+                    [
+                        'adj_id' => $this->varAdjId,
+                        'material_version' => 2,
+                        'slot' => 'finance',
+                        'duty' => 'FINANCE',
+                        'actor_id' => $this->overlapActorId,
+                        'approved_at' => '2026-12-05T08:06:00.000000Z',
+                        'reason' => 'Approved finance slot',
+                        'alternate_authorization_id' => null,
+                    ],
                 ];
             }
 
             public function financialResolutions(string $chapterId, bool $lock = false): array
             {
+                $resOpenId = (string) Str::uuid();
+                $resSettledId = (string) Str::uuid();
+                $proofSha = str_repeat('c', 64);
+
                 return [
                     [
-                        'id' => (string) Str::uuid(),
+                        'id' => $resOpenId,
                         'source_kind' => 'financial_obligation',
                         'obligation_id' => $this->obOpenId,
                         'so_id' => $this->soId,
@@ -574,9 +683,29 @@ class Stage4ASharedReadProjectionsTest extends TestCase
                         'amount_php' => '1500.00',
                         'approved_at' => '2026-12-05T05:20:00.000000Z',
                         'executed_at' => '2026-12-05T05:25:00.000000Z',
+                        'refund' => [
+                            'material' => [
+                                'resolution_id' => $resOpenId,
+                                'amount_php' => '1500.00',
+                                'disbursement_source' => 'chapter_treasury',
+                                'disbursement_channel' => 'cash',
+                                'booth_id' => null,
+                                'disbursed_at' => '2026-12-05T05:25:00.000000Z',
+                            ],
+                            'refund_reference' => 'REF-2026-0001',
+                            'refund_execution_proof' => [
+                                'evidence_id' => (string) Str::uuid(),
+                                'version_id' => (string) Str::uuid(),
+                                'attachments' => [['attachment_id' => (string) Str::uuid(), 'sha256' => $proofSha]],
+                            ],
+                        ],
+                        'refund_coverage_adjustment' => [
+                            'adjusted_amount_php' => '1500.00',
+                            'remaining_unconsumed_credit_php' => '0.00',
+                        ],
                     ],
                     [
-                        'id' => (string) Str::uuid(),
+                        'id' => $resSettledId,
                         'source_kind' => 'financial_obligation',
                         'obligation_id' => $this->obSettledId,
                         'so_id' => $this->soId,
@@ -585,6 +714,10 @@ class Stage4ASharedReadProjectionsTest extends TestCase
                         'amount_php' => '250.00',
                         'approved_at' => '2026-12-05T05:20:00.000000Z',
                         'executed_at' => '2026-12-05T05:30:00.000000Z',
+                        'credit' => [
+                            'target_so_id' => $this->soId,
+                            'credit_allocation_id' => (string) Str::uuid(),
+                        ],
                     ],
                     // Later rejected retry must NOT shadow the executed resolution on $obSettledId
                     [
@@ -603,6 +736,10 @@ class Stage4ASharedReadProjectionsTest extends TestCase
 
             public function supplierFollowups(string $chapterId, bool $lock = false): array
             {
+                $settledFollowupId = (string) Str::uuid();
+                $poSettledId = (string) Str::uuid();
+                $evSha = str_repeat('d', 64);
+
                 return [
                     [
                         'id' => (string) Str::uuid(),
@@ -618,17 +755,37 @@ class Stage4ASharedReadProjectionsTest extends TestCase
                         'resolution' => null,
                     ],
                     [
-                        'id' => (string) Str::uuid(),
+                        'id' => $settledFollowupId,
                         'kind' => 'funded_cancellation_commitment',
                         'adj_id' => null,
                         'obligation_id' => $this->obSettledId,
                         'repf_id' => null,
-                        'po_id' => (string) Str::uuid(),
+                        'po_id' => $poSettledId,
                         'status' => 'resolved',
                         'prepared_by' => $this->headId,
                         'updated_at' => '2026-12-05T07:05:00.000000Z',
                         'last_contact' => 'Credit memo confirmed',
-                        'resolution' => ['disposition' => 'supplier_credit_received'],
+                        'resolution' => [
+                            'material' => [
+                                'followup_id' => $settledFollowupId,
+                                'kind' => 'funded_cancellation_commitment',
+                                'adj_id' => null,
+                                'quarantine_lot_id' => null,
+                                'obligation_id' => $this->obSettledId,
+                                'repf_id' => null,
+                                'po_id' => $poSettledId,
+                                'disposition' => 'supplier_credit_received',
+                                'rm_id' => null,
+                                'reason' => 'Supplier confirmed credit memo',
+                            ],
+                            'supplier_followup_evidence' => [
+                                'evidence_id' => (string) Str::uuid(),
+                                'version_id' => (string) Str::uuid(),
+                                'attachments' => [['attachment_id' => (string) Str::uuid(), 'sha256' => $evSha]],
+                            ],
+                            'resolved_by' => $this->financeId,
+                            'resolved_at' => '2026-12-05T07:05:00.000000Z',
+                        ],
                     ],
                 ];
             }
@@ -640,7 +797,16 @@ class Stage4ASharedReadProjectionsTest extends TestCase
                     'booth_id' => $this->boothId,
                     'counted_at' => '2026-12-05T07:30:00.000000Z',
                     'recorded_by' => $this->reviewerId,
-                    'lines' => [],
+                    'lines' => [[
+                        'variant_id' => $this->variantId,
+                        'usable_quantity' => '60',
+                        'damaged_quantity' => '5',
+                        'unexplained_quantity' => '5',
+                        'condition' => '5 units water-damaged, 5 units unexplained',
+                        'expected_quantity' => '70',
+                        'damage_adj_id' => null,
+                        'variance_adj_id' => $this->varAdjId,
+                    ]],
                 ]];
             }
         };
@@ -648,7 +814,15 @@ class Stage4ASharedReadProjectionsTest extends TestCase
         /** @var AdjAndFinanceHistoryReadService $read */
         $read = app(AdjAndFinanceHistoryReadService::class);
 
-        // 1. Track 1 vs Track 2 remain distinct and Stage 4 Control additions capture GOV-06 + IPC + history
+        // 1. Track 1 vs Track 2 remain distinct via projectAdjSource(), and Stage 4 Control additions match closed OpenAPI schemas
+        $rawAdjs = $fakeHistory->adjs($this->chapterId);
+        $track1Source = $read->projectAdjSource($rawAdjs[0]);
+        $track2Source = $read->projectAdjSource($rawAdjs[1]);
+        $this->assertSame('track1', $track1Source['source_track']);
+        $this->assertArrayHasKey('signed_customer_dr_evidence_id', $track1Source);
+        $this->assertSame('track2', $track2Source['source_track']);
+        $this->assertArrayHasKey('booth_sale_id', $track2Source);
+
         $controlAdditions = app(ControlReport::class)->buildStage4Additions(
             $this->chapterId,
             ['date_from' => '2026-12-05', 'date_to' => '2026-12-05'],
@@ -656,21 +830,36 @@ class Stage4ASharedReadProjectionsTest extends TestCase
             $fakeHistory,
         );
         $this->assertCount(3, $controlAdditions['adjs']);
-        $this->assertSame('track1', $controlAdditions['adjs'][0]['source']['source_track']);
-        $this->assertArrayHasKey('signed_customer_dr_evidence_id', $controlAdditions['adjs'][0]['source']);
-        $this->assertSame('track2', $controlAdditions['adjs'][1]['source']['source_track']);
-        $this->assertArrayHasKey('booth_sale_id', $controlAdditions['adjs'][1]['source']);
+        foreach ($controlAdditions['adjs'] as $ctrlAdj) {
+            $this->assertArrayNotHasKey('source', $ctrlAdj);
+            $this->assertArrayNotHasKey('approvals', $ctrlAdj);
+            $this->assertArrayHasKey('approval_route', $ctrlAdj);
+            $this->assertMatchesStage4Schema($ctrlAdj, 'ControlReportAdj');
+        }
         $this->assertCount(2, $controlAdditions['gov06_approvals']);
+        foreach ($controlAdditions['gov06_approvals'] as $gov06) {
+            $this->assertMatchesStage4Schema($gov06, 'ControlReportAdjApproval');
+        }
+        foreach ($controlAdditions['physical_counts'] as $countRow) {
+            $this->assertMatchesStage4Schema($countRow, 'ControlReportBoothCount');
+        }
+        foreach ($controlAdditions['supplier_followups'] as $followupRow) {
+            $this->assertMatchesStage4Schema($followupRow, 'ControlReportSupplierFollowup');
+        }
         $this->assertCount(1, $controlAdditions['ipc_count_history']);
+        foreach ($controlAdditions['ipc_count_history'] as $ipcRow) {
+            $this->assertMatchesStage4Schema($ipcRow, 'ControlReportIpcCount');
+        }
         $this->assertCount(2, $read->projectAdjHistory($this->chapterId, $track1AdjId, $fakeHistory));
 
         // 2. GOV-06 overlap triggers independent_co_approver slot while excluding preparer & custodians
-        $varAdj = $controlAdditions['adjs'][2];
+        $varAdj = $rawAdjs[2];
         $custodianAuth = ChapterAuthority::fromMembership(
             ChapterMembership::where('chapter_id', $this->chapterId)->where('user_id', $this->custodianId)->firstOrFail(),
             $chapter,
         );
         $routeCustodian = $read->projectApprovalRoute($custodianAuth, $varAdj, $controlAdditions['gov06_approvals']);
+        $this->assertMatchesStage4Schema($routeCustodian, 'AdjApprovalRoute');
         $this->assertTrue($routeCustodian['requires_independent_co_approver']);
         $this->assertSame(['independent_co_approver'], $routeCustodian['remaining_slots']);
         $this->assertContains('independence_required', $routeCustodian['blockers']);
@@ -684,6 +873,7 @@ class Stage4ASharedReadProjectionsTest extends TestCase
         $routeFallback = $read->projectApprovalRoute($reviewerFallbackAuth, $varAdj, $controlAdditions['gov06_approvals'], [
             'variance_fallback_approving_duties' => ['CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         ]);
+        $this->assertMatchesStage4Schema($routeFallback, 'AdjApprovalRoute');
         $this->assertSame(['independent_co_approver'], $routeFallback['eligible_slots_for_actor']);
 
         // 3. AC-20 obligation settlement: open supplier follow-up still blocks SO closure even after money executed!
@@ -693,6 +883,16 @@ class Stage4ASharedReadProjectionsTest extends TestCase
         $this->assertTrue($obligations->get($obStillOpen->id)['blocks_so_closure']);
         $this->assertSame('resolved', $obligations->get($obSettled->id)['status']);
         $this->assertFalse($obligations->get($obSettled->id)['blocks_so_closure']);
+
+        // Validate FinanceReport with populated financial_resolutions and financial_obligations against OpenAPI
+        $finReq = Request::create("/api/v1/chapters/{$this->chapterId}/reports/finance?date_from=2026-12-05&date_to=2026-12-05", 'GET');
+        $finMembership = ChapterMembership::where('chapter_id', $this->chapterId)->where('user_id', $this->financeId)->firstOrFail();
+        $finReq->setUserResolver(fn () => User::findOrFail($this->financeId));
+        $finReq->attributes->set(ChapterAuthority::class, ChapterAuthority::fromMembership($finMembership, $chapter));
+        $finReportWithHistory = app(FinanceReportService::class)->buildStage4Report($finReq, historySource: $fakeHistory);
+        $this->assertCount(3, $finReportWithHistory['financial_resolutions']);
+        $this->assertCount(2, $finReportWithHistory['financial_obligations']);
+        $this->assertMatchesStage4Schema($finReportWithHistory, 'FinanceReport');
 
         // 4. Related records filtering hides unauthorized SO / foreign RF from Cashier who lacks sales_orders.read & rf.read
         $privateRf = InternalRf::create([
@@ -731,5 +931,168 @@ class Stage4ASharedReadProjectionsTest extends TestCase
         }
 
         return $id;
+    }
+
+    private function assertMatchesStage4Schema(mixed $value, string $schemaName): void
+    {
+        if (self::$stage4Schemas === null) {
+            $parsed = Yaml::parseFile(base_path('../contracts/stage4/openapi.yaml'));
+            self::$stage4Schemas = $parsed['components']['schemas'] ?? [];
+        }
+
+        $errors = $this->validateSchemaNode($value, ['$ref' => '#/components/schemas/'.$schemaName], $schemaName);
+        $this->assertSame([], $errors, "OpenAPI schema {$schemaName} violations:\n".implode("\n", $errors));
+    }
+
+    /**
+     * @param  array<string, mixed>  $schema
+     * @return list<string>
+     */
+    private function validateSchemaNode(mixed $value, array $schema, string $path): array
+    {
+        if (isset($schema['$ref']) && is_string($schema['$ref'])) {
+            $refName = str_replace('#/components/schemas/', '', $schema['$ref']);
+            $target = self::$stage4Schemas[$refName] ?? null;
+            if (! is_array($target)) {
+                return ["{$path}: unresolved ref {$schema['$ref']}"];
+            }
+
+            return $this->validateSchemaNode($value, $target, $path);
+        }
+
+        $errors = [];
+
+        if (isset($schema['allOf']) && is_array($schema['allOf'])) {
+            foreach ($schema['allOf'] as $idx => $sub) {
+                $errors = array_merge($errors, $this->validateSchemaNode($value, $sub, "{$path}.allOf[{$idx}]"));
+            }
+        }
+        if (isset($schema['anyOf']) && is_array($schema['anyOf'])) {
+            $matched = false;
+            foreach ($schema['anyOf'] as $sub) {
+                if ($this->validateSchemaNode($value, $sub, $path) === []) {
+                    $matched = true;
+
+                    break;
+                }
+            }
+            if (! $matched) {
+                $errors[] = "{$path}: failed anyOf";
+            }
+        }
+        if (isset($schema['oneOf']) && is_array($schema['oneOf'])) {
+            $matches = 0;
+            foreach ($schema['oneOf'] as $sub) {
+                if ($this->validateSchemaNode($value, $sub, $path) === []) {
+                    $matches++;
+                }
+            }
+            if ($matches !== 1) {
+                $errors[] = "{$path}: expected exactly 1 oneOf match, got {$matches}";
+            }
+        }
+        if (isset($schema['not']) && is_array($schema['not'])) {
+            if ($this->validateSchemaNode($value, $schema['not'], $path) === []) {
+                $errors[] = "{$path}: matched forbidden 'not' subschema";
+            }
+        }
+        if (isset($schema['if']) && is_array($schema['if'])) {
+            $ifPasses = $this->validateSchemaNode($value, $schema['if'], $path) === [];
+            if ($ifPasses && isset($schema['then']) && is_array($schema['then'])) {
+                $errors = array_merge($errors, $this->validateSchemaNode($value, $schema['then'], $path));
+            } elseif (! $ifPasses && isset($schema['else']) && is_array($schema['else'])) {
+                $errors = array_merge($errors, $this->validateSchemaNode($value, $schema['else'], $path));
+            }
+        }
+
+        if (array_key_exists('const', $schema) && $value !== $schema['const']) {
+            $errors[] = "{$path}: expected const ".json_encode($schema['const']).', got '.json_encode($value);
+        }
+        if (isset($schema['enum']) && is_array($schema['enum']) && ! in_array($value, $schema['enum'], true)) {
+            $errors[] = "{$path}: value ".json_encode($value).' not in enum';
+        }
+
+        if (isset($schema['type'])) {
+            $type = $schema['type'];
+            $typeOk = match ($type) {
+                'null' => $value === null,
+                'boolean' => is_bool($value),
+                'integer' => is_int($value),
+                'number' => is_int($value) || is_float($value),
+                'string' => is_string($value),
+                'array' => is_array($value) && ($value === [] || array_is_list($value)),
+                'object' => is_array($value) && ($value === [] || ! array_is_list($value)),
+                default => true,
+            };
+            if (! $typeOk) {
+                $errors[] = "{$path}: expected {$type}, got ".get_debug_type($value);
+
+                return $errors;
+            }
+        }
+
+        if (is_string($value)) {
+            if (isset($schema['minLength']) && mb_strlen($value) < $schema['minLength']) {
+                $errors[] = "{$path}: length < {$schema['minLength']}";
+            }
+            if (isset($schema['maxLength']) && mb_strlen($value) > $schema['maxLength']) {
+                $errors[] = "{$path}: length > {$schema['maxLength']}";
+            }
+            if (isset($schema['pattern']) && preg_match('/'.str_replace('/', '\/', (string) $schema['pattern']).'/u', $value) !== 1) {
+                $errors[] = "{$path}: '{$value}' failed pattern {$schema['pattern']}";
+            }
+        }
+
+        if (is_int($value) || is_float($value)) {
+            if (isset($schema['minimum']) && $value < $schema['minimum']) {
+                $errors[] = "{$path}: {$value} < {$schema['minimum']}";
+            }
+            if (isset($schema['maximum']) && $value > $schema['maximum']) {
+                $errors[] = "{$path}: {$value} > {$schema['maximum']}";
+            }
+        }
+
+        if (is_array($value) && ($schema['type'] ?? null) === 'array') {
+            if (isset($schema['minItems']) && count($value) < $schema['minItems']) {
+                $errors[] = "{$path}: count < {$schema['minItems']}";
+            }
+            if (isset($schema['maxItems']) && count($value) > $schema['maxItems']) {
+                $errors[] = "{$path}: count > {$schema['maxItems']}";
+            }
+            if (($schema['uniqueItems'] ?? false) === true) {
+                $encoded = array_map(fn (mixed $item): string => (string) json_encode($item), $value);
+                if (count($encoded) !== count(array_unique($encoded))) {
+                    $errors[] = "{$path}: items are not unique";
+                }
+            }
+            if (isset($schema['items']) && is_array($schema['items'])) {
+                foreach ($value as $idx => $item) {
+                    $errors = array_merge($errors, $this->validateSchemaNode($item, $schema['items'], "{$path}[{$idx}]"));
+                }
+            }
+        }
+
+        if (is_array($value) && (($schema['type'] ?? null) === 'object' || isset($schema['properties']) || isset($schema['required']))) {
+            $props = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+            foreach ($schema['required'] ?? [] as $reqKey) {
+                if (! array_key_exists($reqKey, $value)) {
+                    $errors[] = "{$path}: missing required key '{$reqKey}'";
+                }
+            }
+            if (($schema['additionalProperties'] ?? true) === false) {
+                foreach (array_keys($value) as $k) {
+                    if (! array_key_exists((string) $k, $props)) {
+                        $errors[] = "{$path}: forbidden additional property '{$k}'";
+                    }
+                }
+            }
+            foreach ($props as $propKey => $propSchema) {
+                if (array_key_exists($propKey, $value) && is_array($propSchema)) {
+                    $errors = array_merge($errors, $this->validateSchemaNode($value[$propKey], $propSchema, "{$path}.{$propKey}"));
+                }
+            }
+        }
+
+        return $errors;
     }
 }

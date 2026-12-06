@@ -495,21 +495,24 @@ final class ChapterAuthority
         }
 
         $userId = $this->membership->user_id;
-        $isAssigned = $booth->custodian_id === $userId
-            || $booth->cashier_id === $userId
-            || $booth->prepared_by === $userId;
+        $isCurrentAssignee = $booth->custodian_id === $userId
+            || $booth->cashier_id === $userId;
+        $isDraftStatus = in_array($booth->status, ['draft', 'returned_for_revision'], true);
+        $isDraftPreparer = $action === 'booths.read'
+            && $isDraftStatus
+            && $booth->prepared_by === $userId;
 
-        return $this->grants->contains(function (DutyGrant $grant) use ($actionDuties, $isAssigned, $booth): bool {
+        return $this->grants->contains(function (DutyGrant $grant) use ($actionDuties, $isCurrentAssignee, $isDraftStatus, $isDraftPreparer): bool {
             if (! in_array($grant->duty_code, $actionDuties, true) || ! self::covers($grant, null)) {
                 return false;
             }
 
             if (in_array($grant->duty_code, ['BOOTH_CUSTODIAN', 'BOOTH_CASHIER'], true)) {
-                return $isAssigned;
+                return $isCurrentAssignee || $isDraftPreparer;
             }
 
             // Draft or returned booths remain private to assigned booth actors unless oversight is reviewing.
-            return ! in_array($booth->status, ['draft', 'returned_for_revision'], true) || $isAssigned;
+            return ! $isDraftStatus || $isCurrentAssignee || $isDraftPreparer;
         });
     }
 

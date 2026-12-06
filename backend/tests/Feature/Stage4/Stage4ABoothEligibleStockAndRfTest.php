@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Stage4;
 
+use App\Models\ActualIssue;
+use App\Models\ActualIssueLine;
+use App\Models\AuditLog;
 use App\Models\Booth;
 use App\Models\CatalogueItem;
 use App\Models\CatalogueLocation;
@@ -16,14 +19,19 @@ use App\Models\InternalRf;
 use App\Models\InventoryLot;
 use App\Models\InventoryMovement;
 use App\Models\InventoryPosting;
+use App\Models\PolicyRecord;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
 use App\Models\User;
+use App\Services\Authority\ChapterAuthority;
 use App\Services\Inventory\BoothCustodyQueryService;
 use App\Services\Inventory\StockViewQueryService;
+use App\Services\Shared\CanonicalJson;
+use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
 
@@ -120,6 +128,7 @@ class Stage4ABoothEligibleStockAndRfTest extends TestCase
         $this->boothA = $this->seedBooth($this->chapterId, $this->eventAId, $this->boothALocId, 'Booth Alpha Fair', 'CEB-BOOTH-2026-000001', $this->custodianAId, $this->cashierAId, 'trading');
         $this->boothB = $this->seedBooth($this->chapterId, $this->eventBId, $this->boothBLocId, 'Booth Beta Outreach', 'CEB-BOOTH-2026-000002', $this->otherCashierId, $this->otherCashierId, 'trading');
         $this->foreignBooth = $this->seedBooth($this->foreignChapterId, $this->foreignEventId, $this->foreignBoothLocId, 'Foreign Booth', 'DVO-BOOTH-2026-000001', $this->cashierAId, $this->cashierAId, 'trading');
+        $this->seedBoothPolicy($this->chapterId, true);
     }
 
     public function test_booth_eligible_stock_pagination_scoping_search_revocation_and_stale_cursors(): void
@@ -139,6 +148,7 @@ class Stage4ABoothEligibleStockAndRfTest extends TestCase
                 'quantity_scale' => 0,
             ]);
             $variants[] = $v;
+            $this->seedCataloguePricePolicy($this->chapterId, $v->id, '50.00');
             $prices[] = ['variant_id' => $v->id, 'price_php' => '50.00', 'source' => 'catalogue_price', 'approval_reference' => 'PRICE-1'];
             InventoryLot::create([
                 'chapter_id' => $this->chapterId,
@@ -259,6 +269,7 @@ class Stage4ABoothEligibleStockAndRfTest extends TestCase
 
         // Booth price change between page 1 and page 2 (re-approved at material_version 2) -> 409 snapshot_stale
         $p1PriceCursor = $this->asBrowserOfficer($this->cashierAId)->get($url.'?limit=2')->assertOk()->json('page.next_cursor');
+        $this->seedCataloguePricePolicy($this->chapterId, $variants[0]->id, '55.00', version: 2);
         $this->boothA->update([
             'prices_json' => array_map(
                 fn (array $row): array => $row['variant_id'] === $variants[0]->id ? [...$row, 'price_php' => '55.00'] : $row,
@@ -324,6 +335,7 @@ class Stage4ABoothEligibleStockAndRfTest extends TestCase
         ]);
 
         // Only ELIG-MIXED (catalogue_price with null approval_reference) and MEAS-KG (event_override) have approved booth event prices
+        $this->seedCataloguePricePolicy($this->chapterId, $kit->id, '150.00');
         $this->boothA->update([
             'prices_json' => [
                 ['variant_id' => $kit->id, 'price_php' => '150.00', 'source' => 'catalogue_price', 'approval_reference' => null],
@@ -488,6 +500,7 @@ class Stage4ABoothEligibleStockAndRfTest extends TestCase
             'name' => 'AC-05 Kit',
             'quantity_scale' => 0,
         ]);
+        $this->seedCataloguePricePolicy($this->chapterId, $kit->id, '50.00');
         $this->boothA->update([
             'prices_json' => [['variant_id' => $kit->id, 'price_php' => '50.00', 'source' => 'catalogue_price', 'approval_reference' => 'PRICE-AC05']],
         ]);
@@ -688,8 +701,10 @@ class Stage4ABoothEligibleStockAndRfTest extends TestCase
         // Expired RF cursor (>300s) returns 409 snapshot_stale
         $rfCursor = $this->asBrowserOfficer($this->inventoryId)->get($listUrl.'?limit=1')->assertOk()->json('page.next_cursor');
         $this->travel(301)->seconds();
-        $this->asBrowserOfficer($this->inventoryId)->get($listUrl.'?limit=1&cursor='.urlencode($rfCursor))
-            ->assertConflict()->assertJsonPath('error.code', 'snapshot_stale');
+        $this->assertClosedRfConflict(
+            $this->asBrowserOfficer($this->inventoryId)->get($listUrl.'?limit=1&cursor='.urlencode($rfCursor)),
+            'snapshot_stale',
+        );
         $this->travelBack();
 
         // Scope change on unit-scoped requester between RF page 1 and page 2 returns 409 snapshot_stale
@@ -698,8 +713,10 @@ class Stage4ABoothEligibleStockAndRfTest extends TestCase
             ->where('user_id', $this->requesterId)
             ->where('duty_code', 'COMMITTEE_REQUESTER')
             ->update(['scope' => ['unit_id' => $this->unitOrgBId]]);
-        $this->asBrowserOfficer($this->requesterId)->get($listUrl.'?limit=1&cursor='.urlencode($reqP1))
-            ->assertConflict()->assertJsonPath('error.code', 'snapshot_stale');
+        $this->assertClosedRfConflict(
+            $this->asBrowserOfficer($this->requesterId)->get($listUrl.'?limit=1&cursor='.urlencode($reqP1)),
+            'snapshot_stale',
+        );
 
         // Revoked rf.read duty after page 1 returns 403 duty_denied before returning rows
         $invP1 = $this->asBrowserOfficer($this->inventoryId)->get($listUrl.'?limit=1')->assertOk()->json('page.next_cursor');
@@ -726,11 +743,558 @@ class Stage4ABoothEligibleStockAndRfTest extends TestCase
             ])
             ->assertCreated();
         $this->boothA->update(['status' => 'closed']);
+        $this->assertClosedRfConflict(
+            $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+                ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$draftRes->json('data.rf_id')}/submit", [
+                    'expected_version' => 1, 'expected_material_version' => 1,
+                ]),
+            'state_conflict',
+            (string) $draftRes->json('data.rf_id'),
+        );
+    }
+
+    public function test_rf_booth_checkout_replace_revise_internal_use_rejection_and_connector_e_guards(): void
+    {
+        $kit = CatalogueVariant::create([
+            'chapter_id' => $this->chapterId, 'item_id' => $this->itemId, 'unit_id' => $this->unitId,
+            'code' => 'RF-EXT-KIT', 'sku' => 'RF-EXT-KIT', 'label' => 'RF Ext Kit', 'name' => 'RF Ext Kit', 'quantity_scale' => 0,
+        ]);
+        $this->seedRfRoutePolicy();
+
+        // 1. Reject booth_id on internal_use (422) and mismatched event_id on booth_checkout create (closed 409)
         $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
-            ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$draftRes->json('data.rf_id')}/submit", [
-                'expected_version' => 1, 'expected_material_version' => 1,
+            ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs", [
+                'purpose' => 'internal_use',
+                'requesting_unit_id' => $this->unitOrgAId,
+                'booth_id' => $this->boothA->id,
+                'needed_at' => '2026-12-06T08:00:00.000000Z',
+                'justification' => 'Invalid booth on internal use',
+                'lines' => [['line_id' => null, 'variant_id' => $kit->id, 'unit_id' => $this->unitId, 'requested_quantity' => '5']],
             ])
-            ->assertConflict()->assertJsonPath('error.code', 'state_conflict');
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'invalid_input');
+
+        $this->assertClosedRfConflict(
+            $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+                ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs", [
+                    'purpose' => 'booth_checkout',
+                    'requesting_unit_id' => $this->unitOrgAId,
+                    'event_id' => $this->eventBId,
+                    'booth_id' => $this->boothA->id,
+                    'needed_at' => '2026-12-06T08:00:00.000000Z',
+                    'justification' => 'Mismatched event',
+                    'lines' => [['line_id' => null, 'variant_id' => $kit->id, 'unit_id' => $this->unitId, 'requested_quantity' => '5']],
+                ]),
+            'state_conflict',
+        );
+
+        // 2. Create draft internal_use RF, then replaceInternalRfDraft to booth_checkout + negative checks
+        $draft = $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs", [
+                'purpose' => 'internal_use',
+                'requesting_unit_id' => $this->unitOrgAId,
+                'needed_at' => '2026-12-06T08:00:00.000000Z',
+                'justification' => 'Initial draft',
+                'lines' => [['line_id' => null, 'variant_id' => $kit->id, 'unit_id' => $this->unitId, 'requested_quantity' => '5']],
+            ])
+            ->assertCreated();
+        $rfId = (string) $draft->json('data.rf_id');
+        $lineId = (string) $draft->json('data.result.lines.0.id');
+
+        $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+            ->putJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'purpose' => 'internal_use',
+                'requesting_unit_id' => $this->unitOrgAId,
+                'booth_id' => $this->boothA->id,
+                'needed_at' => '2026-12-06T08:00:00.000000Z',
+                'justification' => 'Still invalid booth_id',
+                'lines' => [['line_id' => $lineId, 'variant_id' => $kit->id, 'unit_id' => $this->unitId, 'requested_quantity' => '5']],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'invalid_input');
+
+        $this->assertClosedRfConflict(
+            $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+                ->putJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}", [
+                    'expected_version' => 1,
+                    'expected_material_version' => 1,
+                    'purpose' => 'booth_checkout',
+                    'requesting_unit_id' => $this->unitOrgAId,
+                    'event_id' => $this->eventBId,
+                    'booth_id' => $this->boothA->id,
+                    'needed_at' => '2026-12-06T08:00:00.000000Z',
+                    'justification' => 'Wrong event',
+                    'lines' => [['line_id' => $lineId, 'variant_id' => $kit->id, 'unit_id' => $this->unitId, 'requested_quantity' => '5']],
+                ]),
+            'state_conflict',
+            $rfId,
+        );
+
+        $replaced = $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+            ->putJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'purpose' => 'booth_checkout',
+                'requesting_unit_id' => $this->unitOrgAId,
+                'event_id' => $this->eventAId,
+                'booth_id' => $this->boothA->id,
+                'needed_at' => '2026-12-06T08:00:00.000000Z',
+                'justification' => 'Converted to booth checkout',
+                'lines' => [['line_id' => $lineId, 'variant_id' => $kit->id, 'unit_id' => $this->unitId, 'requested_quantity' => '12']],
+            ])
+            ->assertOk();
+        $this->assertSame('booth_checkout', $replaced->json('data.result.purpose'));
+        $this->assertSame($this->boothA->id, $replaced->json('data.result.booth_id'));
+        $this->assertSame($this->eventAId, $replaced->json('data.result.event_id'));
+
+        // Submit and approve before Connector E and revise checks
+        $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}/submit", ['expected_version' => 2, 'expected_material_version' => 2])
+            ->assertOk();
+        $this->asBrowserOfficer($this->approverId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}/approve", ['expected_version' => 3, 'expected_material_version' => 2])
+            ->assertOk();
+
+        // 3. Connector E blocks prepare, revise, and postActualIssue for booth_checkout RF
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}/actual-issues", [
+                'expected_rf_version' => 4,
+                'expected_rf_progress_version' => 1,
+                'recipient_id' => $this->requesterId,
+                'lines' => [['rf_line_id' => $lineId, 'quantity' => '5', 'lot_id' => (string) Str::uuid()]],
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'state_conflict')
+            ->assertJsonPath('failed_intent_committed', false);
+
+        $syntheticIssue = ActualIssue::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'requisition_id' => $rfId,
+            'issue_number' => 'SYN-ISAR-000001',
+            'status' => 'prepared',
+            'version' => 1,
+            'material_version' => 1,
+            'recipient_user_id' => $this->requesterId,
+            'recipient_name' => 'Requester',
+            'prepared_by_user_id' => $this->inventoryId,
+            'handover_fence' => 'none',
+            'material_json' => ['lines' => []],
+            'material_sha256' => hash('sha256', 'synthetic'),
+        ]);
+        ActualIssueLine::create([
+            'id' => (string) Str::uuid(),
+            'actual_issue_id' => $syntheticIssue->id,
+            'requisition_line_id' => $lineId,
+            'variant_id' => $kit->id,
+            'unit_id' => $this->unitId,
+            'lot_id' => (string) Str::uuid(),
+            'allocated_quantity' => '5',
+            'issued_quantity' => '5',
+            'offset_quantity' => '0',
+        ]);
+
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->putJson("/api/v1/chapters/{$this->chapterId}/actual-issues/{$syntheticIssue->id}", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'expected_rf_version' => 4,
+                'expected_rf_progress_version' => 1,
+                'recipient_id' => $this->requesterId,
+                'lines' => [['rf_line_id' => $lineId, 'quantity' => '5', 'lot_id' => (string) Str::uuid()]],
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'state_conflict')
+            ->assertJsonPath('failed_intent_committed', false);
+
+        $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/actual-issues/{$syntheticIssue->id}/post", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'state_conflict')
+            ->assertJsonPath('failed_intent_committed', false);
+
+        $syntheticIssue->delete();
+
+        // 4. reviseInternalRf supports booth_checkout, rejects internal_use + booth_id (422), and enforces closed 409
+        $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}/revise", [
+                'expected_version' => 4,
+                'expected_material_version' => 2,
+                'expected_progress_version' => 1,
+                'reason' => 'Try invalid internal_use',
+                'purpose' => 'internal_use',
+                'booth_id' => $this->boothA->id,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'invalid_input');
+
+        $this->assertClosedRfConflict(
+            $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+                ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}/revise", [
+                    'expected_version' => 4,
+                    'expected_material_version' => 2,
+                    'expected_progress_version' => 1,
+                    'reason' => 'Mismatched event',
+                    'purpose' => 'booth_checkout',
+                    'event_id' => $this->eventBId,
+                    'booth_id' => $this->boothA->id,
+                ]),
+            'state_conflict',
+            $rfId,
+        );
+
+        $revised = $this->asBrowserOfficer($this->requesterId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/internal-rfs/{$rfId}/revise", [
+                'expected_version' => 4,
+                'expected_material_version' => 2,
+                'expected_progress_version' => 1,
+                'reason' => 'Adjust booth checkout quantity',
+                'purpose' => 'booth_checkout',
+                'event_id' => $this->eventAId,
+                'booth_id' => $this->boothA->id,
+                'lines' => [['line_id' => $lineId, 'variant_id' => $kit->id, 'unit_id' => $this->unitId, 'requested_quantity' => '15']],
+            ])
+            ->assertOk();
+        $this->assertSame('draft', $revised->json('data.result.status'));
+        $this->assertSame('booth_checkout', $revised->json('data.result.purpose'));
+        $this->assertSame($this->boothA->id, $revised->json('data.result.booth_id'));
+    }
+
+    public function test_reassigned_prepared_by_loses_eligible_stock_access_and_keeps_only_draft_booths_read(): void
+    {
+        $kit = CatalogueVariant::create([
+            'chapter_id' => $this->chapterId,
+            'item_id' => $this->itemId,
+            'unit_id' => $this->unitId,
+            'code' => 'REASSIGN-KIT',
+            'sku' => 'REASSIGN-KIT',
+            'label' => 'Reassign Kit',
+            'name' => 'Reassign Kit',
+            'quantity_scale' => 0,
+        ]);
+        $this->seedCataloguePricePolicy($this->chapterId, $kit->id, '50.00');
+        $this->boothA->update([
+            'prices_json' => [['variant_id' => $kit->id, 'price_php' => '50.00', 'source' => 'catalogue_price', 'approval_reference' => 'PRICE-1']],
+        ]);
+        InventoryLot::create([
+            'chapter_id' => $this->chapterId,
+            'variant_id' => $kit->id,
+            'unit_id' => $this->unitId,
+            'location_id' => $this->boothALocId,
+            'lot_code' => 'LOT-REASSIGN',
+            'condition' => 'USABLE',
+            'custody' => 'BOOTH',
+            'custodian_user_id' => $this->custodianAId,
+            'quantity_on_hand' => '10',
+            'original_quantity' => '10',
+            'quantity_scale' => 0,
+        ]);
+
+        $url = "/api/v1/chapters/{$this->chapterId}/booths/{$this->boothA->id}/eligible-stock";
+        $this->asBrowserOfficer($this->custodianAId)->get($url)->assertOk()->assertJsonCount(1, 'data');
+
+        // Reassign both custodian_id and cashier_id away from custodianA while leaving prepared_by = custodianAId
+        $this->boothA->update([
+            'custodian_id' => $this->otherCashierId,
+            'cashier_id' => $this->otherCashierId,
+        ]);
+        $this->asBrowserOfficer($this->custodianAId)
+            ->get($url)
+            ->assertNotFound()
+            ->assertJsonPath('error.code', 'resource_not_found');
+
+        $chapter = Chapter::findOrFail($this->chapterId);
+        $membership = ChapterMembership::where('chapter_id', $this->chapterId)
+            ->where('user_id', $this->custodianAId)
+            ->firstOrFail();
+        $authority = ChapterAuthority::fromMembership($membership, $chapter);
+        $reassignedBooth = $this->boothA->fresh();
+
+        $this->assertFalse($authority->canReadBooth($reassignedBooth, 'booth_sales.read'));
+        $this->assertFalse($authority->canReadBooth($reassignedBooth, 'booths.read'));
+
+        foreach (['draft', 'returned_for_revision'] as $draftStatus) {
+            $reassignedBooth->status = $draftStatus;
+            $this->assertTrue($authority->canReadBooth($reassignedBooth, 'booths.read'));
+            $this->assertFalse($authority->canReadBooth($reassignedBooth, 'booth_sales.read'));
+        }
+    }
+
+    public function test_policy_gates_fail_closed_for_booth_policy_and_catalogue_price_policy(): void
+    {
+        $catVar = CatalogueVariant::create([
+            'chapter_id' => $this->chapterId, 'item_id' => $this->itemId, 'unit_id' => $this->unitId,
+            'code' => 'GATE-CAT', 'sku' => 'GATE-CAT', 'label' => 'Gate Cat', 'name' => 'Gate Cat', 'quantity_scale' => 0,
+        ]);
+        $ovrVar = CatalogueVariant::create([
+            'chapter_id' => $this->chapterId, 'item_id' => $this->itemId, 'unit_id' => $this->unitId,
+            'code' => 'GATE-OVR', 'sku' => 'GATE-OVR', 'label' => 'Gate Ovr', 'name' => 'Gate Ovr', 'quantity_scale' => 0,
+        ]);
+
+        $this->boothA->update([
+            'prices_json' => [
+                ['variant_id' => $catVar->id, 'price_php' => '150.00', 'source' => 'catalogue_price', 'approval_reference' => 'PRICE-CAT'],
+                ['variant_id' => $ovrVar->id, 'price_php' => '120.00', 'source' => 'event_override', 'approval_reference' => 'OVR-REF'],
+            ],
+        ]);
+        foreach ([$catVar, $ovrVar] as $idx => $v) {
+            InventoryLot::create([
+                'chapter_id' => $this->chapterId, 'variant_id' => $v->id, 'unit_id' => $this->unitId,
+                'location_id' => $this->boothALocId, 'lot_code' => "LOT-GATE-{$idx}",
+                'condition' => 'USABLE', 'custody' => 'BOOTH', 'quantity_on_hand' => '10', 'original_quantity' => '10',
+            ]);
+        }
+
+        $url = "/api/v1/chapters/{$this->chapterId}/booths/{$this->boothA->id}/eligible-stock";
+
+        // 1. Missing booth_policy + missing price policy -> both excluded (0 candidates)
+        PolicyRecord::where('chapter_id', $this->chapterId)->whereIn('policy_code', ['booth_policy', 'price'])->delete();
+        $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(0, 'data');
+
+        // 2. Expired booth_policy -> event_override still excluded
+        $expiredBoothPolicy = $this->seedBoothPolicy($this->chapterId, true, now()->subDays(2), now()->subMinute());
+        $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(0, 'data');
+        $expiredBoothPolicy->delete();
+
+        // 3. Effective booth_policy with allow_event_price_override = false -> event_override excluded
+        $disallowPolicy = $this->seedBoothPolicy($this->chapterId, false, version: 2);
+        $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(0, 'data');
+        $disallowPolicy->delete();
+
+        // 4. Effective price policy with amount = null -> catalogue_price excluded
+        $nullPricePolicy = $this->seedCataloguePricePolicy($this->chapterId, $catVar->id, null, version: 1);
+        $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(0, 'data');
+        $nullPricePolicy->delete();
+
+        // 5. Effective price policy with mismatched amount -> catalogue_price excluded
+        $mismatchPolicy = $this->seedCataloguePricePolicy($this->chapterId, $catVar->id, '120.00', version: 2);
+        $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(0, 'data');
+        $mismatchPolicy->delete();
+
+        // 6. Expired price policy -> catalogue_price excluded
+        $expiredPricePolicy = $this->seedCataloguePricePolicy($this->chapterId, $catVar->id, '150.00', now()->subDays(2), now()->subMinute(), version: 3);
+        $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(0, 'data');
+        $expiredPricePolicy->delete();
+
+        // 7. Seed effective booth_policy (allow_event_price_override: true) and matching price policy -> both returned
+        $this->seedBoothPolicy($this->chapterId, true, version: 3);
+        $this->seedCataloguePricePolicy($this->chapterId, $catVar->id, '150.00', version: 4);
+        $rows = $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(2, 'data')->json('data');
+        $this->assertSame(['GATE-CAT', 'GATE-OVR'], array_column($rows, 'sku'));
+        $this->assertSame('150.00', $rows[0]['event_unit_price_php']);
+        $this->assertSame('120.00', $rows[1]['event_unit_price_php']);
+    }
+
+    public function test_partially_consumed_booth_lot_preserves_offset_zero_holds_pending_returns_and_restricted_segments(): void
+    {
+        $varHold = CatalogueVariant::create([
+            'chapter_id' => $this->chapterId, 'item_id' => $this->itemId, 'unit_id' => $this->unitId,
+            'code' => 'PART-HOLD', 'sku' => 'PART-HOLD', 'label' => 'Partial Hold', 'name' => 'Partial Hold', 'quantity_scale' => 0,
+        ]);
+        $varSeg = CatalogueVariant::create([
+            'chapter_id' => $this->chapterId, 'item_id' => $this->itemId, 'unit_id' => $this->unitId,
+            'code' => 'PART-SEG', 'sku' => 'PART-SEG', 'label' => 'Partial Seg', 'name' => 'Partial Seg', 'quantity_scale' => 0,
+        ]);
+        $this->seedCataloguePricePolicy($this->chapterId, $varHold->id, '40.00');
+        $this->seedCataloguePricePolicy($this->chapterId, $varSeg->id, '60.00');
+        $this->boothA->update([
+            'prices_json' => [
+                ['variant_id' => $varHold->id, 'price_php' => '40.00', 'source' => 'catalogue_price', 'approval_reference' => 'PRICE-PH'],
+                ['variant_id' => $varSeg->id, 'price_php' => '60.00', 'source' => 'catalogue_price', 'approval_reference' => 'PRICE-PS'],
+            ],
+        ]);
+
+        // Case 1: Partially sold booth lot (20 -> 12, 8 sold) with active hold at offset [0, 6) => eligible = 6
+        $heldLot = InventoryLot::create([
+            'chapter_id' => $this->chapterId, 'variant_id' => $varHold->id, 'unit_id' => $this->unitId,
+            'location_id' => $this->boothALocId, 'lot_code' => 'PART-LOT-HOLD',
+            'condition' => 'USABLE', 'custody' => 'BOOTH', 'quantity_on_hand' => '12', 'original_quantity' => '20',
+        ]);
+        $holdA = StockHold::create([
+            'chapter_id' => $this->chapterId, 'reason_code' => 'damage_suspicion', 'status' => 'active',
+            'reason' => 'Offset 0 hold check', 'placed_by_user_id' => $this->custodianAId, 'placed_at' => now(),
+        ]);
+        StockHoldRange::create([
+            'chapter_id' => $this->chapterId, 'hold_id' => $holdA->id, 'lot_id' => $heldLot->id,
+            'basis_segment_id' => $heldLot->id, 'offset_quantity' => '0', 'quantity' => '6',
+        ]);
+
+        // Case 2: Partially sold booth lot (30 -> 22, 8 sold) with internal_use segment at [0, 10), unrestricted [10, 30), and hold [10, 14) => eligible = 8
+        $segLot = InventoryLot::create([
+            'chapter_id' => $this->chapterId, 'variant_id' => $varSeg->id, 'unit_id' => $this->unitId,
+            'location_id' => $this->boothALocId, 'lot_code' => 'PART-LOT-SEG',
+            'condition' => 'USABLE', 'custody' => 'BOOTH', 'quantity_on_hand' => '22', 'original_quantity' => '30',
+            'restriction_state' => 'bounded',
+            'segments' => [
+                [
+                    'basis_segment_id' => (string) Str::uuid(),
+                    'offset_quantity' => '0',
+                    'quantity' => '10',
+                    'restrictions' => [
+                        'state' => 'bounded',
+                        'allowed_uses' => ['internal_use'],
+                        'event_ids' => [],
+                        'requesting_unit_ids' => [],
+                        'effective_from' => null,
+                        'effective_until' => null,
+                        'interpretation_id' => (string) Str::uuid(),
+                        'source_condition_reference' => 'DON-PART-INT',
+                    ],
+                ],
+                [
+                    'basis_segment_id' => (string) Str::uuid(),
+                    'offset_quantity' => '10',
+                    'quantity' => '20',
+                    'restrictions' => [
+                        'state' => 'unrestricted',
+                        'allowed_uses' => [],
+                        'event_ids' => [],
+                        'requesting_unit_ids' => [],
+                        'effective_from' => null,
+                        'effective_until' => null,
+                        'interpretation_id' => null,
+                        'source_condition_reference' => null,
+                    ],
+                ],
+            ],
+        ]);
+        $holdB = StockHold::create([
+            'chapter_id' => $this->chapterId, 'reason_code' => 'damage_suspicion', 'status' => 'active',
+            'reason' => 'Sellable segment hold', 'placed_by_user_id' => $this->custodianAId, 'placed_at' => now(),
+        ]);
+        StockHoldRange::create([
+            'chapter_id' => $this->chapterId, 'hold_id' => $holdB->id, 'lot_id' => $segLot->id,
+            'basis_segment_id' => $segLot->id, 'offset_quantity' => '10', 'quantity' => '4',
+        ]);
+
+        $rows = $this->asBrowserOfficer($this->cashierAId)
+            ->get("/api/v1/chapters/{$this->chapterId}/booths/{$this->boothA->id}/eligible-stock")
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->json('data');
+
+        $this->assertSame(['PART-HOLD', 'PART-SEG'], array_column($rows, 'sku'));
+        $this->assertSame('6', $rows[0]['eligible_quantity']);
+        $this->assertSame('8', $rows[1]['eligible_quantity']);
+
+        /** @var BoothCustodyQueryService $custody */
+        $custody = app(BoothCustodyQueryService::class);
+        $balances = collect($custody->projectLocationBalances($this->chapterId, locationId: $this->boothALocId))->keyBy('variant_id');
+
+        $holdRow = $balances->get($varHold->id);
+        $this->assertSame('12', $holdRow['booth_usable_custody']);
+        $this->assertSame('6', $holdRow['booth_active_holds']);
+        $this->assertSame('6', $holdRow['booth_eligible_for_sale']);
+
+        $segRow = $balances->get($varSeg->id);
+        $this->assertSame('22', $segRow['booth_usable_custody']);
+        $this->assertSame('4', $segRow['booth_active_holds']);
+        $this->assertSame('10', $segRow['booth_restricted_ineligible']);
+        $this->assertSame('8', $segRow['booth_eligible_for_sale']);
+    }
+
+    private function assertClosedRfConflict(TestResponse $res, string $expectedCode, ?string $expectedCurrentRfId = null): void
+    {
+        $res->assertConflict();
+        $body = $res->json();
+        $this->assertIsArray($body);
+        $topKeys = array_keys($body);
+        sort($topKeys);
+        $this->assertSame(['current', 'error', 'request_id', 'setup_blockers'], $topKeys);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', (string) ($body['request_id'] ?? ''));
+
+        $errKeys = array_keys($body['error'] ?? []);
+        sort($errKeys);
+        $this->assertSame(['code', 'message'], $errKeys);
+        $this->assertSame($expectedCode, $body['error']['code']);
+        $this->assertNotSame('', trim((string) $body['error']['message']));
+        $this->assertSame([], $body['setup_blockers']);
+
+        if ($expectedCurrentRfId === null) {
+            $this->assertNull($body['current']);
+        } else {
+            $this->assertIsArray($body['current']);
+            $this->assertSame($expectedCurrentRfId, $body['current']['id'] ?? null);
+        }
+    }
+
+    private function seedBoothPolicy(
+        string $chapterId,
+        bool $allowEventPriceOverride = true,
+        ?CarbonInterface $effectiveFrom = null,
+        ?CarbonInterface $effectiveUntil = null,
+        int $version = 1,
+    ): PolicyRecord {
+        $rules = [
+            'max_float_php' => '5000.00',
+            'default_remittance_window_hours' => 24,
+            'allow_event_price_override' => $allowEventPriceOverride,
+            'require_finance_approval_for_price_override' => true,
+            'allow_manual_or_booklets' => true,
+            'max_manual_or_booklet_size' => 200,
+            'require_independent_closeout_review' => true,
+        ];
+
+        return $this->seedControlledPolicy($chapterId, 'booth_policy', 'BoothPolicyValue', null, $rules, $effectiveFrom, $effectiveUntil, $version);
+    }
+
+    private function seedCataloguePricePolicy(
+        string $chapterId,
+        string $variantId,
+        ?string $amountPhp,
+        ?CarbonInterface $effectiveFrom = null,
+        ?CarbonInterface $effectiveUntil = null,
+        int $version = 1,
+    ): PolicyRecord {
+        return $this->seedControlledPolicy($chapterId, 'price', 'CataloguePricePolicyValue', $variantId, [
+            'currency' => 'PHP',
+            'amount' => $amountPhp,
+        ], $effectiveFrom, $effectiveUntil, $version);
+    }
+
+    /** @param array<string, mixed> $rules */
+    private function seedControlledPolicy(
+        string $chapterId,
+        string $policyCode,
+        string $schema,
+        ?string $subjectId,
+        array $rules,
+        ?CarbonInterface $effectiveFrom,
+        ?CarbonInterface $effectiveUntil,
+        int $version,
+    ): PolicyRecord {
+        $id = (string) Str::uuid();
+        $policy = PolicyRecord::create([
+            'id' => $id,
+            'aggregate_id' => $id,
+            'chapter_id' => $chapterId,
+            'policy_code' => $policyCode,
+            'policy_version' => $version,
+            'rules_json' => $rules,
+            'effective_from' => $effectiveFrom ?? now()->subDay(),
+            'effective_until' => $effectiveUntil,
+        ]);
+        AuditLog::create([
+            'chapter_id' => $chapterId,
+            'user_id' => $this->financeId,
+            'action' => 'controlled:recordPolicy',
+            'entity_type' => 'policy',
+            'entity_id' => $id,
+            'details' => [
+                'version' => $version,
+                'subject_id' => $subjectId,
+                'value_schema_reference' => '#/components/schemas/'.$schema,
+                'value_sha256' => CanonicalJson::sha256($rules),
+                'approvals' => [['authority' => 'FINANCE', 'approver_id' => $this->financeId]],
+            ],
+        ]);
+
+        return $policy;
     }
 
     private function seedEvent(string $chapterId, string $code, string $name): string
