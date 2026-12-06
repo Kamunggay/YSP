@@ -45,12 +45,20 @@ final class AdjService
     public function list(Request $request, string $chapterId): JsonResponse
     {
         $authority = $request->attributes->get(ChapterAuthority::class);
-        $selectors = RepfInput::selectors($request, ['limit', 'cursor', 'q', 'status', 'adj_kind', 'booth_id']);
+        $selectors = RepfInput::selectors($request, ['limit', 'cursor', 'q', 'status', 'adj_kind', 'booth_id', 'source_track', 'eligible_for']);
         $limit = BoothSupport::parseLimit($selectors['limit'] ?? null);
         $search = BoothSupport::parseSearch($selectors['q'] ?? null);
         $statusFilter = $selectors['status'] ?? null;
         $kindFilter = $selectors['adj_kind'] ?? null;
         $boothFilter = $selectors['booth_id'] ?? null;
+        $sourceTrack = $selectors['source_track'] ?? null;
+        $eligibleFor = $selectors['eligible_for'] ?? null;
+        if ($sourceTrack !== null && ! in_array($sourceTrack, ['track1', 'track2'], true)) {
+            throw new ContractException(400, 'invalid_selector', 'Invalid source_track selector.');
+        }
+        if ($eligibleFor !== null && ! in_array($eligibleFor, ['inspection', 'recount', 'approval', 'posting', 'replacement_handover', 'quarantine_disposition'], true)) {
+            throw new ContractException(400, 'invalid_selector', 'Invalid eligible_for selector.');
+        }
 
         if ($boothFilter !== null) {
             try {
@@ -67,7 +75,7 @@ final class AdjService
             throw new ContractException(400, 'invalid_selector', 'Invalid adj_kind selector.');
         }
 
-        return DB::transaction(function () use ($request, $authority, $chapterId, $selectors, $limit, $search, $statusFilter, $kindFilter, $boothFilter): JsonResponse {
+        return DB::transaction(function () use ($request, $authority, $chapterId, $selectors, $limit, $search, $statusFilter, $kindFilter, $boothFilter, $sourceTrack, $eligibleFor): JsonResponse {
             $policy = $this->effectiveOperationalPolicyRules($chapterId);
             $query = Adj::where('chapter_id', $chapterId)
                 ->when($statusFilter !== null, fn ($q) => $q->where('status', $statusFilter))
@@ -83,7 +91,8 @@ final class AdjService
             $items = [];
             $maxVer = 1;
             foreach ($rows as $adj) {
-                if (! $this->canAccessAdj($authority, $adj, $booths->get($adj->booth_id), 'adjs.read', $policy)) {
+                $booth = $booths->get($adj->booth_id);
+                if (! $this->canAccessAdj($authority, $adj, $booth, 'adjs.read', $policy)) {
                     continue;
                 }
 
@@ -94,18 +103,34 @@ final class AdjService
                         continue;
                     }
                 }
-                $items[] = AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy);
+                $item = AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy);
+                if (($sourceTrack === null || ($adj->source_json['source_track'] ?? null) === $sourceTrack)
+                    && match ($eligibleFor) {
+                        null => true,
+                        'recount' => $adj->status === 'pending_recount'
+                            && $this->canAccessAdj($authority, $adj, $booth, 'adjs.recount')
+                            && ! in_array($authority->membership->user_id, AdjSupport::excludedVarianceActors($adj, $booth), true),
+                        'approval' => in_array($adj->status, ['pending_approval', 'pending_second_approval'], true)
+                            && $item['approval_route']['eligible_slots_for_actor'] !== [],
+                        'posting' => $adj->status === 'approved'
+                            && $this->canAccessAdj($authority, $adj, $booth, 'adjs.post')
+                            && $item['approval_route']['remaining_slots'] === [],
+                        default => false, // These actions belong to the Stage 4C lifecycle.
+                    }) {
+                    $items[] = $item;
+                }
             }
 
             return SnapshotPage::response(
                 $request,
                 $chapterId,
                 'adjs.list',
-                ['q' => $search, 'status' => $statusFilter, 'adj_kind' => $kindFilter, 'booth_id' => $boothFilter],
+                ['q' => $search, 'status' => $statusFilter, 'adj_kind' => $kindFilter, 'booth_id' => $boothFilter, 'source_track' => $sourceTrack, 'eligible_for' => $eligibleFor],
                 $limit,
                 $selectors['cursor'] ?? null,
                 $items,
                 $maxVer,
+                filterMismatchIsStale: true,
             )->header('Cache-Control', 'no-store');
         });
     }
@@ -131,7 +156,7 @@ final class AdjService
         $raw = $request->all();
         $adjKind = $raw['adj_kind'] ?? null;
         if (! in_array($adjKind, AdjSupport::VARIANCE_KINDS, true)) {
-            throw BoothSupport::conflict('invalid_transition', 'Only booth_count_variance and booth_damage ADJs are supported in Stage 4B.');
+            throw BoothSupport::validationError('/adj_kind', 'invalid_format', 'Only booth_count_variance and booth_damage ADJs are supported in Stage 4B.');
         }
 
         BoothSupport::rejectUnexpectedFields($raw, ['adj_kind', 'source', 'reason', 'lines']);
@@ -160,10 +185,10 @@ final class AdjService
                 ->sharedLock()
                 ->first();
             if (! $count) {
-                throw BoothSupport::conflict('invalid_transition', 'Referenced booth closing count not found.');
+                throw BoothSupport::validationError('/source/booth_closing_count_id', 'invalid_format', 'Referenced booth closing count not found.');
             }
             if (Adj::where('booth_closing_count_id', $count->id)->where('adj_kind', $adjKind)->lockForUpdate()->exists()) {
-                throw BoothSupport::conflict('target_locked', "An {$adjKind} ADJ already exists for this closing count.");
+                throw BoothSupport::validationError('/source/booth_closing_count_id', 'invalid_format', "An {$adjKind} ADJ already exists for this closing count.");
             }
 
             $lines = $this->validateVarianceLines($chapterId, $count->id, $raw['lines'] ?? null);
@@ -234,13 +259,13 @@ final class AdjService
                 return BoothSupport::replay($existing, $fingerprint);
             }
             if ((int) $adj->version !== $expectedVersion) {
-                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy));
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
             }
             if (! in_array($adj->status, ['draft', 'returned_for_revision'], true)) {
-                throw BoothSupport::conflict('invalid_transition', 'Only draft or returned ADJs may be replaced.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy));
+                throw BoothSupport::conflict('invalid_transition', 'Only draft or returned ADJs may be replaced.');
             }
             if ($adj->adj_kind !== $adjKind || $adj->booth_id !== $boothUuid || $adj->booth_closing_count_id !== $countUuid) {
-                throw BoothSupport::conflict('invalid_transition', 'ADJ kind and closing count source cannot change on replace.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy));
+                throw BoothSupport::conflict('invalid_transition', 'ADJ kind and closing count source cannot change on replace.');
             }
 
             $lines = $this->validateVarianceLines($chapterId, $countUuid, $raw['lines'] ?? null);
@@ -286,10 +311,10 @@ final class AdjService
             $policyRules = BoothSupport::requireAdjOperationalPolicy($chapterId);
             BoothSupport::requireChapterPolicy($chapterId, 'reference_series', 'CHAPTER_HEAD', 'AdjReferenceSeriesPolicyValue');
             if ((int) $adj->version !== $expectedVersion) {
-                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
             }
             if ($adj->status !== 'draft') {
-                throw BoothSupport::conflict('invalid_transition', 'Only draft ADJs may be submitted.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('invalid_transition', 'Only draft ADJs may be submitted.');
             }
 
             $now = now('UTC');
@@ -378,10 +403,10 @@ final class AdjService
             }
 
             if ((int) $adj->version !== $expectedVersion) {
-                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
             }
             if ($adj->status !== 'pending_recount') {
-                throw BoothSupport::conflict('invalid_transition', 'ADJ must be in pending_recount status to record recount.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('invalid_transition', 'ADJ must be in pending_recount status to record recount.');
             }
 
             $adjLinesById = [];
@@ -428,10 +453,10 @@ final class AdjService
                 'sha256' => CanonicalJson::sha256($material),
             ];
             if (CanonicalJson::encode($raw['evidence']['snapshot']) !== CanonicalJson::encode($expectedSnapshot)) {
-                throw BoothSupport::conflict('evidence_mismatch', 'Recount evidence snapshot does not match current ADJ material.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('evidence_mismatch', 'Recount evidence snapshot does not match current ADJ material.');
             }
             if (Adj::where('id', '!=', $adj->id)->where('recount_evidence_version_id', $evidenceBytes['version_id'])->lockForUpdate()->exists()) {
-                throw BoothSupport::conflict('evidence_mismatch', 'Evidence version already used for another ADJ recount.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('evidence_mismatch', 'Evidence version already used for another ADJ recount.');
             }
 
             $now = now('UTC');
@@ -443,7 +468,7 @@ final class AdjService
                 null,
                 $actor->id,
                 BoothSupport::formatUtc($now),
-                AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules),
+                null,
             );
 
             $actorSummary = [
@@ -520,18 +545,18 @@ final class AdjService
             BoothSupport::requireAdjOperationalPolicy($chapterId);
 
             if ((int) $adj->version !== $expectedVersion) {
-                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
             }
             if (! in_array($adj->status, ['pending_approval', 'pending_second_approval'], true)) {
-                throw BoothSupport::conflict('invalid_transition', 'ADJ is not awaiting approval.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('invalid_transition', 'ADJ is not awaiting approval.');
             }
             if (($policyRules['require_recount_before_variance_approval'] ?? true) && $adj->recount_json === null) {
-                throw BoothSupport::conflict('recount_required', 'Independent recount is required before variance approval.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('invalid_transition', 'Independent recount is required before variance approval.');
             }
 
             $currentApprovals = $adj->approvals()->where('material_version', (int) $adj->material_version)->orderBy('approved_at')->lockForUpdate()->get();
             if ($currentApprovals->contains('slot', $slot)) {
-                throw BoothSupport::conflict('invalid_transition', "Approval slot {$slot} is already filled for current material_version.", AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('invalid_transition', "Approval slot {$slot} is already filled for current material_version.");
             }
 
             $headApp = $currentApprovals->firstWhere('slot', 'chapter_head');
@@ -540,7 +565,7 @@ final class AdjService
 
             if ($slot === 'independent_co_approver') {
                 if (! $overlapExists) {
-                    throw BoothSupport::conflict('invalid_transition', 'independent_co_approver slot is only active when Chapter Head and Finance overlap.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                    throw BoothSupport::conflict('invalid_transition', 'independent_co_approver slot is only active when Chapter Head and Finance overlap.');
                 }
                 if ($currentApprovals->contains('actor_user_id', $actor->id)) {
                     throw new ContractException(403, 'independence_required', 'Independent co-approver must be a distinct person from overlapping approver.');
@@ -608,16 +633,16 @@ final class AdjService
             }
             $policyRules = BoothSupport::requireAdjOperationalPolicy($chapterId);
             if ($adj->inventory_posting_id !== null || in_array($adj->status, ['resolved', 'posted_pending_followup'], true)) {
-                throw BoothSupport::conflict('already_posted', 'ADJ has already been posted.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('already_posted', 'ADJ has already been posted.');
             }
             if ((int) $adj->version !== $expectedVersion) {
-                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules));
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
             }
 
             $serializedBefore = AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policyRules);
             $remainingSlots = $serializedBefore['approval_route']['remaining_slots'] ?? [];
             if ($adj->status !== 'approved' || $remainingSlots !== []) {
-                throw BoothSupport::conflict('dual_approval_incomplete', 'Dual independent GOV-06 approval is incomplete.', $serializedBefore);
+                throw BoothSupport::conflict('dual_approval_incomplete', 'Dual independent GOV-06 approval is incomplete.');
             }
 
             $now = now('UTC');
@@ -825,10 +850,10 @@ final class AdjService
                 return BoothSupport::replay($existing, $fingerprint);
             }
             if ((int) $adj->version !== $expectedVersion) {
-                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.', AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy));
+                throw BoothSupport::conflict('version_conflict', 'ADJ version mismatch.');
             }
             if (! in_array($adj->status, $fromStatuses, true)) {
-                throw BoothSupport::conflict('invalid_transition', "Cannot {$operationName} ADJ from status {$adj->status}.", AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy));
+                throw BoothSupport::conflict('invalid_transition', "Cannot {$operationName} ADJ from status {$adj->status}.");
             }
 
             $now = now('UTC');

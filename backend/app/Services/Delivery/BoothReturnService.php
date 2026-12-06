@@ -116,10 +116,10 @@ final class BoothReturnService
             }
 
             if ((int) $booth->version !== $expectedBoothVersion) {
-                throw BoothSupport::conflict('version_conflict', 'Booth version mismatch.', BoothSupport::serializeBooth($booth));
+                throw BoothSupport::conflict('version_conflict', 'Booth version mismatch.');
             }
             if (! in_array($booth->status, ['checked_out', 'trading', 'closing_in_progress'], true)) {
-                throw BoothSupport::conflict('invalid_transition', 'Booth status does not permit usable returns.', BoothSupport::serializeBooth($booth));
+                throw BoothSupport::conflict('invalid_transition', 'Booth status does not permit usable returns.');
             }
 
             BoothSupport::requireBoothPolicy($chapterId);
@@ -132,7 +132,7 @@ final class BoothReturnService
                 ->sharedLock()
                 ->first();
             if (! $count) {
-                throw BoothSupport::conflict('invalid_transition', 'Referenced closing count not found on booth.', BoothSupport::serializeBooth($booth));
+                throw BoothSupport::conflict('invalid_transition', 'Referenced closing count not found on booth.');
             }
 
             $existingReturns = BoothReturn::where('chapter_id', $chapterId)
@@ -204,7 +204,7 @@ final class BoothReturnService
                     throw BoothSupport::validationError("/lines/{$idx}/quantity", 'invalid_format', 'Return quantity must be positive.');
                 }
                 if (! $lot || $lot->variant_id !== $vid) {
-                    throw BoothSupport::conflict('insufficient_booth_stock', 'Target lot is not eligible BOOTH USABLE stock for this variant.', BoothSupport::serializeBooth($booth));
+                    throw BoothSupport::conflict('insufficient_booth_stock', 'Target lot is not eligible BOOTH USABLE stock for this variant.');
                 }
                 if (! is_array($lineIn['ranges'] ?? null) || ! array_is_list($lineIn['ranges']) || $lineIn['ranges'] === [] || count($lineIn['ranges']) > 50) {
                     throw BoothSupport::validationError("/lines/{$idx}/ranges", 'required', 'ranges must be a non-empty array.');
@@ -248,7 +248,7 @@ final class BoothReturnService
                         }
                     }
                     if (! $covered) {
-                        throw BoothSupport::conflict('insufficient_booth_stock', 'Requested booth return range is held, consumed, or overlapping.', BoothSupport::serializeBooth($booth));
+                        throw BoothSupport::conflict('insufficient_booth_stock', 'Requested booth return range is held, consumed, or overlapping.');
                     }
 
                     $claimedInRequest[$lot->id][] = ['offset' => $rOffset, 'quantity' => $rQty];
@@ -271,7 +271,7 @@ final class BoothReturnService
                 $alreadyReserved = $reservedByVariant[$vid] ?? '0';
                 $cumulative = BcMath::add($alreadyReserved, $newByVariant[$vid], $scale);
                 if (BcMath::comp($cumulative, $countedUsable, $scale) > 0) {
-                    throw BoothSupport::conflict('insufficient_booth_stock', 'Return quantity exceeds counted usable entitlement.', BoothSupport::serializeBooth($booth));
+                    throw BoothSupport::conflict('insufficient_booth_stock', 'Return quantity exceeds counted usable entitlement.');
                 }
 
                 $materialLines[] = [

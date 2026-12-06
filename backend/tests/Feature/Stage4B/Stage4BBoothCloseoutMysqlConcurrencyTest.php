@@ -19,6 +19,10 @@ use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
 use App\Models\InventoryLot;
+use App\Models\InventoryPosting;
+use App\Models\InternalRf;
+use App\Models\InternalRfVersion;
+use App\Models\DomainNotificationOutbox;
 use App\Models\PolicyRecord;
 use App\Models\User;
 use App\Services\Shared\CanonicalJson;
@@ -63,8 +67,6 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
 
     private string $reviewerId;
 
-    private string $gcashAccountId;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -100,7 +102,6 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
         $this->inventoryId = $this->seedOfficer(['INVENTORY'], 'Inventory');
         $this->dispatchId = $this->seedOfficer(['DISPATCH'], 'Dispatch');
         $this->reviewerId = $this->seedOfficer(['INDEPENDENT_REVIEWER'], 'Reviewer');
-        $this->gcashAccountId = (string) Str::uuid();
 
         $this->seedPolicy('reference_series', 'CHAPTER_HEAD', 'BoothReferenceSeriesPolicyValue', ['document_kind' => 'BOOTH', 'prefix' => 'CEBBTH', 'year_basis' => 'Asia/Manila', 'sequence_width' => 6]);
         $this->seedPolicy('reference_series', 'CHAPTER_HEAD', 'IssueReferenceSeriesPolicyValue', ['document_kind' => 'IS_AR', 'prefix' => 'CEBISAR', 'year_basis' => 'Asia/Manila', 'sequence_width' => 6]);
@@ -138,13 +139,13 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
             ]],
         ];
 
-        $results = $this->runOverlappingWorkers([
-            $this->job($this->inventoryId, 'POST', "{$base}/booths/{$booth->id}/returns", $prepPayload),
-            $this->job($this->dispatchId, 'POST', "{$base}/booths/{$booth->id}/returns", $prepPayload),
+        $results = $this->race($booth, [
+            $this->job($this->inventoryId, "{$base}/booths/{$booth->id}/returns", $prepPayload),
+            $this->job($this->dispatchId, "{$base}/booths/{$booth->id}/returns", $prepPayload),
         ]);
         $statuses = array_column($results, 'status');
         sort($statuses);
-        $this->assertSame([201, 409], $statuses);
+        $this->assertSame([201, 409], $statuses, json_encode($results));
 
         $ret = BoothReturn::where('booth_id', $booth->id)->where('status', 'prepared')->firstOrFail();
         $ev = $this->storeReadyPng('booth_return_acknowledgment', $ret->id);
@@ -154,23 +155,23 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
                 'acknowledged_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'), 'snapshot' => $ret->snapshot_json, 'bytes' => $ev,
             ])->assertOk();
 
-        $postResults = $this->runOverlappingWorkers([
-            $this->job($this->inventoryId, 'POST', "{$base}/booths/{$booth->id}/returns/{$ret->id}/post", ['expected_version' => 2]),
-            $this->job($this->dispatchId, 'POST', "{$base}/booths/{$booth->id}/returns/{$ret->id}/post", ['expected_version' => 2]),
+        $postResults = $this->race($booth, [
+            $this->job($this->inventoryId, "{$base}/booths/{$booth->id}/returns/{$ret->id}/post", ['expected_version' => 2]),
+            $this->job($this->dispatchId, "{$base}/booths/{$booth->id}/returns/{$ret->id}/post", ['expected_version' => 2]),
         ]);
         $postStatuses = array_column($postResults, 'status');
         sort($postStatuses);
-        $this->assertSame([200, 409], $postStatuses);
+        $this->assertSame([200, 409], $postStatuses, json_encode($postResults));
         $this->assertSame('10', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('custody', 'STOCKROOM')->sum('quantity_on_hand'));
     }
 
     public function test_concurrent_close_booth_vs_post_adj_and_approve_adj_races(): void
     {
-        ['booth' => $booth, 'lot' => $lot, 'count' => $count, 'adj' => $adj] = $this->seedCountedBooth('10', '0', '5');
+        ['booth' => $booth, 'adj' => $adj] = $this->seedCountedBooth('10', '0', '10');
         $base = "/api/v1/chapters/{$this->chapterId}";
 
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs/{$adj->id}/submit", ['expected_version' => 1])->assertOk();
-        $lines = [['source_line_id' => $adj->lines_json[0]['source_line_id'], 'recounted_quantity' => '5']];
+        $lines = [['source_line_id' => $adj->lines_json[0]['source_line_id'], 'recounted_quantity' => '0']];
         $ev = $this->storeReadyPng('adj_variance_count_sheet', $adj->id);
         $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$adj->id}/recount", [
@@ -179,13 +180,13 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
             ])->assertOk();
 
         // Concurrent approveAdj for the same slot: exactly one wins.
-        $slotResults = $this->runOverlappingWorkers([
-            $this->job($this->headId, 'POST', "{$base}/adjs/{$adj->id}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Race A']),
-            $this->job($this->headId, 'POST', "{$base}/adjs/{$adj->id}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Race B']),
+        $slotResults = $this->race($booth, [
+            $this->job($this->headId, "{$base}/adjs/{$adj->id}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Race A']),
+            $this->job($this->headId, "{$base}/adjs/{$adj->id}/approvals", ['expected_version' => 3, 'slot' => 'chapter_head', 'reason' => 'Race B']),
         ]);
         $slotStatuses = array_column($slotResults, 'status');
         sort($slotStatuses);
-        $this->assertSame([200, 409], $slotStatuses);
+        $this->assertSame([200, 409], $slotStatuses, json_encode($slotResults));
 
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$adj->id}/approvals", ['expected_version' => 4, 'slot' => 'finance', 'reason' => 'Finance'])
@@ -193,13 +194,64 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
 
         // Concurrent postAdj vs closeBooth under Booth -> Adj lock ordering: zero deadlocks.
         $boothVer = (int) Booth::findOrFail($booth->id)->version;
-        $raceResults = $this->runOverlappingWorkers([
-            $this->job($this->dispatchId, 'POST', "{$base}/adjs/{$adj->id}/post", ['expected_version' => 5]),
-            $this->job($this->headId, 'POST', "{$base}/booths/{$booth->id}/close", ['expected_version' => $boothVer]),
+        $raceResults = $this->race($booth, [
+            $this->job($this->dispatchId, "{$base}/adjs/{$adj->id}/post", ['expected_version' => 5]),
+            $this->job($this->headId, "{$base}/booths/{$booth->id}/close", ['expected_version' => $boothVer]),
         ]);
-        foreach ($raceResults as $res) {
-            $this->assertContains($res['status'], [200, 409]);
+        $this->assertSame([200, 409], array_column($raceResults, 'status'), json_encode($raceResults));
+        $this->assertSame('resolved', $adj->fresh()->status);
+        $this->assertSame(1, InventoryPosting::count());
+
+        $this->assertCloseRace($booth->fresh(), $base);
+    }
+
+    public function test_concurrent_post_adj_commits_one_inventory_posting(): void
+    {
+        ['booth' => $booth, 'adj' => $adj] = $this->seedCountedBooth('10', '0', '10');
+        $base = "/api/v1/chapters/{$this->chapterId}";
+        $adj->update(['reference_number' => 'CEBADJ-2026-000001', 'status' => 'approved', 'recount_json' => ['lines' => []]]);
+        foreach (['chapter_head' => $this->headId, 'finance' => $this->financeId] as $slot => $actor) {
+            $adj->approvals()->create([
+                'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'actor_user_id' => $actor,
+                'duty' => strtoupper($slot), 'slot' => $slot, 'material_version' => 1, 'approved_at' => now('UTC'), 'reason' => 'Approved count',
+            ]);
         }
+        $results = $this->race($booth, [
+            $this->job($this->dispatchId, "{$base}/adjs/{$adj->id}/post", ['expected_version' => 1]),
+            $this->job($this->inventoryId, "{$base}/adjs/{$adj->id}/post", ['expected_version' => 1]),
+        ]);
+        $statuses = array_column($results, 'status');
+        sort($statuses);
+        $this->assertSame([200, 409], $statuses, json_encode($results));
+        $this->assertSame('resolved', $adj->fresh()->status);
+        $this->assertSame(1, InventoryPosting::count());
+    }
+
+    private function assertCloseRace(Booth $booth, string $base): void
+    {
+        $rf = InternalRf::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'booth_id' => $booth->id,
+            'purpose' => 'booth_checkout', 'status' => 'approved', 'fulfillment_status' => 'open',
+            'requester_user_id' => $this->dispatchId, 'version' => 1, 'material_version' => 1, 'progress_version' => 1,
+        ]);
+        $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$booth->id}/closeout-review", [
+                'expected_booth_version' => (int) $booth->version, 'actual_counted_cash_php' => '0.00',
+            ])->assertCreated();
+        $outboxBefore = DomainNotificationOutbox::count();
+        $close = $this->race($booth, [
+            $this->job($this->headId, "{$base}/booths/{$booth->id}/close", ['expected_version' => (int) $booth->version]),
+            $this->job($this->headId, "{$base}/booths/{$booth->id}/close", ['expected_version' => (int) $booth->version]),
+        ]);
+        $statuses = array_column($close, 'status');
+        sort($statuses);
+        $this->assertSame([200, 409], $statuses, json_encode($close));
+        $this->assertSame('closed', $booth->fresh()->status);
+        $this->assertSame($booth->version + 1, $booth->fresh()->version);
+        $this->assertNotNull($rf->fresh()->closed_at);
+        $this->assertSame(1, InternalRfVersion::where('rf_id', $rf->id)->where('event_type', 'booth_closed')->count());
+        $this->assertSame($outboxBefore + 2, DomainNotificationOutbox::count());
+
     }
 
     /** @return array{booth: Booth, lot: InventoryLot, count: BoothCount, adj: ?Adj} */
@@ -222,7 +274,7 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
 
         $base = "/api/v1/chapters/{$this->chapterId}";
         $ev = $this->storeReadyPng('booth_count_sheet', $booth->id);
-        $countRes = $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())
+        $countRes = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth->id}/counts", [
                 'expected_booth_version' => 5, 'counted_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
                 'lines' => [['variant_id' => $this->variantId, 'usable_quantity' => $usable, 'damaged_quantity' => '0', 'unexplained_quantity' => $unexplained, 'condition' => 'Verified']],
@@ -234,13 +286,26 @@ final class Stage4BBoothCloseoutMysqlConcurrencyTest extends TestCase
         return ['booth' => $booth->fresh(), 'lot' => $lot, 'count' => $count, 'adj' => $adjId ? Adj::findOrFail($adjId) : null];
     }
 
-    /** @return array<string, mixed> */
-    private function job(string $actorId, string $method, string $path, array $body): array
+    private function race(Booth $booth, array $jobs): array
     {
-        return [
-            'method' => $method, 'uri' => $path, 'payload' => $body,
-            'headers' => ['X-Action-Key' => (string) Str::uuid()],
-            'user_id' => $actorId, 'origin' => $this->browserOrigin,
+        $deadlocks = DB::selectOne("SHOW GLOBAL STATUS LIKE 'Innodb_deadlocks'")->Value;
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM booths WHERE id = ? FOR UPDATE', [$booth->id], $jobs,
+        );
+        $this->assertSame(count($jobs), $waiters, json_encode($results));
+        $this->assertSame($deadlocks, DB::selectOne("SHOW GLOBAL STATUS LIKE 'Innodb_deadlocks'")->Value);
+
+        return $results;
+    }
+
+    private function job(string $actorId, string $path, array $body): array
+    {
+        return $this->browserSessionFor($actorId) + [
+            'origin' => $this->browserOrigin,
+            'path' => $path,
+            'body' => $body,
+            'action_key' => (string) Str::uuid(),
+            'evidence_root' => Storage::disk('evidence')->path(''),
         ];
     }
 

@@ -14,6 +14,7 @@ use App\Services\Authority\ChapterAuthority;
 use App\Services\Sales\BoothReconciliationReadService;
 use App\Services\Shared\BcMath;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
@@ -63,9 +64,15 @@ final class BoothReportService
                     ->values();
             }
 
+            $cohort = $this->cohort($chapterId, $fromUtc, $untilUtc)
+                ->whereIn('booths.id', $booths->pluck('id'))
+                ->pluck('booths.id')->flip();
             $rows = [];
             $variantIds = [];
             foreach ($booths as $booth) {
+                if (! $cohort->has($booth->id)) {
+                    continue;
+                }
                 $row = $this->reconciliationRead->projectBooth($booth, $fromUtc, $untilUtc, lock: true);
                 $rows[] = $row;
                 foreach (['checkouts', 'sales', 'verified_returns'] as $group) {
@@ -105,6 +112,47 @@ final class BoothReportService
                 'stock_units' => $stockUnits,
             ];
         });
+    }
+
+    private function cohort(string $chapterId, CarbonImmutable $from, CarbonImmutable $until): Builder
+    {
+        $inPeriod = static fn (Builder $query, string $column): Builder => $query
+            ->where($column, '>=', $from)->where($column, '<', $until);
+
+        return DB::table('booths')->where('booths.chapter_id', $chapterId)
+            ->where(function (Builder $query) use ($from, $until, $inPeriod): void {
+                $query->whereExists(fn (Builder $event) => $event->selectRaw('1')->from('chapter_events')
+                    ->whereColumn('chapter_events.id', 'booths.event_id')
+                    ->whereColumn('chapter_events.chapter_id', 'booths.chapter_id')
+                    ->where('starts_at', '<', $until)
+                    ->where('ends_at', '>', $from));
+
+                foreach ([
+                    'booth_checkouts' => ['posted_at'],
+                    'booth_sales' => ['original_sold_at', 'entered_at'],
+                    'booth_manual_or_books' => ['allocated_at', 'updated_at'],
+                    'booth_manual_or_slips' => ['recorded_at'],
+                    'booth_counts' => ['counted_at', 'created_at'],
+                    'booth_returns' => ['posted_at'],
+                    'booth_float_movements' => ['transferred_at', 'created_at'],
+                    'booth_remittances' => ['verified_at', 'created_at'],
+                    'adjs' => ['created_at', 'updated_at', 'posted_at'],
+                ] as $table => $clocks) {
+                    $query->orWhereExists(fn (Builder $activity) => $activity->selectRaw('1')->from($table)
+                        ->whereColumn("$table.booth_id", 'booths.id')
+                        ->whereColumn("$table.chapter_id", 'booths.chapter_id')
+                        ->where(function (Builder $window) use ($clocks, $inPeriod): void {
+                            foreach ($clocks as $clock) {
+                                $window->orWhere(fn (Builder $time) => $inPeriod($time, $clock));
+                            }
+                        }));
+                }
+
+                $query->orWhereExists(fn (Builder $history) => $inPeriod($history->selectRaw('1')->from('adj_histories')
+                    ->join('adjs', 'adjs.id', '=', 'adj_histories.adj_id')
+                    ->whereColumn('adjs.booth_id', 'booths.id')
+                    ->whereColumn('adjs.chapter_id', 'booths.chapter_id'), 'adj_histories.occurred_at'));
+            });
     }
 
     public function print(Request $request, string $chapterId): Response

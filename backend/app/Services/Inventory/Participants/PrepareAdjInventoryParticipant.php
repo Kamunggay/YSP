@@ -145,7 +145,7 @@ final class PrepareAdjInventoryParticipant
                     $remaining = BcMath::sub($remaining, $takeFmt, $scale);
                 }
                 if (BcMath::isPositive($remaining)) {
-                    throw BoothSupport::conflict('insufficient_booth_stock', 'Insufficient booth custody for variance write-down.');
+                    throw BoothSupport::conflict('invalid_transition', 'Insufficient booth custody for variance write-down.');
                 }
             } else {
                 $addFmt = BcMath::format($delta, $scale);
@@ -348,7 +348,7 @@ final class PrepareAdjInventoryParticipant
             }
 
             if (BcMath::isPositive($remaining)) {
-                throw BoothSupport::conflict('insufficient_booth_stock', 'Insufficient booth custody for damaged stock transfer.');
+                throw BoothSupport::conflict('invalid_transition', 'Insufficient booth custody for damaged stock transfer.');
             }
         }
 
