@@ -196,10 +196,15 @@ final class AdjAndFinanceHistoryReadService
         }
 
         $eligibleSlots = [];
-        if ($authority !== null && ! $isExcludedActor && ! isset($approversSeen[$actorId])) {
+        if ($authority !== null && ! $isExcludedActor) {
             foreach ($slotAuthority as $entry) {
                 $slot = $entry['slot'];
                 if (isset($filledSlots[$slot])) {
+                    continue;
+                }
+                // GOV-06: one eligible actor holding both CHAPTER_HEAD and FINANCE may fill both slots,
+                // but the fallback independent_co_approver slot must be filled by a distinct person.
+                if (isset($approversSeen[$actorId]) && (! $isGov06 || $slot === 'independent_co_approver')) {
                     continue;
                 }
                 foreach ($entry['allowed_duties'] as $duty) {

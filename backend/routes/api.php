@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ActualIssueController;
+use App\Http\Controllers\AdjOperationController;
 use App\Http\Controllers\BackorderCostController;
 use App\Http\Controllers\BoothCheckoutController;
 use App\Http\Controllers\BoothController;
@@ -450,6 +451,8 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
 
     Route::get('/booth-operations/by-key', [BoothOperationController::class, 'byKey'])->middleware('stage-one.action:booth_operations.read');
     Route::get('/booth-operations/{operation_id}', [BoothOperationController::class, 'show'])->middleware('stage-one.action:booth_operations.read');
+    Route::get('/adj-operations/by-key', [AdjOperationController::class, 'byKey'])->middleware('stage-one.action:adj_operations.read');
+    Route::get('/adj-operations/{operation_id}', [AdjOperationController::class, 'show'])->middleware('stage-one.action:adj_operations.read');
     Route::get('/candidates/booths', [BoothController::class, 'candidates'])->middleware('stage-one.action:booths.read');
     Route::get('/booths', [BoothController::class, 'index'])->middleware('stage-one.action:booths.read');
     Route::get('/booths/{booth_id}', [BoothController::class, 'show'])->middleware('stage-one.action:booths.read');

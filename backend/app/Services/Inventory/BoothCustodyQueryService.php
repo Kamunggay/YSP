@@ -781,7 +781,7 @@ final class BoothCustodyQueryService
             ? DB::table('adjs')
                 ->where('chapter_id', $chapterId)
                 ->where('adj_kind', 'booth_count_variance')
-                ->whereIn('status', ['posted', 'closed', 'rejected', 'canceled'])
+                ->whereIn('status', ['resolved', 'posted_pending_followup', 'posted', 'closed', 'rejected', 'canceled'])
                 ->pluck('id')
                 ->flip()
                 ->all()

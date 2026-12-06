@@ -177,6 +177,8 @@ class CombinedBackendMergeVerificationTest extends TestCase
         'GET /api/v1/chapters/{}/booths/{}/eligible-stock',
         'GET /api/v1/chapters/{}/booth-operations/by-key',
         'GET /api/v1/chapters/{}/booth-operations/{}',
+        'GET /api/v1/chapters/{}/adj-operations/by-key',
+        'GET /api/v1/chapters/{}/adj-operations/{}',
         'GET /api/v1/chapters/{}/candidates/booths',
         'GET /api/v1/chapters/{}/booths',
         'GET /api/v1/chapters/{}/booths/{}',
