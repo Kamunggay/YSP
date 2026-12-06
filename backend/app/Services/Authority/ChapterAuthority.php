@@ -19,6 +19,8 @@ use Illuminate\Support\Facades\DB;
 
 final class ChapterAuthority
 {
+    private const ADJ_DECISION_SCOPE = 'adj:';
+
     public const ACTION_DUTIES = [
         'rf.read' => ['COMMITTEE_REQUESTER', 'RF_APPROVER', 'INVENTORY', 'DISPATCH'],
         'catalogue.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'COMMITTEE_REQUESTER', 'RF_APPROVER'],
@@ -547,18 +549,46 @@ final class ChapterAuthority
     public function hasAdjAlternate(): bool
     {
         return $this->grants->contains(fn (DutyGrant $grant) => self::covers($grant, null)
-            && str_starts_with($this->alternateScopes[$grant->id] ?? '', 'adj:'));
+            && str_starts_with($this->alternateScopes[$grant->id] ?? '', self::ADJ_DECISION_SCOPE));
     }
 
     /** @param list<string> $duties */
     public function adjApprovalGrant(string $adjId, array $duties, bool $allowHeadFinanceAlternates = false): ?DutyGrant
     {
-        return $this->grants->first(fn (DutyGrant $grant) => ! $grant->is_alternate
-            && in_array($grant->duty_code, $duties, true) && self::covers($grant, null))
-            ?? $this->grants->first(fn (DutyGrant $grant) => ($this->alternateScopes[$grant->id] ?? null) === 'adj:'.$adjId
-                && self::covers($grant, null)
-                && (in_array($grant->duty_code, $duties, true)
-                    || ($allowHeadFinanceAlternates && in_array($grant->duty_code, ['CHAPTER_HEAD', 'FINANCE'], true))));
+        foreach ($duties as $duty) {
+            $grant = $this->grants->first(fn (DutyGrant $grant) => ! $grant->is_alternate
+                && $grant->duty_code === $duty && self::covers($grant, null));
+            if ($grant) {
+                return $grant;
+            }
+        }
+
+        if ($allowHeadFinanceAlternates && $duties !== []) {
+            $duties = array_merge($duties, ['CHAPTER_HEAD', 'FINANCE']);
+        }
+
+        return $this->adjAlternateGrant($adjId, $duties);
+    }
+
+    /** @param list<string> $duties */
+    public function adjAlternateGrant(string $adjId, array $duties): ?DutyGrant
+    {
+        return $this->grants->first(fn (DutyGrant $grant) => ($this->alternateScopes[$grant->id] ?? null) === self::ADJ_DECISION_SCOPE.$adjId
+            && self::covers($grant, null) && in_array($grant->duty_code, $duties, true));
+    }
+
+    /** @return list<string> */
+    public static function varianceApprovalDuties(array $policy, ?string $slot = null): array
+    {
+        $fallback = array_values($policy['variance_fallback_approving_duties'] ?? []);
+
+        return match ($slot) {
+            'chapter_head' => ['CHAPTER_HEAD'],
+            'finance' => ['FINANCE'],
+            'independent_co_approver' => $fallback,
+            null => array_merge(['CHAPTER_HEAD', 'FINANCE'], $fallback),
+            default => [],
+        };
     }
 
     public function canReadBooth(Booth $booth, string $action = 'booths.read'): bool

@@ -678,22 +678,13 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertOk();
 
         $alternateId = $this->seedOfficer($this->chapterId, [], 'Approved Alternate');
-        $alternate = DutyGrant::create([
-            'chapter_id' => $this->chapterId, 'user_id' => $alternateId, 'duty_code' => 'CHAPTER_HEAD',
-            'replaces_user_id' => $dualOfficerId, 'status' => 'active', 'is_alternate' => true,
-            'scope' => ['unit_id' => null], 'valid_from' => now()->subDay(), 'valid_until' => now()->addDay(),
-        ])->refresh();
-        AuditLog::create([
-            'chapter_id' => $this->chapterId, 'user_id' => $this->headId, 'action' => 'controlled:setAlternate',
-            'entity_type' => 'setAlternate', 'entity_id' => $alternate->id,
-            'details' => [
-                'grant_sha256' => $alternate->approvalDigest(), 'decision_scope_reference' => "adj:{$varianceAdjId}",
-                'approvals' => [['id' => (string) Str::uuid(), 'authority' => 'CHAPTER_HEAD']],
-            ],
-        ]);
+        $alternate = $this->seedAdjAlternate($alternateId, $dualOfficerId, 'CHAPTER_HEAD', $varianceAdjId);
         $this->asBrowserOfficer($alternateId)->get("{$base}/adjs/{$varianceAdjId}")
             ->assertOk()->assertJsonPath('data.approval_route.eligible_slots_for_actor', ['chapter_head']);
         $this->asBrowserOfficer($alternateId)->get("{$base}/adjs/{$damageAdjId}")->assertNotFound();
+        $this->asBrowserOfficer($alternateId, (string) Str::uuid())
+            ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 1, 'slot' => 'chapter_head', 'reason' => 'Outside grant scope'])
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
 
         $formerCashier = Booth::findOrFail($boothId)->cashier_id;
         $newCustodian = $this->seedOfficer($this->chapterId, ['BOOTH_CUSTODIAN'], 'Replacement Custodian');
@@ -759,9 +750,13 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->asBrowserOfficer($this->headId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 6, 'slot' => 'chapter_head', 'reason' => 'Damage confirmed'])
             ->assertOk();
-        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+        $financeAlternateId = $this->seedOfficer($this->chapterId, [], 'Alternate Finance Officer');
+        $financeAlternate = $this->seedAdjAlternate($financeAlternateId, $this->financeId, 'FINANCE', $damageAdjId);
+        $this->asBrowserOfficer($financeAlternateId)->get("{$base}/adjs/{$damageAdjId}")
+            ->assertOk()->assertJsonPath('data.approval_route.eligible_slots_for_actor', ['finance']);
+        $this->asBrowserOfficer($financeAlternateId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$damageAdjId}/approvals", ['expected_version' => 7, 'slot' => 'finance', 'reason' => 'Damage write-off approved'])
-            ->assertOk();
+            ->assertOk()->assertJsonPath('data.approval_route.approvals.1.alternate_authorization_id', $financeAlternate->id);
         $postKey = (string) Str::uuid();
         $this->asBrowserOfficer($this->dispatchId, $postKey)
             ->postJson("{$base}/adjs/{$damageAdjId}/post", ['expected_version' => 8])
@@ -1173,6 +1168,25 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertOk();
 
         return Booth::findOrFail($boothId)->toArray();
+    }
+
+    private function seedAdjAlternate(string $actorId, string $primaryId, string $duty, string $adjId): DutyGrant
+    {
+        $grant = DutyGrant::create([
+            'chapter_id' => $this->chapterId, 'user_id' => $actorId, 'duty_code' => $duty,
+            'replaces_user_id' => $primaryId, 'status' => 'active', 'is_alternate' => true,
+            'scope' => ['unit_id' => null], 'valid_from' => now()->subDay(), 'valid_until' => now()->addDay(),
+        ])->refresh();
+        AuditLog::create([
+            'chapter_id' => $this->chapterId, 'user_id' => $this->headId, 'action' => 'controlled:setAlternate',
+            'entity_type' => 'setAlternate', 'entity_id' => $grant->id,
+            'details' => [
+                'grant_sha256' => $grant->approvalDigest(), 'decision_scope_reference' => "adj:{$adjId}",
+                'approvals' => [['id' => (string) Str::uuid(), 'authority' => 'CHAPTER_HEAD']],
+            ],
+        ]);
+
+        return $grant;
     }
 
     private function seedOfficer(string $chapterId, array $duties, string $name): string

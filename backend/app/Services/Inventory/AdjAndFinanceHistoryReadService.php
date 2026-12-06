@@ -103,7 +103,7 @@ final class AdjAndFinanceHistoryReadService
         $isGov06 = in_array($kind, self::GOV06_VARIANCE_KINDS, true);
         $needsFinanceClaim = in_array($kind, self::FINANCE_REQUIRED_CLAIM_KINDS, true);
         $ordinaryDuties = $adjOperationalPolicy['ordinary_claim_approving_duties'] ?? ['INVENTORY', 'SALES_REVIEWER'];
-        $fallbackDuties = $adjOperationalPolicy['variance_fallback_approving_duties'] ?? ['INDEPENDENT_REVIEWER', 'BUDGET_APPROVER'];
+        $fallbackDuties = ChapterAuthority::varianceApprovalDuties($adjOperationalPolicy, 'independent_co_approver');
 
         $currentApprovals = array_values(array_map(
             function (array $app) use ($matVersion): array {
@@ -152,7 +152,7 @@ final class AdjAndFinanceHistoryReadService
             if ($requiresCoApprover) {
                 $slotAuthority[] = [
                     'slot' => 'independent_co_approver',
-                    'allowed_duties' => array_values($fallbackDuties),
+                    'allowed_duties' => $fallbackDuties ?: ['INDEPENDENT_REVIEWER', 'BUDGET_APPROVER'],
                     'approved_alternate_permitted' => true,
                 ];
             }
@@ -208,7 +208,8 @@ final class AdjAndFinanceHistoryReadService
                     continue;
                 }
                 if ($isGov06 && isset($adj['id'])) {
-                    if ($authority->adjApprovalGrant($adj['id'], $entry['allowed_duties'], $slot === 'independent_co_approver')) {
+                    $duties = ChapterAuthority::varianceApprovalDuties($adjOperationalPolicy, $slot);
+                    if ($authority->adjApprovalGrant($adj['id'], $duties, $slot === 'independent_co_approver')) {
                         $eligibleSlots[] = $slot;
                     }
 

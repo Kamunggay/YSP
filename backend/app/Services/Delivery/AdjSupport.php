@@ -6,6 +6,7 @@ namespace App\Services\Delivery;
 
 use App\Models\Adj;
 use App\Models\AdjHistory;
+use App\Models\Booth;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Inventory\AdjAndFinanceHistoryReadService;
@@ -29,17 +30,14 @@ final class AdjSupport
 
     public const VARIANCE_KINDS = ['booth_count_variance', 'booth_damage'];
 
-    public static function approvalDuties(array $policy, ?string $slot = null): array
+    /** @return list<string> */
+    public static function excludedVarianceActors(Adj $adj, ?Booth $booth): array
     {
-        $fallback = array_values($policy['variance_fallback_approving_duties'] ?? ['INDEPENDENT_REVIEWER', 'BUDGET_APPROVER']);
-
-        return match ($slot) {
-            'chapter_head' => ['CHAPTER_HEAD'],
-            'finance' => ['FINANCE'],
-            'independent_co_approver' => $fallback,
-            null => array_merge(['CHAPTER_HEAD', 'FINANCE'], $fallback),
-            default => [],
-        };
+        return array_values(array_unique(array_filter(array_merge(
+            [$adj->prepared_by],
+            $adj->affected_custodian_user_ids_json ?? [],
+            $booth ? BoothSupport::historicalBoothActorIds($booth) : [],
+        ))));
     }
 
     /**
@@ -76,6 +74,10 @@ final class AdjSupport
             'supplier_pending' => (bool) ($followups['supplier_pending'] ?? false),
         ];
 
+        $booth = $authority !== null && $adj->booth_id !== null
+            && $authority->adjApprovalGrant($adj->id, ChapterAuthority::varianceApprovalDuties($adjOperationalPolicy))
+            ? Booth::where('chapter_id', $adj->chapter_id)->find($adj->booth_id)
+            : null;
         $adjArray = [
             'id' => $adj->id,
             'adj_kind' => $adj->adj_kind,
@@ -84,7 +86,7 @@ final class AdjSupport
             'count_id' => $adj->booth_closing_count_id,
             'material_version' => (int) $adj->material_version,
             'prepared_by_id' => $adj->prepared_by,
-            'affected_custodian_user_ids' => array_values($adj->affected_custodian_user_ids_json ?? []),
+            'affected_custodian_user_ids' => self::excludedVarianceActors($adj, $booth),
             'recount' => $adj->recount_json,
         ];
 
