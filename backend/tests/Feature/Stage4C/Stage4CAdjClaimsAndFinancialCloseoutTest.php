@@ -55,6 +55,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Opis\JsonSchema\Errors\ErrorFormatter;
+use Opis\JsonSchema\Validator;
 use OTPHP\TOTP;
 use RuntimeException;
 use Symfony\Component\Yaml\Yaml;
@@ -1275,6 +1277,45 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         EvidenceBlob::create(['id' => $blobId, 'evidence_id' => $evId, 'version_id' => $verId, 'version' => 1, 'position' => 1, 'sha256_hash' => $sha, 'mime_type' => 'image/png', 'file_size' => strlen($bytes), 'payload_path' => $path, 'created_by' => $actorId]);
 
         return ['evidence_id' => $evId, 'version_id' => $verId, 'attachments' => [['attachment_id' => $blobId, 'sha256' => $sha]]];
+    }
+
+    protected function createTestResponse($response, $request): TestResponse
+    {
+        $result = parent::createTestResponse($response, $request);
+        if (getenv('OPENAPI_REQUIRE_SPEC') !== '1' || ! in_array($result->status(), [200, 201], true)) {
+            return $result;
+        }
+
+        $route = $this->app['request']->route();
+        $path = '/'.$route?->uri();
+        if (! preg_match('~^/api/v1/chapters/\{chapter_id\}/(?:adjs(?:/.*)?|financial-resolutions(?:/.*)?|candidates/(?:claim-sources|financial-obligations)|reports/finance)$~', $path)
+            || str_ends_with($path, '/print')) {
+            return $result;
+        }
+
+        static $spec;
+        $file = base_path('../contracts/stage4/openapi.yaml');
+        $this->assertFileExists($file);
+        $spec ??= Yaml::parseFile($file, Yaml::PARSE_OBJECT_FOR_MAP);
+        $method = strtolower($request->getMethod());
+        $contract = $spec->paths->{$path}->{$method}->responses->{(string) $result->status()} ?? null;
+        $schema = $contract->content->{'application/json'}->schema ?? null;
+        $this->assertNotNull($schema, "Missing JSON response schema for {$method} {$path} ({$result->status()}).");
+        $result->assertHeader('Content-Type', 'application/json')->assertHeader('Cache-Control', 'no-store');
+        if (isset($contract->headers->{'X-Action-Replayed'})) {
+            $this->assertContains($result->headers->get('X-Action-Replayed'), ['true', 'false']);
+        }
+
+        $document = (object) ((array) $schema + [
+            '$schema' => 'https://json-schema.org/draft/2020-12/schema',
+            'components' => $spec->components,
+        ]);
+        $payload = json_decode($result->getContent(), flags: JSON_THROW_ON_ERROR);
+        $validation = (new Validator)->validate($payload, $document);
+        $error = $validation->error();
+        $this->assertNull($error, $error === null ? '' : "{$method} {$path}: ".json_encode((new ErrorFormatter)->format($error)));
+
+        return $result;
     }
 
     private function assertLockedNullConflict(TestResponse $response, string $responseName, string $shape): void
