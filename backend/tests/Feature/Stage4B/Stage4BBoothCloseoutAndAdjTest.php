@@ -29,6 +29,7 @@ use App\Models\StockHoldRange;
 use App\Models\StockReservation;
 use App\Models\User;
 use App\Services\Notifications\DomainNotificationOutboxService;
+use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Sales\BoothReconciliationReadService;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Stage4\BoothReconciliationDataSourceInterface;
@@ -853,6 +854,9 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             'stage4.adj.changed.v1', 'stage4.booth.changed.v1',
             'stage1.stock-lot.changed.v1', 'stage1.stock-lot.changed.v1',
         ], DomainNotificationOutbox::whereNotIn('id', $outboxBeforePost)->pluck('event_name')->all());
+        $adjEvent = DomainNotificationOutbox::whereNotIn('id', $outboxBeforePost)
+            ->where('event_name', 'stage4.adj.changed.v1')->sole();
+        $this->assertTrue(app(NotificationSubjectRead::class)->allows(User::findOrFail($this->dispatchId), $adjEvent));
         $outboxAfterPost = DomainNotificationOutbox::count();
         $this->asBrowserOfficer($this->dispatchId, $postKey)
             ->postJson("{$base}/adjs/{$damageAdjId}/post", ['expected_version' => 8])

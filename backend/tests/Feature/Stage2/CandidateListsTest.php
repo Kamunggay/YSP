@@ -310,6 +310,7 @@ class CandidateListsTest extends TestCase
         $custodian = $this->createOfficer($chapter, ['BOOTH_CUSTODIAN'], 'Assigned Custodian', 'assigned@ysp.invalid');
         $other = $this->createOfficer($chapter, ['BOOTH_CUSTODIAN'], 'Other Custodian', 'other@ysp.invalid');
         $finance = $this->createOfficer($chapter, ['FINANCE'], 'Finance Officer', 'finance@ysp.invalid');
+        $inventory = $this->createOfficer($chapter, ['INVENTORY'], 'Inventory Officer', 'inventory@ysp.invalid');
         $booth = (string) Str::uuid();
         $checkout = (string) Str::uuid();
         DB::table('booths')->insert([
@@ -337,6 +338,10 @@ class CandidateListsTest extends TestCase
             'expected_version' => '1', 'reason' => 'Clearer scan',
         ], $attachments)->assertCreated()->json('data');
         $this->asBrowserOfficer($custodian->id)->get($evidenceUrl)->assertOk();
+        $attachmentId = $replacement['attachments'][0]['attachment_id'];
+        $this->asBrowserOfficer($inventory->id)
+            ->get("{$evidenceUrl}/versions/{$replacement['version_id']}/attachments/{$attachmentId}/content")
+            ->assertOk()->assertHeader('Cache-Control', 'no-store')->assertHeader('X-Content-Type-Options', 'nosniff');
         $this->asBrowserOfficer($custodian->id)->get($pageUrl)->assertOk()
             ->assertHeader('Cache-Control', 'no-store')
             ->assertJsonPath('data.0.version_id', $replacement['version_id']);

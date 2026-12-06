@@ -767,6 +767,9 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
         $subjectRead = app(NotificationSubjectRead::class);
         $cashier = User::findOrFail($this->cashierId);
         $this->assertTrue($subjectRead->allows($cashier, $saleEvent));
+        $boothEvent = DomainNotificationOutbox::where('event_name', 'stage4.booth.changed.v1')
+            ->where('resource_id', $booth['id'])->firstOrFail();
+        $this->assertTrue($subjectRead->allows($cashier, $boothEvent));
 
         DutyGrant::where('chapter_id', $this->chapterId)->where('user_id', $this->cashierId)->update(['status' => 'revoked']);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())

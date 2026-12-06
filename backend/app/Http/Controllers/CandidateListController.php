@@ -15,8 +15,8 @@ use App\Models\StockHold;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\PaperEvidenceStore;
+use App\Services\Evidence\PaperEvidenceTarget;
 use App\Services\Evidence\StageFourEvidenceTarget;
-use App\Services\Evidence\StageTwoEvidenceTarget;
 use App\Services\Shared\CanonicalJson;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -155,7 +155,7 @@ class CandidateListController extends Controller
         $limit = $this->parseLimit($selectors['limit'] ?? null);
         $search = $this->parseSearch($selectors['q'] ?? null);
         $purpose = $selectors['purpose'] ?? null;
-        if (! is_string($purpose) || (! in_array($purpose, self::STAGE_ONE_EVIDENCE_PURPOSES, true) && ! StageTwoEvidenceTarget::supports($purpose))) {
+        if (! is_string($purpose) || (! in_array($purpose, self::STAGE_ONE_EVIDENCE_PURPOSES, true) && ! PaperEvidenceTarget::supports($purpose))) {
             throw new ContractException(400, 'invalid_selector', 'Invalid evidence purpose selector.');
         }
         if (! isset($selectors['record_id'])) {
@@ -176,6 +176,12 @@ class CandidateListController extends Controller
                     ->where('chapter_id', $authority->chapter->id)
                     ->where('so_id', $recordId)
                     ->whereColumn('submission_evidence_binding->bytes->evidence_id', 'evidence_records.id'),
+            ))
+            ->when($purpose === 'supplier_followup_evidence', fn ($query) => $query->whereNotExists(
+                fn ($bindings) => $bindings->from('evidence_bindings')
+                    ->whereColumn('chapter_id', 'evidence_records.chapter_id')
+                    ->whereColumn('evidence_id', 'evidence_records.id')
+                    ->where('status', 'active'),
             ))
             ->orderByDesc('created_at')
             ->orderBy('id')
@@ -356,9 +362,11 @@ class CandidateListController extends Controller
 
     private function authorizeEvidenceTargetRead(ChapterAuthority $authority, string $purpose, string $recordId): bool
     {
-        if (StageTwoEvidenceTarget::supports($purpose)) {
-            return $authority->allows('evidence.read')
-                && StageTwoEvidenceTarget::authorize($authority, $purpose, $recordId, false, null, selecting: true) !== null;
+        if (PaperEvidenceTarget::supports($purpose)) {
+            $action = StageFourEvidenceTarget::supports($purpose) ? 'stage4.evidence.read' : 'evidence.read';
+
+            return $authority->allows($action)
+                && PaperEvidenceTarget::authorize($authority, $purpose, $recordId, false, null, selecting: true) !== null;
         }
 
         $chapterId = $authority->chapter->id;

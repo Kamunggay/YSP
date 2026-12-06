@@ -26,8 +26,8 @@ final class ChapterAuthority
         'catalogue.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'COMMITTEE_REQUESTER', 'RF_APPROVER'],
         'catalogue.maintain' => ['INVENTORY'],
         'stock.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH'],
-        'evidence.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'RF_APPROVER', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'PURCHASING', 'BUDGET_APPROVER', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'BOOTH_CUSTODIAN', 'BOOTH_CASHIER'],
-        'evidence.prepare' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'BOOTH_CUSTODIAN', 'BOOTH_CASHIER', 'INDEPENDENT_REVIEWER', 'PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
+        'evidence.read' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'RF_APPROVER', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE'],
+        'evidence.prepare' => ['INVENTORY', 'RECEIVING', 'DISPATCH', 'SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE'],
         'ipc.draft' => ['INVENTORY'],
         'ipc.authorize' => ['CHAPTER_HEAD', 'FINANCE'],
         'opening_rm.prepare' => ['RECEIVING'],
@@ -140,17 +140,11 @@ final class ChapterAuthority
         'booths.close' => ['CHAPTER_HEAD', 'FINANCE'],
         'adjs.read' => ['SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'DISPATCH', 'FINANCE', 'CHAPTER_HEAD', 'BOOTH_CUSTODIAN', 'INDEPENDENT_REVIEWER'],
         'adjs.manage' => ['SALES_OFFICER', 'INVENTORY', 'BOOTH_CUSTODIAN'],
-        'adjs.inspect' => ['INVENTORY'],
-        'adjs.handover' => ['INVENTORY', 'DISPATCH'],
-        'adjs.dispose_quarantine' => ['INVENTORY', 'CHAPTER_HEAD', 'FINANCE'],
         'adjs.recount' => ['INVENTORY', 'INDEPENDENT_REVIEWER'],
         'adjs.approve' => self::DUTIES,
         'adjs.post' => ['INVENTORY', 'DISPATCH'],
         'adj_operations.read' => self::DUTIES,
-        'financial_resolutions.execute' => ['FINANCE'],
         'financial_resolutions.read' => ['FINANCE', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
-        'supplier_followups.manage' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
-        'supplier_followups.resolve' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
         'supplier_followups.read' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD', 'INDEPENDENT_REVIEWER'],
         'reports.booths.read' => ['FINANCE', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD'],
         'candidates.read' => self::DUTIES,
@@ -220,7 +214,22 @@ final class ChapterAuthority
         'payments.submit' => ['SALES_OFFICER', 'SALES_REVIEWER', 'FINANCE', 'CHAPTER_HEAD'],
     ];
 
+    // These actions authorize evidence targets and downstream operations before their routes land.
     private const EVIDENCE_TARGET_ACTION_DUTIES = [
+        'adjs.inspect' => ['INVENTORY'],
+        'adjs.handover' => ['INVENTORY', 'DISPATCH'],
+        'adjs.dispose_quarantine' => ['INVENTORY', 'CHAPTER_HEAD', 'FINANCE'],
+        'financial_resolutions.execute' => ['FINANCE'],
+        'supplier_followups.manage' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
+        'supplier_followups.resolve' => ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'],
+        'stage4.evidence.read' => [
+            ...self::ACTION_DUTIES['evidence.read'],
+            'PURCHASING', 'BUDGET_APPROVER', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'BOOTH_CUSTODIAN', 'BOOTH_CASHIER',
+        ],
+        'stage4.evidence.prepare' => [
+            ...self::ACTION_DUTIES['evidence.prepare'],
+            'PURCHASING', 'BUDGET_APPROVER', 'INDEPENDENT_REVIEWER', 'CHAPTER_HEAD', 'BOOTH_CUSTODIAN', 'BOOTH_CASHIER',
+        ],
         'booth_returns.evidence_prepare' => ['INVENTORY', 'DISPATCH', 'BOOTH_CUSTODIAN'],
     ];
 

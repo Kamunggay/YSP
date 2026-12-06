@@ -11,7 +11,8 @@ use App\Models\InternalRf;
 use App\Models\OpeningRm;
 use App\Models\StockHold;
 use App\Services\Authority\ChapterAuthority;
-use App\Services\Evidence\StageTwoEvidenceTarget;
+use App\Services\Evidence\PaperEvidenceTarget;
+use App\Services\Evidence\StageFourEvidenceTarget;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -26,8 +27,18 @@ class EnforceStageOneAction
         if ($actions === ['adj_operations.read'] && ! $authority->allows('adj_operations.read') && $adjAlternateActions === []) {
             throw new ContractException(404, 'operation_not_found', 'Operation not found.');
         }
+        $candidatePurpose = $request->query->all()['purpose'] ?? null;
+        $mayUseStageFourEvidence = $request->routeIs('paper-evidence.*')
+            || ($request->route()?->getActionMethod() === 'evidence'
+                && is_string($candidatePurpose) && StageFourEvidenceTarget::supports($candidatePurpose));
         foreach ($actions as $action) {
             $alts = explode('|', $action);
+            if ($mayUseStageFourEvidence) {
+                $alts = match ($action) {
+                    'evidence.read', 'evidence.prepare' => [$action, 'stage4.'.$action],
+                    default => $alts,
+                };
+            }
             $allowedDuties = [];
             foreach ($alts as $alt) {
                 $allowedDuties = array_merge($allowedDuties, ChapterAuthority::dutiesForAction($alt));
@@ -139,8 +150,8 @@ class EnforceStageOneAction
         $unit = null;
         $editable = null;
 
-        if ($targetId !== null && $purpose !== null && StageTwoEvidenceTarget::supports($purpose)) {
-            $editable = StageTwoEvidenceTarget::authorize($authority, $purpose, $targetId, $editing, $evidence);
+        if ($targetId !== null && $purpose !== null && PaperEvidenceTarget::supports($purpose)) {
+            $editable = PaperEvidenceTarget::authorize($authority, $purpose, $targetId, $editing, $evidence);
         } elseif ($targetId !== null) {
             $model = match ($purpose) {
                 'opening_receipt' => OpeningRm::class,
@@ -176,7 +187,11 @@ class EnforceStageOneAction
             }
         }
 
-        if ($editable === null || ! $authority->allows($editing ? 'evidence.prepare' : 'evidence.read', $unit)
+        $action = $editing ? 'evidence.prepare' : 'evidence.read';
+        if ($purpose !== null && StageFourEvidenceTarget::supports($purpose)) {
+            $action = 'stage4.'.$action;
+        }
+        if ($editable === null || ! $authority->allows($action, $unit)
             || (in_array('history.read', $actions, true) && ! $authority->allows('history.read', $unit))) {
             throw new ContractException(404, 'evidence_not_found', 'Evidence not found.');
         }

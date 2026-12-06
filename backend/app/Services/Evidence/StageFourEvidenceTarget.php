@@ -53,12 +53,16 @@ final class StageFourEvidenceTarget
         [$table, $read, $write, $states] = self::RULES[$purpose];
         $actions = $editing ? $write : [$read];
         if (! collect($actions)->contains(fn (string $action) => $authority->allows($action))
-            || (in_array($table, ['financial_resolutions', 'supplier_followups'], true) && ! Schema::hasTable($table))) {
+            || ($table === 'supplier_followups' && ! Schema::hasTable($table))
+            || ($table === 'financial_resolutions' && ! Schema::hasColumn($table, 'resolution_mode'))) {
             return null;
         }
 
         $chapter = $authority->chapter->id;
         $query = DB::table($table)->where('chapter_id', $chapter)->where('id', $id);
+        if ($table === 'financial_resolutions') {
+            $query->where('resolution_mode', 'refund_disbursement');
+        }
         $hasBoothParent = in_array($table, ['booth_checkouts', 'booth_returns', 'booth_manual_or_books', 'adjs'], true);
         $boothId = $table === 'booths' ? $id : ($hasBoothParent ? (clone $query)->value('booth_id') : null);
         if ($boothId !== null && ! self::canAccessBooth($authority, $boothId, $actions, $editing)) {
@@ -117,7 +121,7 @@ final class StageFourEvidenceTarget
 
     private static function hasChapterAdjDuty(ChapterAuthority $authority, array $actions): bool
     {
-        return collect($actions)->flatMap(fn (string $action) => ChapterAuthority::ACTION_DUTIES[$action])
+        return collect($actions)->flatMap(fn (string $action) => ChapterAuthority::dutiesForAction($action))
             ->diff(['BOOTH_CUSTODIAN', 'BOOTH_CASHIER'])
             ->contains(fn (string $duty) => $authority->allowsDuty($duty));
     }

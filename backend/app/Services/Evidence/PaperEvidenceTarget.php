@@ -7,7 +7,7 @@ use App\Models\SalesOrderLine;
 use App\Services\Authority\ChapterAuthority;
 use Illuminate\Support\Facades\DB;
 
-final class StageTwoEvidenceTarget
+final class PaperEvidenceTarget
 {
     private const RULES = [
         'quotation_attachment' => [
