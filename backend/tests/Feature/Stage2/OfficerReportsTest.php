@@ -21,7 +21,10 @@ use App\Models\StockReservation;
 use App\Models\User;
 use App\Services\Shared\CanonicalJson;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
@@ -46,6 +49,47 @@ class OfficerReportsTest extends TestCase
             ->assertJsonPath('data.0.alert_key', "repf_pending_approval:repf:{$repf->id}");
         $this->get($url.'?responsible_duty=INVENTORY')->assertOk()->assertJsonCount(0, 'data');
         $repf->update(['status' => 'approved']);
+        $this->get($url)->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_refund_alert_requires_independent_finance_and_clears_after_execution(): void
+    {
+        if (DB::getDriverName() !== 'sqlite' || Schema::hasTable('financial_resolutions')) {
+            $this->markTestSkipped('Pre-4C table fixture uses transactional SQLite DDL.');
+        }
+
+        Schema::create('financial_resolutions', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->uuid('chapter_id');
+            $table->uuid('prepared_by');
+            $table->uuid('approved_by');
+            $table->string('status');
+            $table->string('resolution_mode');
+            $table->dateTime('updated_at');
+        });
+
+        $chapter = Chapter::create(['code' => 'REFUND-ALERT', 'name' => 'Refund alert']);
+        $foreign = Chapter::create(['code' => 'OTHER-REFUND', 'name' => 'Other chapter']);
+        $preparer = $this->officer($chapter, 'FINANCE');
+        $approver = $this->officer($chapter, 'FINANCE');
+        $executor = $this->officer($chapter, 'FINANCE');
+        $refundId = (string) Str::uuid();
+        $refund = [
+            'prepared_by' => $preparer->id, 'approved_by' => $approver->id, 'status' => 'approved_pending_execution',
+            'resolution_mode' => 'refund_disbursement', 'updated_at' => now(),
+        ];
+        DB::table('financial_resolutions')->insert([
+            $refund + ['chapter_id' => $chapter->id, 'id' => $refundId],
+            $refund + ['chapter_id' => $foreign->id, 'id' => (string) Str::uuid()],
+        ]);
+        $url = "/api/v1/chapters/{$chapter->id}/alerts?alert_type=refund_approved_pending_execution";
+        foreach ([$preparer, $approver] as $actor) {
+            $this->asBrowserOfficer($actor->id)->get($url)->assertOk()->assertJsonCount(0, 'data');
+        }
+        $this->asBrowserOfficer($executor->id)->get($url)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.record_id', $refundId)
+            ->assertJsonPath('data.0.target_route_hint', "/api/v1/chapters/{$chapter->id}/financial-resolutions/$refundId");
+        DB::table('financial_resolutions')->where('id', $refundId)->update(['status' => 'executed']);
         $this->get($url)->assertOk()->assertJsonCount(0, 'data');
     }
 

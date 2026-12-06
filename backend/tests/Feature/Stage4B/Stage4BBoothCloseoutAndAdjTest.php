@@ -758,6 +758,8 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->asBrowserOfficer($dualOfficerId)->get($fallbackAlert)->assertOk()->assertJsonCount(0, 'data');
         $this->asBrowserOfficer($this->custodianId)->get($fallbackAlert)->assertOk()->assertJsonCount(0, 'data');
 
+        $this->travel(61)->seconds();
+
         // Posting before fallback slot is filled -> 409 dual_approval_incomplete.
         $postConflict = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$varianceAdjId}/post", ['expected_version' => 5])

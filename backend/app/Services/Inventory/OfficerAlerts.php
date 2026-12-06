@@ -15,9 +15,10 @@ use App\Models\Repf;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\SupplierFollowup;
+use App\Services\Authority\ChapterAuthority;
+use App\Services\Delivery\AdjService;
 use App\Services\Delivery\AdjSupport;
 use App\Services\Sales\BoothReconciliationReadService;
-use App\Services\Authority\ChapterAuthority;
 use App\Services\Shared\BcMath;
 use App\Services\Shared\Stage2ReportRecords as Records;
 use Carbon\CarbonImmutable;
@@ -38,7 +39,7 @@ final class OfficerAlerts
         'refund_approved_pending_execution', 'supplier_followup_pending',
     ];
 
-    public function __construct(private InventoryReport $inventory, private BoothReconciliationReadService $reconciliation, private AdjAndFinanceHistoryReadService $adjHistory) {}
+    public function __construct(private InventoryReport $inventory, private BoothReconciliationReadService $reconciliation, private AdjAndFinanceHistoryReadService $adjHistory, private AdjService $adjService) {}
 
     public function build(ChapterAuthority $authority, array $duties, array $filters, CarbonImmutable $now): array
     {
@@ -123,11 +124,10 @@ final class OfficerAlerts
                 ]));
 
         $this->salesAlerts($authority, $now, $add);
-        $this->deliveryAlerts($authority, $now, $add);
+        $this->deliveryAlerts($authority, $add);
 
         return $alerts;
     }
-
 
     private function salesAlerts(ChapterAuthority $authority, CarbonImmutable $now, callable $add): void
     {
@@ -158,7 +158,7 @@ final class OfficerAlerts
                     ->withMax('soReservations', 'expired_at')
                     ->withMax(['communications as last_expiry_notice' => fn ($query) => $query->where('purpose', 'reservation_expiry_notice')], 'communicated_at')
                     ->get()->filter(fn ($order) => $order->last_expiry_notice === null
-                        || $order->last_expiry_notice < $order->so_reservations_max_expired_at)
+                        || CarbonImmutable::parse($order->last_expiry_notice, 'UTC')->lt(CarbonImmutable::parse($order->so_reservations_max_expired_at, 'UTC')))
                     ->map(fn ($order) => $orderRow($order, CarbonImmutable::parse($order->so_reservations_max_expired_at, 'UTC'))));
 
             $add('so_pickup_overdue', 'warning', 'sales_order', ['SALES_OFFICER', 'DISPATCH'], $route,
@@ -172,6 +172,7 @@ final class OfficerAlerts
             $add('so_financial_resolution_pending', 'warning', 'financial_resolution_obligation', ['FINANCE', 'SALES_REVIEWER', 'CHAPTER_HEAD'], $route,
                 'Sales Order has an unresolved financial obligation.',
                 fn () => FinancialResolutionObligation::where('chapter_id', $chapter)->where('status', 'pending_stage4_resolution')
+                    ->whereHas('salesOrder', fn ($query) => $query->where('chapter_id', $chapter))
                     ->with('salesOrder')->orderBy('id')->get()->map(fn ($obligation) => [
                         $obligation->id, $obligation->salesOrder->so_reference, self::timestamp($obligation), 'target_id' => $obligation->so_id,
                     ]));
@@ -185,7 +186,7 @@ final class OfficerAlerts
         }
     }
 
-    private function deliveryAlerts(ChapterAuthority $authority, CarbonImmutable $now, callable $add): void
+    private function deliveryAlerts(ChapterAuthority $authority, callable $add): void
     {
         $chapter = $authority->chapter->id;
         $actor = $authority->membership->user_id;
@@ -214,38 +215,49 @@ final class OfficerAlerts
                         if (! $authority->canReadBooth($booth) || ($codes === [] && ! $booth->closeout_reviews_exists)) {
                             return false;
                         }
-                        $projection = $projections[$booth->id] ??= $this->reconciliation->projectBooth($booth);
-                        if ($codes !== []) {
-                            return array_intersect($codes, array_column($projection['closure_blockers'], 'code')) !== [];
+                        if (! isset($projections[$booth->id])) {
+                            $projection = $this->reconciliation->projectBooth($booth);
+                            $cash = $projection['cash_reconciliation'];
+                            $projections[$booth->id] = [
+                                'blockers' => array_column($projection['closure_blockers'], 'code'),
+                                'discrepancy' => $cash['cash_difference_php'] !== '0.00' || $cash['gcash_difference_php'] !== '0.00',
+                            ];
                         }
-                        $cash = $projection['cash_reconciliation'];
 
-                        return $cash['cash_difference_php'] !== '0.00' || $cash['gcash_difference_php'] !== '0.00';
+                        return $codes === []
+                            ? $projections[$booth->id]['discrepancy']
+                            : array_intersect($codes, $projections[$booth->id]['blockers']) !== [];
                     })->map(fn ($booth) => [$booth->id, $booth->reference, self::timestamp($booth)]);
             });
         }
 
-        $policy = Records::policy($chapter, 'adj_operational_policy', 'CHAPTER_HEAD', 'AdjOperationalPolicyValue', $now) ?? [];
+        $policy = null;
         $approvers = ['INVENTORY', 'FINANCE', 'CHAPTER_HEAD', 'SALES_OFFICER', 'SALES_REVIEWER', 'DISPATCH', 'BOOTH_CUSTODIAN', 'INDEPENDENT_REVIEWER'];
         foreach ([
             ['adj_pending_inspection_or_recount', ['INVENTORY', 'INDEPENDENT_REVIEWER'], ['pending_inspection', 'pending_recount'], 'Adjustment is awaiting inspection or recount.'],
             ['adj_pending_approval', $approvers, ['pending_approval'], 'Adjustment is awaiting independent approval.'],
             ['adj_variance_pending_second_approval', ['CHAPTER_HEAD', 'FINANCE', 'INDEPENDENT_REVIEWER', 'SALES_OFFICER', 'SALES_REVIEWER', 'INVENTORY', 'DISPATCH', 'BOOTH_CUSTODIAN'], ['pending_second_approval'], 'Variance adjustment requires a remaining independent approval.'],
         ] as [$type, $duties, $statuses, $summary]) {
-            $add($type, 'warning', 'adj', $duties, 'adjs/{id}', $summary, function () use ($authority, $chapter, $actor, $policy, $statuses) {
+            $add($type, 'warning', 'adj', $duties, 'adjs/{id}', $summary, function () use ($authority, $chapter, $actor, $statuses, &$policy) {
                 $adjs = Adj::where('chapter_id', $chapter)->whereIn('status', $statuses)->with('approvals')->orderBy('id')->get();
+                if ($adjs->isEmpty()) {
+                    return [];
+                }
+
+                $policy ??= $this->adjService->effectiveOperationalPolicyRules($chapter);
                 $linkedBooths = Booth::where('chapter_id', $chapter)->whereIn('id', $adjs->pluck('booth_id')->filter())->get()->keyBy('id');
 
                 return $adjs->map(function (Adj $adj) use ($authority, $actor, $policy, $linkedBooths) {
                     $booth = $linkedBooths->get($adj->booth_id);
                     $variance = in_array($adj->adj_kind, [...AdjSupport::VARIANCE_KINDS, 'stockroom_count_variance'], true);
-                    $alternate = $variance && $authority->adjAlternateGrant($adj->id, ChapterAuthority::varianceApprovalDuties($policy));
-                    $canRead = $authority->allows('adjs.read') && ($adj->booth_id === null || ($booth && $authority->canReadBooth($booth, 'adjs.read')));
-                    if (! $canRead && ! $alternate) {
+                    if (($adj->status === 'pending_second_approval' && ! $variance)
+                        || ! $this->adjService->canAccessAdj($authority, $adj, $booth, 'adjs.read', $policy)) {
                         return null;
                     }
-                    $excluded = AdjSupport::excludedVarianceActors($adj, $booth);
-                    if (in_array($actor, $excluded, true)) {
+                    $excluded = $variance
+                        ? AdjSupport::excludedVarianceActors($adj, $booth)
+                        : [$adj->prepared_by, ...($adj->affected_custodian_user_ids_json ?? [])];
+                    if ($adj->status !== 'pending_inspection' && in_array($actor, $excluded, true)) {
                         return null;
                     }
                     $eligible = match ($adj->status) {
@@ -271,9 +283,8 @@ final class OfficerAlerts
 
                     return DB::table('financial_resolutions')->where('chapter_id', $chapter)
                         ->where('status', 'approved_pending_execution')->where('resolution_mode', 'refund_disbursement')
-                        ->orderBy('id')->get()->filter(fn ($resolution) => ! in_array($actor, [
-                            $resolution->prepared_by ?? null, $resolution->approved_by ?? null,
-                        ], true))->map(fn ($resolution) => [
+                        ->where('prepared_by', '!=', $actor)->where('approved_by', '!=', $actor)
+                        ->orderBy('id')->get()->map(fn ($resolution) => [
                             $resolution->id, null, RepfResource::instant(CarbonImmutable::parse($resolution->updated_at, 'UTC')),
                         ]);
                 });
@@ -291,6 +302,7 @@ final class OfficerAlerts
     {
         $approvals = $adj->approvals->map(function ($approval) {
             $data = $approval->getAttributes();
+            $data['actor'] = ['user_id' => $approval->actor_user_id];
             if ($data['slot'] === 'claim_finance') {
                 $data['slot'] = 'finance';
             }

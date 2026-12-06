@@ -235,7 +235,6 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         return $so->fresh(['lines']);
     }
 
-
     public function test_officer_alerts_follow_committed_sales_state(): void
     {
         $url = "/api/v1/chapters/{$this->chapterId}/alerts";
@@ -310,6 +309,14 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         SoStockReservation::create($reservation + ['status' => 'payment_hold_reservation_expired', 'quantity_active' => '0', 'expired_at' => now()]);
         $this->get($expiryUrl)->assertOk()->assertJsonPath('data.0.record_id', $order->id);
         $this->assertSame($outboxCount, DomainNotificationOutbox::count());
+        DB::enableQueryLog();
+        $this->get($expiryUrl)->assertOk();
+        $writes = collect(DB::getQueryLog())->pluck('query')
+            ->filter(fn ($query) => preg_match('/^\s*(insert|update|delete|replace)\b/i', $query))
+            // Browser authority records request limits in the database cache.
+            ->reject(fn ($query) => preg_match('/\b(?:into|from|update) ["`]cache(?:_locks)?["`]/i', $query));
+        DB::disableQueryLog();
+        $this->assertCount(0, $writes, $writes->implode(PHP_EOL));
 
         $payment = Payment::create([
             'chapter_id' => $this->chapterId, 'so_id' => $order->id, 'so_reference' => $order->so_reference,
@@ -330,7 +337,6 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         $this->get("$url?alert_type=so_financial_resolution_pending")->assertOk()->assertJsonCount(0, 'data');
         $this->get("$url?alert_type=so_payment_verification_pending")->assertOk()->assertJsonCount(0, 'data');
     }
-
 
     public function test_targeted_reservation_excludes_ineligible_lots_and_updates_stock_views_without_double_subtraction(): void
     {

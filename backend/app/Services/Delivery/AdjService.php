@@ -918,7 +918,7 @@ final class AdjService
         return $adj;
     }
 
-    private function canAccessAdj(ChapterAuthority $authority, Adj $adj, ?Booth $booth, string $action, ?array $policy = null): bool
+    public function canAccessAdj(ChapterAuthority $authority, Adj $adj, ?Booth $booth, string $action, ?array $policy = null): bool
     {
         if ($authority->allows($action) && ($adj->booth_id === null || ($booth && $authority->canReadBooth($booth, $action)))) {
             return true;
@@ -1002,7 +1002,7 @@ final class AdjService
     }
 
     /** @return array<string, mixed> */
-    private function effectiveOperationalPolicyRules(string $chapterId): array
+    public function effectiveOperationalPolicyRules(string $chapterId): array
     {
         $at = now();
         $policies = PolicyRecord::where('chapter_id', $chapterId)
