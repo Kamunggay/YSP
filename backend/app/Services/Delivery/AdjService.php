@@ -46,6 +46,7 @@ use App\Services\Stage4\Stage4ClosureRecomputeService;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -2156,7 +2157,7 @@ final class AdjService
         array $claimSource,
         array $lines,
         array $policyRules,
-        CarbonImmutable $now,
+        CarbonInterface $now,
         ?string $excludeAdjId = null,
     ): void {
         $windowDays = (int) ($policyRules['return_window_days'] ?? 0);
@@ -2834,7 +2835,7 @@ final class AdjService
         mixed $rawLines,
         string $verifiedAdditionalPhp,
         string $approvedRefundPhp,
-        CarbonImmutable $now,
+        CarbonInterface $now,
     ): array {
         $entitlement = array_values($adj->replacement_entitlement_json ?? []);
         if ($entitlement === []) {
