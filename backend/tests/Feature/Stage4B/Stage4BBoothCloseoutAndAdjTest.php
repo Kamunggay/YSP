@@ -29,11 +29,13 @@ use App\Models\StockHoldRange;
 use App\Models\StockReservation;
 use App\Models\User;
 use App\Services\Notifications\DomainNotificationOutboxService;
+use App\Services\Sales\BoothReconciliationReadService;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Stage4\BoothReconciliationDataSourceInterface;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -455,6 +457,17 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         DB::table('chapter_events')->where('id', $this->eventId)->update([
             'starts_at' => '2020-01-01 00:00:00', 'ends_at' => '2020-01-02 00:00:00',
         ]);
+        DB::table('booth_checkouts')->where('booth_id', $boothId)->update(['posted_at' => '2020-01-01 01:00:00']);
+        DB::table('booth_manual_or_books')->where('booth_id', $boothId)->update([
+            'allocated_at' => '2020-01-01 01:00:00', 'updated_at' => '2020-01-01 01:00:00',
+        ]);
+        DB::table('booth_manual_or_slips')->where('booth_id', $boothId)->update(['recorded_at' => '2020-01-01 01:00:00']);
+        $entry = $this->boothOpen->addDays(2);
+        $entryDate = $entry->setTimezone('Asia/Manila')->toDateString();
+        DB::table('booth_sales')->where('booth_id', $boothId)->update(['entered_at' => $entry->format('Y-m-d H:i:s.u')]);
+        $this->asBrowserOfficer($this->financeId)->get("{$reportPath}?date_from={$entryDate}&date_to={$entryDate}")
+            ->assertOk()->assertJsonCount(1, 'booths')->assertJsonCount(0, 'booths.0.sales')
+            ->assertJsonPath('booths.0.sales_totals.gross_sales_php', '0.00');
         $this->asBrowserOfficer($this->financeId)->get("{$reportPath}?{$saleWindow}")
             ->assertOk()->assertJsonCount(1, 'booths')->assertJsonPath('booths.0.booth_id', $boothId);
         $eventWindow = 'date_from=2020-01-01&date_to=2020-01-01';
@@ -466,7 +479,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->asBrowserOfficer($this->financeId)->get("{$reportPath}/print?{$emptyWindow}")
             ->assertOk()->assertDontSee($boothId);
         $this->asBrowserOfficer($this->financeId)->get("{$reportPath}/print?{$saleWindow}&booth_id={$boothId}")
-            ->assertOk()->assertSee($reportSale['original_sold_at'])->assertSee($reportSale['entered_at']);
+            ->assertOk()->assertSee($reportSale['original_sold_at'])->assertSee($this->utc($entry));
 
         $boothVerAfterBook = (int) Booth::findOrFail($boothId)->version;
         $countEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'booth_count_sheet', $boothId, withInk: true);
@@ -632,8 +645,10 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             $this->asBrowserOfficer($this->reviewerId)->get("{$base}/adjs?{$filter}={$value}")
                 ->assertBadRequest()->assertJsonPath('error.code', 'invalid_selector');
         }
-        $this->asBrowserOfficer($this->reviewerId)->get("{$base}/adjs?source_track=track2&eligible_for=recount")
-            ->assertOk()->assertJsonCount(0, 'data');
+        foreach (['track1', 'track2'] as $track) {
+            $this->asBrowserOfficer($this->reviewerId)->get("{$base}/adjs?source_track={$track}&eligible_for=recount")
+                ->assertOk()->assertJsonCount(0, 'data');
+        }
 
         $cursor = $this->asBrowserOfficer($this->reviewerId)->get("{$base}/adjs?limit=1")
             ->assertOk()->json('page.next_cursor');
@@ -761,6 +776,10 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 ->postJson("{$base}/adjs/{$varianceAdjId}/approvals", ['expected_version' => $version, 'slot' => $slot, 'reason' => 'Material confirmed'])
                 ->assertOk()->assertJsonPath('data.status', 'pending_second_approval');
         }
+        $this->asBrowserOfficer($alternateId)->get("{$base}/adjs?eligible_for=approval")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $varianceAdjId);
+        $this->asBrowserOfficer($dualOfficerId)->get("{$base}/adjs?eligible_for=approval")
+            ->assertOk()->assertJsonCount(0, 'data');
         $this->asBrowserOfficer($alternateId)->get("{$base}/adjs/{$varianceAdjId}")
             ->assertOk()->assertJsonPath('data.approval_route.eligible_slots_for_actor', ['independent_co_approver']);
         $approvalKey = (string) Str::uuid();
@@ -769,6 +788,10 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertOk()->assertJsonPath('data.status', 'approved');
         $this->assertSame($alternate->id, collect($approvedVariance->json('data.approval_route.approvals'))
             ->firstWhere('slot', 'independent_co_approver')['alternate_authorization_id']);
+        $this->asBrowserOfficer($this->dispatchId)->get("{$base}/adjs?eligible_for=posting")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $varianceAdjId);
+        $this->asBrowserOfficer($this->headId)->get("{$base}/adjs?eligible_for=posting")
+            ->assertOk()->assertJsonCount(0, 'data');
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$varianceAdjId}/post", ['expected_version' => 12])
             ->assertOk()->assertJsonPath('data.status', 'resolved');
@@ -1051,10 +1074,10 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             'status' => 'executed', 'resolution_mode' => 'refund_disbursement', 'disbursement_source' => 'booth_cash',
             'amount_php' => '75.00', 'executed_at' => $this->utc($this->boothOpen->addHours(2)),
         ]]);
-        $this->asBrowserOfficer($this->financeId)
-            ->get("{$base}/reports/booths?date_from={$today}&date_to={$today}&booth_id={$boothId}")
-            ->assertOk()->assertJsonPath('booths.0.cash_reconciliation.executed_booth_cash_refunds_php', '75.00')
-            ->assertJsonPath('booths.0.cash_reconciliation.sales_cash_still_due_php', '-75.00');
+        $reconciliation = app(BoothReconciliationReadService::class)
+            ->projectBooth(Booth::findOrFail($boothId), lock: true, source: $refundSource)['cash_reconciliation'];
+        $this->assertSame('75.00', $reconciliation['executed_booth_cash_refunds_php']);
+        $this->assertSame('-75.00', $reconciliation['sales_cash_still_due_php']);
         $this->app->instance(BoothReconciliationDataSourceInterface::class, $source);
 
         // Fault-injected late outbox rollback leaves zero booth_counts / adjs / outbox / action_receipt committed.
@@ -1073,16 +1096,14 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             }
         });
         $faultEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'booth_count_sheet', $boothId, withInk: true);
-        try {
-            $this->asBrowserOfficer($this->reviewerId, $faultKey)
-                ->postJson("{$base}/booths/{$boothId}/counts", [
-                    'expected_booth_version' => $boothVer + 2,
-                    'counted_at' => $this->utc($this->boothOpen->addHours(2)),
-                    'lines' => [['variant_id' => $this->variantId, 'usable_quantity' => '0', 'damaged_quantity' => '0', 'unexplained_quantity' => '0', 'condition' => 'Empty']],
-                    'evidence' => $faultEv,
-                ]);
-        } catch (RuntimeException) {
-        }
+        Route::getRoutes()->getByName('recordBoothClosingCount')->flushController();
+        $this->asBrowserOfficer($this->reviewerId, $faultKey)
+            ->postJson("{$base}/booths/{$boothId}/counts", [
+                'expected_booth_version' => $boothVer + 2,
+                'counted_at' => $this->utc($this->boothOpen->addHours(2)),
+                'lines' => [['variant_id' => $this->variantId, 'usable_quantity' => '0', 'damaged_quantity' => '0', 'unexplained_quantity' => '0', 'condition' => 'Empty']],
+                'evidence' => $faultEv,
+            ])->assertInternalServerError();
         $this->assertSame($countBefore, BoothCount::count());
         $this->assertSame($outboxBefore, DomainNotificationOutbox::count());
     }
@@ -1127,6 +1148,15 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $created = $this->asBrowserOfficer($this->inventoryId, $createKey)
             ->postJson("{$base}/adjs", $createBody)->assertCreated();
         $adjId = $created->json('data.id');
+        foreach ([
+            $createBody,
+            ['adj_kind' => 'claim_return_refund'] + $createBody,
+            ['source' => ['booth_closing_count_id' => (string) Str::uuid()] + $createBody['source']] + $createBody,
+        ] as $invalidDraft) {
+            $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs", $invalidDraft)
+                ->assertUnprocessable()->assertJsonPath('error.code', 'invalid_input');
+        }
+
         $this->asBrowserOfficer($otherCustodian)->get("{$base}/adjs?booth_id={$boothId}")->assertOk()->assertJsonCount(0, 'data');
         $this->asBrowserOfficer($this->custodianId)->get("{$base}/adjs?booth_id={$boothId}")->assertOk()->assertJsonCount(1, 'data');
         foreach (['', '/print', '/history', '/versions/1', '/related'] as $suffix) {
@@ -1157,6 +1187,14 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             $this->asBrowserOfficer($foreignOfficer)->get($foreignBase.$path)
                 ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
         }
+
+        $foreignOutbox = DomainNotificationOutbox::count();
+        foreach (["/booths/{$boothId}/close", "/adjs/{$adjId}/submit"] as $foreignMutation) {
+            $this->asBrowserOfficer($foreignOfficer, (string) Str::uuid())
+                ->postJson($foreignBase.$foreignMutation, ['expected_version' => 1])
+                ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        }
+        $this->assertSame($foreignOutbox, DomainNotificationOutbox::count());
 
         $op = $this->asBrowserOfficer($this->inventoryId)
             ->get("{$base}/adj-operations/by-key?operation_name=createAdj&action_key={$createKey}")
@@ -1463,31 +1501,15 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             return;
         }
 
-        // Parse only the response and schema sections used by these conflict assertions.
-        $sections = [];
-        $section = null;
-        foreach (new \SplFileObject($path) as $line) {
-            if (preg_match('/^  (responses|schemas):\s*$/', $line, $match)) {
-                $section = $match[1];
-            } elseif (preg_match('/^  \S/', $line)) {
-                $section = null;
-            } elseif (preg_match('/^    (\w+):\s*$/', $line, $match)) {
-                $name = $match[1];
-            }
-            if ($section !== null && isset($name) && in_array($name, [$responseName, $shape, 'Stage4ConflictCode'], true)
-                && str_starts_with($line, '    ')) {
-                $sections[$section][$name] = ($sections[$section][$name] ?? '').substr($line, 4);
-            }
-        }
-
-        $schema = Yaml::parse($sections['schemas'][$shape])[$shape];
+        $components = Yaml::parseFile($path)['components'];
+        $schema = $components['schemas'][$shape];
         $this->assertEqualsCanonicalizing($schema['required'], array_keys($response->json()));
         $this->assertEqualsCanonicalizing($schema['properties']['error']['required'], array_keys($response->json('error')));
         $this->assertTrue(Str::isUuid($response->json('request_id')));
-        $codes = Yaml::parse($sections['schemas']['Stage4ConflictCode'])['Stage4ConflictCode']['enum'];
+        $codes = $components['schemas']['Stage4ConflictCode']['enum'];
         $this->assertContains($response->json('error.code'), $codes);
         if ($responseName !== $shape) {
-            $locked = Yaml::parse($sections['responses'][$responseName])[$responseName];
+            $locked = $components['responses'][$responseName];
             $enum = $locked['content']['application/json']['schema']['oneOf'][1]['allOf'][1]['properties']['error']['properties']['code']['enum'];
             $this->assertContains($response->json('error.code'), $enum);
         }

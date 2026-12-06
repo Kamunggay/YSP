@@ -66,7 +66,7 @@ final class BoothReportService
 
             $cohort = $this->cohort($chapterId, $fromUtc, $untilUtc)
                 ->whereIn('booths.id', $booths->pluck('id'))
-                ->pluck('booths.id')->flip();
+                ->sharedLock()->pluck('booths.id')->flip();
             $rows = [];
             $variantIds = [];
             foreach ($booths as $booth) {
@@ -125,7 +125,7 @@ final class BoothReportService
                     ->whereColumn('chapter_events.id', 'booths.event_id')
                     ->whereColumn('chapter_events.chapter_id', 'booths.chapter_id')
                     ->where('starts_at', '<', $until)
-                    ->where('ends_at', '>', $from));
+                    ->where('ends_at', '>', $from)->sharedLock());
 
                 foreach ([
                     'booth_checkouts' => ['posted_at'],
@@ -145,13 +145,13 @@ final class BoothReportService
                             foreach ($clocks as $clock) {
                                 $window->orWhere(fn (Builder $time) => $inPeriod($time, $clock));
                             }
-                        }));
+                        })->sharedLock());
                 }
 
                 $query->orWhereExists(fn (Builder $history) => $inPeriod($history->selectRaw('1')->from('adj_histories')
                     ->join('adjs', 'adjs.id', '=', 'adj_histories.adj_id')
                     ->whereColumn('adjs.booth_id', 'booths.id')
-                    ->whereColumn('adjs.chapter_id', 'booths.chapter_id'), 'adj_histories.occurred_at'));
+                    ->whereColumn('adjs.chapter_id', 'booths.chapter_id')->sharedLock(), 'adj_histories.occurred_at'));
             });
     }
 

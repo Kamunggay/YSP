@@ -81,6 +81,7 @@ final class AdjService
                 ->when($statusFilter !== null, fn ($q) => $q->where('status', $statusFilter))
                 ->when($kindFilter !== null, fn ($q) => $q->where('adj_kind', $kindFilter))
                 ->when($boothFilter !== null, fn ($q) => $q->where('booth_id', $boothFilter))
+                ->when($sourceTrack !== null, fn ($q) => $q->where('source_json->source_track', $sourceTrack))
                 ->orderByDesc('updated_at')
                 ->orderByDesc('id')
                 ->sharedLock();
@@ -103,20 +104,22 @@ final class AdjService
                         continue;
                     }
                 }
+                $eligible = match ($eligibleFor) {
+                    null => true,
+                    'recount' => $adj->status === 'pending_recount'
+                        && $this->canAccessAdj($authority, $adj, $booth, 'adjs.recount')
+                        && ! in_array($authority->membership->user_id, AdjSupport::excludedVarianceActors($adj, $booth), true),
+                    'approval' => in_array($adj->status, ['pending_approval', 'pending_second_approval'], true),
+                    'posting' => $adj->status === 'approved' && $this->canAccessAdj($authority, $adj, $booth, 'adjs.post'),
+                    default => false, // These actions belong to the Stage 4C lifecycle.
+                };
+                if (! $eligible) {
+                    continue;
+                }
+
                 $item = AdjSupport::serializeAdj($adj, $this->historyRead, $authority, $policy);
-                if (($sourceTrack === null || ($adj->source_json['source_track'] ?? null) === $sourceTrack)
-                    && match ($eligibleFor) {
-                        null => true,
-                        'recount' => $adj->status === 'pending_recount'
-                            && $this->canAccessAdj($authority, $adj, $booth, 'adjs.recount')
-                            && ! in_array($authority->membership->user_id, AdjSupport::excludedVarianceActors($adj, $booth), true),
-                        'approval' => in_array($adj->status, ['pending_approval', 'pending_second_approval'], true)
-                            && $item['approval_route']['eligible_slots_for_actor'] !== [],
-                        'posting' => $adj->status === 'approved'
-                            && $this->canAccessAdj($authority, $adj, $booth, 'adjs.post')
-                            && $item['approval_route']['remaining_slots'] === [],
-                        default => false, // These actions belong to the Stage 4C lifecycle.
-                    }) {
+                if (($eligibleFor !== 'approval' || $item['approval_route']['eligible_slots_for_actor'] !== [])
+                    && ($eligibleFor !== 'posting' || $item['approval_route']['remaining_slots'] === [])) {
                     $items[] = $item;
                 }
             }
