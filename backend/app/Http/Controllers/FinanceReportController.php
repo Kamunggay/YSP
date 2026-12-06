@@ -19,14 +19,14 @@ class FinanceReportController extends Controller
     public function show(Request $request, string $chapterId): JsonResponse
     {
         return response()
-            ->json($this->service->build($request))
+            ->json($this->service->buildStage4Report($request))
             ->header('Cache-Control', 'no-store');
     }
 
     public function print(Request $request, string $chapterId): Response
     {
         $authority = $request->attributes->get(ChapterAuthority::class);
-        $report = $this->service->build($request);
+        $report = $this->service->buildStage4Report($request);
         $html = view('sales.finance-report-print', [
             'report' => $report,
             'chapter' => (string) ($authority->chapter->name ?? $authority->chapter->code),

@@ -40,5 +40,30 @@
             @endforeach
         </section>
     @endforeach
+
+    <h2>Booth Cash &amp; Sales Summary</h2>
+    <p>Live Sales: PHP {{ $report['booth_sales_totals']['live_sales_php'] ?? '0.00' }} · Manual Sales: PHP {{ $report['booth_sales_totals']['manual_sales_php'] ?? '0.00' }} · Gross Sales: PHP {{ $report['booth_sales_totals']['gross_sales_php'] ?? '0.00' }}</p>
+    <p>Executed Booth Cash Refunds: PHP {{ $report['booth_executed_refunds_php'] ?? '0.00' }} · Verified Cash Remittances: PHP {{ $report['booth_verified_cash_remittances_php'] ?? '0.00' }} · Verified GCash Remittances: PHP {{ $report['booth_verified_gcash_remittances_php'] ?? '0.00' }}</p>
+
+    <h2>Financial Resolutions</h2>
+    @forelse ($report['financial_resolutions'] ?? [] as $res)
+        <p>{{ $res['id'] }} ({{ $res['resolution_mode'] }} · {{ $res['status'] }}): PHP {{ $res['amount_php'] }}
+            @if ($res['refund'])
+                · RFND {{ $res['refund']['refund_reference'] ?? '' }}
+            @endif
+            @if ($res['payment'])
+                · OR {{ $res['payment']['official_receipt_reference'] ?? '' }}
+            @endif
+        </p>
+    @empty
+        <p>No financial resolutions matched the selected period.</p>
+    @endforelse
+
+    <h2>Stage 4 Financial Obligations</h2>
+    @forelse ($report['financial_obligations'] ?? [] as $ob)
+        <p>{{ $ob['obligation_id'] }} (SO {{ $ob['so_id'] }}): {{ $ob['status'] }} · Blocks SO Closure: {{ $ob['blocks_so_closure'] ? 'Yes' : 'No' }}</p>
+    @empty
+        <p>No Stage 4 financial obligations recorded.</p>
+    @endforelse
 </body>
 </html>
