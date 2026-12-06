@@ -27,8 +27,10 @@ use App\Models\InventoryLot;
 use App\Models\InventoryPosting;
 use App\Models\PolicyRecord;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
 use App\Models\ReceivingReport;
 use App\Models\Repf;
+use App\Models\RepfLine;
 use App\Models\RfReservationAllocation;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderVersion;
@@ -1779,6 +1781,90 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->assertSame(1, $history->count());
     }
 
+    public function test_supplier_followup_verifies_all_six_live_dispositions(): void
+    {
+        $actor = $this->seedOfficer($this->chapterId, ['PURCHASING', 'INVENTORY'], 'Purchaser');
+        $buyer = Buyer::create(['chapter_id' => $this->chapterId, 'name' => 'Funded buyer']);
+        $so = SalesOrder::create(['chapter_id' => $this->chapterId, 'buyer_id' => $buyer->id, 'status' => 'canceled']);
+        $repf = Repf::create(['chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'status' => 'approved']);
+        $po = PurchaseOrder::create([
+            'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'repf_id' => $repf->id,
+            'status' => 'issued', 'supplier_selection_id' => (string) Str::uuid(), 'supplier' => [],
+            'delivery_location' => 'Stockroom', 'expected_delivery_date' => now('UTC')->toDateString(),
+            'payment_and_delivery_terms' => 'On delivery', 'total_amount_php' => '100.00',
+        ]);
+        $obligation = FinancialResolutionObligation::create([
+            'chapter_id' => $this->chapterId, 'so_id' => $so->id, 'kind' => 'funded_so_cancellation',
+            'amount_php' => '100.00', 'or_ids' => [], 'po_id' => $po->id, 'repf_id' => $repf->id,
+            'reason' => 'Canceled funded SO', 'created_at' => now('UTC'),
+        ]);
+        $variant = ['variant_id' => $this->variantId, 'unit_id' => $this->unitId, 'quantity_scale' => 0];
+        $repfLine = RepfLine::create($variant + [
+            'repf_id' => $repf->id, 'line_number' => 1, 'trigger_kind' => 'so',
+            'item_id' => CatalogueVariant::findOrFail($this->variantId)->item_id,
+            'so_id' => $so->id, 'requested_quantity' => 1, 'remaining_to_order_quantity' => 0,
+            'estimated_unit_cost_php' => 100, 'estimated_line_total_php' => 100, 'net_need_breakdown' => [],
+        ]);
+        $line = PurchaseOrderLine::create($variant + [
+            'po_id' => $po->id, 'repf_id' => $repf->id, 'repf_line_id' => $repfLine->id,
+            'ordered_quantity' => 1, 'outstanding_quantity' => 0, 'unit_price_php' => 100,
+            'line_total_php' => 100, 'accepted_quantity' => 1,
+        ]);
+        $rm = ReceivingReport::create([
+            'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'status' => 'draft',
+            'source_kind' => 'po', 'source_id' => $po->id, 'source_reference' => 'Test PO',
+            'source_material_version' => 1, 'location_id' => $this->stockroomLocationId, 'posted_at' => now('UTC'),
+        ]);
+        $rmLine = $rm->lines()->create($variant + [
+            'source_line_id' => $line->id, 'line_number' => 1, 'delivered_quantity' => 1, 'accepted_quantity' => 1,
+        ]);
+
+        foreach ([
+            'po_canceled' => 'canceled',
+            'po_closed_short' => 'closed_short',
+            'supplier_replacement_received' => 'receiving_complete',
+            'reallocated_to_chapter_stock' => 'receiving_complete',
+            'supplier_credit_received' => 'closed_short',
+            'approved_write_off' => 'closed_short',
+        ] as $disposition => $verifiedStatus) {
+            $po->update(['status' => $disposition === 'po_closed_short' ? 'receiving_complete' : 'issued']);
+            $followup = SupplierFollowup::create([
+                'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'status' => 'supplier_contacted',
+                'kind' => 'funded_cancellation_commitment', 'obligation_id' => $obligation->id,
+                'repf_id' => $repf->id, 'po_id' => $po->id, 'reason' => 'Verify the supplier disposition',
+            ]);
+            [, , $proof] = $this->storeReadyPaperEvidence($this->chapterId, $actor, 'supplier_followup_evidence', $followup->id);
+            $url = "/api/v1/chapters/{$this->chapterId}/supplier-followups/{$followup->id}/resolve";
+            $key = (string) Str::uuid();
+            $resolve = [
+                'expected_version' => 1, 'disposition' => $disposition, 'reason' => 'Supplier confirmed',
+                'rm_id' => in_array($disposition, ['supplier_replacement_received', 'reallocated_to_chapter_stock'], true) ? $rm->id : null,
+                'supplier_followup_evidence' => $proof,
+            ];
+            $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve)
+                ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
+            $po->update(['status' => $verifiedStatus]);
+            if ($disposition === 'supplier_replacement_received') {
+                $rm->update(['status' => 'posted', 'posted_at' => $obligation->created_at->addSecond()]);
+                $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve)
+                    ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
+                $line->update(['so_id' => $so->id]);
+            }
+            if ($disposition === 'reallocated_to_chapter_stock') {
+                $line->update(['linked_demand_canceled' => true]);
+                InventoryLot::create($variant + [
+                    'chapter_id' => $this->chapterId, 'location_id' => $this->stockroomLocationId,
+                    'lot_code' => 'REALLOCATED', 'condition' => 'USABLE', 'custody' => 'STOCKROOM',
+                    'quantity_on_hand' => 1, 'original_quantity' => 1, 'source_type' => 'po_rm',
+                    'source_id' => $rm->id, 'rm_line_id' => $rmLine->id,
+                ]);
+            }
+            $response = $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve);
+            $this->assertSame(200, $response->status(), "$disposition: ".$response->getContent());
+            $response->assertJsonPath('data.status', 'resolved');
+        }
+    }
+
     public function test_supplier_followup_closes_funded_obligation_after_both_legs(): void
     {
         $actor = $this->seedOfficer($this->chapterId, ['PURCHASING', 'INVENTORY', 'RECEIVING'], 'Purchaser');
@@ -1864,12 +1950,25 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             $this->assertSame([200, 200, 200], array_column($results, 'status'), json_encode($results));
             $this->assertEqualsCanonicalizing(['false', 'true'], array_column(array_slice($results, 1), 'replayed'));
             $this->assertSame($results[1]['body'], $results[2]['body']);
+            $followupId = $results[1]['body']['data']['id'];
+            $this->assertSame(1, SupplierFollowupHistory::where('followup_id', $followupId)
+                ->where('action', 'resolveSupplierFollowup')->count());
+            $this->assertSame(1, ActionReceipt::where('chapter_id', $this->chapterId)
+                ->where('operation', 'resolveSupplierFollowup')->where('key', $key)->count());
+            $this->assertSame(1, DomainNotificationOutbox::where('resource_id', $followupId)
+                ->where('event_name', 'stage4.supplier-followup.changed.v1')->where('resource_version', 3)->count());
         } else {
             $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve)->assertOk();
         }
         if (! $moneyFirst) {
             $this->assertTrue($obligation->refresh()->blocks_so_closure);
-            DB::transaction(function () use ($so, $financial, $obligation, $actor): void {
+            $untracked = PurchaseOrder::create([
+                'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'repf_id' => $obligation->repf_id,
+                'status' => 'issued', 'supplier_selection_id' => (string) Str::uuid(), 'supplier' => [],
+                'delivery_location' => 'Stockroom', 'expected_delivery_date' => now('UTC')->toDateString(),
+                'payment_and_delivery_terms' => 'On delivery', 'total_amount_php' => '100.00',
+            ]);
+            DB::transaction(function () use ($so, $financial, $obligation, $actor, $untracked): void {
                 $lockedSo = SalesOrder::whereKey($so->id)->lockForUpdate()->firstOrFail();
                 $closure = app(SupplierObligationClosureCoordinator::class);
                 $obligations = $closure->lockObligations($lockedSo);
@@ -1878,6 +1977,11 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
                 $financial->update(['status' => 'executed']);
                 $settlements = $closure->lockFinancialResolutions($lockedSo, $obligations);
                 $followups = SupplierFollowup::where('obligation_id', $locked->id)->orderBy('id')->lockForUpdate()->get();
+                $sources = $closure->lockCommitments($lockedSo->chapter_id, $obligations, $followups, null);
+                $closure->recalculate($lockedSo, $obligations, $settlements, $followups, $sources, $actor, now('UTC'));
+                $this->assertTrue($locked->refresh()->blocks_so_closure);
+                $this->assertTrue($lockedSo->refresh()->blocks_so_closure);
+                $untracked->update(['status' => 'canceled']);
                 $sources = $closure->lockCommitments($lockedSo->chapter_id, $obligations, $followups, null);
                 $closure->recalculate($lockedSo, $obligations, $settlements, $followups, $sources, $actor, now('UTC'));
             });
@@ -1889,7 +1993,13 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->assertSame($actor, $obligation->resolved_by);
         $snapshot = SalesOrderVersion::where('so_id', $so->id)->where('version', $so->version)->sole()->snapshot_json;
         $this->assertFalse($snapshot['blocks_so_closure']);
-        $this->assertFalse($snapshot['financial_resolution_obligations'][0]['blocks_so_closure']);
+        $this->assertSame([], $snapshot['financial_resolution_obligations']);
+        $path = "/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}";
+        foreach ([$path, "$path/versions/{$so->version}"] as $read) {
+            $this->asBrowserOfficer($actor)->get($read)->assertOk()
+                ->assertJsonPath('data.blocks_so_closure', false)
+                ->assertJsonPath('data.financial_resolution_obligations', []);
+        }
     }
 
     private function overlapReceivingCancellation(PurchaseOrder $po, string $actor, string $url, array $resolve): void

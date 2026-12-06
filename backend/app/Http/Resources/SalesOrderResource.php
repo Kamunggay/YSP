@@ -64,6 +64,7 @@ class SalesOrderResource extends JsonResource
             'financial_resolution_status' => $so->financial_resolution_status ?? 'none',
             'blocks_so_closure' => (bool) $so->blocks_so_closure,
             'financial_resolution_obligations' => $so->financialResolutionObligations
+                ->where('status', 'pending_stage4_resolution')
                 ->map(fn (FinancialResolutionObligation $obl) => self::obligationArray($obl))
                 ->values()
                 ->all(),

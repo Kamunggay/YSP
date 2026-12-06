@@ -91,7 +91,8 @@ final class SupplierObligationClosureCoordinator
 
     private function supplierLegComplete(FinancialResolutionObligation $obligation, Collection $followups, array $commitments): bool
     {
-        if ($followups->where('obligation_id', $obligation->id)->contains('status', '!=', 'resolved')) {
+        $followups = $followups->where('obligation_id', $obligation->id);
+        if ($followups->contains('status', '!=', 'resolved')) {
             return false;
         }
 
@@ -101,11 +102,10 @@ final class SupplierObligationClosureCoordinator
         }
 
         [$sourceRepfs, $sourcePos] = $sources[$obligation->id];
-        $resolved = $followups->where('status', 'resolved');
         $openRepf = $repfs->only($sourceRepfs->all())->whereIn('status', self::OPEN_REPF)
-            ->contains(fn (Repf $repf) => ! $resolved->contains(fn ($followup) => $followup->repf_id === $repf->id && $followup->po_id === null));
+            ->contains(fn (Repf $repf) => ! $followups->contains(fn ($followup) => $followup->repf_id === $repf->id && $followup->po_id === null));
         $openPo = $pos->whereIn('status', self::OPEN_PO)->contains(fn (PurchaseOrder $po) => ($sourcePos->contains($po->id) || $sourceRepfs->contains($po->repf_id))
-            && ! $resolved->contains('po_id', $po->id));
+            && ! $followups->contains('po_id', $po->id));
 
         return ! $openRepf && ! $openPo;
     }
