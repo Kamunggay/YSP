@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\ActualIssueController;
 use App\Http\Controllers\BackorderCostController;
+use App\Http\Controllers\BoothOperationController;
 use App\Http\Controllers\BrowserSessionController;
 use App\Http\Controllers\BuyerController;
 use App\Http\Controllers\CandidateListController;
@@ -441,6 +442,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/customer-releases/{release_id}/movements', [CustomerReleaseController::class, 'movements'])->middleware('stage-one.action:customer_releases.read');
     Route::get('/customer-releases/{release_id}/related', [CustomerReleaseController::class, 'related'])->middleware('stage-one.action:customer_releases.read');
     Route::get('/customer-releases/{release_id}/print', [CustomerReleaseController::class, 'print'])->middleware('stage-one.action:customer_releases.read');
+
+    Route::get('/booth-operations/by-key', [BoothOperationController::class, 'byKey'])->middleware('stage-one.action:booth_operations.read');
+    Route::get('/booth-operations/{operation_id}', [BoothOperationController::class, 'show'])->middleware('stage-one.action:booth_operations.read');
 });
 
 // The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
