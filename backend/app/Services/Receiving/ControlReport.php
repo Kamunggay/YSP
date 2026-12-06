@@ -15,6 +15,7 @@ use App\Models\ReceivingReport;
 use App\Models\Repf;
 use App\Models\Stage2RecordHistory;
 use App\Models\User;
+use App\Services\Authority\ChapterAuthority;
 use App\Services\Inventory\AdjAndFinanceHistoryReadService;
 use App\Services\Shared\Stage2ReportRecords as Records;
 use App\Services\Stage4\Stage4HistoryDataSourceInterface;
@@ -294,12 +295,14 @@ final class ControlReport
         array $filters,
         CarbonImmutable $now,
         ?Stage4HistoryDataSourceInterface $historySource = null,
+        ?ChapterAuthority $authority = null,
     ): array {
         return app(AdjAndFinanceHistoryReadService::class)->projectControlReportAdditions(
             $chapterId,
             $filters,
             $now,
             $historySource,
+            $authority,
         );
     }
 }

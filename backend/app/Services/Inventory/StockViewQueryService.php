@@ -361,8 +361,7 @@ class StockViewQueryService
             ->when($lock, fn ($query) => $query->sharedLock())
             ->get()
             ->groupBy('lot_id');
-        $pendingReturns = $this->loadBoothReturnRanges($chapterId, $lotIds, ['prepared', 'acknowledgment_matched'], $lock);
-        $postedReturns = $this->loadBoothReturnRanges($chapterId, $lotIds, ['posted'], $lock);
+        $returnRanges = $this->loadBoothReturnRanges($chapterId, $lotIds, $lock);
         $recordedSales = $this->loadRecordedBoothSaleIntervals($chapterId, $lotIds, $lock);
         $observedAt = $at ?? now('UTC');
 
@@ -384,9 +383,9 @@ class StockViewQueryService
                 'offset' => BcMath::str($range->offset_quantity),
                 'quantity' => BcMath::str($range->quantity),
             ])->all();
-            $lotPendingReturns = $pendingReturns[$lot->id] ?? [];
+            $lotPendingReturns = $returnRanges['pending'][$lot->id] ?? [];
             $explicitConsumed = [
-                ...($postedReturns[$lot->id] ?? []),
+                ...($returnRanges['posted'][$lot->id] ?? []),
                 ...($recordedSales[$lot->id] ?? []),
             ];
             $consumed = $explicitConsumed;
@@ -420,7 +419,7 @@ class StockViewQueryService
                 }
 
                 // Unindexed booth consumption can only come from unheld, non-pending-return, sale-eligible ranges.
-                $freeEligible = $this->subtractIntervals(
+                $freeEligible = BcMath::subtractIntervals(
                     $eligibleSegments,
                     [...$explicitConsumed, ...$lotHolds, ...$lotPendingReturns],
                 );
@@ -448,39 +447,43 @@ class StockViewQueryService
     }
 
     /**
-     * Project booth return ranges per lot for the given statuses when Efren 4B tables exist.
+     * Project pending and posted booth return ranges per lot when Efren 4B tables exist.
      *
      * @param  list<string>  $lotIds
-     * @param  list<string>  $statuses
-     * @return array<string, list<array{offset: string, quantity: string}>>
+     * @return array{
+     *   pending: array<string, list<array{offset: string, quantity: string}>>,
+     *   posted: array<string, list<array{offset: string, quantity: string}>>
+     * }
      */
-    private function loadBoothReturnRanges(string $chapterId, array $lotIds, array $statuses, bool $lock): array
+    private function loadBoothReturnRanges(string $chapterId, array $lotIds, bool $lock): array
     {
         if (! Schema::hasTable('booth_returns') || ! Schema::hasTable('booth_return_lines')) {
-            return [];
+            return ['pending' => [], 'posted' => []];
         }
 
         $query = DB::table('booth_return_lines as brl')
             ->join('booth_returns as br', 'br.id', '=', 'brl.booth_return_id')
             ->where('br.chapter_id', $chapterId)
-            ->whereIn('br.status', $statuses)
-            ->whereIn('brl.lot_id', $lotIds);
+            ->whereIn('br.status', ['prepared', 'acknowledgment_matched', 'posted'])
+            ->whereIn('brl.lot_id', $lotIds)
+            ->orderBy('brl.id');
         if ($lock) {
             $query->lock('for share');
         }
 
-        $out = [];
-        foreach ($query->get(['brl.lot_id', 'brl.ranges_json']) as $row) {
+        $out = ['pending' => [], 'posted' => []];
+        foreach ($query->get(['brl.lot_id', 'br.status', 'brl.ranges_json']) as $row) {
             $ranges = is_string($row->ranges_json ?? null)
                 ? json_decode($row->ranges_json, true)
                 : ($row->ranges_json ?? []);
             if (! is_array($ranges)) {
                 continue;
             }
+            $bucket = $row->status === 'posted' ? 'posted' : 'pending';
             foreach ($ranges as $r) {
                 $qty = BcMath::str((string) ($r['quantity'] ?? '0'));
                 if (BcMath::isPositive($qty)) {
-                    $out[(string) $row->lot_id][] = [
+                    $out[$bucket][(string) $row->lot_id][] = [
                         'offset' => BcMath::str((string) ($r['offset_quantity'] ?? '0')),
                         'quantity' => $qty,
                     ];
@@ -523,40 +526,6 @@ class StockViewQueryService
         }
 
         return $out;
-    }
-
-    /**
-     * Subtract blocked intervals from candidate basis ranges.
-     *
-     * @param  list<array{offset: string, quantity: string}>  $ranges
-     * @param  list<array{offset: string, quantity: string}>  $blocked
-     * @return list<array{offset: string, quantity: string}>
-     */
-    private function subtractIntervals(array $ranges, array $blocked): array
-    {
-        foreach ($blocked as $block) {
-            $remaining = [];
-            $blockStart = $block['offset'];
-            $blockEnd = BcMath::add($blockStart, $block['quantity']);
-            foreach ($ranges as $range) {
-                $start = $range['offset'];
-                $end = BcMath::add($start, $range['quantity']);
-                if (! BcMath::intervalsOverlap($start, $range['quantity'], $blockStart, $block['quantity'])) {
-                    $remaining[] = $range;
-
-                    continue;
-                }
-                if (BcMath::comp($start, $blockStart) < 0) {
-                    $remaining[] = ['offset' => $start, 'quantity' => BcMath::sub($blockStart, $start)];
-                }
-                if (BcMath::comp($blockEnd, $end) < 0) {
-                    $remaining[] = ['offset' => $blockEnd, 'quantity' => BcMath::sub($end, $blockEnd)];
-                }
-            }
-            $ranges = $remaining;
-        }
-
-        return $ranges;
     }
 
     /**

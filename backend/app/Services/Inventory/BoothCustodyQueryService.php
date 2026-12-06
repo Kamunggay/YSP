@@ -514,6 +514,9 @@ final class BoothCustodyQueryService
             if (ChapterAuthority::policyState($policy, 'FINANCE', 'CataloguePricePolicyValue', $variantId, $at) !== 'effective') {
                 continue;
             }
+            if (($policy->rules_json['currency'] ?? null) !== 'PHP') {
+                return false;
+            }
             $policyAmount = $policy->rules_json['amount'] ?? null;
             if ($policyAmount === null || (is_string($policyAmount) && trim($policyAmount) === '')) {
                 return false;

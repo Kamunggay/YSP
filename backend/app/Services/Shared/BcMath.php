@@ -216,6 +216,40 @@ class BcMath
     }
 
     /**
+     * Subtract blocked intervals from candidate basis ranges.
+     *
+     * @param  list<array{offset: string, quantity: string}>  $ranges
+     * @param  list<array{offset: string, quantity: string}>  $blocked
+     * @return list<array{offset: string, quantity: string}>
+     */
+    public static function subtractIntervals(array $ranges, array $blocked): array
+    {
+        foreach ($blocked as $block) {
+            $remaining = [];
+            $blockStart = $block['offset'];
+            $blockEnd = self::add($blockStart, $block['quantity']);
+            foreach ($ranges as $range) {
+                $start = $range['offset'];
+                $end = self::add($start, $range['quantity']);
+                if (! self::intervalsOverlap($start, $range['quantity'], $blockStart, $block['quantity'])) {
+                    $remaining[] = $range;
+
+                    continue;
+                }
+                if (self::comp($start, $blockStart) < 0) {
+                    $remaining[] = ['offset' => $start, 'quantity' => self::sub($blockStart, $start)];
+                }
+                if (self::comp($blockEnd, $end) < 0) {
+                    $remaining[] = ['offset' => $blockEnd, 'quantity' => self::sub($end, $blockEnd)];
+                }
+            }
+            $ranges = $remaining;
+        }
+
+        return $ranges;
+    }
+
+    /**
      * Check if half-open interval inner [offsetInner, offsetInner + qtyInner) is contained within outer.
      */
     public static function intervalContains(

@@ -444,7 +444,7 @@ final class AdjAndFinanceHistoryReadService
                 'adj_kind' => (string) $adj['adj_kind'],
                 'reference_number' => $adj['reference_number'] ?? null,
                 'status' => (string) $adj['status'],
-                'reason' => (string) ($adj['reason'] ?? ''),
+                'reason' => mb_substr(mb_trim((string) ($adj['reason'] ?? '')), 0, 500),
                 'prepared_by' => $this->normalizeActor($adj, 'prepared_by'),
                 'affected_custodian_user_ids' => array_values($adj['affected_custodian_user_ids'] ?? []),
                 'material_version' => (int) ($adj['material_version'] ?? 1),
@@ -519,7 +519,7 @@ final class AdjAndFinanceHistoryReadService
         $headActor = null;
         $finActor = null;
         foreach ($currentApprovals as $app) {
-            $actorId = (string) ($app['actor']['user_id'] ?? $app['actor_id'] ?? '');
+            $actorId = (string) ($app['actor']['user_id'] ?? '');
             if (($app['slot'] ?? null) === 'chapter_head') {
                 $headActor = $actorId;
             } elseif (($app['slot'] ?? null) === 'finance') {

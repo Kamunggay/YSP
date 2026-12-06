@@ -865,6 +865,19 @@ class Stage4ASharedReadProjectionsTest extends TestCase
         $this->assertContains('independence_required', $routeCustodian['blockers']);
         $this->assertSame([], $routeCustodian['eligible_slots_for_actor']);
 
+        // Passing $authority to ControlReport::buildStage4Additions forwards actor-scoped blockers & schema validity
+        $actorScopedAdditions = app(ControlReport::class)->buildStage4Additions(
+            $this->chapterId,
+            ['date_from' => '2026-12-05', 'date_to' => '2026-12-05'],
+            CarbonImmutable::parse('2026-12-05T09:00:00Z'),
+            $fakeHistory,
+            $custodianAuth,
+        );
+        $scopedVarAdj = collect($actorScopedAdditions['adjs'])->firstWhere('id', $varAdj['id']);
+        $this->assertNotNull($scopedVarAdj);
+        $this->assertContains('independence_required', $scopedVarAdj['approval_route']['blockers']);
+        $this->assertMatchesStage4Schema($scopedVarAdj, 'ControlReportAdj');
+
         // Overlap actor cannot also take the independent_co_approver fallback slot; separate actor holding FINANCE/HEAD can ONLY if allowed fallback duty
         $reviewerFallbackAuth = ChapterAuthority::fromMembership(
             ChapterMembership::where('chapter_id', $this->chapterId)->where('user_id', $this->headId)->firstOrFail(),

@@ -1081,16 +1081,24 @@ class Stage4ABoothEligibleStockAndRfTest extends TestCase
         $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(0, 'data');
         $expiredPricePolicy->delete();
 
-        // 7. Seed effective booth_policy (allow_event_price_override: true) and matching price policy -> both returned
+        // 7. Non-PHP price policy currency -> catalogue_price excluded
+        $usdPricePolicy = $this->seedControlledPolicy($this->chapterId, 'price', 'CataloguePricePolicyValue', $catVar->id, [
+            'currency' => 'USD',
+            'amount' => '150.00',
+        ], null, null, 4);
+        $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(0, 'data');
+        $usdPricePolicy->delete();
+
+        // 8. Seed effective booth_policy (allow_event_price_override: true) and matching price policy -> both returned
         $this->seedBoothPolicy($this->chapterId, true, version: 3);
-        $this->seedCataloguePricePolicy($this->chapterId, $catVar->id, '150.00', version: 4);
+        $this->seedCataloguePricePolicy($this->chapterId, $catVar->id, '150.00', version: 5);
         $rows = $this->asBrowserOfficer($this->cashierAId)->get($url)->assertOk()->assertJsonCount(2, 'data')->json('data');
         $this->assertSame(['GATE-CAT', 'GATE-OVR'], array_column($rows, 'sku'));
         $this->assertSame('150.00', $rows[0]['event_unit_price_php']);
         $this->assertSame('120.00', $rows[1]['event_unit_price_php']);
     }
 
-    public function test_partially_consumed_booth_lot_preserves_offset_zero_holds_pending_returns_and_restricted_segments(): void
+    public function test_partially_consumed_booth_lot_preserves_offset_zero_holds_and_restricted_segments(): void
     {
         $varHold = CatalogueVariant::create([
             'chapter_id' => $this->chapterId, 'item_id' => $this->itemId, 'unit_id' => $this->unitId,
