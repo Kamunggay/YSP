@@ -924,9 +924,11 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
     #[TestWith([true])]
     #[TestWith([false])]
     #[TestWith([true, true], 'untracked open PO')]
+    #[TestWith([true, false, true], 'additional supplier commitment money first')]
+    #[TestWith([false, false, true], 'additional supplier commitment supplier first')]
     #[TestWith([true], 'live Reverb money first')]
     #[TestWith([false], 'live Reverb supplier first')]
-    public function test_funded_cancellation_obligation_retains_block_across_both_completion_orders(bool $moneyFirst, bool $untracked = false): void
+    public function test_funded_cancellation_obligation_retains_block_across_both_completion_orders(bool $moneyFirst, bool $untracked = false, bool $additionalCommitment = false): void
     {
         $base = "/api/v1/chapters/{$this->chapterId}";
         $t1 = $this->seedTrack1Source(qty: '1', unitPricePhp: '300.00', postedAt: now('UTC')->subHours(2), withUnconsumedCredit: '300.00');
@@ -1002,6 +1004,29 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
                 'expected_version' => 2, 'disposition' => 'po_canceled', 'rm_id' => null,
                 'supplier_followup_evidence' => $supplierProof, 'reason' => 'Supplier confirmed cancellation',
             ])->assertOk();
+        if ($additionalCommitment) {
+            $additionalPo = $po->replicate(['po_reference']);
+            $additionalPo->fill(['po_reference' => 'PO-2'])->save();
+            $additionalObligation = $ob->replicate(['po_id', 'amount_php', 'or_ids']);
+            $additionalObligation->fill([
+                'po_id' => $additionalPo->id, 'amount_php' => '0.00', 'or_ids' => [], 'created_at' => $ob->created_at,
+            ])->save();
+            $additionalId = $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson($followups, [
+                'kind' => 'funded_cancellation_commitment', 'adj_id' => null, 'quarantine_lot_id' => null,
+                'obligation_id' => $additionalObligation->id, 'repf_id' => $repf->id, 'po_id' => $additionalPo->id,
+                'reason' => 'Confirm second supplier cancellation',
+            ])->assertCreated()->json('data.id');
+            $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$followups}/{$additionalId}/contact", [
+                'expected_version' => 1, 'status' => 'supplier_contacted', 'notes' => 'Called second supplier',
+            ])->assertOk();
+            $additionalProof = $this->uploadAndPickPngEvidence($this->chapterId, $this->headId, 'supplier_followup_evidence', $additionalId, withInk: true);
+            $additionalPo->update(['status' => 'canceled']);
+            $resolveAdditional = fn () => $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+                ->postJson("{$followups}/{$additionalId}/resolve", [
+                    'expected_version' => 2, 'disposition' => 'po_canceled', 'rm_id' => null,
+                    'supplier_followup_evidence' => $additionalProof, 'reason' => 'Second supplier confirmed cancellation',
+                ])->assertOk();
+        }
         $watchers = $this->liveNotifications ? $this->watchResolutionEvents($base) : [];
         $repf->update(['status' => 'canceled']);
         $cancel = $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$base}/purchase-orders/{$po->id}/cancel", [
@@ -1017,13 +1042,21 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $first();
         $this->assertTrue($ob->fresh()->blocks_so_closure);
         $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
+        if ($additionalCommitment) {
+            if (! $moneyFirst) {
+                $resolveAdditional();
+            }
+            $this->assertSame('pending_stage4_resolution', $additionalObligation->fresh()->status);
+            $this->assertTrue($t1['so']->fresh()->blocks_so_closure);
+        }
         $financialEvent = ['stage4.financial-resolution.changed.v1' => $resId];
         $supplierEvent = ['stage4.supplier-followup.changed.v1' => $followupId];
-        $secondExecute = function (int $expectedVersion, ?string $actionKey = null) use ($base, $resId, $proof) {
+        $disbursedAt = $this->utc(now('UTC'));
+        $secondExecute = function (int $expectedVersion, ?string $actionKey = null) use ($base, $resId, $proof, $disbursedAt) {
             return $this->asBrowserOfficer($this->financeId, $actionKey ?? (string) Str::uuid())
                 ->postJson("{$base}/financial-resolutions/{$resId}/execute", [
                     'expected_version' => $expectedVersion, 'disbursement_source' => 'chapter_treasury', 'disbursement_channel' => 'gcash',
-                    'booth_id' => null, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
+                    'booth_id' => null, 'disbursed_at' => $disbursedAt, 'refund_execution_proof' => $proof,
                 ]);
         };
         $secondResolve = function (int $expectedVersion, ?string $actionKey = null) use ($followups, $followupId, $supplierProof) {
@@ -1051,6 +1084,15 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             $replayResponse->assertOk()->assertHeader('X-Action-Replayed', 'true');
         } else {
             $second();
+        }
+        if ($additionalCommitment) {
+            if ($moneyFirst) {
+                $this->assertSame('pending_stage4_resolution', $additionalObligation->fresh()->status);
+                $this->assertTrue($t1['so']->fresh()->blocks_so_closure);
+                $resolveAdditional();
+            }
+            $this->assertSame('resolved', $additionalObligation->fresh()->status);
+            $this->assertFalse($additionalObligation->fresh()->blocks_so_closure);
         }
         if ($untracked) {
             $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
@@ -1102,9 +1144,13 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         foreach ($subjects as $name => $id) {
             $event = $pending->where('event_name', $name)->where('resource_id', $id)->sole();
             foreach ($watchers as $role => [$user]) {
+                // The broker checks account status before the subject read. Verify account fencing on the socket below.
+                if ($revoked && $role === 'revoked_account') {
+                    continue;
+                }
                 $isRevokedRole = in_array($role, ['revoked', 'revoked_membership', 'revoked_account'], true);
                 $allowed = $role === 'allowed' || ($isRevokedRole && ! $revoked);
-                $this->assertSame($allowed, DB::transaction(fn () => app(NotificationSubjectRead::class)->allows($user, $event)));
+                $this->assertSame($allowed, DB::transaction(fn () => app(NotificationSubjectRead::class)->allows($user, $event)), "{$name}: {$role}");
             }
         }
 

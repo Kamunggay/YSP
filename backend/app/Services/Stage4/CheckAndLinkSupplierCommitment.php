@@ -65,7 +65,7 @@ final class CheckAndLinkSupplierCommitment
             && ($repf === null || $repf->id === $rmPo->repf_id)) {
             $accepted = $rm->lines()->where('accepted_quantity', '>', 0)
                 ->when($lot, fn ($query) => $query->where('variant_id', $lot->variant_id))
-                ->sharedLock()->get();
+                ->reorder('id')->sharedLock()->get();
             if ($obligation !== null) {
                 $demandLineIds = $rmPo->lines()->whereIn('id', $accepted->pluck('source_line_id'))
                     ->where('so_id', $obligation->so_id)
@@ -78,11 +78,13 @@ final class CheckAndLinkSupplierCommitment
         $verified = match ($input['disposition']) {
             'po_canceled' => $noRm && ($po !== null ? $po->status === 'canceled'
                 : $repf?->status === 'canceled' && $repfPos->where('status', '!=', 'canceled')->isEmpty()),
-            'po_closed_short' => $noRm && $po?->status === 'closed_short',
+            'po_closed_short' => $noRm && ($po?->status === 'closed_short'
+                || ($po?->status === 'receiving_complete' && $this->receivedAffectedLines($po, $obligation, $lot))),
             'supplier_replacement_received' => $accepted->isNotEmpty(),
-            'reallocated_to_chapter_stock' => $accepted->isNotEmpty() && $obligation !== null
-                && $rm->posted_at > $obligation->created_at
-                && $this->retainedChapterStock($rm, $rmPo, $accepted, $obligation),
+            'reallocated_to_chapter_stock' => $noRm ? $noOpenInbound
+                : $accepted->isNotEmpty() && $obligation !== null
+                    && $rm->posted_at > $obligation->created_at
+                    && $this->retainedChapterStock($rm, $rmPo, $accepted, $obligation),
             'supplier_credit_received', 'approved_write_off' => $noRm && ($noOpenInbound || $lot !== null),
         };
         if (! $verified || ($followup->kind === 'defective_return_claim' && $lot === null)) {
@@ -121,6 +123,17 @@ final class CheckAndLinkSupplierCommitment
             'material' => $material, 'supplier_followup_evidence' => $binding,
             'resolved_by' => $actor, 'resolved_at' => $now->toISOString(),
         ];
+    }
+
+    private function receivedAffectedLines(PurchaseOrder $po, ?FinancialResolutionObligation $obligation, ?InventoryLot $lot): bool
+    {
+        $lines = $po->lines()
+            ->when($obligation, fn ($query) => $query->where('so_id', $obligation->so_id))
+            ->when($obligation?->so_line_id, fn ($query, $id) => $query->where('so_line_id', $id))
+            ->when($lot, fn ($query) => $query->where('variant_id', $lot->variant_id))
+            ->sharedLock()->pluck('outstanding_quantity');
+
+        return $lines->isNotEmpty() && $lines->every(fn ($quantity) => BcMath::isZero($quantity));
     }
 
     private function retainedChapterStock(ReceivingReport $rm, PurchaseOrder $po, Collection $accepted, FinancialResolutionObligation $obligation): bool
