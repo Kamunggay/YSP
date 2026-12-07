@@ -243,6 +243,10 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
         $this->assertStringStartsWith('CEBBOOTH-', (string) $boothRef);
         $this->assertSame('pending_approval', $submitted->json('data.status'));
 
+        $approvalAlert = "{$base}/alerts?alert_type=booth_pending_approval";
+        $this->asBrowserOfficer($this->headId)->get($approvalAlert)
+            ->assertOk()->assertJsonPath('data.0.record_id', $boothId)->assertJsonPath('data.0.responsible_duty', 'CHAPTER_HEAD');
+
         // Preparer self-approval -> 403 independence_required
         $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/approve-operational", ['expected_version' => 2])
@@ -271,6 +275,10 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->postJson("{$base}/booths/{$boothId}/approve-operational", ['expected_version' => 2])
             ->assertOk();
         $this->assertSame('operational_approved', $opApproved->json('data.status'));
+
+        $this->asBrowserOfficer($this->headId)->get($approvalAlert)->assertOk()->assertJsonCount(0, 'data');
+        $this->asBrowserOfficer($this->financeId)->get($approvalAlert)
+            ->assertOk()->assertJsonPath('data.0.record_id', $boothId)->assertJsonPath('data.0.responsible_duty', 'FINANCE');
 
         // Same actor cannot fill both operational and financial slots -> 403 independence_required
         $this->asBrowserOfficer($this->headId, (string) Str::uuid())
@@ -633,6 +641,8 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ])
             ->assertCreated();
         $bookId = $book->json('data.id');
+        $this->asBrowserOfficer($this->financeId)->get("{$base}/alerts?alert_type=booth_manual_or_reconciliation_pending")
+            ->assertOk()->assertJsonPath('data.0.record_id', $booth['id']);
 
         // Overlapping booklet rejected
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
