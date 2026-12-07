@@ -526,6 +526,12 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 
         $record = EvidenceRecord::findOrFail($evClaim['evidence_id']);
         $record->update(['technical_state' => 'invalid']);
+        $signed = $t1['dr']->acknowledgment_json;
+        $t1['dr']->update(['acknowledgment_json' => null]);
+        $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 1])
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $t1['dr']->update(['acknowledgment_json' => $signed]);
+
         $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 1])
             ->assertConflict()->assertJsonPath('error.code', 'evidence_invalid');
         $record->update(['technical_state' => 'ready']);
@@ -1042,7 +1048,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
     {
         $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
         $watchers = [];
-        foreach (['allowed' => ['FINANCE', 'CHAPTER_HEAD'], 'revoked' => ['FINANCE', 'CHAPTER_HEAD'], 'denied' => ['REQUESTER']] as $name => $duties) {
+        foreach (['allowed' => ['FINANCE', 'CHAPTER_HEAD'], 'revoked' => ['FINANCE', 'CHAPTER_HEAD'], 'denied' => ['COMMITTEE_REQUESTER']] as $name => $duties) {
             $user = User::findOrFail($this->seedUser("{$name}-live@ysp.invalid", $duties));
             $user->update(['password_hash' => Hash::make(self::PASSWORD)]);
             $cookies = $this->signIn($user);

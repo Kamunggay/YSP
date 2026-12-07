@@ -117,7 +117,7 @@ final class StageFourEvidenceTarget
                 && $payment->status === 'verified' && filled($payment->or_reference)
                 && CustomerRelease::where('chapter_id', $chapter)->where('so_id', $payment->so_id)
                     ->where('status', 'posted')->whereNotNull('posted_at')->whereNotNull('acknowledgment_id')
-                    ->sharedLock()->get(['acknowledgment_json'])
+                    ->orderBy('id')->sharedLock()->get(['acknowledgment_json'])
                     ->contains(fn (CustomerRelease $release) => $release->signedAcknowledgmentEvidenceId() !== null);
         }
 

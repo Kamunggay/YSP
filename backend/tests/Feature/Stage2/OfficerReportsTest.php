@@ -31,6 +31,12 @@ class OfficerReportsTest extends TestCase
 {
     use AuthenticatesBrowserOfficer, RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withServerVariables(['REMOTE_ADDR' => '198.19.'.random_int(0, 255).'.'.random_int(0, 255)]);
+    }
+
     public function test_live_alerts_are_duty_filtered_and_disappear_after_approval(): void
     {
         $chapter = Chapter::create(['code' => 'ALERTS', 'name' => 'Officer alerts']);

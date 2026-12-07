@@ -360,7 +360,15 @@ final class AdjService
             $authority->requireAction('adjs.manage');
             $authority->lockPoliciesFor(['adjs.manage']);
 
-            [$adj, $booth, $claimSource] = $this->lockClaimSourceAndAdj($authority, $adjUuid, 'adjs.manage');
+            try {
+                [$adj, $booth, $claimSource] = $this->lockClaimSourceAndAdj($authority, $adjUuid, 'adjs.manage');
+            } catch (ContractException $exception) {
+                if ($exception->errorCode === 'evidence_missing') {
+                    throw BoothSupport::conflict('evidence_mismatch', 'The signed claim source is unavailable.');
+                }
+
+                throw $exception;
+            }
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);
             }
