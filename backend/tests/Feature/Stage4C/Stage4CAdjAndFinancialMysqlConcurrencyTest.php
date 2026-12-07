@@ -18,6 +18,7 @@ use App\Models\CatalogueUnit;
 use App\Models\CatalogueVariant;
 use App\Models\Chapter;
 use App\Models\ChapterMembership;
+use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
@@ -28,7 +29,9 @@ use App\Models\Payment;
 use App\Models\PaymentRefundAdjustment;
 use App\Models\PolicyRecord;
 use App\Models\ReferenceSequence;
+use App\Models\Repf;
 use App\Models\SalesOrder;
+use App\Models\SupplierFollowupHistory;
 use App\Models\User;
 use App\Services\Sales\BoothReconciliationReadService;
 use App\Services\Shared\CanonicalJson;
@@ -37,6 +40,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use OTPHP\TOTP;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\Feature\Concerns\RunsOverlappingMysqlWorkers;
 use Tests\TestCase;
@@ -315,7 +319,9 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         $this->assertRfndCount((int) $refunded);
     }
 
-    public function test_concurrent_obligation_refunds_adjust_track1_credit_once(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_concurrent_obligation_refunds_adjust_track1_credit_once(bool $raceSupplier): void
     {
         $buyer = Buyer::create(['chapter_id' => $this->chapterId, 'buyer_type' => 'member', 'name' => 'Buyer', 'display_name' => 'Buyer', 'status' => 'active']);
         $so = SalesOrder::create([
@@ -345,13 +351,30 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
             'amount_php' => '100.00', 'status' => 'approved_pending_execution', 'version' => 2, 'material_version' => 1,
             'reason' => 'Buyer refund', 'prepared_by' => $this->financeId, 'approved_by' => $this->secondFinanceId, 'approved_at' => now('UTC'),
         ];
-        // Distinct resolutions and action keys force the shared credit check, even with stale approvals.
         $first = FinancialResolution::create($approved);
-        $second = FinancialResolution::create($approved);
-        $results = $this->race('payments', $payment->id, [$this->refundJob($first), $this->refundJob($second)]);
+        $refund = $this->refundJob($first);
+        if ($raceSupplier) {
+            $resolve = $this->supplierResolveJob($obligation);
+            $results = $this->race('sales_orders', $so->id, [$refund, $resolve]);
+            $this->assertSame([200, 200], array_column($results, 'status'), json_encode($results));
+            $followupId = $results[1]['body']['data']['id'];
+            $this->assertSame(1, SupplierFollowupHistory::where('followup_id', $followupId)->where('action', 'resolveSupplierFollowup')->count());
+            $this->assertSame(1, $first->histories()->where('action', 'executeFinancialResolution')->count());
+            foreach ([$first->id => 'stage4.financial-resolution.changed.v1', $followupId => 'stage4.supplier-followup.changed.v1', $so->id => 'stage3.sales-order.changed.v1'] as $id => $event) {
+                $version = $id === $so->id ? $so->fresh()->version : 3;
+                $this->assertSame(1, DomainNotificationOutbox::where('resource_id', $id)
+                    ->where('event_name', $event)->where('resource_version', $version)->count());
+            }
+        } else {
+            // Distinct resolutions force the shared credit check even with stale approvals.
+            $second = FinancialResolution::create($approved);
+            $results = $this->race('sales_orders', $so->id, [$refund, $this->refundJob($second)]);
+            $this->assertSame([200, 409], collect($results)->pluck('status')->sort()->values()->all(), json_encode($results));
+            $this->assertContains(collect($results)->firstWhere('status', 409)['body']['error']['code'], ['refund_exceeds_unconsumed_credit', 'invalid_transition']);
+        }
 
-        $this->assertSame([200, 409], collect($results)->pluck('status')->sort()->values()->all(), json_encode($results));
-        $this->assertContains(collect($results)->firstWhere('status', 409)['body']['error']['code'], ['refund_exceeds_unconsumed_credit', 'invalid_transition']);
+        $this->assertSame('resolved', $obligation->fresh()->status);
+        $this->assertFalse($so->fresh()->blocks_so_closure);
         $winner = FinancialResolution::where('obligation_id', $obligation->id)->where('status', 'executed')->sole();
         $adjustment = PaymentRefundAdjustment::where('payment_id', $payment->id)->sole();
         $this->assertSame($winner->id, $adjustment->financial_resolution_id);
@@ -359,6 +382,31 @@ final class Stage4CAdjAndFinancialMysqlConcurrencyTest extends TestCase
         $this->assertSame('0.00', $payment->fresh()->availableUnallocatedCredit());
         $this->assertSame('100.00', $payment->fresh()->unallocated_credit_php);
         $this->assertRfndCount(1);
+    }
+
+    private function supplierResolveJob(FinancialResolutionObligation $obligation): array
+    {
+        $repf = Repf::create([
+            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'status' => 'draft',
+            'prepared_by' => $this->headId,
+        ]);
+        $obligation->update(['repf_id' => $repf->id]);
+        $url = "/api/v1/chapters/{$this->chapterId}/supplier-followups";
+        $id = $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson($url, [
+            'kind' => 'funded_cancellation_commitment', 'obligation_id' => $obligation->id,
+            'adj_id' => null, 'quarantine_lot_id' => null, 'repf_id' => $repf->id,
+            'po_id' => null, 'reason' => 'Confirm cancellation',
+        ])->assertCreated()->json('data.id');
+        $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$url}/{$id}/contact", [
+            'expected_version' => 1, 'status' => 'supplier_contacted', 'notes' => 'Called supplier',
+        ])->assertOk();
+        $repf->update(['status' => 'canceled']);
+
+        return $this->job($this->headId, "{$url}/{$id}/resolve", [
+            'expected_version' => 2, 'disposition' => 'po_canceled', 'rm_id' => null,
+            'supplier_followup_evidence' => $this->storePngEvidence($this->chapterId, $this->headId, 'supplier_followup_evidence', $id),
+            'reason' => 'Supplier confirmed cancellation',
+        ]);
     }
 
     private function seedBoothRefund(): array

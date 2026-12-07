@@ -6,15 +6,22 @@ namespace App\Services\Inventory;
 
 use App\Http\Resources\RepfResource;
 use App\Models\Booth;
+use App\Models\CatalogueLocation;
+use App\Models\CatalogueUnit;
 use App\Models\CustomerRelease;
 use App\Models\FinancialResolutionObligation;
 use App\Models\InternalRf;
+use App\Models\InventoryLot;
 use App\Models\Payment;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
 use App\Models\Repf;
+use App\Models\RepfLine;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
+use App\Services\Shared\BcMath;
+use App\Services\Shared\Stage2ReportRecords;
 use App\Services\Stage4\Stage4HistoryDataSourceInterface;
 use App\Services\Stage4\Stage4Value;
 use Carbon\CarbonImmutable;
@@ -96,7 +103,9 @@ final class AdjAndFinanceHistoryReadService
     ): array {
         $kind = (string) ($adj['adj_kind'] ?? '');
         $matVersion = (int) ($adj['material_version'] ?? 1);
-        $preparedBy = (string) ($adj['prepared_by']['user_id'] ?? $adj['prepared_by_id'] ?? $adj['prepared_by'] ?? '');
+        $preparedBy = is_array($adj['prepared_by'] ?? null)
+            ? (string) ($adj['prepared_by']['user_id'] ?? '')
+            : (string) ($adj['prepared_by_id'] ?? $adj['prepared_by'] ?? '');
         $affectedCustodians = array_values(array_map('strval', $adj['affected_custodian_user_ids'] ?? []));
         $excludedActors = array_unique(array_filter([$preparedBy, ...$affectedCustodians]));
 
@@ -452,22 +461,59 @@ final class AdjAndFinanceHistoryReadService
         $src = $source ?? $this->defaultSource;
         $fromUtc = CarbonImmutable::parse((string) $filters['date_from'], 'Asia/Manila')->startOfDay()->utc();
         $untilUtc = CarbonImmutable::parse((string) $filters['date_to'], 'Asia/Manila')->addDay()->startOfDay()->utc();
+        $itemId = $filters['item_id'] ?? null;
+        $variantId = $filters['variant_id'] ?? null;
+        $locationId = $filters['location_id'] ?? null;
+        $status = (string) ($filters['status'] ?? 'all');
+        $hasVariantFilter = $itemId !== null || $variantId !== null;
+        $allowedVariants = $hasVariantFilter
+            ? Stage2ReportRecords::variants($chapterId, $filters)->pluck('id')->flip()->all()
+            : [];
+        $adjPolicy = Stage2ReportRecords::policy($chapterId, 'adj_operational_policy', 'CHAPTER_HEAD', 'AdjOperationalPolicyValue', $now) ?? [];
 
         $allAdjs = $src->adjs($chapterId);
         $allApprovals = $src->adjApprovals($chapterId);
+        $rawCounts = $src->boothCounts($chapterId);
+        $rawFollowups = $src->supplierFollowups($chapterId);
+
         $approvalsByAdj = [];
         foreach ($allApprovals as $app) {
             $approvalsByAdj[(string) $app['adj_id']][] = $app;
         }
+        $countsById = [];
+        foreach ($rawCounts as $countRow) {
+            if (isset($countRow['id'])) {
+                $countsById[(string) $countRow['id']] = $countRow;
+            }
+        }
 
+        $boothLocations = Schema::hasTable('booths')
+            ? Booth::where('chapter_id', $chapterId)->pluck('location_id', 'id')->all()
+            : [];
+        $lotsById = $this->loadReferencedLots($chapterId, $allAdjs, $rawFollowups);
+
+        $adjMeta = [];
         $adjs = [];
         $gov06Approvals = [];
         foreach ($allAdjs as $adj) {
+            $adjId = (string) $adj['id'];
+            [$adjVariantIds, $adjLocationIds] = $this->adjFilterScope($adj, $boothLocations, $lotsById, $countsById);
+            $adjMeta[$adjId] = ['variants' => $adjVariantIds, 'locations' => $adjLocationIds];
+
             $updated = $adj['updated_at'] ?? $adj['posted_at'] ?? $adj['created_at'] ?? null;
             if (! Stage4Value::inOptionalPeriod($updated, $fromUtc, $untilUtc)) {
                 continue;
             }
-            $adjId = (string) $adj['id'];
+            if ($hasVariantFilter && ! $this->intersectsKeys($adjVariantIds, $allowedVariants)) {
+                continue;
+            }
+            if ($locationId !== null && ! in_array($locationId, $adjLocationIds, true)) {
+                continue;
+            }
+            if (! $this->matchesAdjStatusFilter($adj, $status)) {
+                continue;
+            }
+
             $adjApps = $approvalsByAdj[$adjId] ?? [];
             $adjs[] = [
                 'id' => $adjId,
@@ -478,7 +524,7 @@ final class AdjAndFinanceHistoryReadService
                 'prepared_by' => $this->normalizeActor($adj, 'prepared_by'),
                 'affected_custodian_user_ids' => array_values($adj['affected_custodian_user_ids'] ?? []),
                 'material_version' => (int) ($adj['material_version'] ?? 1),
-                'approval_route' => $this->projectApprovalRoute($authority, $adj, $adjApps),
+                'approval_route' => $this->projectApprovalRoute($authority, $adj, $adjApps, $adjPolicy),
                 'posted_at' => ($adj['posted_at'] ?? null) !== null ? Stage4Value::instant($adj['posted_at']) : null,
                 'updated_at' => Stage4Value::instant($updated),
                 'quarantine_dispositions' => array_values($adj['quarantine_dispositions'] ?? []),
@@ -486,49 +532,89 @@ final class AdjAndFinanceHistoryReadService
 
             foreach ($adjApps as $app) {
                 $slot = (string) ($app['slot'] ?? '');
-                if (in_array($slot, ['chapter_head', 'finance', 'independent_co_approver'], true)) {
+                $actorId = (string) ($app['actor_id'] ?? $app['actor_user_id'] ?? '');
+                if ($actorId !== '' && in_array($slot, ['chapter_head', 'finance', 'independent_co_approver'], true)) {
                     $gov06Approvals[] = [
                         'adj_id' => $adjId,
                         'material_version' => (int) ($app['material_version'] ?? $adj['material_version'] ?? 1),
                         'slot' => $slot,
-                        'actor_id' => (string) $app['actor_id'],
+                        'actor_id' => $actorId,
                         'approved_at' => Stage4Value::instant($app['approved_at'] ?? null),
                     ];
                 }
             }
         }
 
-        $physicalCounts = array_values(array_filter(
-            $src->boothCounts($chapterId),
-            fn (array $c): bool => Stage4Value::inOptionalPeriod($c['counted_at'] ?? null, $fromUtc, $untilUtc),
-        ));
-        $physicalCounts = array_map(fn (array $c): array => [
-            'id' => (string) $c['id'],
-            'booth_id' => (string) $c['booth_id'],
-            'counted_at' => Stage4Value::instant($c['counted_at'] ?? null),
-            'recorded_by' => (string) $c['recorded_by'],
-            'lines' => array_values($c['lines'] ?? []),
-        ], $physicalCounts);
+        $physicalCounts = [];
+        foreach ($rawCounts as $count) {
+            $countedAt = $count['counted_at'] ?? $count['created_at'] ?? null;
+            if (! Stage4Value::inOptionalPeriod($countedAt, $fromUtc, $untilUtc)) {
+                continue;
+            }
+            $boothId = (string) ($count['booth_id'] ?? '');
+            if ($locationId !== null && ($boothLocations[$boothId] ?? null) !== $locationId) {
+                continue;
+            }
+            $lines = array_values($count['lines'] ?? []);
+            if ($hasVariantFilter) {
+                $lines = array_values(array_filter(
+                    $lines,
+                    fn (array $line): bool => isset($allowedVariants[(string) ($line['variant_id'] ?? '')]),
+                ));
+            }
+            if ($lines === [] || ! $this->matchesBoothCountStatusFilter($lines, $status)) {
+                continue;
+            }
+            $physicalCounts[] = [
+                'id' => (string) $count['id'],
+                'booth_id' => $boothId,
+                'counted_at' => Stage4Value::instant($countedAt),
+                'recorded_by' => (string) $count['recorded_by'],
+                'lines' => $lines,
+            ];
+        }
 
-        $supplierFollowups = array_values(array_filter(
-            $src->supplierFollowups($chapterId),
-            fn (array $f): bool => Stage4Value::inOptionalPeriod($f['updated_at'] ?? null, $fromUtc, $untilUtc),
-        ));
-        $supplierFollowups = array_map(fn (array $f): array => [
-            'id' => (string) $f['id'],
-            'kind' => (string) $f['kind'],
-            'adj_id' => $f['adj_id'] ?? null,
-            'obligation_id' => $f['obligation_id'] ?? null,
-            'repf_id' => $f['repf_id'] ?? null,
-            'po_id' => $f['po_id'] ?? null,
-            'status' => (string) $f['status'],
-            'prepared_by' => (string) $f['prepared_by'],
-            'updated_at' => Stage4Value::instant($f['updated_at'] ?? null),
-            'last_contact' => $f['last_contact'] ?? null,
-            'resolution' => $f['resolution'] ?? null,
-        ], $supplierFollowups);
+        $followupScope = ($hasVariantFilter || $locationId !== null)
+            ? $this->loadFollowupFilterScope($chapterId, $rawFollowups, $adjMeta, $lotsById, $allowedVariants, $locationId)
+            : [];
+        $supplierFollowups = [];
+        foreach ($rawFollowups as $followup) {
+            if (! Stage4Value::inOptionalPeriod($followup['updated_at'] ?? null, $fromUtc, $untilUtc)) {
+                continue;
+            }
+            if (! $this->matchesFollowupStatusFilter((string) ($followup['status'] ?? ''), $status)) {
+                continue;
+            }
+            $fid = (string) $followup['id'];
+            if ($hasVariantFilter && ! $this->intersectsKeys($followupScope[$fid]['variants'] ?? [], $allowedVariants)) {
+                continue;
+            }
+            if ($locationId !== null && ! in_array($locationId, $followupScope[$fid]['locations'] ?? [], true)) {
+                continue;
+            }
+            $supplierFollowups[] = [
+                'id' => $fid,
+                'kind' => (string) $followup['kind'],
+                'adj_id' => $followup['adj_id'] ?? null,
+                'obligation_id' => $followup['obligation_id'] ?? null,
+                'repf_id' => $followup['repf_id'] ?? null,
+                'po_id' => $followup['po_id'] ?? null,
+                'status' => (string) $followup['status'],
+                'prepared_by' => (string) $followup['prepared_by'],
+                'updated_at' => Stage4Value::instant($followup['updated_at'] ?? null),
+                'last_contact' => $followup['last_contact'] ?? null,
+                'resolution' => $followup['resolution'] ?? null,
+            ];
+        }
 
-        $ipcHistory = $this->loadLockedIpcHistory($chapterId, $fromUtc, $untilUtc);
+        $ipcHistory = $this->loadLockedIpcHistory(
+            $chapterId,
+            $fromUtc,
+            $untilUtc,
+            $hasVariantFilter ? $allowedVariants : null,
+            $locationId,
+            $status,
+        );
 
         return [
             'adjs' => $adjs,
@@ -628,18 +714,28 @@ final class AdjAndFinanceHistoryReadService
         return $bySo;
     }
 
-    /** @return list<array<string, mixed>> */
-    private function loadLockedIpcHistory(string $chapterId, CarbonImmutable $fromUtc, CarbonImmutable $untilUtc): array
-    {
+    /**
+     * @param  ?array<string, mixed>  $allowedVariants
+     * @return list<array<string, mixed>>
+     */
+    private function loadLockedIpcHistory(
+        string $chapterId,
+        CarbonImmutable $fromUtc,
+        CarbonImmutable $untilUtc,
+        ?array $allowedVariants = null,
+        ?string $locationId = null,
+        string $status = 'all',
+    ): array {
         if (! Schema::hasTable('opening_counts') || ! Schema::hasTable('opening_count_lines')) {
+            return [];
+        }
+        if (! in_array($status, ['all', 'resolved'], true)) {
             return [];
         }
 
         $ipcs = DB::table('opening_counts')
             ->where('chapter_id', $chapterId)
             ->whereNotNull('authorized_at')
-            ->where('authorized_at', '>=', $fromUtc->format('Y-m-d H:i:s'))
-            ->where('authorized_at', '<', $untilUtc->format('Y-m-d H:i:s'))
             ->orderBy('authorized_at')
             ->orderBy('id')
             ->get();
@@ -647,6 +743,9 @@ final class AdjAndFinanceHistoryReadService
             return [];
         }
 
+        $unitCodes = Schema::hasTable('catalogue_units')
+            ? CatalogueUnit::where('chapter_id', $chapterId)->pluck('code', 'id')->all()
+            : [];
         $dbLines = DB::table('opening_count_lines')
             ->whereIn('ipc_id', $ipcs->pluck('id')->all())
             ->orderBy('id')
@@ -657,14 +756,30 @@ final class AdjAndFinanceHistoryReadService
         foreach ($ipcs as $ipc) {
             $material = is_string($ipc->material_json ?? null) ? json_decode($ipc->material_json, true) : null;
             $counts = is_string($ipc->counts_json ?? null) ? json_decode($ipc->counts_json, true) : [];
+            $counts = is_array($counts) ? array_values($counts) : [];
+            $inPeriod = Stage4Value::inOptionalPeriod($ipc->authorized_at, $fromUtc, $untilUtc);
+            if (! $inPeriod) {
+                foreach ($counts as $count) {
+                    if (($count['counted_at'] ?? null) !== null && Stage4Value::inOptionalPeriod($count['counted_at'], $fromUtc, $untilUtc)) {
+                        $inPeriod = true;
+
+                        break;
+                    }
+                }
+            }
+            if (! $inPeriod) {
+                continue;
+            }
+
             $ipcLines = [];
             foreach (($material['lines'] ?? null) ?: [] as $ml) {
+                $unitId = (string) ($ml['unit_id'] ?? '');
                 $ipcLines[] = [
                     'line_id' => (string) ($ml['id'] ?? $ml['line_id'] ?? ''),
                     'variant_id' => (string) ($ml['variant_id'] ?? ''),
                     'historical_variant_label' => (string) ($ml['historical_variant_label'] ?? $ml['variant_label'] ?? 'Variant'),
                     'location_id' => (string) ($ml['location_id'] ?? ''),
-                    'unit' => (string) ($ml['unit'] ?? $ml['unit_id'] ?? 'EA'),
+                    'unit' => (string) ($ml['unit'] ?? ($unitCodes[$unitId] ?? ($unitId !== '' ? $unitId : 'EA'))),
                 ];
             }
             if ($ipcLines === []) {
@@ -674,17 +789,43 @@ final class AdjAndFinanceHistoryReadService
                         'variant_id' => (string) $l->variant_id,
                         'historical_variant_label' => (string) ($l->lot_code ?: 'Variant'),
                         'location_id' => (string) $l->location_id,
-                        'unit' => (string) $l->unit_id,
+                        'unit' => (string) ($unitCodes[(string) $l->unit_id] ?? $l->unit_id),
                     ];
                 }
             }
+
+            if ($allowedVariants !== null || $locationId !== null) {
+                $ipcLines = array_values(array_filter(
+                    $ipcLines,
+                    fn (array $line): bool => ($allowedVariants === null || isset($allowedVariants[$line['variant_id']]))
+                        && ($locationId === null || $line['location_id'] === $locationId),
+                ));
+                if ($ipcLines === []) {
+                    continue;
+                }
+                $lineIds = array_flip(array_column($ipcLines, 'line_id'));
+                $counts = array_map(function (array $count) use ($lineIds): array {
+                    $count['entries'] = array_values(array_filter(
+                        is_array($count['entries'] ?? null) ? $count['entries'] : [],
+                        fn (array $entry): bool => isset($lineIds[(string) ($entry['ipc_line_id'] ?? '')]),
+                    ));
+
+                    return $count;
+                }, $counts);
+            }
+
+            $state = strtolower((string) $ipc->status);
+            if ($status === 'resolved' && ! in_array($state, ['authorized', 'posted'], true)) {
+                continue;
+            }
+
             $out[] = [
                 'id' => (string) $ipc->id,
                 'reference' => $ipc->ipc_number ?? null,
                 'revision' => max(1, (int) ($ipc->revision ?? 1)),
                 'material_version' => max(1, (int) ($ipc->material_version ?? 1)),
-                'state' => strtolower((string) $ipc->status),
-                'counts' => is_array($counts) ? array_values($counts) : [],
+                'state' => $state,
+                'counts' => $counts,
                 'lines' => $ipcLines,
             ];
         }
@@ -692,19 +833,269 @@ final class AdjAndFinanceHistoryReadService
         return $out;
     }
 
+    /**
+     * @param  list<array<string, mixed>>  $adjs
+     * @param  list<array<string, mixed>>  $followups
+     * @return array<string, InventoryLot>
+     */
+    private function loadReferencedLots(string $chapterId, array $adjs, array $followups): array
+    {
+        if (! Schema::hasTable('inventory_lots')) {
+            return [];
+        }
+
+        $lotIds = [];
+        foreach ($adjs as $adj) {
+            foreach ($adj['lines'] ?? [] as $line) {
+                if (! empty($line['stock_lot_id'])) {
+                    $lotIds[(string) $line['stock_lot_id']] = true;
+                }
+            }
+            foreach ($adj['quarantine_dispositions'] ?? [] as $disp) {
+                if (! empty($disp['stock_lot_id'])) {
+                    $lotIds[(string) $disp['stock_lot_id']] = true;
+                }
+            }
+        }
+        foreach ($followups as $followup) {
+            if (! empty($followup['quarantine_lot_id'])) {
+                $lotIds[(string) $followup['quarantine_lot_id']] = true;
+            }
+        }
+        if ($lotIds === []) {
+            return [];
+        }
+
+        return InventoryLot::where('chapter_id', $chapterId)
+            ->whereIn('id', array_keys($lotIds))
+            ->get(['id', 'variant_id', 'location_id'])
+            ->keyBy('id')
+            ->all();
+    }
+
+    /**
+     * @param  array<string, mixed>  $adj
+     * @param  array<string, string>  $boothLocations
+     * @param  array<string, InventoryLot>  $lotsById
+     * @param  array<string, array<string, mixed>>  $countsById
+     * @return array{0: list<string>, 1: list<string>}
+     */
+    private function adjFilterScope(array $adj, array $boothLocations, array $lotsById, array $countsById): array
+    {
+        $variantIds = [];
+        $locationIds = [];
+        if (! empty($adj['location_id'])) {
+            $locationIds[(string) $adj['location_id']] = true;
+        }
+        $boothId = (string) ($adj['booth_id'] ?? $adj['source']['booth_id'] ?? '');
+        if ($boothId !== '' && isset($boothLocations[$boothId])) {
+            $locationIds[$boothLocations[$boothId]] = true;
+        }
+        foreach ($adj['lines'] ?? [] as $line) {
+            if (! empty($line['variant_id'])) {
+                $variantIds[(string) $line['variant_id']] = true;
+            }
+            $lot = ! empty($line['stock_lot_id']) ? ($lotsById[(string) $line['stock_lot_id']] ?? null) : null;
+            if ($lot !== null) {
+                $variantIds[$lot->variant_id] = true;
+                $locationIds[$lot->location_id] = true;
+            }
+        }
+        foreach ($adj['quarantine_dispositions'] ?? [] as $disp) {
+            $lot = ! empty($disp['stock_lot_id']) ? ($lotsById[(string) $disp['stock_lot_id']] ?? null) : null;
+            if ($lot !== null) {
+                $variantIds[$lot->variant_id] = true;
+                $locationIds[$lot->location_id] = true;
+            }
+        }
+        $countId = (string) ($adj['booth_closing_count_id'] ?? $adj['source']['booth_closing_count_id'] ?? $adj['source']['count_id'] ?? '');
+        if ($variantIds === [] && $countId !== '' && isset($countsById[$countId])) {
+            foreach ($countsById[$countId]['lines'] ?? [] as $line) {
+                if (! empty($line['variant_id'])) {
+                    $variantIds[(string) $line['variant_id']] = true;
+                }
+            }
+        }
+
+        return [array_keys($variantIds), array_keys($locationIds)];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $followups
+     * @param  array<string, array{variants: list<string>, locations: list<string>}>  $adjMeta
+     * @param  array<string, InventoryLot>  $lotsById
+     * @param  array<string, mixed>  $allowedVariants
+     * @return array<string, array{variants: list<string>, locations: list<string>}>
+     */
+    private function loadFollowupFilterScope(
+        string $chapterId,
+        array $followups,
+        array $adjMeta,
+        array $lotsById,
+        array $allowedVariants,
+        ?string $locationId,
+    ): array {
+        $poIds = array_values(array_unique(array_filter(array_column($followups, 'po_id'))));
+        $repfIds = array_values(array_unique(array_filter(array_column($followups, 'repf_id'))));
+        $obIds = array_values(array_unique(array_filter(array_column($followups, 'obligation_id'))));
+
+        $poVariants = [];
+        $poLocations = [];
+        if ($poIds !== [] && Schema::hasTable('purchase_order_lines')) {
+            $poVariants = PurchaseOrderLine::whereIn('po_id', $poIds)->get(['po_id', 'variant_id'])
+                ->groupBy('po_id')->map(fn ($lines) => $lines->pluck('variant_id')->unique()->values()->all())->all();
+            $locations = CatalogueLocation::where('chapter_id', $chapterId)->get();
+            $receiptLocs = $locationId === null ? collect() : Stage2ReportRecords::poReceiptLocations($chapterId, collect(array_keys($allowedVariants ?: []))->whenEmpty(fn () => PurchaseOrderLine::whereIn('po_id', $poIds)->pluck('variant_id')->unique()));
+            foreach (PurchaseOrder::where('chapter_id', $chapterId)->whereIn('id', $poIds)->get(['id', 'delivery_location']) as $po) {
+                $locs = $receiptLocs->get($po->id, collect())->all();
+                $delivery = Stage2ReportRecords::deliveryLocation((string) $po->delivery_location, $locations)?->id;
+                if ($delivery !== null) {
+                    $locs[] = $delivery;
+                }
+                $poLocations[$po->id] = array_values(array_unique(array_filter($locs)));
+            }
+        }
+
+        $repfVariants = [];
+        $repfLocations = [];
+        if ($repfIds !== [] && Schema::hasTable('repf_lines')) {
+            $lines = RepfLine::whereIn('repf_id', $repfIds)->get(['repf_id', 'rf_line_id', 'variant_id']);
+            $rfAtLoc = $locationId === null ? [] : Stage2ReportRecords::rfLinesAtLocation($chapterId, $locationId);
+            foreach ($lines as $line) {
+                $repfVariants[$line->repf_id][] = $line->variant_id;
+                if ($locationId !== null && $line->rf_line_id !== null && isset($rfAtLoc[$line->rf_line_id])) {
+                    $repfLocations[$line->repf_id] = [$locationId];
+                }
+            }
+        }
+
+        $obVariants = [];
+        if ($obIds !== [] && Schema::hasTable('financial_resolution_obligations') && Schema::hasTable('sales_order_lines')) {
+            $soByOb = FinancialResolutionObligation::where('chapter_id', $chapterId)->whereIn('id', $obIds)->pluck('so_id', 'id');
+            if ($soByOb->isNotEmpty()) {
+                $bySo = DB::table('sales_order_lines')->whereIn('so_id', $soByOb->values()->unique()->all())->get(['so_id', 'variant_id'])->groupBy('so_id');
+                foreach ($soByOb as $obId => $soId) {
+                    $obVariants[$obId] = $bySo->get($soId, collect())->pluck('variant_id')->unique()->values()->all();
+                }
+            }
+        }
+
+        $scope = [];
+        foreach ($followups as $followup) {
+            $variants = [];
+            $locations = [];
+            if (! empty($followup['quarantine_lot_id']) && isset($lotsById[(string) $followup['quarantine_lot_id']])) {
+                $lot = $lotsById[(string) $followup['quarantine_lot_id']];
+                $variants[] = $lot->variant_id;
+                $locations[] = $lot->location_id;
+            }
+            if (! empty($followup['adj_id']) && isset($adjMeta[(string) $followup['adj_id']])) {
+                $variants = [...$variants, ...$adjMeta[(string) $followup['adj_id']]['variants']];
+                $locations = [...$locations, ...$adjMeta[(string) $followup['adj_id']]['locations']];
+            }
+            if (! empty($followup['po_id'])) {
+                $variants = [...$variants, ...($poVariants[(string) $followup['po_id']] ?? [])];
+                $locations = [...$locations, ...($poLocations[(string) $followup['po_id']] ?? [])];
+            }
+            if (! empty($followup['repf_id'])) {
+                $variants = [...$variants, ...($repfVariants[(string) $followup['repf_id']] ?? [])];
+                $locations = [...$locations, ...($repfLocations[(string) $followup['repf_id']] ?? [])];
+            }
+            if (! empty($followup['obligation_id'])) {
+                $variants = [...$variants, ...($obVariants[(string) $followup['obligation_id']] ?? [])];
+            }
+            $scope[(string) $followup['id']] = [
+                'variants' => array_values(array_unique($variants)),
+                'locations' => array_values(array_unique($locations)),
+            ];
+        }
+
+        return $scope;
+    }
+
+    /** @param list<string> $ids @param array<string, mixed> $allowed */
+    private function intersectsKeys(array $ids, array $allowed): bool
+    {
+        foreach ($ids as $id) {
+            if (isset($allowed[$id])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<string, mixed> $adj */
+    private function matchesAdjStatusFilter(array $adj, string $status): bool
+    {
+        $adjStatus = (string) ($adj['status'] ?? '');
+        $closed = in_array($adjStatus, ['resolved', 'rejected', 'canceled'], true);
+
+        return match ($status) {
+            'all' => true,
+            'resolved' => $closed,
+            'discrepancy_open' => ! $closed,
+            'hold_open' => ! $closed && ((bool) ($adj['followups']['quarantine_pending'] ?? false) || ($adj['followups']['_damage_hold_id'] ?? null) !== null),
+            default => false,
+        };
+    }
+
+    /** @param list<array<string, mixed>> $lines */
+    private function matchesBoothCountStatusFilter(array $lines, string $status): bool
+    {
+        if ($status === 'all') {
+            return true;
+        }
+        $hasDiscrepancy = false;
+        foreach ($lines as $line) {
+            if (BcMath::isPositive((string) ($line['damaged_quantity'] ?? '0'))
+                || BcMath::isPositive((string) ($line['unexplained_quantity'] ?? '0'))
+                || ($line['damage_adj_id'] ?? null) !== null
+                || ($line['variance_adj_id'] ?? null) !== null) {
+                $hasDiscrepancy = true;
+
+                break;
+            }
+        }
+
+        return match ($status) {
+            'discrepancy_open' => $hasDiscrepancy,
+            'resolved' => ! $hasDiscrepancy,
+            default => false,
+        };
+    }
+
+    private function matchesFollowupStatusFilter(string $followupStatus, string $status): bool
+    {
+        return match ($status) {
+            'all' => true,
+            'resolved' => $followupStatus === 'resolved',
+            'discrepancy_open' => in_array($followupStatus, ['open', 'supplier_contacted', 'under_review'], true),
+            default => false,
+        };
+    }
+
     /** @return array<string, mixed> */
     private function normalizeActor(array $row, string $key = 'actor'): array
     {
         $actor = $row[$key] ?? null;
         if (is_array($actor) && isset($actor['user_id'])) {
-            return $actor;
+            $name = trim((string) ($actor['display_name'] ?? ''));
+
+            return [
+                'user_id' => (string) $actor['user_id'],
+                'display_name' => $name !== '' ? mb_substr($name, 0, 120) : 'Chapter Officer',
+            ];
         }
-        $userId = (string) ($row['actor_id'] ?? $row['actor_user_id'] ?? $actor ?? '');
+        $userId = $key === 'actor'
+            ? (string) ($row['actor_id'] ?? $row['actor_user_id'] ?? $actor ?? '')
+            : (string) ($actor ?? $row[$key.'_id'] ?? '');
         $user = $userId !== '' ? User::find($userId) : null;
+        $name = trim((string) ($user?->name ?? ''));
 
         return [
             'user_id' => $userId,
-            'display_name' => (string) ($user?->name ?? 'Chapter Officer'),
+            'display_name' => $name !== '' ? mb_substr($name, 0, 120) : 'Chapter Officer',
         ];
     }
 }

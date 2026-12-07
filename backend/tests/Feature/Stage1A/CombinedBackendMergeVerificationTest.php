@@ -223,6 +223,12 @@ class CombinedBackendMergeVerificationTest extends TestCase
         'POST /api/v1/chapters/{}/booths/{}/remittances',
         'POST /api/v1/chapters/{}/booths/{}/closeout-review',
         'POST /api/v1/chapters/{}/booths/{}/close',
+        'GET /api/v1/chapters/{}/supplier-followups',
+        'GET /api/v1/chapters/{}/supplier-followups/{}',
+        'GET /api/v1/chapters/{}/supplier-followups/{}/history',
+        'POST /api/v1/chapters/{}/supplier-followups',
+        'POST /api/v1/chapters/{}/supplier-followups/{}/contact',
+        'POST /api/v1/chapters/{}/supplier-followups/{}/resolve',
         'GET /api/v1/chapters/{}/adjs',
         'GET /api/v1/chapters/{}/adjs/{}',
         'GET /api/v1/chapters/{}/adjs/{}/history',
@@ -339,8 +345,20 @@ class CombinedBackendMergeVerificationTest extends TestCase
         };
 
         $locked = $readOperations($specPath);
-        $stage2Path = realpath(base_path('../contracts/stage2/openapi.yaml'));
-        $stage2Locked = ($stage2Path !== false && is_file($stage2Path)) ? $readOperations($stage2Path) : [];
+        $stageContracts = [];
+        foreach (['stage2', 'stage3', 'stage4'] as $stage) {
+            $path = realpath(base_path("../contracts/{$stage}/openapi.yaml"));
+            if ($path === false || ! is_file($path)) {
+                if (getenv('OPENAPI_REQUIRE_SPEC') === '1') {
+                    $this->fail("Locked {$stage} OpenAPI file is required when OPENAPI_REQUIRE_SPEC=1.");
+                }
+                $stageContracts[$stage] = [];
+
+                continue;
+            }
+            $stageContracts[$stage] = $readOperations($path);
+        }
+        $stage2Locked = $stageContracts['stage2'];
 
         $registered = [];
         foreach (Route::getRoutes() as $route) {
@@ -359,6 +377,11 @@ class CombinedBackendMergeVerificationTest extends TestCase
 
         $this->assertCount(126, $locked);
         $this->assertSame([], array_diff_key($locked, $registered), 'Missing locked Stage 1 OpenAPI operations.');
+        foreach ($stageContracts as $stage => $ops) {
+            if ($ops !== []) {
+                $this->assertSame([], array_diff_key($ops, $registered), "Missing locked {$stage} OpenAPI operations.");
+            }
+        }
 
         $extra = array_keys(array_diff_key($registered, $locked));
         $unexpected = array_values(array_diff($extra, self::ALLOWED_EXTRA_ROUTES, array_keys($stage2Locked)));

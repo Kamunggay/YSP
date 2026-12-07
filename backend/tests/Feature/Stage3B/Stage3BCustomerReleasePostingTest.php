@@ -58,6 +58,9 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ->assertCreated();
         $rel1Id = $prep1->json('data.id');
         $snap1 = $prep1->json('data.snapshot');
+        $claimUrl = "{$base}/candidates/evidence?purpose=adj_claim_evidence&record_id={$alloc->payment_id}";
+        $this->asBrowserOfficer($this->dispatchId)->get($claimUrl)
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
 
         $pngBytes = $this->validPngBytes();
         $pngUpload = $this->uploadEvidence($rel1Id, 'sig.png', 'image/png', $pngBytes);
@@ -271,6 +274,7 @@ class Stage3BCustomerReleasePostingTest extends TestCase
 
         $this->asBrowserOfficer($this->dispatchId)->get($candidateUrl)
             ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        $this->asBrowserOfficer($this->dispatchId)->get($claimUrl)->assertOk()->assertJsonPath('data', []);
 
         $receipt = $this->asBrowserOfficer($this->dispatchId)
             ->get("{$base}/customer-release-operations/by-key?operation_name=postCustomerRelease&action_key={$key}")

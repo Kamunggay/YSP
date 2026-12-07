@@ -40,6 +40,7 @@ use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use App\Services\Shared\SnapshotPage;
 use App\Services\Stage4\Stage4ClosureRecomputeService;
+use App\Services\Stage4\SupplierFollowupWorkflow;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
@@ -359,7 +360,15 @@ final class AdjService
             $authority->requireAction('adjs.manage');
             $authority->lockPoliciesFor(['adjs.manage']);
 
-            [$adj, $booth, $claimSource] = $this->lockClaimSourceAndAdj($authority, $adjUuid, 'adjs.manage');
+            try {
+                [$adj, $booth, $claimSource] = $this->lockClaimSourceAndAdj($authority, $adjUuid, 'adjs.manage');
+            } catch (ContractException $exception) {
+                if ($exception->errorCode === 'evidence_missing') {
+                    throw BoothSupport::conflict('evidence_mismatch', 'The signed claim source is unavailable.');
+                }
+
+                throw $exception;
+            }
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);
             }
@@ -383,6 +392,21 @@ final class AdjService
                     $now,
                     excludeAdjId: $adj->id,
                 );
+                $targetId = $adj->source_json['official_receipt_id'] ?? $adj->source_json['booth_sale_id'];
+                try {
+                    $this->evidence->verifyCurrentBytes(
+                        $chapterId,
+                        $adj->claim_evidence_json ?? [],
+                        'adj_claim_evidence',
+                        fn (EvidenceRecord $record): bool => $record->record_id === $targetId,
+                    );
+                } catch (ContractException $exception) {
+                    if ($exception->errorCode === 'evidence_missing') {
+                        throw BoothSupport::conflict('evidence_mismatch', 'The draft claim evidence is unavailable.');
+                    }
+
+                    throw $exception;
+                }
             }
 
             if ($adj->reference_number === null) {
@@ -802,7 +826,11 @@ final class AdjService
 
         return DB::transaction(function () use ($request, $authority, $chapterId, $adjUuid, $selectors, $limit): JsonResponse {
             $adj = $this->findAdj($authority, $adjUuid);
-            $entries = $this->historyRead->projectAdjHistory($chapterId, $adj->id);
+            $entries = array_values(array_filter(
+                $this->historyRead->projectAdjHistory($chapterId, $adj->id),
+                // The follow-up changes the ADJ snapshot without adding an AdjOperationName.
+                fn (array $entry): bool => $entry['operation_name'] !== SupplierFollowupWorkflow::CREATE,
+            ));
 
             return SnapshotPage::response(
                 $request,
@@ -1130,7 +1158,7 @@ final class AdjService
         return $adj;
     }
 
-    private function canAccessAdj(ChapterAuthority $authority, Adj $adj, ?Booth $booth, string $action, ?array $policy = null): bool
+    public function canAccessAdj(ChapterAuthority $authority, Adj $adj, ?Booth $booth, string $action, ?array $policy = null): bool
     {
         if (in_array($adj->adj_kind, AdjSupport::CLAIM_KINDS, true)) {
             if ($action !== 'adjs.approve') {
@@ -1242,7 +1270,7 @@ final class AdjService
     }
 
     /** @return array<string, mixed> */
-    private function effectiveOperationalPolicyRules(string $chapterId): array
+    public function effectiveOperationalPolicyRules(string $chapterId): array
     {
         $at = now();
         $policies = PolicyRecord::where('chapter_id', $chapterId)
@@ -2031,9 +2059,7 @@ final class AdjService
             if ($dr->status !== 'posted' || $dr->posted_at === null) {
                 throw BoothSupport::conflict('invalid_transition', 'Customer DR must be posted before filing a claim.');
             }
-            $drEvidenceId = $dr->acknowledgment_json['evidence_binding']['bytes']['evidence_id']
-                ?? $dr->acknowledgment_json['bytes']['evidence_id'] ?? null;
-            if ($drEvidenceId !== $srcSpec['signed_customer_dr_evidence_id']) {
+            if ($dr->signedAcknowledgmentEvidenceId() !== $srcSpec['signed_customer_dr_evidence_id']) {
                 throw BoothSupport::conflict('evidence_missing', 'Customer DR lacks matching signed acknowledgment evidence.');
             }
             $this->requireVerifiedClaimReceipt($chapterId, $srcSpec['official_receipt_id'], $dr->so_id);

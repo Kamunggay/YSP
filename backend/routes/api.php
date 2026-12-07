@@ -49,6 +49,7 @@ use App\Http\Controllers\SalesOrderController;
 use App\Http\Controllers\Stage2InventoryQueryController;
 use App\Http\Controllers\Stage2ReportController;
 use App\Http\Controllers\StockQueryController;
+use App\Http\Controllers\SupplierFollowupController;
 use App\Http\PaperEvidenceDownload;
 use App\Services\Donations\DonationWorkflow;
 use App\Services\Procurement\PurchaseOrderWorkflow;
@@ -109,11 +110,11 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/repfs/{repf_id}/versions/{version}', [RepfController::class, 'version']);
     Route::get('/repfs/{repf_id}/related', [RepfController::class, 'related']);
     Route::get('/repfs/{repf_id}/print', [RepfController::class, 'print']);
-    Route::get('/procurement-operations/by-key', [ProcurementOperationController::class, 'byKey']);
-    Route::get('/procurement-operations/{operation_id}', [ProcurementOperationController::class, 'show']);
 });
 
 Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads', 'stage-one.chapter')->group(function () {
+    Route::get('/procurement-operations/by-key', [ProcurementOperationController::class, 'byKey']);
+    Route::get('/procurement-operations/{operation_id}', [ProcurementOperationController::class, 'show']);
     Route::get('/repfs/{repf_id}/quotations', [QuotationController::class, 'index'])->middleware('stage-one.action:quotation.read');
     Route::get('/purchase-orders', [PurchaseOrderController::class, 'index'])->middleware('stage-one.action:po.read');
     Route::get('/purchase-orders/{po_id}', [PurchaseOrderController::class, 'show'])->middleware('stage-one.action:po.read');
@@ -477,6 +478,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/booths/{booth_id}/returns', [BoothReturnController::class, 'index'])->middleware('stage-one.action:booth_returns.read');
     Route::get('/booths/{booth_id}/returns/{return_id}/print', [BoothReturnController::class, 'print'])->middleware('stage-one.action:booth_returns.read');
     Route::get('/booths/{booth_id}/remittances', [BoothCloseoutController::class, 'listRemittances'])->middleware('stage-one.action:booth_remittances.read');
+    Route::get('/supplier-followups', [SupplierFollowupController::class, 'index'])->middleware('stage-one.action:supplier_followups.read');
+    Route::get('/supplier-followups/{followup_id}', [SupplierFollowupController::class, 'show'])->middleware('stage-one.action:supplier_followups.read');
+    Route::get('/supplier-followups/{followup_id}/history', [SupplierFollowupController::class, 'history'])->middleware('stage-one.action:supplier_followups.read');
     Route::get('/adjs', [AdjController::class, 'index'])->middleware('stage-one.action:adjs.read');
     Route::get('/adjs/{adj_id}', [AdjController::class, 'show'])->middleware('stage-one.action:adjs.read');
     Route::get('/adjs/{adj_id}/history', [AdjController::class, 'history'])->middleware('stage-one.action:adjs.read');
@@ -547,6 +551,9 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/booths/{booth_id}/remittances', [BoothCloseoutController::class, 'recordRemittance'])->name('recordBoothRemittance')->middleware('stage-one.action:booth_remittances.manage|booth_remittances.independent_verify');
     Route::post('/booths/{booth_id}/closeout-review', [BoothCloseoutController::class, 'recordCloseoutReview'])->name('recordBoothCloseoutReview')->middleware('stage-one.action:booth_remittances.review');
     Route::post('/booths/{booth_id}/close', [BoothCloseoutController::class, 'close'])->name('closeBooth')->middleware('stage-one.action:booths.close');
+    Route::post('/supplier-followups', [SupplierFollowupController::class, 'store'])->name('createSupplierFollowup')->middleware('stage-one.action:supplier_followups.manage');
+    Route::post('/supplier-followups/{followup_id}/contact', [SupplierFollowupController::class, 'contact'])->name('recordSupplierFollowupContact')->middleware('stage-one.action:supplier_followups.manage');
+    Route::post('/supplier-followups/{followup_id}/resolve', [SupplierFollowupController::class, 'resolve'])->name('resolveSupplierFollowup')->middleware('stage-one.action:supplier_followups.resolve');
     Route::post('/adjs', [AdjController::class, 'store'])->name('createAdj')->middleware('stage-one.action:adjs.manage');
     Route::put('/adjs/{adj_id}', [AdjController::class, 'replace'])->name('replaceAdj')->middleware('stage-one.action:adjs.manage');
     Route::post('/adjs/{adj_id}/submit', [AdjController::class, 'submit'])->name('submitAdj')->middleware('stage-one.action:adjs.manage');

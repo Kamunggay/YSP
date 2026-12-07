@@ -120,6 +120,10 @@ class CheckEvidenceBindingParticipant
             throw new ContractException(409, 'evidence_mismatch', 'Signed paper evidence does not match the required target.');
         }
 
+        if ($record->technical_state !== 'ready') {
+            throw new ContractException(409, 'evidence_invalid', 'Signed paper evidence is not ready.');
+        }
+
         $versionId = (string) ($binding['version_id'] ?? '');
         $blobs = $record->exactVersion($versionId);
         if ($blobs->isEmpty()) {

@@ -17,7 +17,7 @@ use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\User;
 use App\Services\Authority\SetupPolicy;
-use App\Services\Evidence\StageTwoEvidenceTarget;
+use App\Services\Evidence\PaperEvidenceTarget;
 use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use Illuminate\Database\QueryException;
@@ -41,6 +41,16 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
 
     private const FINANCE_MIGRATION_PATH = 'database/migrations/2026_11_30_000002_create_stage3_sales_finance_and_backorder_tables.php';
 
+    private const STAGE4_MIGRATION_PATHS = [
+        'database/migrations/2026_12_05_000001_add_stage4a_booth_queries_schema.php',
+        'database/migrations/2026_12_06_000001_create_stage4a_booth_tables.php',
+        'database/migrations/2026_12_06_000002_create_stage4b_booth_closeout_and_adj_tables.php',
+        'database/migrations/2026_12_06_000003_create_stage4c_adj_claims_and_financial_resolutions_tables.php',
+        'database/migrations/2026_12_06_000003_create_supplier_followups.php',
+        'database/migrations/2026_12_07_000001_add_replacement_consumed_ranges_to_inventory_lots.php',
+        'database/migrations/2026_12_07_000002_support_stage4c_payment_receipts_and_refund_credit.php',
+    ];
+
     protected function beforeTruncatingDatabase(): void
     {
         if (DB::getDriverName() === 'sqlite' && ! Schema::hasTable('migrations')) {
@@ -58,11 +68,21 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
     protected function tearDown(): void
     {
         try {
-            if (! Schema::hasTable('so_stock_reservations')) {
-                Artisan::call('migrate', ['--path' => self::MIGRATION_PATH, '--force' => true]);
-            }
-            if (! Schema::hasTable('payments')) {
-                Artisan::call('migrate', ['--path' => self::FINANCE_MIGRATION_PATH, '--force' => true]);
+            if (
+                ! Schema::hasTable('so_stock_reservations')
+                || ! Schema::hasTable('payments')
+                || ! Schema::hasColumn('financial_resolution_obligations', 'resolved_at')
+            ) {
+                Artisan::call('migrate:fresh', ['--force' => true]);
+            } elseif (
+                ! Schema::hasTable('booths')
+                || ! Schema::hasTable('adjs')
+                || ! Schema::hasTable('financial_resolutions')
+                || ! Schema::hasTable('supplier_followups')
+                || ! Schema::hasColumn('inventory_lots', 'replacement_consumed_ranges')
+                || ! Schema::hasColumn('payment_refund_adjustments', 'unallocated_credit_reduction_php')
+            ) {
+                Artisan::call('migrate', ['--force' => true]);
             }
             $this->truncateTablesForAllConnections();
         } finally {
@@ -461,7 +481,7 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
         $this->assertSame(['SoSalesPolicyValue'], SetupPolicy::SCHEMAS['so_sales_policy']);
         $this->assertNotContains('SoReferenceSeriesPolicyValue', SetupPolicy::SCHEMAS['reference_series']);
         $this->assertArrayNotHasKey('SO', ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS);
-        $this->assertTrue(StageTwoEvidenceTarget::supports('so_buyer_acceptance_evidence'));
+        $this->assertTrue(PaperEvidenceTarget::supports('so_buyer_acceptance_evidence'));
 
         $chapterId = (string) Str::uuid();
         $officerId = (string) Str::uuid();
@@ -657,5 +677,127 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
                 $this->assertSame($definition, $postColumns[$table][$col], "Legacy column {$table}.{$col} changed.");
             }
         }
+    }
+
+    public function test_populated_stage1_to_stage4_upgrade_and_repeat_migrate_preserves_records_and_is_noop(): void
+    {
+        foreach (array_reverse(self::STAGE4_MIGRATION_PATHS) as $migrationPath) {
+            $this->assertSame(0, Artisan::call('migrate:reset', ['--path' => $migrationPath, '--force' => true]), $migrationPath);
+        }
+
+        foreach (['booths', 'booth_sales', 'adjs', 'financial_resolutions', 'supplier_followups', 'supplier_followup_histories'] as $table) {
+            $this->assertFalse(Schema::hasTable($table), "Expected {$table} rolled back.");
+        }
+        $this->assertFalse(Schema::hasColumn('internal_rfs', 'booth_id'));
+        $this->assertFalse(Schema::hasColumn('inventory_lots', 'replacement_consumed_ranges'));
+        $this->assertFalse(Schema::hasColumn('financial_resolution_obligations', 'resolved_at'));
+
+        $chapterId = (string) Str::uuid();
+        $officerId = (string) Str::uuid();
+        $unitId = (string) Str::uuid();
+        $variantId = (string) Str::uuid();
+        $locationId = (string) Str::uuid();
+        $lotId = (string) Str::uuid();
+        $rfId = (string) Str::uuid();
+        $buyerId = (string) Str::uuid();
+        $soId = (string) Str::uuid();
+        $soLineId = (string) Str::uuid();
+        $paymentId = (string) Str::uuid();
+        $repfId = (string) Str::uuid();
+        $obligationId = (string) Str::uuid();
+        $ts = '2026-12-01 10:00:00.000000';
+
+        Chapter::create(['id' => $chapterId, 'code' => 'CEB-S4UP', 'name' => 'Stage 4 Upgrade Chapter', 'status' => 'live', 'version' => 1]);
+        User::create([
+            'id' => $officerId, 'public_id' => 's4up@ysp.invalid', 'name' => 'Upgrade Officer',
+            'email' => 's4up@ysp.invalid', 'password_hash' => hash('sha256', 'Password123!'),
+            'status' => 'active', 'version' => 1,
+        ]);
+        $this->seedCatalogue($chapterId, $unitId, (string) Str::uuid(), $variantId, (string) Str::uuid());
+        DB::table('catalogue_locations')->insert([
+            'id' => $locationId, 'chapter_id' => $chapterId, 'code' => 'MAIN-UP', 'name' => 'Main Stockroom',
+            'kind' => 'stockroom', 'is_active' => true, 'state' => 'active', 'material_version' => 1,
+            'created_at' => $ts, 'updated_at' => $ts,
+        ]);
+        DB::table('inventory_lots')->insert([
+            'id' => $lotId, 'chapter_id' => $chapterId, 'variant_id' => $variantId, 'unit_id' => $unitId,
+            'location_id' => $locationId, 'lot_code' => 'LOT-UP-1', 'condition' => 'USABLE', 'custody' => 'STOCKROOM',
+            'quantity_on_hand' => '15.0000', 'quantity_scale' => 0, 'stock_version' => 1, 'material_version' => 1,
+            'created_at' => $ts, 'updated_at' => $ts,
+        ]);
+        DB::table('internal_rfs')->insert([
+            'id' => $rfId, 'chapter_id' => $chapterId, 'rf_number' => 'YSPRF-2026-000001',
+            'requester_user_id' => $officerId, 'purpose' => 'internal_use', 'status' => 'approved',
+            'fulfillment_status' => 'outstanding', 'version' => 1, 'material_version' => 1, 'progress_version' => 1,
+            'created_at' => $ts, 'updated_at' => $ts,
+        ]);
+        Buyer::create([
+            'id' => $buyerId, 'chapter_id' => $chapterId, 'buyer_type' => 'member',
+            'name' => 'Upgrade Buyer', 'display_name' => 'Upgrade Buyer', 'status' => 'active', 'version' => 1, 'material_version' => 1,
+        ]);
+        SalesOrder::create([
+            'id' => $soId, 'chapter_id' => $chapterId, 'buyer_id' => $buyerId,
+            'so_reference' => 'YSPSO-2026-000099', 'so_number' => 'YSPSO-2026-000099',
+            'buyer_snapshot' => ['buyer_id' => $buyerId, 'display_name' => 'Upgrade Buyer'],
+            'status' => 'canceled', 'prepared_by' => $officerId, 'blocks_so_closure' => true,
+            'financial_resolution_status' => 'pending_stage4_resolution',
+        ]);
+        SalesOrderLine::create([
+            'id' => $soLineId, 'so_id' => $soId, 'line_number' => 1, 'variant_id' => $variantId, 'unit_id' => $unitId,
+            'quantity_scale' => 0, 'ordered_quantity' => '2', 'effective_unit_price_php' => '100.00',
+            'line_net_php' => '200.00', 'demand_state' => 'canceled', 'material_version' => 1,
+        ]);
+        DB::table('payments')->insert([
+            'id' => $paymentId, 'chapter_id' => $chapterId, 'so_id' => $soId, 'so_reference' => 'YSPSO-2026-000099',
+            'buyer_snapshot' => json_encode(['buyer_id' => $buyerId, 'display_name' => 'Upgrade Buyer']),
+            'status' => 'verified', 'version' => 1, 'material_version' => 1, 'currency' => 'PHP', 'channel' => 'cash',
+            'payment_account_id' => (string) Str::uuid(), 'payment_account_snapshot' => json_encode(['channel' => 'cash']),
+            'amount_php' => '200.00', 'allocated_total_php' => '0.00', 'unallocated_credit_php' => '200.00',
+            'buyer_paid_at' => $ts, 'actual_received_at' => $ts, 'or_reference' => 'YSPOR-2026-000099',
+            'submitted_by' => $officerId, 'submitted_by_json' => json_encode(['user_id' => $officerId]), 'submitted_at' => $ts,
+            'verified_by' => $officerId, 'verified_by_json' => json_encode(['user_id' => $officerId]), 'verified_at' => $ts,
+            'created_at' => $ts, 'updated_at' => $ts,
+        ]);
+        DB::table('repfs')->insert([
+            'id' => $repfId, 'chapter_id' => $chapterId, 'status' => 'approved', 'version' => 1, 'material_version' => 1,
+            'prepared_by' => $officerId, 'created_at' => $ts, 'updated_at' => $ts,
+        ]);
+        DB::table('financial_resolution_obligations')->insert([
+            'id' => $obligationId, 'chapter_id' => $chapterId, 'so_id' => $soId, 'so_line_id' => $soLineId,
+            'status' => 'pending_stage4_resolution', 'kind' => 'funded_so_cancellation', 'amount_php' => '200.00',
+            'or_ids' => json_encode([$paymentId]), 'repf_id' => $repfId, 'reason' => 'Upgrade test obligation',
+            'created_at' => $ts,
+        ]);
+
+        $preRows = [
+            'chapters' => (array) DB::table('chapters')->where('id', $chapterId)->first(),
+            'users' => (array) DB::table('users')->where('id', $officerId)->first(),
+            'inventory_lots' => (array) DB::table('inventory_lots')->where('id', $lotId)->first(),
+            'internal_rfs' => (array) DB::table('internal_rfs')->where('id', $rfId)->first(),
+            'buyers' => (array) DB::table('buyers')->where('id', $buyerId)->first(),
+            'sales_orders' => (array) DB::table('sales_orders')->where('id', $soId)->first(),
+            'sales_order_lines' => (array) DB::table('sales_order_lines')->where('id', $soLineId)->first(),
+            'payments' => (array) DB::table('payments')->where('id', $paymentId)->first(),
+            'repfs' => (array) DB::table('repfs')->where('id', $repfId)->first(),
+            'financial_resolution_obligations' => (array) DB::table('financial_resolution_obligations')->where('id', $obligationId)->first(),
+        ];
+
+        $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
+
+        foreach (['booths', 'booth_sales', 'adjs', 'financial_resolutions', 'supplier_followups', 'supplier_followup_histories'] as $table) {
+            $this->assertTrue(Schema::hasTable($table), "Expected {$table} created on upgrade.");
+        }
+        $this->assertTrue(Schema::hasColumn('internal_rfs', 'booth_id'));
+        $this->assertTrue(Schema::hasColumn('inventory_lots', 'replacement_consumed_ranges'));
+        $this->assertTrue(Schema::hasColumn('financial_resolution_obligations', 'resolved_at'));
+        $this->assertTrue(Schema::hasColumn('payment_refund_adjustments', 'unallocated_credit_reduction_php'));
+
+        foreach ($preRows as $table => $expectedRow) {
+            $actualRow = (array) DB::table($table)->select(array_keys($expectedRow))->where('id', $expectedRow['id'])->first();
+            $this->assertSame($expectedRow, $actualRow, "Pre-Stage-4 row in {$table} lost or mutated during upgrade.");
+        }
+
+        $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
+        $this->assertStringContainsString('Nothing to migrate', Artisan::output());
     }
 }

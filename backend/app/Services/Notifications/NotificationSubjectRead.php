@@ -4,6 +4,7 @@ namespace App\Services\Notifications;
 
 use App\Exceptions\ContractException;
 use App\Http\Requests\AuthInput;
+use App\Models\BoothSale;
 use App\Models\DomainNotificationOutbox;
 use App\Models\OpeningCount;
 use App\Models\RfReservationPreparation;
@@ -51,8 +52,10 @@ final class NotificationSubjectRead
             'stage3.payment.changed.v1' => "payments/{$id}",
             'stage3.customer-release.changed.v1' => "customer-releases/{$id}",
             'stage4.booth.changed.v1' => "booths/{$id}",
+            'stage4.booth-sale.changed.v1' => $this->boothSalePath($event),
             'stage4.adj.changed.v1' => "adjs/{$id}",
             'stage4.financial-resolution.changed.v1' => "financial-resolutions/{$id}",
+            'stage4.supplier-followup.changed.v1' => "supplier-followups/{$id}",
             default => null,
         };
         if ($path === null || ! preg_match(AuthInput::UUID, $event->chapter_id ?? '')) {
@@ -113,6 +116,15 @@ final class NotificationSubjectRead
         }
 
         return null;
+    }
+
+    private function boothSalePath(DomainNotificationOutbox $event): ?string
+    {
+        $boothId = BoothSale::where('chapter_id', $event->chapter_id)->whereKey($event->resource_id)
+            ->sharedLock()->value('booth_id');
+
+        return is_string($boothId) && preg_match(AuthInput::UUID, $boothId)
+            ? "booths/{$boothId}/sales/{$event->resource_id}" : null;
     }
 
     private function reservationPath(DomainNotificationOutbox $event): ?string

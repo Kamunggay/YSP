@@ -7,7 +7,7 @@ use App\Models\SalesOrderLine;
 use App\Services\Authority\ChapterAuthority;
 use Illuminate\Support\Facades\DB;
 
-final class StageTwoEvidenceTarget
+final class PaperEvidenceTarget
 {
     private const RULES = [
         'quotation_attachment' => [
@@ -49,7 +49,7 @@ final class StageTwoEvidenceTarget
 
     public static function supports(string $purpose): bool
     {
-        return isset(self::RULES[$purpose]);
+        return isset(self::RULES[$purpose]) || StageFourEvidenceTarget::supports($purpose);
     }
 
     public static function authorize(
@@ -60,6 +60,10 @@ final class StageTwoEvidenceTarget
         ?EvidenceRecord $evidence,
         bool $selecting = false,
     ): ?bool {
+        if (StageFourEvidenceTarget::supports($purpose)) {
+            return StageFourEvidenceTarget::authorize($authority, $purpose, $id, $editing, $evidence, $selecting);
+        }
+
         $chapter = $authority->chapter->id;
         $rules = self::RULES[$purpose];
         $permitted = array_filter($rules, fn ($rule) => $authority->allows($rule[$editing ? 1 : 0]));

@@ -33,6 +33,9 @@ final class SetupPolicy
         'da_authorization' => ['DaAuthorizationPolicyValue'],
         'so_sales_policy' => ['SoSalesPolicyValue'],
         'payment_accounts' => ['PaymentAccountsPolicyValue'],
+        'booth_policy' => ['BoothPolicyValue'],
+        'adj_operational_policy' => ['AdjOperationalPolicyValue'],
+        'adj_financial_policy' => ['AdjFinancialPolicyValue'],
         'reference_series' => ['OpeningReferencePolicyValue', ...ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS],
     ];
 
@@ -40,10 +43,11 @@ final class SetupPolicy
 
     public static function isFinancial(string $key, string $schema): bool
     {
-        return in_array($key, ['price', 'valuation_rounding', 'so_sales_policy', 'payment_accounts'], true)
+        return in_array($key, ['price', 'valuation_rounding', 'so_sales_policy', 'payment_accounts', 'booth_policy', 'adj_financial_policy'], true)
             || ($key === 'reference_series' && in_array($schema, [
                 '#/components/schemas/SiReferenceSeriesPolicyValue',
                 '#/components/schemas/OrReferenceSeriesPolicyValue',
+                '#/components/schemas/RfndReferenceSeriesPolicyValue',
             ], true));
     }
 
@@ -140,6 +144,8 @@ final class SetupPolicy
         $instant = 'required|string|'.ControlledSetupInput::INSTANT;
         $text = 'required|string|min:1|max:200';
         $money = ['required', 'string', ControlledSetupInput::MONEY];
+        $duty = 'required|string|distinct:strict|in:'.implode(',', ChapterAuthority::DUTIES);
+        $requiredTrue = 'required|boolean:strict|accepted';
         $rules = match ($schema) {
             'CatalogueQuantityPolicyValue' => [
                 'unit_id' => $id,
@@ -170,11 +176,38 @@ final class SetupPolicy
             ],
             'RfReferenceSeriesPolicyValue', 'IssueReferenceSeriesPolicyValue',
             'RepfReferenceSeriesPolicyValue', 'PoReferenceSeriesPolicyValue', 'DaReferenceSeriesPolicyValue',
-            'SiReferenceSeriesPolicyValue', 'OrReferenceSeriesPolicyValue', 'DrReferenceSeriesPolicyValue' => [
+            'SiReferenceSeriesPolicyValue', 'OrReferenceSeriesPolicyValue', 'DrReferenceSeriesPolicyValue',
+            'BoothReferenceSeriesPolicyValue', 'AdjReferenceSeriesPolicyValue', 'RfndReferenceSeriesPolicyValue' => [
                 'document_kind' => 'required|in:'.array_search($schema, ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS, true),
                 'prefix' => 'required|string|regex:/\A[A-Z0-9]{1,12}\z/',
                 'year_basis' => 'required|in:Asia/Manila',
                 'sequence_width' => 'required|integer:strict|between:6,12',
+            ],
+            'BoothPolicyValue' => [
+                'max_float_php' => $money,
+                'default_remittance_window_hours' => 'required|integer:strict|between:1,168',
+                'allow_event_price_override' => 'required|boolean:strict',
+                'require_finance_approval_for_price_override' => $requiredTrue,
+                'allow_manual_or_booklets' => 'required|boolean:strict',
+                'max_manual_or_booklet_size' => 'required|integer:strict|between:1,5000',
+                'require_independent_closeout_review' => $requiredTrue,
+            ],
+            'AdjOperationalPolicyValue' => [
+                'return_window_days' => 'required|integer:strict|between:1,365',
+                'ordinary_claim_approving_duties' => 'required|array|list|between:1,14',
+                'ordinary_claim_approving_duties.*' => $duty,
+                'variance_fallback_approving_duties' => 'required|array|list|between:1,14',
+                'variance_fallback_approving_duties.*' => $duty,
+                'require_inspection_before_claim_approval' => $requiredTrue,
+                'require_recount_before_variance_approval' => $requiredTrue,
+            ],
+            'AdjFinancialPolicyValue' => [
+                'allow_booth_cash_refunds' => 'required|boolean:strict',
+                'max_booth_cash_refund_php' => $money,
+                'require_separate_refund_execution' => $requiredTrue,
+                'require_refund_execution_proof' => $requiredTrue,
+                'allowed_refund_disbursement_sources' => 'required|array|list|between:1,2',
+                'allowed_refund_disbursement_sources.*' => 'required|string|distinct:strict|in:chapter_treasury,booth_cash',
             ],
             'PaymentAccountsPolicyValue' => [
                 'accounts' => 'required|array|list|between:1,50',
@@ -263,6 +296,15 @@ final class SetupPolicy
             || BigDecimal::of($value['require_reason_above_discount_percent'])->compareTo($value['max_reviewer_discount_percent']) > 0
             || $value['allow_unapproved_price_override'] !== false
         )) {
+            throw new DomainException('invalid_input');
+        }
+
+        if ($schema === 'AdjOperationalPolicyValue'
+            && array_diff($value['variance_fallback_approving_duties'], ['CHAPTER_HEAD', 'FINANCE']) === []) {
+            throw new DomainException('invalid_input');
+        }
+        if ($schema === 'AdjFinancialPolicyValue' && ! $value['allow_booth_cash_refunds']
+            && ($value['max_booth_cash_refund_php'] !== '0.00' || in_array('booth_cash', $value['allowed_refund_disbursement_sources'], true))) {
             throw new DomainException('invalid_input');
         }
 

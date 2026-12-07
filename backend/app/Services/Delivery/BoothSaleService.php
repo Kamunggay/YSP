@@ -58,7 +58,7 @@ final class BoothSaleService
             throw new ContractException(400, 'invalid_selector', 'Unsupported channel selector.');
         }
 
-        $booth = $this->findBooth($authority->chapter->id, $boothId);
+        $booth = $this->findBooth($authority, $boothId);
         $query = BoothSale::with('lines')
             ->where('chapter_id', $booth->chapter_id)
             ->where('booth_id', $booth->id)
@@ -93,7 +93,7 @@ final class BoothSaleService
         RepfInput::selectors($request);
         $authority = $request->attributes->get(ChapterAuthority::class);
         $saleUuid = OpeningDraftInput::requireUuid($saleId, 'sale identifier');
-        $booth = $this->findBooth($authority->chapter->id, $boothId);
+        $booth = $this->findBooth($authority, $boothId);
         $sale = BoothSale::with('lines')->where('chapter_id', $booth->chapter_id)->where('booth_id', $booth->id)->whereKey($saleUuid)->sharedLock()->first();
         if (! $sale) {
             throw new ContractException(404, 'resource_not_found', 'Booth sale not found.');
@@ -107,7 +107,7 @@ final class BoothSaleService
         RepfInput::selectors($request);
         $authority = $request->attributes->get(ChapterAuthority::class);
         $saleUuid = OpeningDraftInput::requireUuid($saleId, 'sale identifier');
-        $booth = $this->findBooth($authority->chapter->id, $boothId);
+        $booth = $this->findBooth($authority, $boothId);
         $sale = BoothSale::with('lines')->where('chapter_id', $booth->chapter_id)->where('booth_id', $booth->id)->whereKey($saleUuid)->sharedLock()->first();
         if (! $sale) {
             throw new ContractException(404, 'resource_not_found', 'Booth sale not found.');
@@ -437,11 +437,11 @@ final class BoothSaleService
         ];
     }
 
-    private function findBooth(string $chapterId, string $boothId): Booth
+    private function findBooth(ChapterAuthority $authority, string $boothId): Booth
     {
         $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
-        $booth = Booth::where('chapter_id', $chapterId)->whereKey($uuid)->sharedLock()->first();
-        if (! $booth) {
+        $booth = Booth::where('chapter_id', $authority->chapter->id)->whereKey($uuid)->sharedLock()->first();
+        if (! $booth || ! $authority->canReadBooth($booth, 'booth_sales.read')) {
             throw new ContractException(404, 'resource_not_found', 'Booth not found.');
         }
 

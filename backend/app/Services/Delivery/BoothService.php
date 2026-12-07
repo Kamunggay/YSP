@@ -76,7 +76,7 @@ final class BoothService
         $authority = $request->attributes->get(ChapterAuthority::class);
         $uuid = OpeningDraftInput::requireUuid($boothId, 'booth identifier');
         $booth = Booth::where('chapter_id', $authority->chapter->id)->whereKey($uuid)->sharedLock()->first();
-        if (! $booth) {
+        if (! $booth || ! $authority->canReadBooth($booth)) {
             throw new ContractException(404, 'resource_not_found', 'Booth not found.');
         }
 

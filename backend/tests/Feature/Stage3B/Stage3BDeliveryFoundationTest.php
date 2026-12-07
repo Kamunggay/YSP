@@ -18,7 +18,7 @@ use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Authority\SetupPolicy;
-use App\Services\Evidence\StageTwoEvidenceTarget;
+use App\Services\Evidence\PaperEvidenceTarget;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
@@ -79,7 +79,7 @@ class Stage3BDeliveryFoundationTest extends TestCase
 
         $this->assertSame('DrReferenceSeriesPolicyValue', ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS['DR'] ?? null);
         $this->assertFalse(SetupPolicy::isFinancial('reference_series', '#/components/schemas/DrReferenceSeriesPolicyValue'));
-        $this->assertTrue(StageTwoEvidenceTarget::supports('customer_dr_acknowledgment'));
+        $this->assertTrue(PaperEvidenceTarget::supports('customer_dr_acknowledgment'));
 
         foreach (['customer_releases', 'customer_release_histories', 'customer_release_movements', 'customer_release_reconciliations'] as $table) {
             $this->assertTrue(Schema::hasTable($table), "Missing {$table}");
@@ -148,7 +148,7 @@ class Stage3BDeliveryFoundationTest extends TestCase
             'resource_id' => $releaseId,
         ])));
 
-        // StageTwoEvidenceTarget authorizes customer_dr_acknowledgment for prepared customer_releases
+        // PaperEvidenceTarget authorizes customer_dr_acknowledgment for prepared customer_releases
         $buyerId = (string) Str::uuid();
         Buyer::create([
             'id' => $buyerId,
@@ -203,7 +203,7 @@ class Stage3BDeliveryFoundationTest extends TestCase
             'setup_blockers_json' => [],
         ]);
         $authority = ChapterAuthority::forChapter(User::findOrFail($dispatchId), $chapterId);
-        $this->assertTrue(StageTwoEvidenceTarget::authorize($authority, 'customer_dr_acknowledgment', $releaseId, true, new EvidenceRecord));
+        $this->assertTrue(PaperEvidenceTarget::authorize($authority, 'customer_dr_acknowledgment', $releaseId, true, new EvidenceRecord));
     }
 
     /** @param list<string> $duties */

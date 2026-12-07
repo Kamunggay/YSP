@@ -449,17 +449,17 @@ final class BoothManualOrService
         $fingerprint = CanonicalJson::sha256(['op' => 'recordBoothManualSale', 'booth_id' => $boothUuid, 'body' => $raw]);
         $scope = BoothSupport::actionScope($chapterId, $actor->id, 'recordBoothManualSale', $actionKey);
 
-        if ($existing = ActionReceipt::where($scope)->first()) {
-            return BoothSupport::replay($existing, $fingerprint);
-        }
-
         return DB::transaction(function () use ($scope, $fingerprint, $chapterId, $boothUuid, $bookId, $actor, $salePayload, $slipNum, $originalSoldAt, $evidenceBytes): JsonResponse {
-            ChapterAuthority::forChapter($actor, $chapterId)->requireAction('booth_manual_or.record_sale');
+            $authority = ChapterAuthority::forChapter($actor, $chapterId);
+            $authority->requireAction('booth_manual_or.record_sale');
 
             $booth = Booth::where('chapter_id', $chapterId)->whereKey($boothUuid)->lockForUpdate()->first();
             $book = $booth ? BoothManualOrBook::where('chapter_id', $chapterId)->where('booth_id', $booth->id)->whereKey($bookId)->lockForUpdate()->first() : null;
             if (! $booth || ! $book) {
                 throw new ContractException(404, 'resource_not_found', 'Booth or manual OR booklet not found.');
+            }
+            if (! $authority->canReadBooth($booth, 'booth_manual_or.record_sale')) {
+                throw new ContractException(403, 'duty_denied', 'Only assigned booth officers or Finance may record manual booth sales.');
             }
             if ($existing = ActionReceipt::where($scope)->sharedLock()->first()) {
                 return BoothSupport::replay($existing, $fingerprint);

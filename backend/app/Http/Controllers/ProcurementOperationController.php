@@ -12,12 +12,13 @@ use App\Services\Authority\ChapterAuthority;
 use App\Services\Procurement\PurchaseOrderWorkflow;
 use App\Services\Procurement\QuotationWorkflow;
 use App\Services\Procurement\RepfWorkflow;
+use App\Services\Stage4\SupplierFollowupWorkflow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class ProcurementOperationController
 {
-    private const ACTIONS = RepfWorkflow::ACTIONS + QuotationWorkflow::ACTIONS + PurchaseOrderWorkflow::ACTIONS;
+    private const ACTIONS = RepfWorkflow::ACTIONS + QuotationWorkflow::ACTIONS + PurchaseOrderWorkflow::ACTIONS + SupplierFollowupWorkflow::ACTIONS;
 
     public function byKey(Request $request, string $chapterId): JsonResponse
     {
@@ -45,7 +46,8 @@ class ProcurementOperationController
             'chapter_id' => $chapterId, 'user_id' => $request->user()->id, 'evidence_scope' => '',
         ] + $selector)->whereIn('operation', array_keys(self::ACTIONS))->first();
 
-        if ($receipt === null || ! $authority->allows(self::ACTIONS[$receipt->operation])
+        if ($receipt === null || ! $authority->allows('repf.read') || ! $authority->allows(self::ACTIONS[$receipt->operation])
+            || ($receipt->operation === 'resolveSupplierFollowup' && ! $authority->allows('evidence.read'))
             || ($receipt->operation === 'cancelRepf' && ($receipt->result['data']['result']['approved_budget_php'] ?? null) !== null
                 && ! $authority->allows('repf.budget_review'))
             || ($receipt->operation === 'cancelPurchaseOrder' && ($receipt->result['data']['result']['po_reference'] ?? null) !== null
@@ -65,6 +67,6 @@ class ProcurementOperationController
             }
         }
 
-        return response()->json($body);
+        return response()->json($body)->header('Cache-Control', 'no-store');
     }
 }

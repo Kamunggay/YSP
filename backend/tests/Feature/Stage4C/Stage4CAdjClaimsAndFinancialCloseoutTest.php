@@ -46,11 +46,12 @@ use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Notifications\NotificationSubjectRead;
 use App\Services\Shared\CanonicalJson;
-use App\Services\Stage4\Stage4ClosureRecomputeService;
 use Carbon\CarbonInterface;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -58,15 +59,24 @@ use Illuminate\Testing\TestResponse;
 use Opis\JsonSchema\Errors\ErrorFormatter;
 use Opis\JsonSchema\Validator;
 use OTPHP\TOTP;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Symfony\Component\Yaml\Yaml;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
+use Tests\Feature\Concerns\ConnectsToNotificationGateway;
+use Tests\Feature\Concerns\UploadsStage4Evidence;
 use Tests\TestCase;
 
 final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 {
     use AuthenticatesBrowserOfficer;
-    use RefreshDatabase;
+    use ConnectsToNotificationGateway;
+    use RefreshDatabase { connectionsToTransact as private transactionalTestConnections; }
+    use UploadsStage4Evidence;
+
+    private const PASSWORD = 'Synthetic Stage 4C notification password';
+
+    private bool $liveNotifications = false;
 
     private string $chapterId;
 
@@ -106,8 +116,20 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 
     protected function setUp(): void
     {
+        $this->liveNotifications = str_starts_with((string) $this->dataName(), 'live Reverb');
+        if ($this->liveNotifications && ! getenv('NOTIFICATION_TEST_GATEWAY')) {
+            $this->markTestSkipped('Requires isolated MySQL and the Reverb gateway.');
+        }
+        if ($this->liveNotifications) {
+            RefreshDatabaseState::$migrated = false;
+        }
         parent::setUp();
+        if ($this->liveNotifications) {
+            RefreshDatabaseState::$migrated = false;
+            $this->useNotificationGateway();
+        }
 
+        $this->withServerVariables(['REMOTE_ADDR' => '198.18.'.random_int(0, 255).'.'.random_int(0, 255)]);
         Storage::fake('evidence');
         $this->browserOrigin = 'https://stage4c.example.invalid';
         config(['app.url' => $this->browserOrigin]);
@@ -149,10 +171,9 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $this->seedAllPolicies();
     }
 
-    protected function tearDown(): void
+    protected function connectionsToTransact(): array
     {
-        Schema::dropIfExists('supplier_followups');
-        parent::tearDown();
+        return $this->liveNotifications ? [] : $this->transactionalTestConnections();
     }
 
     public function test_claim_sources_track1_vs_track2_separation_window_and_cumulative_cap(): void
@@ -209,8 +230,27 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
                 ->assertBadRequest()->assertJsonPath('error.code', 'invalid_selector');
         }
 
+        $ackId = $t1['dr']->acknowledgment_id;
+        $signed = $t1['dr']->acknowledgment_json;
+        $t1['dr']->update(['acknowledgment_json' => null]);
+        $selectors = http_build_query(['purpose' => 'adj_claim_evidence', 'record_id' => $t1['payment']->id]);
+        $this->asBrowserOfficer($this->salesOfficerId)->get("{$base}/candidates/evidence?{$selectors}")
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        $t1['dr']->update(['acknowledgment_json' => $signed]);
+
         // Reject unsigned/unposted DR claim.
-        $ev1 = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t1['payment']->id, withInk: true);
+        $ev1 = $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t1['payment']->id, withInk: true);
+        $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t1['payment']->id, withInk: true);
+        $firstPage = "{$base}/candidates/evidence?{$selectors}&limit=1";
+        $cursor = $this->asBrowserOfficer($this->salesOfficerId)->get($firstPage)->assertOk()
+            ->assertJsonCount(1, 'data')->json('page.next_cursor');
+        $this->assertNotNull($cursor);
+        $nextPage = $firstPage.'&cursor='.rawurlencode($cursor);
+        $this->asBrowserOfficer($this->salesOfficerId)->get($nextPage)->assertOk()->assertJsonCount(1, 'data');
+        $t1['dr']->update(['acknowledgment_id' => null]);
+        $this->asBrowserOfficer($this->salesOfficerId)->get($nextPage)->assertNotFound();
+        $t1['dr']->update(['acknowledgment_id' => $ackId]);
+
         $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs", [
             'adj_kind' => 'claim_return_refund',
             'source' => [
@@ -253,7 +293,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $this->assertSame([], array_diff($kinds, ['official_receipt', 'customer_dr', 'evidence']));
 
         // Reject expired claim past return_window_days.
-        $evExp = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $expiredT2['sale']->id, withInk: true);
+        $evExp = $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $expiredT2['sale']->id, withInk: true);
         $expResp = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs", [
             'adj_kind' => 'claim_even_exchange',
             'source' => ['source_track' => 'track2', 'booth_id' => $expiredT2['booth']->id, 'booth_sale_id' => $expiredT2['sale']->id],
@@ -265,7 +305,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $expResp->assertJsonPath('error.code', 'return_window_expired');
 
         // Claim 1 of 2 -> succeeds; second claim of 2 -> 409 claim_quantity_exceeds_original.
-        $evT2 = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t2['sale']->id, withInk: true);
+        $evT2 = $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t2['sale']->id, withInk: true);
         $first = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs", [
             'adj_kind' => 'claim_even_exchange',
             'source' => ['source_track' => 'track2', 'booth_id' => $t2['booth']->id, 'booth_sale_id' => $t2['sale']->id],
@@ -305,7 +345,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $base = "/api/v1/chapters/{$this->chapterId}";
         $t2 = $this->seedTrack2Sale(qty: '1', unitPricePhp: '50.00', soldAt: now('UTC')->subHours(3));
         $repLot = $this->seedStockroomLot($this->variantId, '5', '50.00');
-        $evClaim = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t2['sale']->id, withInk: true);
+        $evClaim = $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t2['sale']->id, withInk: true);
 
         $create = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs", [
             'adj_kind' => 'claim_even_exchange',
@@ -328,7 +368,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'source_line_id' => $t2['line']->id,
             'resalable_quantity' => '1', 'unsalable_nondefective_quantity' => '0', 'defective_quantity' => '0',
         ]]];
-        $inspEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'adj_inspection_evidence', $adjId, withInk: true);
+        $inspEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->inventoryId, 'adj_inspection_evidence', $adjId, withInk: true);
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/inspection", [
             'expected_version' => 2,
             'lines' => [['source_line_id' => $t2['line']->id, 'resalable_quantity' => '1', 'unsalable_nondefective_quantity' => '1', 'defective_quantity' => '0']],
@@ -405,7 +445,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $handoverId = $prep->json('data.replacement_handover.id');
         $snapshot = $prep->json('data.replacement_handover.snapshot');
 
-        $blankSig = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $handoverId, withInk: false);
+        $blankSig = $this->uploadAndPickPngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $handoverId, withInk: false);
         $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/acknowledgments", [
             'expected_version' => 6,
             'mode' => 'canvas_signature',
@@ -416,7 +456,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'handover_id' => $handoverId,
         ])->assertConflict()->assertJsonPath('error.code', 'evidence_invalid');
 
-        $inkSig = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $handoverId, withInk: true);
+        $inkSig = $this->uploadAndPickPngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $handoverId, withInk: true);
         $matched = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/acknowledgments", [
             'expected_version' => 6,
             'mode' => 'canvas_signature',
@@ -469,7 +509,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $base = "/api/v1/chapters/{$this->chapterId}";
         $t1 = $this->seedTrack1Source(qty: '1', unitPricePhp: '50.00', postedAt: now('UTC')->subHours(2));
         $repLot = $this->seedStockroomLot($this->variantId, '3', '50.00');
-        $evClaim = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t1['payment']->id, withInk: true);
+        $evClaim = $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t1['payment']->id, withInk: true);
 
         $adjId = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs", [
             'adj_kind' => 'claim_defective_replacement',
@@ -484,12 +524,24 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'claim_evidence' => $evClaim,
         ])->assertCreated()->json('data.id');
 
+        $record = EvidenceRecord::findOrFail($evClaim['evidence_id']);
+        $record->update(['technical_state' => 'invalid']);
+        $signed = $t1['dr']->acknowledgment_json;
+        $t1['dr']->update(['acknowledgment_json' => null]);
+        $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 1])
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $t1['dr']->update(['acknowledgment_json' => $signed]);
+
+        $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 1])
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_invalid');
+        $record->update(['technical_state' => 'ready']);
+
         $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 1])->assertOk();
         $inspMat = ['adj_id' => $adjId, 'material_version' => 1, 'lines' => [[
             'source_line_id' => $t1['line_id'],
             'resalable_quantity' => '0', 'unsalable_nondefective_quantity' => '0', 'defective_quantity' => '1',
         ]]];
-        $inspEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'adj_inspection_evidence', $adjId, withInk: true);
+        $inspEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->inventoryId, 'adj_inspection_evidence', $adjId, withInk: true);
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/inspection", [
             'expected_version' => 2,
             'lines' => $inspMat['lines'],
@@ -520,7 +572,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'lines' => [['source_line_id' => $t1['line_id'], 'variant_id' => $this->variantId, 'stock_lot_id' => $repLot->id, 'basis_segment_id' => $repLot->basis_segment_id, 'offset_quantity' => '0', 'quantity' => '1', 'unit_value_php' => '50.00']],
         ])->assertOk();
         $hId = $prep->json('data.replacement_handover.id');
-        $scanEv = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $hId, withInk: true);
+        $scanEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $hId, withInk: true);
         $match = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/replacement-handover/acknowledgments", [
             'expected_version' => 6, 'mode' => 'signed_paper_scan', 'recipient_id' => $recipientId,
             'acknowledged_at' => $this->utc(now('UTC')), 'snapshot' => $prep->json('data.replacement_handover.snapshot'), 'bytes' => $scanEv, 'handover_id' => $hId,
@@ -529,17 +581,42 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'expected_version' => 7, 'handover_id' => $hId, 'acknowledgment_id' => $match->json('data.replacement_handover.acknowledgment.acknowledgment_id'),
         ])->assertOk();
 
-        // Quarantine disposition blocks preparer (if holding FINANCE/INVENTORY) and allows independent Finance; supplier_pending keeps posted_pending_followup.
         $qLot = InventoryLot::where('chapter_id', $this->chapterId)->where('source_id', $adjId)->where('condition', 'QUARANTINE')->firstOrFail();
+        $followups = "{$base}/supplier-followups";
+        $followupId = $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson($followups, [
+            'kind' => 'defective_return_claim', 'adj_id' => $adjId, 'quarantine_lot_id' => $qLot->id,
+            'obligation_id' => null, 'repf_id' => null, 'po_id' => null, 'reason' => 'Supplier replacement agreed',
+        ])->assertCreated()->json('data.id');
+        $alert = "{$base}/alerts?alert_type=supplier_followup_pending";
+        $this->asBrowserOfficer($this->headId)->get($alert)->assertOk()->assertJsonPath('data.0.record_id', $followupId);
+        $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$followups}/{$followupId}/contact", [
+            'expected_version' => 1, 'status' => 'supplier_contacted', 'notes' => 'Called supplier',
+        ])->assertOk();
+        $proof = $this->uploadAndPickPngEvidence($this->chapterId, $this->headId, 'supplier_followup_evidence', $followupId, withInk: true);
+        $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$followups}/{$followupId}/resolve", [
+            'expected_version' => 2, 'disposition' => 'approved_write_off', 'rm_id' => null,
+            'supplier_followup_evidence' => $proof, 'reason' => 'Supplier follow-up complete',
+        ])->assertOk()->assertJsonPath('data.status', 'resolved');
+        $this->asBrowserOfficer($this->headId)->get($alert)->assertOk()->assertJsonCount(0, 'data');
+        $this->asBrowserOfficer($this->headId)->get("{$base}/adjs/{$adjId}")
+            ->assertOk()->assertJsonPath('data.followups.supplier_pending', false)
+            ->assertJsonPath('data.status', 'posted_pending_followup');
+        $today = now('Asia/Manila')->format('Y-m-d');
+        $period = "date_from={$today}&date_to={$today}";
+        $this->asBrowserOfficer($this->headId)->get("{$base}/reports/control?{$period}")
+            ->assertOk()->assertJsonPath('supplier_followups.0.id', $followupId);
+        $this->asBrowserOfficer($this->headId)->get("{$base}/reports/control/print?{$period}")
+            ->assertOk()->assertSee($followupId)->assertDontSee('/evidence/');
+
         $qMat = ['adj_id' => $adjId, 'material_version' => 1, 'stock_lot_id' => $qLot->id, 'quantity' => '1', 'disposition' => 'returned_to_supplier', 'reason' => 'Signed supplier return.'];
-        $qEv = $this->storePngEvidence($this->chapterId, $this->financeId, 'adj_quarantine_disposition', $adjId, withInk: true);
+        $qEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->financeId, 'adj_quarantine_disposition', $adjId, withInk: true);
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/quarantine-dispositions", [
-            'expected_version' => 8, 'stock_lot_id' => $qLot->id, 'quantity' => '1', 'disposition' => 'returned_to_supplier', 'reason' => 'Signed supplier return.',
+            'expected_version' => 9, 'stock_lot_id' => $qLot->id, 'quantity' => '1', 'disposition' => 'returned_to_supplier', 'reason' => 'Signed supplier return.',
             'evidence' => ['snapshot' => ['target' => ['purpose' => 'adj_quarantine_disposition', 'record_id' => $adjId], 'material_version' => 1, 'sha256' => CanonicalJson::sha256($qMat)], 'bytes' => $qEv],
         ])->assertOk()
-            ->assertJsonPath('data.status', 'posted_pending_followup')
+            ->assertJsonPath('data.status', 'resolved')
             ->assertJsonPath('data.followups.quarantine_pending', false)
-            ->assertJsonPath('data.followups.supplier_pending', true);
+            ->assertJsonPath('data.followups.supplier_pending', false);
 
         // Later-found stockroom count variance does not mutate locked opening IPC.
         $ipc = OpeningCount::create([
@@ -557,7 +634,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/submit", ['expected_version' => 1])->assertOk();
         $recMat = ['adj_id' => $varAdjId, 'material_version' => 1, 'lines' => [['source_line_id' => $varLineId, 'recounted_quantity' => '4']]];
-        $recEv = $this->storePngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $varAdjId, withInk: true);
+        $recEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->reviewerId, 'adj_variance_count_sheet', $varAdjId, withInk: true);
         $this->asBrowserOfficer($this->reviewerId, (string) Str::uuid())->postJson("{$base}/adjs/{$varAdjId}/recount", [
             'expected_version' => 2, 'lines' => $recMat['lines'],
             'evidence' => ['snapshot' => ['target' => ['purpose' => 'adj_variance_count_sheet', 'record_id' => $varAdjId], 'material_version' => 1, 'sha256' => CanonicalJson::sha256($recMat)], 'bytes' => $recEv],
@@ -577,7 +654,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
     {
         $base = "/api/v1/chapters/{$this->chapterId}";
         $t2 = $this->seedTrack2Sale(qty: '1', unitPricePhp: '500.00', soldAt: now('UTC')->subHours(2), boothStatus: 'closing_in_progress');
-        $evClaim = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t2['sale']->id, withInk: true);
+        $evClaim = $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t2['sale']->id, withInk: true);
 
         $adjId = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs", [
             'adj_kind' => 'claim_return_refund',
@@ -588,7 +665,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         ])->assertCreated()->json('data.id');
         $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 1])->assertOk();
         $inspMat = ['adj_id' => $adjId, 'material_version' => 1, 'lines' => [['source_line_id' => $t2['line']->id, 'resalable_quantity' => '1', 'unsalable_nondefective_quantity' => '0', 'defective_quantity' => '0']]];
-        $inspEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'adj_inspection_evidence', $adjId, withInk: true);
+        $inspEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->inventoryId, 'adj_inspection_evidence', $adjId, withInk: true);
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/inspection", [
             'expected_version' => 2, 'lines' => $inspMat['lines'],
             'evidence' => ['snapshot' => ['target' => ['purpose' => 'adj_inspection_evidence', 'record_id' => $adjId], 'material_version' => 1, 'sha256' => CanonicalJson::sha256($inspMat)], 'bytes' => $inspEv],
@@ -621,13 +698,17 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             ->assertJsonPath('booth_reconciliation_deferred_to_stage4', false)
             ->assertJsonPath('booth_executed_refunds_php', '0.00');
 
+        $financeReader = $this->seedUser('finance-observer@ysp.invalid', ['FINANCE']);
+        $alert = "{$base}/alerts?alert_type=refund_approved_pending_execution";
+        $this->asBrowserOfficer($financeReader)->get($alert)->assertOk()->assertJsonPath('data.0.record_id', $resId);
+
         // Missing proof -> 409 evidence_missing.
         $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions/{$resId}/execute", [
             'expected_version' => 2, 'disbursement_source' => 'booth_cash', 'disbursement_channel' => 'cash',
             'booth_id' => $t2['booth']->id, 'disbursed_at' => $this->utc(now('UTC')),
         ])->assertConflict()->assertJsonPath('error.code', 'evidence_missing');
 
-        $proof = $this->storePngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $resId, withInk: true);
+        $proof = $this->uploadAndPickPngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $resId, withInk: true);
         $refund = [
             'expected_version' => 2, 'disbursement_source' => 'booth_cash', 'disbursement_channel' => 'cash',
             'booth_id' => $t2['booth']->id, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
@@ -657,7 +738,36 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $t2['sale']->update(['total_php' => '500.00']);
         $this->assertSame(0, PaymentRefundAdjustment::where('financial_resolution_id', $resId)->count());
 
+        $oldBlob = EvidenceBlob::findOrFail($proof['attachments'][0]['attachment_id']);
+        $disk = Storage::disk('evidence');
+        $bytes = $disk->get($oldBlob->payload_path);
+        $replacement = $this->sendRawMultipartPaper(
+            "{$base}/evidence/{$proof['evidence_id']}/versions",
+            $this->financeId,
+            (string) Str::uuid(),
+            ['expected_version' => '1', 'reason' => 'Corrected disbursement scan'],
+            [['filename' => 'corrected.png', 'media_type' => 'image/png', 'bytes' => $bytes]],
+        )->assertCreated()->json('data');
+        $candidates = "{$base}/candidates/evidence?purpose=refund_execution_proof&record_id={$resId}";
+        $this->asBrowserOfficer($this->financeId)->get($candidates.'&q='.$proof['version_id'])
+            ->assertOk()->assertJsonCount(0, 'data');
+        $execute()->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $proof = [
+            'evidence_id' => $replacement['evidence_id'],
+            'version_id' => $replacement['version_id'],
+            'attachments' => [['attachment_id' => $replacement['attachments'][0]['attachment_id'], 'sha256' => hash('sha256', $bytes)]],
+        ];
+        $refund['refund_execution_proof'] = $proof;
+        $execute = fn () => $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/financial-resolutions/{$resId}/execute", $refund);
+        $blob = EvidenceBlob::findOrFail($proof['attachments'][0]['attachment_id']);
+        $disk->put($blob->payload_path, 'unusable evidence');
+        $this->asBrowserOfficer($this->financeId)->get($candidates)->assertOk()->assertJsonCount(0, 'data');
+        $execute()->assertConflict()->assertJsonPath('error.code', 'evidence_invalid');
+        $disk->put($blob->payload_path, $bytes);
+
         $exec = $execute()->assertOk()->assertJsonPath('data.status', 'executed');
+        $this->asBrowserOfficer($financeReader)->get($alert)->assertOk()->assertJsonCount(0, 'data');
         $material = FinancialResolution::findOrFail($resId)->refund_json['material'];
         $binding = EvidenceBinding::where('source_type', 'refund_execution_proof')->where('source_id', $resId)->sole();
         $this->assertSame(CanonicalJson::sha256($material), $binding->item_fingerprint);
@@ -708,7 +818,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $base = "/api/v1/chapters/{$this->chapterId}";
         $t1 = $this->seedTrack1Source(qty: '1', unitPricePhp: '50.00', postedAt: now('UTC')->subHours(2));
         $hoodieLot = $this->seedStockroomLot($this->higherVariantId, '2', '60.00');
-        $evClaim = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t1['payment']->id, withInk: true);
+        $evClaim = $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t1['payment']->id, withInk: true);
 
         $adjId = $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs", [
             'adj_kind' => 'claim_unequal_exchange',
@@ -719,7 +829,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         ])->assertCreated()->json('data.id');
         $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 1])->assertOk();
         $inspMat = ['adj_id' => $adjId, 'material_version' => 1, 'lines' => [['source_line_id' => $t1['line_id'], 'resalable_quantity' => '1', 'unsalable_nondefective_quantity' => '0', 'defective_quantity' => '0']]];
-        $inspEv = $this->storePngEvidence($this->chapterId, $this->inventoryId, 'adj_inspection_evidence', $adjId, withInk: true);
+        $inspEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->inventoryId, 'adj_inspection_evidence', $adjId, withInk: true);
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/inspection", [
             'expected_version' => 2, 'lines' => $inspMat['lines'],
             'evidence' => ['snapshot' => ['target' => ['purpose' => 'adj_inspection_evidence', 'record_id' => $adjId], 'material_version' => 1, 'sha256' => CanonicalJson::sha256($inspMat)], 'bytes' => $inspEv],
@@ -796,7 +906,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         ])->assertOk();
         $this->assertSame('prepared', $prep->json('data.replacement_handover.status'));
         $handoverId = $prep->json('data.replacement_handover.id');
-        $signature = $this->storePngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $handoverId, withInk: true);
+        $signature = $this->uploadAndPickPngEvidence($this->chapterId, $this->dispatchId, 'adj_replacement_acknowledgment', $handoverId, withInk: true);
         $ackId = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
             ->postJson("{$base}/adjs/{$adjId}/replacement-handover/acknowledgments", [
                 'expected_version' => $version + 2, 'handover_id' => $handoverId,
@@ -811,22 +921,14 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             ])->assertConflict()->assertJsonPath('error.code', 'additional_payment_unverified');
     }
 
-    public function test_funded_cancellation_obligation_retains_block_across_both_completion_orders(): void
+    #[TestWith([true])]
+    #[TestWith([false])]
+    #[TestWith([true, true], 'untracked open PO')]
+    #[TestWith([true], 'live Reverb money first')]
+    #[TestWith([false], 'live Reverb supplier first')]
+    public function test_funded_cancellation_obligation_retains_block_across_both_completion_orders(bool $moneyFirst, bool $untracked = false): void
     {
         $base = "/api/v1/chapters/{$this->chapterId}";
-        Schema::create('supplier_followups', function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('chapter_id');
-            $table->string('kind', 40);
-            $table->uuid('adj_id')->nullable();
-            $table->uuid('obligation_id')->nullable();
-            $table->uuid('repf_id')->nullable();
-            $table->uuid('po_id')->nullable();
-            $table->string('status', 32);
-            $table->uuid('prepared_by');
-            $table->dateTime('updated_at', 6);
-        });
-
         $t1 = $this->seedTrack1Source(qty: '1', unitPricePhp: '300.00', postedAt: now('UTC')->subHours(2), withUnconsumedCredit: '300.00');
         $itemId = CatalogueVariant::findOrFail($this->variantId)->item_id;
         $repf = Repf::create(['id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'repf_reference' => 'REPF-1', 'status' => 'ordered', 'prepared_by' => $this->inventoryId, 'version' => 1, 'material_version' => 1]);
@@ -836,9 +938,11 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'requested_quantity' => '1', 'remaining_to_order_quantity' => '0',
             'estimated_unit_cost_php' => '200.00', 'estimated_line_total_php' => '200.00', 'net_need_breakdown' => [],
         ] + (Schema::hasColumn('repf_lines', 'so_id') ? ['so_id' => $t1['so']->id] : []));
+        $selectionId = (string) Str::uuid();
+        $repf->update(['supplier_selection_json' => ['selections' => [$selectionId => ['id' => $selectionId]]]]);
         $po = PurchaseOrder::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'repf_id' => $repf->id,
-            'supplier_selection_id' => (string) Str::uuid(), 'po_reference' => 'PO-1', 'status' => 'acknowledged',
+            'supplier_selection_id' => $selectionId, 'po_reference' => 'PO-1', 'status' => 'issued',
             'prepared_by' => $this->inventoryId, 'supplier' => ['name' => 'Vendor'], 'delivery_location' => 'Main',
             'expected_delivery_date' => now('UTC')->addDays(7)->toDateString(),
             'payment_and_delivery_terms' => 'Net 30', 'total_amount_php' => '200.00',
@@ -853,7 +957,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $ob = FinancialResolutionObligation::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'so_id' => $t1['so']->id,
             'kind' => 'funded_so_cancellation', 'amount_php' => '300.00', 'or_ids' => [$t1['payment']->id],
-            'repf_id' => $repf->id, 'po_id' => null, 'status' => 'pending_stage4_resolution',
+            'repf_id' => $repf->id, 'po_id' => $po->id, 'status' => 'pending_stage4_resolution',
             'blocks_so_closure' => true, 'reason' => 'AC-20 funded cancellation', 'created_at' => now('UTC'),
         ]);
         $t1['so']->update(['blocks_so_closure' => true, 'financial_resolution_status' => 'pending_stage4_resolution']);
@@ -873,43 +977,168 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             ->assertOk()->assertJsonPath('data.0.id', $resId);
         $this->asBrowserOfficer($this->financeId)->get("{$base}/financial-resolutions/{$resId}/history")
             ->assertOk()->assertJsonPath('data.0.version', 2)->assertJsonPath('data.1.version', 1);
-        $proof = $this->storePngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $resId, withInk: true);
+        $proof = $this->uploadAndPickPngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $resId, withInk: true);
 
-        $followupId = (string) Str::uuid();
-        DB::table('supplier_followups')->insert([
-            'id' => $followupId, 'chapter_id' => $this->chapterId, 'kind' => 'funded_so_cancellation',
-            'adj_id' => null, 'obligation_id' => $ob->id, 'repf_id' => $repf->id, 'po_id' => $po->id,
-            'status' => 'resolved', 'prepared_by' => $this->headId, 'updated_at' => now('UTC'),
-        ]);
+        $followups = "{$base}/supplier-followups";
+        $followupId = $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson($followups, [
+            'kind' => 'funded_cancellation_commitment', 'adj_id' => null, 'quarantine_lot_id' => null,
+            'obligation_id' => $ob->id, 'repf_id' => $repf->id, 'po_id' => $po->id, 'reason' => 'Confirm cancellation',
+        ])->assertCreated()->json('data.id');
+        $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$followups}/{$followupId}/contact", [
+            'expected_version' => 1, 'status' => 'supplier_contacted', 'notes' => 'Called supplier',
+        ])->assertOk();
+        $supplierProof = $this->uploadAndPickPngEvidence($this->chapterId, $this->headId, 'supplier_followup_evidence', $followupId, withInk: true);
         $this->asBrowserOfficer($this->headId)->get("{$base}/financial-resolutions/{$resId}/related")
             ->assertOk()->assertJsonFragment(['kind' => 'supplier_followup', 'id' => $followupId]);
         $this->asBrowserOfficer($this->financeId)->get("{$base}/financial-resolutions/{$resId}/related")
             ->assertOk()->assertJsonMissing(['kind' => 'supplier_followup', 'id' => $followupId]);
-        $recompute = fn () => DB::transaction(fn () => app(Stage4ClosureRecomputeService::class)->recomputeObligation($ob->fresh()));
-        $recompute();
-        $this->assertTrue((bool) $ob->fresh()->blocks_so_closure);
+        $execute = fn () => $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
+            ->postJson("{$base}/financial-resolutions/{$resId}/execute", [
+                'expected_version' => 2, 'disbursement_source' => 'chapter_treasury', 'disbursement_channel' => 'gcash',
+                'booth_id' => null, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
+            ])->assertOk();
+        $resolve = fn () => $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+            ->postJson("{$followups}/{$followupId}/resolve", [
+                'expected_version' => 2, 'disposition' => 'po_canceled', 'rm_id' => null,
+                'supplier_followup_evidence' => $supplierProof, 'reason' => 'Supplier confirmed cancellation',
+            ])->assertOk();
+        $watchers = $this->liveNotifications ? $this->watchResolutionEvents($base) : [];
+        $repf->update(['status' => 'canceled']);
+        $cancel = $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$base}/purchase-orders/{$po->id}/cancel", [
+            'expected_version' => 1, 'expected_material_version' => 1, 'reason' => 'Supplier accepted cancellation',
+        ]);
+        $cancel->assertOk();
+        if ($untracked) {
+            $open = $po->replicate(['id', 'po_reference', 'review_json']);
+            $open->fill(['status' => 'issued', 'po_reference' => 'PO-UNTRACKED'])->save();
+        }
+        $first = $moneyFirst ? $execute : $resolve;
+        $second = $moneyFirst ? $resolve : $execute;
+        $first();
+        $this->assertTrue($ob->fresh()->blocks_so_closure);
         $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
+        $financialEvent = ['stage4.financial-resolution.changed.v1' => $resId];
+        $supplierEvent = ['stage4.supplier-followup.changed.v1' => $followupId];
+        $secondExecute = function (int $expectedVersion, ?string $actionKey = null) use ($base, $resId, $proof) {
+            return $this->asBrowserOfficer($this->financeId, $actionKey ?? (string) Str::uuid())
+                ->postJson("{$base}/financial-resolutions/{$resId}/execute", [
+                    'expected_version' => $expectedVersion, 'disbursement_source' => 'chapter_treasury', 'disbursement_channel' => 'gcash',
+                    'booth_id' => null, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
+                ]);
+        };
+        $secondResolve = function (int $expectedVersion, ?string $actionKey = null) use ($followups, $followupId, $supplierProof) {
+            return $this->asBrowserOfficer($this->headId, $actionKey ?? (string) Str::uuid())
+                ->postJson("{$followups}/{$followupId}/resolve", [
+                    'expected_version' => $expectedVersion, 'disposition' => 'po_canceled', 'rm_id' => null,
+                    'supplier_followup_evidence' => $supplierProof, 'reason' => 'Supplier confirmed cancellation',
+                ]);
+        };
+        if ($this->liveNotifications) {
+            $this->assertResolutionDelivery($watchers, ($moneyFirst ? $financialEvent : $supplierEvent)
+                + ['stage2.purchase-order.changed.v1' => $po->id]);
+            $watchers['revoked'][0]->dutyGrants()->update(['status' => 'revoked', 'version' => 2]);
+            $watchers['revoked_membership'][0]->memberships()->update(['membership_status' => 'revoked', 'version' => 2]);
+            $watchers['revoked_account'][0]->update(['status' => 'disabled', 'version' => 2]);
+            $staleAttempt = ($moneyFirst ? $secondResolve : $secondExecute)(99, (string) Str::uuid());
+            $staleAttempt->assertConflict()->assertJsonPath('error.code', 'version_conflict');
+            $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+            foreach (['allowed', 'denied'] as $quietRole) {
+                $this->assertQuiet($watchers[$quietRole][1]);
+            }
+            $replayKey = (string) Str::uuid();
+            ($moneyFirst ? $secondResolve : $secondExecute)(2, $replayKey)->assertOk();
+            $replayResponse = ($moneyFirst ? $secondResolve : $secondExecute)(2, $replayKey);
+            $replayResponse->assertOk()->assertHeader('X-Action-Replayed', 'true');
+        } else {
+            $second();
+        }
+        if ($untracked) {
+            $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
+            $this->assertTrue($ob->fresh()->blocks_so_closure);
+            $this->assertTrue($t1['so']->fresh()->blocks_so_closure);
 
-        DB::table('supplier_followups')->where('id', $followupId)->update(['po_id' => null]);
-        $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/financial-resolutions/{$resId}/execute", [
-            'expected_version' => 2, 'disbursement_source' => 'chapter_treasury', 'disbursement_channel' => 'gcash',
-            'booth_id' => null, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
-        ])->assertOk();
-        $this->assertTrue((bool) $ob->fresh()->blocks_so_closure);
-        $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
-
-        DB::table('supplier_followups')->where('id', $followupId)->update(['po_id' => $po->id]);
-        $recompute();
+            return;
+        }
         $this->assertFalse((bool) $ob->fresh()->blocks_so_closure);
         $this->assertSame('resolved', $ob->fresh()->status);
         $this->assertFalse((bool) $t1['so']->fresh()->blocks_so_closure);
+        if ($this->liveNotifications) {
+            $this->assertResolutionDelivery($watchers, ($moneyFirst ? $supplierEvent : $financialEvent)
+                + ['stage3.sales-order.changed.v1' => $t1['so']->id], revoked: true);
+            foreach ($watchers as [, $socket]) {
+                fclose($socket);
+            }
+        }
+    }
+
+    private function watchResolutionEvents(string $base): array
+    {
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+        $watchers = [];
+        foreach ([
+            'allowed' => ['FINANCE', 'CHAPTER_HEAD'],
+            'revoked' => ['FINANCE', 'CHAPTER_HEAD'],
+            'revoked_membership' => ['FINANCE', 'CHAPTER_HEAD'],
+            'revoked_account' => ['FINANCE', 'CHAPTER_HEAD'],
+            'denied' => ['COMMITTEE_REQUESTER'],
+        ] as $name => $duties) {
+            $user = User::findOrFail($this->seedUser("{$name}-live@ysp.invalid", $duties));
+            $user->update(['password_hash' => Hash::make(self::PASSWORD)]);
+            $cookies = $this->signIn($user);
+            [$socket, $socketId] = $this->connect($cookies);
+            $channel = "private-stage1.chapter.{$this->chapterId}.user.{$user->id}";
+            $this->subscribe($socket, "{$base}/notification-subscriptions/authorize", [
+                'socket_id' => $socketId, 'channel_name' => $channel,
+            ], $cookies);
+            $watchers[$name] = [$user, $socket];
+        }
+
+        return $watchers;
+    }
+
+    private function assertResolutionDelivery(array $watchers, array $subjects, bool $revoked = false): void
+    {
+        $pending = DomainNotificationOutbox::where('chapter_id', $this->chapterId)->whereNull('dispatched_at')->get();
+        foreach ($subjects as $name => $id) {
+            $event = $pending->where('event_name', $name)->where('resource_id', $id)->sole();
+            foreach ($watchers as $role => [$user]) {
+                $isRevokedRole = in_array($role, ['revoked', 'revoked_membership', 'revoked_account'], true);
+                $allowed = $role === 'allowed' || ($isRevokedRole && ! $revoked);
+                $this->assertSame($allowed, DB::transaction(fn () => app(NotificationSubjectRead::class)->allows($user, $event)));
+            }
+        }
+
+        $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+        foreach ($watchers as $role => [$user, $socket]) {
+            if ($role === 'denied') {
+                $this->assertQuiet($socket);
+
+                continue;
+            }
+            if (in_array($role, ['revoked', 'revoked_membership', 'revoked_account'], true) && $revoked) {
+                $this->assertFenced($socket);
+
+                continue;
+            }
+            $seen = [];
+            foreach ($pending->filter(fn ($event) => DB::transaction(fn () => app(NotificationSubjectRead::class)->allows($user, $event))) as $_) {
+                $wire = $this->receive($socket);
+                $this->assertNotNull($wire);
+                $notice = json_decode($wire['data'], true, flags: JSON_THROW_ON_ERROR);
+                $seen[$wire['event']] = $notice['resource_id'];
+            }
+            foreach ($subjects as $name => $id) {
+                $this->assertSame($id, $seen[$name] ?? null);
+            }
+            $this->assertQuiet($socket);
+        }
     }
 
     public function test_authority_replay_recovery_atomic_rollback_and_outbox(): void
     {
         $base = "/api/v1/chapters/{$this->chapterId}";
         $t2 = $this->seedTrack2Sale(qty: '1', unitPricePhp: '50.00', soldAt: now('UTC')->subHours(2));
-        $evClaim = $this->storePngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t2['sale']->id, withInk: true);
+        $evClaim = $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t2['sale']->id, withInk: true);
         $actionKey = (string) Str::uuid();
         $body = [
             'adj_kind' => 'claim_even_exchange',
@@ -983,7 +1212,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         ]);
         $this->asBrowserOfficer($this->secondFinanceId, (string) Str::uuid())
             ->postJson("{$base}/financial-resolutions/{$id}/approve", ['expected_version' => 1])->assertOk();
-        $proof = $this->storePngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $id, withInk: true);
+        $proof = $this->uploadAndPickPngEvidence($this->chapterId, $this->financeId, 'refund_execution_proof', $id, withInk: true);
         $execute = fn () => $this->asBrowserOfficer($this->financeId, (string) Str::uuid())
             ->postJson("{$base}/financial-resolutions/{$id}/execute", [
                 'expected_version' => 2, 'disbursement_source' => 'chapter_treasury', 'disbursement_channel' => 'cash',
@@ -1129,6 +1358,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'recipient_name' => 'Buyer 1', 'recipient_relationship' => 'buyer', 'so_material_version' => 1,
             'material_json' => ['lines' => [['so_line_id' => $soLine->id, 'variant_id' => $this->variantId, 'release_quantity' => $qty, 'effective_unit_price_php' => $unitPricePhp]]],
             'snapshot_json' => [], 'acknowledgment_json' => ['evidence_binding' => ['bytes' => ['evidence_id' => $signedDrEvId]]],
+            'acknowledgment_id' => (string) Str::uuid(),
             'line_coverages_json' => [], 'total_merchandise_value_php' => $unitPricePhp,
             'created_by' => $this->dispatchId, 'created_by_json' => ['user_id' => $this->dispatchId, 'display_name' => 'Dispatch'], 'setup_blockers_json' => [],
         ]);
@@ -1255,28 +1485,6 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'entity_type' => 'policy_record', 'entity_id' => $id,
             'details' => ['version' => 1, 'value_sha256' => CanonicalJson::sha256($rules), 'ownership' => $owner === 'FINANCE' ? 'financial' : 'operational', 'subject_id' => null, 'value_schema_reference' => "#/components/schemas/{$schema}", 'approvals' => [['authority' => $owner, 'user_id' => $officer]]],
         ]);
-    }
-
-    private function storePngEvidence(string $chapterId, string $actorId, string $purpose, string $recordId, bool $withInk): array
-    {
-        $img = imagecreatetruecolor(64, 32);
-        if ($withInk) {
-            imageline($img, 4, 18, 50, 8, 0xFFFFFF);
-        }
-        ob_start();
-        imagepng($img);
-        $bytes = (string) ob_get_clean();
-        imagedestroy($img);
-        $sha = hash('sha256', $bytes);
-        $evId = (string) Str::uuid();
-        $verId = (string) Str::uuid();
-        $blobId = (string) Str::uuid();
-        $path = "uploads/{$actorId}/{$blobId}.png";
-        Storage::disk('evidence')->put($path, $bytes);
-        EvidenceRecord::create(['id' => $evId, 'chapter_id' => $chapterId, 'evidence_type' => 'paper', 'purpose' => $purpose, 'record_id' => $recordId, 'technical_state' => 'ready', 'created_by' => $actorId]);
-        EvidenceBlob::create(['id' => $blobId, 'evidence_id' => $evId, 'version_id' => $verId, 'version' => 1, 'position' => 1, 'sha256_hash' => $sha, 'mime_type' => 'image/png', 'file_size' => strlen($bytes), 'payload_path' => $path, 'created_by' => $actorId]);
-
-        return ['evidence_id' => $evId, 'version_id' => $verId, 'attachments' => [['attachment_id' => $blobId, 'sha256' => $sha]]];
     }
 
     protected function createTestResponse($response, $request): TestResponse

@@ -180,19 +180,7 @@ final class SalesFinancePolicyResolver
         ?string $reason,
         CarbonImmutable $at,
     ): void {
-        $so->loadMissing(['preparer', 'reviewer', 'canceler', 'lines', 'soReservations.intervals', 'financialResolutionObligations']);
-
-        SalesOrderVersion::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $so->chapter_id,
-            'so_id' => $so->id,
-            'version' => (int) $so->version,
-            'material_version' => (int) $so->material_version,
-            'action' => $versionAction,
-            'actor_user_id' => $actorId,
-            'snapshot_json' => SalesOrderResource::serialize($so),
-            'recorded_at' => $at,
-        ]);
+        self::recordSoVersion($so, $versionAction, $actorId, $at);
 
         $actorUser = User::find($actorId);
         $seq = ((int) SalesOrderHistory::where('so_id', $so->id)->max('sequence_no')) + 1;
@@ -209,6 +197,23 @@ final class SalesFinancePolicyResolver
             'actor_json' => BuyerResource::actor($actorUser, $actorId),
             'reason' => $reason,
             'so_reference' => $so->so_reference,
+            'recorded_at' => $at,
+        ]);
+    }
+
+    public static function recordSoVersion(SalesOrder $so, string $action, string $actorId, CarbonImmutable $at): void
+    {
+        $so->loadMissing(['preparer', 'reviewer', 'canceler', 'lines', 'soReservations.intervals', 'financialResolutionObligations']);
+
+        SalesOrderVersion::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $so->chapter_id,
+            'so_id' => $so->id,
+            'version' => (int) $so->version,
+            'material_version' => (int) $so->material_version,
+            'action' => $action,
+            'actor_user_id' => $actorId,
+            'snapshot_json' => SalesOrderResource::serialize($so),
             'recorded_at' => $at,
         ]);
     }

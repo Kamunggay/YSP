@@ -17,6 +17,7 @@ use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\FinancialResolutionObligation;
 use App\Models\InventoryLot;
+use App\Models\Payment;
 use App\Models\PolicyRecord;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
@@ -40,6 +41,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Symfony\Component\Yaml\Yaml;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
 
@@ -231,6 +233,109 @@ class Stage3AReservationsAndIsolationTest extends TestCase
         ]);
 
         return $so->fresh(['lines']);
+    }
+
+    public function test_officer_alerts_follow_committed_sales_state(): void
+    {
+        $url = "/api/v1/chapters/{$this->chapterId}/alerts";
+        $order = $this->seedApprovedOrder('5');
+        $second = $this->seedApprovedOrder('5');
+        $order->update(['status' => 'pending_review']);
+        $second->update(['status' => 'pending_review']);
+        DutyGrant::create(['chapter_id' => $this->chapterId, 'user_id' => $this->salesReviewerId, 'duty_code' => 'FINANCE']);
+
+        $urlWithLimit = $url.'?alert_type=so_pending_review&limit=1';
+        $response = $this->asBrowserOfficer($this->salesReviewerId)->get($urlWithLimit)
+            ->assertOk()->assertHeader('Cache-Control', 'no-store')
+            ->assertJsonPath('persisted_ack_supported', false)
+            ->assertJsonPath('data.0.responsible_duty', 'SALES_REVIEWER');
+        $path = base_path('../contracts/stage4/openapi.yaml');
+        if (is_file($path)) {
+            $schemas = Yaml::parseFile($path)['components']['schemas'];
+            $this->assertEqualsCanonicalizing($schemas['OfficerAlertList']['required'], array_keys($response->json()));
+            $this->assertEqualsCanonicalizing($schemas['OfficerAlert']['required'], array_keys($response->json('data.0')));
+        } else {
+            $this->assertNotSame('1', getenv('OPENAPI_REQUIRE_SPEC'), 'Locked Stage 4 OpenAPI is required.');
+        }
+        $cursor = rawurlencode($response->json('page.next_cursor'));
+        $this->get("$urlWithLimit&cursor=$cursor")->assertOk()->assertJsonCount(1, 'data');
+        $this->get("$urlWithLimit&responsible_duty=FINANCE")->assertOk()->assertJsonPath('data.0.responsible_duty', 'FINANCE');
+        $this->get("$urlWithLimit&limit=2")->assertBadRequest()->assertJsonPath('error.code', 'invalid_selector');
+        $this->get("$urlWithLimit&cursor=malformed")->assertBadRequest()->assertJsonPath('error.code', 'invalid_selector');
+
+        $this->travel(5)->minutes();
+        $this->get("$urlWithLimit&cursor=$cursor")->assertConflict()->assertJsonPath('error.code', 'snapshot_stale');
+        $cursor = rawurlencode($this->get($urlWithLimit)->assertOk()->json('page.next_cursor'));
+        $order->update(['status' => 'approved', 'pickup_deadline_at' => now()->subMinute()]);
+        $this->get("$urlWithLimit&cursor=$cursor")->assertConflict()->assertJsonPath('error.code', 'snapshot_stale');
+
+        $line = $order->lines->first();
+        foreach ([
+            ['backorder_pending_cost', 'so_backorder_cost_pending', $this->financeId],
+            ['backorder_cost_review_required', 'so_backorder_cost_exceeded', $this->salesReviewerId],
+            ['backorder_unfunded_lapsed', 'so_backorder_funding_lapsed', $this->salesOfficerId],
+        ] as [$state, $type, $actor]) {
+            $line->update(['demand_state' => $state]);
+            $this->asBrowserOfficer($actor)->get("$url?alert_type=$type")
+                ->assertOk()->assertJsonPath('data.0.record_id', $line->id)
+                ->assertJsonPath('data.0.target_route_hint', "/api/v1/chapters/{$this->chapterId}/sales-orders/{$order->id}");
+            $line->update(['demand_state' => 'unsplit']);
+            $this->get("$url?alert_type=$type")->assertOk()->assertJsonCount(0, 'data');
+        }
+
+        $expiredAt = now()->subMinute();
+        $reservation = [
+            'chapter_id' => $this->chapterId, 'so_id' => $order->id, 'so_line_id' => $line->id,
+            'variant_id' => $line->variant_id, 'unit_id' => $line->unit_id, 'quantity_reserved' => '1',
+        ];
+        $paid = SoStockReservation::create($reservation + ['status' => 'reserved_paid_protected', 'quantity_active' => '1']);
+        SoStockReservation::create($reservation + ['status' => 'payment_hold_reservation_expired', 'quantity_active' => '0', 'expired_at' => $expiredAt]);
+        $outboxCount = DomainNotificationOutbox::count();
+        $this->asBrowserOfficer($this->salesOfficerId)->get("$url?alert_type=so_pickup_overdue")
+            ->assertOk()->assertJsonPath('data.0.record_id', $order->id);
+        $paid->update(['quantity_active' => '0']);
+        $this->get("$url?alert_type=so_pickup_overdue")->assertOk()->assertJsonCount(0, 'data');
+        $expiryUrl = $url.'?alert_type=so_reservation_expired_notify_buyer';
+        $communication = [
+            'chapter_id' => $this->chapterId, 'so_id' => $order->id, 'channel' => 'phone',
+            'purpose' => 'reservation_expiry_notice', 'outcome' => 'no_answer',
+            'officer_user_id' => $this->salesOfficerId, 'officer_json' => '{}',
+            'summary' => 'Called the buyer', 'version' => 1, 'material_version' => 1, 'created_at' => now(),
+        ];
+        DB::table('sales_order_communications')->insert($communication + ['id' => (string) Str::uuid(), 'communicated_at' => $expiredAt->copy()->subSecond()]);
+        $this->get($expiryUrl)->assertOk()->assertJsonPath('data.0.record_id', $order->id);
+        DB::table('sales_order_communications')->insert($communication + ['id' => (string) Str::uuid(), 'communicated_at' => $expiredAt]);
+        $this->get($expiryUrl)->assertOk()->assertJsonCount(0, 'data');
+        SoStockReservation::create($reservation + ['status' => 'payment_hold_reservation_expired', 'quantity_active' => '0', 'expired_at' => now()]);
+        $this->get($expiryUrl)->assertOk()->assertJsonPath('data.0.record_id', $order->id);
+        $this->assertSame($outboxCount, DomainNotificationOutbox::count());
+        DB::enableQueryLog();
+        $this->get($expiryUrl)->assertOk();
+        $writes = collect(DB::getQueryLog())->pluck('query')
+            ->filter(fn ($query) => preg_match('/^\s*(insert|update|delete|replace)\b/i', $query))
+            // Browser authority records request limits in the database cache.
+            ->reject(fn ($query) => preg_match('/\b(?:into|from|update) ["`]cache(?:_locks)?["`]/i', $query));
+        DB::disableQueryLog();
+        $this->assertCount(0, $writes, $writes->implode(PHP_EOL));
+
+        $payment = Payment::create([
+            'chapter_id' => $this->chapterId, 'so_id' => $order->id, 'so_reference' => $order->so_reference,
+            'buyer_snapshot' => [], 'channel' => 'cash', 'payment_account_id' => (string) Str::uuid(),
+            'payment_account_snapshot' => [], 'amount_php' => '100.00', 'buyer_paid_at' => now(),
+            'submitted_by' => $this->salesOfficerId, 'submitted_by_json' => [], 'submitted_at' => now(),
+        ]);
+        $obligation = FinancialResolutionObligation::create([
+            'chapter_id' => $this->chapterId, 'so_id' => $order->id, 'kind' => 'funded_so_cancellation',
+            'amount_php' => '100.00', 'or_ids' => [], 'reason' => 'Cancelled commitment', 'created_at' => now(),
+        ]);
+        $this->asBrowserOfficer($this->financeId)->get("$url?alert_type=so_payment_verification_pending")
+            ->assertOk()->assertJsonPath('data.0.record_id', $payment->id);
+        $this->get("$url?alert_type=so_financial_resolution_pending")
+            ->assertOk()->assertJsonPath('data.0.record_id', $obligation->id);
+        $payment->update(['status' => 'verified']);
+        DB::table('financial_resolution_obligations')->where('id', $obligation->id)->update(['status' => 'resolved']);
+        $this->get("$url?alert_type=so_financial_resolution_pending")->assertOk()->assertJsonCount(0, 'data');
+        $this->get("$url?alert_type=so_payment_verification_pending")->assertOk()->assertJsonCount(0, 'data');
     }
 
     public function test_targeted_reservation_excludes_ineligible_lots_and_updates_stock_views_without_double_subtraction(): void

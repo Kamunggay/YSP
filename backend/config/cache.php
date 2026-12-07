@@ -41,7 +41,8 @@ return [
 
         'database' => [
             'driver' => 'database',
-            'connection' => env('DB_CACHE_CONNECTION'),
+            // Rate-limit locks must commit independently of protected MySQL requests.
+            'connection' => env('DB_CACHE_CONNECTION', env('DB_CONNECTION') === 'mysql' ? 'mysql::write' : null),
             'table' => env('DB_CACHE_TABLE', 'cache'),
             'lock_connection' => env('DB_CACHE_LOCK_CONNECTION'),
             'lock_table' => env('DB_CACHE_LOCK_TABLE'),

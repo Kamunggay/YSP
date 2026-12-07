@@ -303,6 +303,87 @@ class CandidateListsTest extends TestCase
             ->assertJsonPath('error.code', 'duty_denied');
     }
 
+    public function test_stage4_evidence_is_scoped_to_the_current_booth_assignment(): void
+    {
+        Storage::fake('evidence');
+        $chapter = Chapter::create(['code' => 'SYN-EVID-S4', 'name' => 'Evidence Chapter']);
+        $custodian = $this->createOfficer($chapter, ['BOOTH_CUSTODIAN'], 'Assigned Custodian', 'assigned@ysp.invalid');
+        $other = $this->createOfficer($chapter, ['BOOTH_CUSTODIAN'], 'Other Custodian', 'other@ysp.invalid');
+        $finance = $this->createOfficer($chapter, ['FINANCE'], 'Finance Officer', 'finance@ysp.invalid');
+        $inventory = $this->createOfficer($chapter, ['INVENTORY'], 'Inventory Officer', 'inventory@ysp.invalid');
+        $booth = (string) Str::uuid();
+        $checkout = (string) Str::uuid();
+        $cashier = $this->createOfficer($chapter, ['BOOTH_CASHIER'], 'Assigned Cashier', 'assigned-cashier@ysp.invalid');
+        $otherCashier = $this->createOfficer($chapter, ['BOOTH_CASHIER'], 'Other Cashier', 'other-cashier@ysp.invalid');
+        $foreign = Chapter::create(['code' => 'SYN-EVID-FOREIGN', 'name' => 'Foreign evidence chapter']);
+        $cashier->memberships()->create(['id' => (string) Str::uuid(), 'chapter_id' => $foreign->id, 'membership_status' => 'active', 'version' => 1]);
+        $cashier->dutyGrants()->create(['id' => (string) Str::uuid(), 'chapter_id' => $foreign->id, 'duty_code' => 'BOOTH_CASHIER', 'status' => 'active', 'version' => 1]);
+        DB::table('booths')->insert([
+            'id' => $booth, 'chapter_id' => $chapter->id, 'event_id' => (string) Str::uuid(),
+            'name' => 'Assigned booth', 'location_id' => (string) Str::uuid(), 'status' => 'approved',
+            'prepared_by' => $custodian->id, 'custodian_id' => $custodian->id, 'cashier_id' => $cashier->id,
+            'opens_at' => now(), 'closes_at' => now()->addHour(), 'remittance_due_at' => now()->addDay(),
+            'prices_json' => '[]',
+        ]);
+        DB::table('booth_checkouts')->insert([
+            'id' => $checkout, 'chapter_id' => $chapter->id, 'booth_id' => $booth, 'status' => 'prepared',
+            'prepared_by' => $custodian->id, 'custodian_id' => $custodian->id, 'snapshot_json' => '{}',
+            'rf_id' => (string) Str::uuid(), 'reference' => 'CHECKOUT-1', 'material_json' => '{}', 'snapshot_sha256' => hash('sha256', '{}'),
+        ]);
+
+        $root = "/api/v1/chapters/{$chapter->id}";
+        $purpose = 'booth_checkout_acknowledgment';
+        $metadata = ['purpose' => $purpose, 'record_id' => $checkout];
+        $pageUrl = "{$root}/candidates/evidence?purpose={$purpose}&record_id={$checkout}&limit=1";
+        $attachments = [['filename' => 'signed.pdf', 'media_type' => 'application/pdf', 'bytes' => $this->validPaperPdf()]];
+        $upload = $this->sendRawMultipartPaper("{$root}/evidence", $custodian->id, (string) Str::uuid(), $metadata, $attachments)
+            ->assertCreated()->json('data');
+        $evidenceUrl = "{$root}/evidence/{$upload['evidence_id']}";
+        $replacement = $this->sendRawMultipartPaper("{$evidenceUrl}/versions", $custodian->id, (string) Str::uuid(), [
+            'expected_version' => '1', 'reason' => 'Clearer scan',
+        ], $attachments)->assertCreated()->json('data');
+        $this->asBrowserOfficer($custodian->id)->get($evidenceUrl)->assertOk();
+        $attachmentId = $replacement['attachments'][0]['attachment_id'];
+        $this->asBrowserOfficer($inventory->id)
+            ->get("{$evidenceUrl}/versions/{$replacement['version_id']}/attachments/{$attachmentId}/content")
+            ->assertOk()->assertHeader('Cache-Control', 'no-store')->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->asBrowserOfficer($custodian->id)->get($pageUrl)->assertOk()
+            ->assertHeader('Cache-Control', 'no-store')
+            ->assertJsonPath('data.0.version_id', $replacement['version_id']);
+        $this->asBrowserOfficer($other->id)->get($evidenceUrl)->assertNotFound()->assertJsonPath('error.code', 'evidence_not_found');
+        $this->asBrowserOfficer($other->id)->get($pageUrl)->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        $this->sendRawMultipartPaper("{$root}/evidence", $other->id, (string) Str::uuid(), $metadata, $attachments)
+            ->assertNotFound()->assertJsonPath('error.code', 'evidence_not_found');
+
+        $this->sendRawMultipartPaper("{$root}/evidence", $custodian->id, (string) Str::uuid(), $metadata, $attachments)
+            ->assertCreated();
+        $cursor = $this->asBrowserOfficer($custodian->id)->get($pageUrl)->assertOk()->json('page.next_cursor');
+        $this->assertNotNull($cursor);
+        DB::table('booths')->where('id', $booth)->update(['custodian_id' => $other->id, 'cashier_id' => $other->id]);
+        $this->asBrowserOfficer($custodian->id)->get($pageUrl.'&cursor='.urlencode($cursor))
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+
+        DB::table('booths')->where('id', $booth)->update(['cashier_id' => $cashier->id]);
+        $remittanceMetadata = ['purpose' => 'booth_remittance_proof', 'record_id' => $booth];
+        DB::table('booths')->where('id', $booth)->update(['status' => 'trading']);
+        $proof = $this->sendRawMultipartPaper("{$root}/evidence", $finance->id, (string) Str::uuid(), $remittanceMetadata, $attachments)
+            ->assertCreated()->json('data');
+        $picker = '/candidates/evidence?'.http_build_query($remittanceMetadata + ['q' => $proof['version_id']]);
+        $this->asBrowserOfficer($cashier->id)->get($root.$picker)->assertOk()
+            ->assertJsonPath('data.0.version_id', $proof['version_id']);
+        $this->asBrowserOfficer($otherCashier->id)->get($root.$picker)->assertNotFound()
+            ->assertJsonPath('error.code', 'resource_not_found');
+        $this->asBrowserOfficer($cashier->id)->get("/api/v1/chapters/{$foreign->id}".$picker)->assertNotFound()
+            ->assertJsonPath('error.code', 'resource_not_found');
+
+        $missingId = (string) Str::uuid();
+        $this->asBrowserOfficer($finance->id)->get("{$root}/candidates/evidence?purpose=refund_execution_proof&record_id={$missingId}")
+            ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
+        $this->sendRawMultipartPaper("{$root}/evidence", $finance->id, (string) Str::uuid(), [
+            'purpose' => 'refund_execution_proof', 'record_id' => $missingId,
+        ], $attachments)->assertNotFound()->assertJsonPath('error.code', 'evidence_not_found');
+    }
+
     public function test_events_candidates_search_status_pagination_and_exclusions(): void
     {
         $chapter = Chapter::create(['code' => 'SYN-EVT-A', 'name' => 'Event Chapter']);
