@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { actionBlockReason, unwrapMutationData } from '../api/access.ts';
+import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiGetText, apiMutate, buildQuery, newActionKey } from '../api/client.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
@@ -266,10 +266,19 @@ export function OpeningBaselineWorkspace({
   }
 
   const loadAll = useCallback(async () => {
+    const canReadBaseline = isActionPermitted(chapterAccess, 'stock.read');
+    const canReadIpcs = isActionPermitted(chapterAccess, 'ipc.read');
+    const canReadRms = isActionPermitted(chapterAccess, 'opening_rm.read');
     const [baseRes, ipcRes, rmRes] = await Promise.all([
-      apiGet<unknown>(`/api/v1/chapters/${chapterId}/opening-baseline`),
-      apiGet<OpeningRecord[]>(`/api/v1/chapters/${chapterId}/ipcs?limit=25`),
-      apiGet<OpeningRecord[]>(`/api/v1/chapters/${chapterId}/opening-rms?limit=25`),
+      canReadBaseline
+        ? apiGet<unknown>(`/api/v1/chapters/${chapterId}/opening-baseline`)
+        : Promise.resolve({ data: null }),
+      canReadIpcs
+        ? apiGet<OpeningRecord[]>(`/api/v1/chapters/${chapterId}/ipcs?limit=25`)
+        : Promise.resolve({ data: [] as OpeningRecord[] }),
+      canReadRms
+        ? apiGet<OpeningRecord[]>(`/api/v1/chapters/${chapterId}/opening-rms?limit=25`)
+        : Promise.resolve({ data: [] as OpeningRecord[] }),
     ]);
     setBaseline(baseRes.data);
     setIpcs(ipcRes.data);
@@ -280,7 +289,7 @@ export function OpeningBaselineWorkspace({
     if (!selectedRmId && rmRes.data[0]?.id) {
       setSelectedRmId(rmRes.data[0].id);
     }
-  }, [chapterId, selectedIpcId, selectedRmId]);
+  }, [chapterAccess, chapterId, selectedIpcId, selectedRmId]);
 
   useEffect(() => {
     let active = true;
@@ -302,6 +311,9 @@ export function OpeningBaselineWorkspace({
   }, [loadAll, refreshSignal]);
 
   useEffect(() => {
+    if (!isActionPermitted(chapterAccess, 'catalogue.read')) {
+      return undefined;
+    }
     let active = true;
     void (async () => {
       try {
@@ -324,7 +336,7 @@ export function OpeningBaselineWorkspace({
     return () => {
       active = false;
     };
-  }, [chapterId, refreshSignal]);
+  }, [chapterAccess, chapterId, refreshSignal]);
 
   function updateIpcLine(idx: number, patch: Partial<IpcLineInput>) {
     setIpcLines((prev) =>
@@ -1572,6 +1584,13 @@ export function OpeningBaselineWorkspace({
               <h2 className="p03-section-title">
                 Quick Read &amp; Print Controls
               </h2>
+              {(() => {
+                const ipcReadReason = actionBlockReason(chapterAccess, 'ipc.read');
+                const ipcHistoryReason = actionBlockReason(chapterAccess, 'ipc.read', 'history.read');
+                const rmReadReason = actionBlockReason(chapterAccess, 'opening_rm.read');
+                const rmHistoryReason = actionBlockReason(chapterAccess, 'opening_rm.read', 'history.read');
+                const stockHistoryReason = actionBlockReason(chapterAccess, 'stock.read', 'history.read');
+                return (
               <div className="form-stack">
                 <div className="form-group">
                   <span className="form-label">Inventory Count Form ({ipcs.length})</span>
@@ -1583,7 +1602,8 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('ipc', 'detail');
                         setViewTab('status');
                       }}
-                      disabled={!selectedIpcId}
+                      disabled={!selectedIpcId || ipcReadReason !== null}
+                      title={ipcReadReason ?? undefined}
                     >
                       Details
                     </button>
@@ -1594,7 +1614,8 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('ipc', 'history');
                         setViewTab('status');
                       }}
-                      disabled={!selectedIpcId}
+                      disabled={!selectedIpcId || ipcHistoryReason !== null}
+                      title={ipcHistoryReason ?? undefined}
                     >
                       History
                     </button>
@@ -1605,7 +1626,8 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('ipc', 'related');
                         setViewTab('status');
                       }}
-                      disabled={!selectedIpcId}
+                      disabled={!selectedIpcId || ipcHistoryReason !== null}
+                      title={ipcHistoryReason ?? undefined}
                     >
                       Related
                     </button>
@@ -1616,7 +1638,8 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('ipc', 'version');
                         setViewTab('status');
                       }}
-                      disabled={!selectedIpcId}
+                      disabled={!selectedIpcId || ipcHistoryReason !== null}
+                      title={ipcHistoryReason ?? undefined}
                     >
                       Revision #{exactRev}
                     </button>
@@ -1627,7 +1650,8 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('ipc', 'print');
                         setViewTab('status');
                       }}
-                      disabled={!selectedIpcId}
+                      disabled={!selectedIpcId || ipcReadReason !== null}
+                      title={ipcReadReason ?? undefined}
                     >
                       Print Preview
                     </button>
@@ -1644,7 +1668,8 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('rm', 'detail');
                         setViewTab('status');
                       }}
-                      disabled={!selectedRmId}
+                      disabled={!selectedRmId || rmReadReason !== null}
+                      title={rmReadReason ?? undefined}
                     >
                       Details
                     </button>
@@ -1655,7 +1680,8 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('rm', 'history');
                         setViewTab('status');
                       }}
-                      disabled={!selectedRmId}
+                      disabled={!selectedRmId || rmHistoryReason !== null}
+                      title={rmHistoryReason ?? undefined}
                     >
                       History
                     </button>
@@ -1666,7 +1692,8 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('rm', 'movements');
                         setViewTab('status');
                       }}
-                      disabled={!selectedRmId}
+                      disabled={!selectedRmId || stockHistoryReason !== null}
+                      title={stockHistoryReason ?? undefined}
                     >
                       Movements
                     </button>
@@ -1677,7 +1704,8 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('rm', 'findings');
                         setViewTab('status');
                       }}
-                      disabled={!selectedRmId}
+                      disabled={!selectedRmId || stockHistoryReason !== null}
+                      title={stockHistoryReason ?? undefined}
                     >
                       Findings
                     </button>
@@ -1688,13 +1716,16 @@ export function OpeningBaselineWorkspace({
                         void loadOpeningRead('rm', 'print');
                         setViewTab('status');
                       }}
-                      disabled={!selectedRmId}
+                      disabled={!selectedRmId || rmReadReason !== null}
+                      title={rmReadReason ?? undefined}
                     >
                       Print Preview
                     </button>
                   </div>
                 </div>
               </div>
+                );
+              })()}
             </section>
           </div>
         )}

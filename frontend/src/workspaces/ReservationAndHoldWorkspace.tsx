@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useState } from 'react';
-import { actionBlockReason, unwrapMutationData } from '../api/access.ts';
+import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiMutate, buildQuery, ContractApiError, newActionKey } from '../api/client.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { readAuthorizedPages } from '../api/pagination.ts';
@@ -232,6 +232,10 @@ export function ReservationAndHoldWorkspace({
   const [replayed, setReplayed] = useState(false);
 
   const loadHolds = useCallback(async (current = capture()) => {
+    if (!isActionPermitted(chapterAccess, 'stock.read')) {
+      setHolds([]);
+      return;
+    }
     try {
       const res = await apiGet<StockHoldRecord[]>(`/api/v1/chapters/${chapterId}/stock-holds?limit=25`);
       if (!current()) return;
@@ -244,7 +248,7 @@ export function ReservationAndHoldWorkspace({
     } catch (failure) {
       if (current()) setError(failure);
     }
-  }, [chapterId, holdId, capture]);
+  }, [chapterAccess, chapterId, holdId, capture]);
 
   useEffect(() => {
     let active = true;
@@ -918,7 +922,8 @@ export function ReservationAndHoldWorkspace({
                   <button
                     type="button"
                     className="btn-batcave-secondary"
-                    disabled={!holdId.trim()}
+                    disabled={!holdId.trim() || actionBlockReason(chapterAccess, 'history.read', 'stock.read') !== null}
+                    title={actionBlockReason(chapterAccess, 'history.read', 'stock.read') ?? undefined}
                     onClick={() => {
                       void inspectSubresource(`/api/v1/chapters/${chapterId}/stock-holds/${holdId.trim()}/history?limit=25`);
                       setViewTab('status');

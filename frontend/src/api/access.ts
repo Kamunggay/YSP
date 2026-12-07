@@ -1,4 +1,4 @@
-import type { ChapterAccessSnapshot, ChapterActionAccess } from './types.ts';
+import type { ChapterAccessSnapshot, ChapterActionAccess, ChapterContext } from './types.ts';
 
 export function getActionAccess(access: ChapterAccessSnapshot | null, action: string): ChapterActionAccess | null {
   if (!access) {
@@ -13,7 +13,6 @@ const ACTION_LABELS: Record<string, string> = {
   'history.read': 'Viewing change history',
   'evidence.prepare': 'Uploading signed documents',
   'evidence.read': 'Viewing signed documents',
-  'opening.read': 'Viewing opening inventory counts',
   'ipc.read': 'Viewing opening inventory counts',
   'ipc.draft': 'Preparing an opening inventory count',
   'ipc.count': 'Recording opening physical count quantities',
@@ -21,14 +20,7 @@ const ACTION_LABELS: Record<string, string> = {
   'opening_rm.read': 'Viewing opening receipt memos',
   'opening_rm.prepare': 'Preparing an opening receipt & inspection',
   'opening_rm.post': 'Posting opening stock balances',
-  'opening_result.read': 'Viewing opening inventory status',
   'opening.result.read': 'Viewing opening inventory status',
-  'opening_action.read': 'Viewing opening inventory status',
-  'opening.prepare': 'Preparing an opening inventory count',
-  'opening.submit': 'Submitting an opening inventory count',
-  'opening.authorize': 'Authorizing an opening inventory count',
-  'opening.inspect': 'Inspecting an opening inventory receipt',
-  'opening.post': 'Posting opening stock balances',
   'stock.read': 'Viewing stock levels',
   'rf.read': 'Viewing requisitions',
   'rf.draft': 'Saving draft requisitions',
@@ -231,44 +223,154 @@ export function formatSettingKey(key: string): string {
     .replace(/\bdr\b/gi, 'customer delivery receipt');
 }
 
-export function actionBlockReason(access: ChapterAccessSnapshot | null, ...actions: string[]): string | null {
-  if (!access) {
+const SUPPLIER_FOLLOWUP_WRITE_ACTIONS = new Set([
+  'supplier_followups.manage',
+  'supplier_followups.resolve',
+]);
+const SUPPLIER_FOLLOWUP_WRITE_DUTIES = ['PURCHASING', 'BUDGET_APPROVER', 'CHAPTER_HEAD'] as const;
+
+export interface AccessEvaluationOptions {
+  expectedChapterId?: string | null;
+  context?: ChapterContext | null;
+}
+
+function formatEntryBlockMessage(action: string, entry: ChapterActionAccess): string {
+  const label = formatActionName(action);
+  if (entry.state === 'setup_blocked') {
+    const detail = entry.blockers
+      .map((b) =>
+        b.message
+          ? formatSettingKey(b.message)
+          : b.setting_key
+            ? formatSettingKey(b.setting_key)
+            : b.code
+              ? formatSettingKey(b.code)
+              : 'chapter setup incomplete',
+      )
+      .filter(Boolean)
+      .join('; ');
+    return `${label} is unavailable until chapter setup is complete${detail ? ` (${detail})` : ''}`;
+  }
+  const duties =
+    entry.required_duties.length > 0
+      ? ` — requires the ${entry.required_duties.map(formatDutyName).join(' or ')} role`
+      : '';
+  return `${label} is restricted${duties}`;
+}
+
+/**
+ * Evaluate whether one action is permitted in the active chapter (fail-closed by default).
+ * Returns null when permitted, or a concise human-readable reason when blocked.
+ */
+export function evaluateSingleActionBlockReason(
+  access: ChapterAccessSnapshot | null,
+  action: string,
+  options?: AccessEvaluationOptions,
+): string | null {
+  if (!access || (options?.expectedChapterId && access.chapter_id !== options.expectedChapterId)) {
+    return 'Verifying chapter permissions...';
+  }
+
+  // Frontend-only derivation for Stage 4 supplier follow-up write gates:
+  // ChapterAuthority enforces these via EVIDENCE_TARGET_ACTION_DUTIES rather than /access actions[].
+  if (SUPPLIER_FOLLOWUP_WRITE_ACTIONS.has(action)) {
+    const ctx = options?.context;
+    const duties = ctx && ctx.membership.chapter.id === access.chapter_id ? ctx.membership.duties : [];
+    const hasWriteDuty = duties.some((duty) =>
+      (SUPPLIER_FOLLOWUP_WRITE_DUTIES as readonly string[]).includes(duty),
+    );
+    if (hasWriteDuty) {
+      return null;
+    }
+    return `${formatActionName(action)} is restricted — requires the ${SUPPLIER_FOLLOWUP_WRITE_DUTIES.map(formatDutyName).join(' or ')} role`;
+  }
+
+  const entry = getActionAccess(access, action);
+  if (!entry) {
+    return `${formatActionName(action)} is not permitted in this chapter`;
+  }
+  if (entry.state === 'allowed' || entry.state === 'context_required') {
     return null;
+  }
+  return formatEntryBlockMessage(action, entry);
+}
+
+export function actionBlockReasonWithContext(
+  access: ChapterAccessSnapshot | null,
+  context: ChapterContext | null,
+  ...actions: string[]
+): string | null {
+  if (!access) {
+    return 'Verifying chapter permissions...';
   }
   const messages: string[] = [];
   for (const action of actions) {
-    const entry = getActionAccess(access, action);
-    if (!entry || entry.state === 'allowed' || entry.state === 'context_required') {
-      continue;
-    }
-    const label = formatActionName(action);
-    if (entry.state === 'setup_blocked') {
-      const detail = entry.blockers
-        .map((b) =>
-          b.message
-            ? formatSettingKey(b.message)
-            : b.setting_key
-              ? formatSettingKey(b.setting_key)
-              : b.code
-                ? formatSettingKey(b.code)
-                : 'chapter setup incomplete',
-        )
-        .filter(Boolean)
-        .join('; ');
-      messages.push(`${label} is unavailable until chapter setup is complete${detail ? ` (${detail})` : ''}`);
-    } else {
-      const duties =
-        entry.required_duties.length > 0
-          ? ` — requires the ${entry.required_duties.map(formatDutyName).join(' or ')} role`
-          : '';
-      messages.push(`${label} is restricted${duties}`);
+    const reason = evaluateSingleActionBlockReason(access, action, { context });
+    if (reason) {
+      messages.push(reason);
     }
   }
   return messages.length > 0 ? messages.join(' | ') : null;
 }
 
+export function isActionPermittedWithContext(
+  access: ChapterAccessSnapshot | null,
+  context: ChapterContext | null,
+  ...actions: string[]
+): boolean {
+  return actionBlockReasonWithContext(access, context, ...actions) === null;
+}
+
+export function actionBlockReason(access: ChapterAccessSnapshot | null, ...actions: string[]): string | null {
+  return actionBlockReasonWithContext(access, null, ...actions);
+}
+
 export function isActionPermitted(access: ChapterAccessSnapshot | null, ...actions: string[]): boolean {
   return actionBlockReason(access, ...actions) === null;
+}
+
+/**
+ * Succeeds (returns null) if ANY of the alternative actions is permitted; otherwise returns block reasons.
+ */
+export function eitherActionBlockReason(access: ChapterAccessSnapshot | null, ...actions: string[]): string | null {
+  if (!access) {
+    return 'Verifying chapter permissions...';
+  }
+  const reasons: string[] = [];
+  for (const action of actions) {
+    const reason = evaluateSingleActionBlockReason(access, action);
+    if (reason === null) {
+      return null;
+    }
+    reasons.push(reason);
+  }
+  return reasons[0] ?? 'Action is not permitted in this chapter';
+}
+
+export type WorkflowEntryAccess = 'loading' | 'allowed' | 'denied';
+
+/**
+ * Layer 1 / Layer 2 workflow entry check: allows access if the officer holds a duty for at least one
+ * entry action (including setup_blocked so policy gaps remain inspectable inside the workspace).
+ */
+export function hasWorkflowEntryAccess(
+  access: ChapterAccessSnapshot | null,
+  entryActions: readonly string[],
+  expectedChapterId?: string | null,
+): WorkflowEntryAccess {
+  if (!access || (expectedChapterId && access.chapter_id !== expectedChapterId)) {
+    return 'loading';
+  }
+  if (entryActions.length === 0) {
+    return 'allowed';
+  }
+  for (const action of entryActions) {
+    const entry = getActionAccess(access, action);
+    if (entry && (entry.state === 'allowed' || entry.state === 'context_required' || entry.state === 'setup_blocked')) {
+      return 'allowed';
+    }
+  }
+  return 'denied';
 }
 
 export function unwrapMutationData<T extends Record<string, unknown>>(

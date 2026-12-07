@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { actionBlockReason, isActionPermitted } from '../api/access.ts';
+import {
+  actionBlockReason,
+  actionBlockReasonWithContext,
+  eitherActionBlockReason,
+  isActionPermitted,
+  isActionPermittedWithContext,
+} from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { formatManilaTime, newActionKey } from '../api/client.ts';
 import {
   listAllStage2Pages,
@@ -118,7 +125,7 @@ import type {
   SupplierFollowupHistoryEntry,
   SupplierFollowupKind,
 } from '../api/stage4Types.ts';
-import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
+import type { ChapterAccessSnapshot, ChapterContext, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
@@ -165,6 +172,7 @@ interface BoothCloseoutAdjWorkspaceProps {
   evidenceSignal?: number;
   realtimeStatus?: RealtimeStatus;
   chapterAccess: ChapterAccessSnapshot | null;
+  chapterContext?: ChapterContext | null;
   initialSection?: 'closeout' | 'adj' | 'finance' | 'supplier';
   initialBoothId?: string | null;
   initialAdjId?: string | null;
@@ -200,6 +208,7 @@ export function BoothCloseoutAdjWorkspace({
   evidenceSignal = 0,
   realtimeStatus = 'connected',
   chapterAccess,
+  chapterContext = null,
   initialSection = 'closeout',
   initialBoothId = null,
   initialAdjId = null,
@@ -215,11 +224,11 @@ export function BoothCloseoutAdjWorkspace({
   const canManageRemit = isActionPermitted(chapterAccess, 'booth_remittances.manage');
   const canVerifyRemitIndep = isActionPermitted(chapterAccess, 'booth_remittances.independent_verify');
   const canRecordRemit = canManageRemit || canVerifyRemitIndep;
-  const remitBlockReason = canRecordRemit
-    ? undefined
-    : (actionBlockReason(chapterAccess, 'booth_remittances.manage') ??
-        actionBlockReason(chapterAccess, 'booth_remittances.independent_verify') ??
-        undefined);
+  const remitBlockReason = eitherActionBlockReason(
+    chapterAccess,
+    'booth_remittances.manage',
+    'booth_remittances.independent_verify',
+  ) ?? undefined;
   const canManageAdj = isActionPermitted(chapterAccess, 'adjs.manage');
   const canInspectAdj = isActionPermitted(chapterAccess, 'adjs.inspect');
   const canRecountAdj = isActionPermitted(chapterAccess, 'adjs.recount');
@@ -230,8 +239,8 @@ export function BoothCloseoutAdjWorkspace({
   const canManageFin = isActionPermitted(chapterAccess, 'financial_resolutions.manage');
   const canApproveFin = isActionPermitted(chapterAccess, 'financial_resolutions.approve');
   const canExecuteFin = isActionPermitted(chapterAccess, 'financial_resolutions.execute');
-  const canManageSup = isActionPermitted(chapterAccess, 'supplier_followups.manage');
-  const canResolveSup = isActionPermitted(chapterAccess, 'supplier_followups.resolve');
+  const canManageSup = isActionPermittedWithContext(chapterAccess, chapterContext, 'supplier_followups.manage');
+  const canResolveSup = isActionPermittedWithContext(chapterAccess, chapterContext, 'supplier_followups.resolve');
 
   const candidates = useStage2Candidates(chapterId, refreshSignal, chapterAccess);
   const [section, setSection] = useState<'closeout' | 'adj' | 'finance' | 'supplier'>(initialSection);
@@ -462,10 +471,10 @@ export function BoothCloseoutAdjWorkspace({
         isActionPermitted(chapterAccess, 'stock.read')
           ? listStage4StockLots(chapterId).catch(() => [] as Stage4StockLotSummary[])
           : Promise.resolve([] as Stage4StockLotSummary[]),
-        isActionPermitted(chapterAccess, 'ipc.read') || isActionPermitted(chapterAccess, 'opening.read')
+        isActionPermitted(chapterAccess, 'ipc.read')
           ? listStage4Ipcs(chapterId).catch(() => [] as Stage4IpcSummary[])
           : Promise.resolve([] as Stage4IpcSummary[]),
-        isActionPermitted(chapterAccess, 'opening_rm.read') || isActionPermitted(chapterAccess, 'opening.read')
+        isActionPermitted(chapterAccess, 'opening_rm.read')
           ? listStage4OpeningRms(chapterId).catch(() => [] as Stage4OpeningRmSummary[])
           : Promise.resolve([] as Stage4OpeningRmSummary[]),
         isActionPermitted(chapterAccess, 'reports.control.read')
@@ -1006,11 +1015,15 @@ export function BoothCloseoutAdjWorkspace({
       return;
     }
     if (target.kind === 'tab') {
-      onNavigateTab?.(target.tab, {
-        boothId: selectedBoothId,
-        posSection: target.posSection,
-        boothSection: target.boothSection,
-      });
+      if (canEnterWorkflowTab(chapterAccess, target.tab, chapterId) === 'allowed') {
+        onNavigateTab?.(target.tab, {
+          boothId: selectedBoothId,
+          posSection: target.posSection,
+          boothSection: target.boothSection,
+        });
+      } else {
+        setError(new Error('You do not have permission in this chapter to open that blocker workflow.'));
+      }
       return;
     }
     setSection('closeout');
@@ -1043,7 +1056,7 @@ export function BoothCloseoutAdjWorkspace({
             subtitle="S-17 / S-18 / S-19 — Independent closing counts, usable booth returns, float & cash/GCash reconciliation, Track 1 & 2 ADJs with GOV-06 fallback, separate refund approval vs execution, and supplier commitments."
             onBack={onBackToDashboard}
           />
-          {onNavigateTab && (
+          {onNavigateTab && canEnterWorkflowTab(chapterAccess, 'stage4_alerts_reports', chapterId) === 'allowed' && (
             <button
               type="button"
               className="btn-batcave-secondary p02-compact-btn p03-shrink-btn"
@@ -4046,7 +4059,7 @@ export function BoothCloseoutAdjWorkspace({
                       ? !supAdjId.trim() || !supLotId.trim()
                       : !supObligationId.trim() || (!supPoId.trim() && !supRepfId.trim()))
                   }
-                  title={actionBlockReason(chapterAccess, 'supplier_followups.manage') ?? writeHoldReason ?? undefined}
+                  title={actionBlockReasonWithContext(chapterAccess, chapterContext, 'supplier_followups.manage') ?? writeHoldReason ?? undefined}
                   onClick={() =>
                     void executeStage4Op(
                       (key) =>
@@ -4117,7 +4130,7 @@ export function BoothCloseoutAdjWorkspace({
                       type="button"
                       className="btn-batcave-secondary p02-compact-btn"
                       disabled={busy || writeHeld || !canManageSup || !supContactNotes.trim()}
-                      title={actionBlockReason(chapterAccess, 'supplier_followups.manage') ?? writeHoldReason ?? undefined}
+                      title={actionBlockReasonWithContext(chapterAccess, chapterContext, 'supplier_followups.manage') ?? writeHoldReason ?? undefined}
                       onClick={() =>
                         void executeStage4Op(
                           (key) =>
@@ -4186,7 +4199,7 @@ export function BoothCloseoutAdjWorkspace({
                       type="button"
                       className="btn-batcave-primary"
                       disabled={busy || writeHeld || !canResolveSup || !supEvidence || !supResolveReason.trim()}
-                      title={actionBlockReason(chapterAccess, 'supplier_followups.resolve') ?? writeHoldReason ?? undefined}
+                      title={actionBlockReasonWithContext(chapterAccess, chapterContext, 'supplier_followups.resolve') ?? writeHoldReason ?? undefined}
                       onClick={() =>
                         void executeStage4Op(
                           (key) =>

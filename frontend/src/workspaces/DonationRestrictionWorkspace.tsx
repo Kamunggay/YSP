@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { ContractApiError, formatManilaTime, newActionKey } from '../api/client.ts';
 import {
   acknowledgeDonation,
@@ -533,7 +534,8 @@ export function DonationRestrictionWorkspace({
           </div>
           {selectedDa &&
             (selectedDa.status === 'acknowledged' ||
-              selectedDa.status === 'partially_received') && (
+              selectedDa.status === 'partially_received') &&
+            canEnterWorkflowTab(chapterAccess, 'receiving_discrepancies', chapterId) === 'allowed' && (
               <button
                 type="button"
                 className="btn-batcave-primary p02-compact-btn"
@@ -688,6 +690,7 @@ export function DonationRestrictionWorkspace({
                     type="button"
                     className="btn-batcave-secondary p02-compact-btn"
                     disabled={!canDraft || busy}
+                    title={actionBlockReason(chapterAccess, 'da.draft') ?? undefined}
                     onClick={() => {
                       setEditingDaId(selectedDa.da_id);
                       setDonorName(selectedDa.donor_name);
@@ -713,6 +716,7 @@ export function DonationRestrictionWorkspace({
                       type="button"
                       className="btn-batcave-primary p02-compact-btn"
                       disabled={!canSubmit || busy}
+                      title={actionBlockReason(chapterAccess, 'da.submit') ?? undefined}
                       onClick={() =>
                         void runDaAction(
                           'submitDonation',
@@ -733,6 +737,7 @@ export function DonationRestrictionWorkspace({
                       type="button"
                       className="btn-batcave-primary p02-compact-btn"
                       disabled={!canDraft || busy}
+                      title={actionBlockReason(chapterAccess, 'da.draft') ?? undefined}
                       onClick={() =>
                         void runDaAction(
                           'reviseDonation',
@@ -756,6 +761,7 @@ export function DonationRestrictionWorkspace({
                     type="button"
                     className="btn-batcave-secondary p02-compact-btn"
                     disabled={!canAck || busy || !reasonInput.trim()}
+                    title={actionBlockReason(chapterAccess, 'da.acknowledge') ?? undefined}
                     onClick={() =>
                       void runDaAction(
                         'returnDonation',
@@ -775,6 +781,7 @@ export function DonationRestrictionWorkspace({
                     type="button"
                     className="btn-batcave-secondary p02-compact-btn"
                     disabled={!canAck || busy || !reasonInput.trim()}
+                    title={actionBlockReason(chapterAccess, 'da.acknowledge') ?? undefined}
                     onClick={() =>
                       void runDaAction(
                         'declineDonation',
@@ -798,6 +805,7 @@ export function DonationRestrictionWorkspace({
                   type="button"
                   className="btn-batcave-secondary p02-compact-btn"
                   disabled={!canAck || busy || !reasonInput.trim()}
+                  title={actionBlockReason(chapterAccess, 'da.acknowledge') ?? undefined}
                   onClick={() =>
                     void runDaAction(
                       'closeShortDonation',
@@ -822,6 +830,7 @@ export function DonationRestrictionWorkspace({
                     type="button"
                     className="btn-batcave-secondary p02-compact-btn"
                     disabled={!canCancel || busy || !reasonInput.trim()}
+                    title={actionBlockReason(chapterAccess, 'da.cancel') ?? undefined}
                     onClick={() =>
                       void runDaAction(
                         'cancelDonation',
@@ -874,6 +883,7 @@ export function DonationRestrictionWorkspace({
                     type="button"
                     className="btn-batcave-primary p02-compact-btn"
                     disabled={!canAck || busy || !ackEvidence || !ackConfirmed}
+                    title={actionBlockReason(chapterAccess, 'da.acknowledge') ?? undefined}
                     onClick={() =>
                       void runDaAction(
                         'acknowledgeDonation',
@@ -1078,6 +1088,7 @@ export function DonationRestrictionWorkspace({
                       !resEvidence ||
                       !resConfirmed
                     }
+                    title={actionBlockReason(chapterAccess, 'da.restriction_resolve') ?? undefined}
                     onClick={() =>
                       void runDaAction(
                         'resolveDonationRestriction',
@@ -1430,7 +1441,12 @@ export function DonationRestrictionWorkspace({
             >
               + Add Donation Line
             </button>
-            <button type="submit" className="btn-batcave-primary" disabled={!canDraft || busy}>
+            <button
+              type="submit"
+              className="btn-batcave-primary"
+              disabled={!canDraft || busy}
+              title={actionBlockReason(chapterAccess, 'da.draft') ?? undefined}
+            >
               {editingDaId ? 'Replace Draft DA' : 'Create Draft DA'}
             </button>
           </div>
@@ -1464,9 +1480,15 @@ export function DonationRestrictionWorkspace({
           onLoadVersion={(v) => readDonationVersion(chapterId, selectedDa.da_id, v)}
           onLoadPrintHtml={() => printDonation(chapterId, selectedDa.da_id)}
           onOpenRelated={(kind) => {
-            if (kind === 'receiving_report' || kind === 'receiving_discrepancy') {
+            if (
+              (kind === 'receiving_report' || kind === 'receiving_discrepancy') &&
+              canEnterWorkflowTab(chapterAccess, 'receiving_discrepancies', chapterId) === 'allowed'
+            ) {
               onNavigateTab('receiving_discrepancies');
-            } else if (kind === 'stock_lot') {
+            } else if (
+              kind === 'stock_lot' &&
+              canEnterWorkflowTab(chapterAccess, 'stock', chapterId) === 'allowed'
+            ) {
               onNavigateTab('stock');
             }
           }}

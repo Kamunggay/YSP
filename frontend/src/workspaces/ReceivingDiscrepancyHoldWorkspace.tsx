@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { formatManilaTime } from '../api/client.ts';
 import {
   cancelReceivingReport,
@@ -884,6 +885,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                       type="button"
                       className="btn-batcave-secondary p02-compact-btn"
                       disabled={!canPrepareRm || busy}
+                      title={actionBlockReason(chapterAccess, 'receiving.draft') ?? undefined}
                       onClick={() => {
                         setEditingRmId(selectedRm.id);
                         setReplaceInvalidateConfirmed(false);
@@ -920,6 +922,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                       type="button"
                       className="btn-batcave-secondary p02-compact-btn"
                       disabled={!canCancelRm || busy || !cancelReason.trim()}
+                      title={actionBlockReason(chapterAccess, 'receiving.cancel') ?? undefined}
                       onClick={() =>
                         void runReceivingAction(
                           'cancelReceivingReport',
@@ -964,6 +967,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                       type="button"
                       className="btn-batcave-primary p02-compact-btn"
                       disabled={!canInspectRm || busy || !inspectionNotes.trim()}
+                      title={actionBlockReason(chapterAccess, 'receiving.inspect') ?? undefined}
                       onClick={() =>
                         void runReceivingAction(
                           'inspectReceivingReport',
@@ -1013,6 +1017,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
                         disabled={!canMatchRm || busy || !matchEvidence || !selectedRm.snapshot?.sha256}
+                        title={actionBlockReason(chapterAccess, 'receiving.match_evidence') ?? undefined}
                         onClick={() =>
                           void runReceivingAction(
                             'matchReceivingReportEvidence',
@@ -1044,6 +1049,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                       type="button"
                       className="btn-batcave-primary"
                       disabled={!canPostRm || busy || !selectedRm.evidence_acknowledgment}
+                      title={actionBlockReason(chapterAccess, 'receiving.post') ?? undefined}
                       onClick={() =>
                         void runReceivingAction(
                           'postReceivingReport',
@@ -1389,6 +1395,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                 type="submit"
                 className="btn-batcave-primary"
                 disabled={!canPrepareRm || busy || !sourceId || !locationId || lines.length === 0}
+                title={actionBlockReason(chapterAccess, 'receiving.draft') ?? undefined}
               >
                 {editingRmId ? 'Replace Draft RM' : 'Create Draft Receiving Report'}
               </button>
@@ -1425,9 +1432,22 @@ export function ReceivingDiscrepancyHoldWorkspace({
               onLoadVersion={(v) => readReceivingReportVersion(chapterId, selectedRm.id, v)}
               onLoadPrintHtml={() => printReceivingReport(chapterId, selectedRm.id)}
               onOpenRelated={(kind) => {
-                if (kind === 'purchase_order') onNavigateTab('quotations_po');
-                else if (kind === 'donation') onNavigateTab('donations_restrictions');
-                else if (kind === 'stock_lot') onNavigateTab('stock');
+                if (
+                  kind === 'purchase_order' &&
+                  canEnterWorkflowTab(chapterAccess, 'quotations_po', chapterId) === 'allowed'
+                ) {
+                  onNavigateTab('quotations_po');
+                } else if (
+                  kind === 'donation' &&
+                  canEnterWorkflowTab(chapterAccess, 'donations_restrictions', chapterId) === 'allowed'
+                ) {
+                  onNavigateTab('donations_restrictions');
+                } else if (
+                  kind === 'stock_lot' &&
+                  canEnterWorkflowTab(chapterAccess, 'stock', chapterId) === 'allowed'
+                ) {
+                  onNavigateTab('stock');
+                }
               }}
               recoveryOperations={[
                 { value: 'createReceivingReport', label: 'Create RM Draft' },
@@ -1540,6 +1560,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                               type="button"
                               className="btn-batcave-secondary p02-compact-btn"
                               disabled={!canManageDisc || busy || !supplierContact.trim()}
+                              title={actionBlockReason(chapterAccess, 'discrepancy.manage') ?? undefined}
                               onClick={() =>
                                 void runReceivingAction(
                                   'notifySupplierOfReceivingDiscrepancy',
@@ -1582,6 +1603,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                             type="button"
                             className="btn-batcave-secondary p02-compact-btn"
                             disabled={!canResolveDisc || busy || !reviewNotes.trim()}
+                            title={actionBlockReason(chapterAccess, 'discrepancy.resolve') ?? undefined}
                             onClick={() =>
                               void runReceivingAction(
                                 'resolveReceivingDiscrepancy',
@@ -1678,6 +1700,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                         !discEvidence ||
                         (resolutionKind === 'supplier_replacement_received' && !replacementRmId)
                       }
+                      title={actionBlockReason(chapterAccess, 'discrepancy.resolve') ?? undefined}
                       onClick={() =>
                         void runReceivingAction(
                           'resolveReceivingDiscrepancy',
@@ -1822,6 +1845,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
                         disabled={!canManageHold || busy || !linkSourceId || !linkNotes.trim()}
+                        title={actionBlockReason(chapterAccess, 'receiving.hold_manage') ?? undefined}
                         onClick={() =>
                           void runReceivingAction(
                             'linkReceivingHoldSource',
@@ -1880,6 +1904,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                           !rejectRecipient.trim() ||
                           !rejectEvidence
                         }
+                        title={actionBlockReason(chapterAccess, 'receiving.hold_manage') ?? undefined}
                         onClick={() =>
                           void runReceivingAction(
                             'rejectReturnReceivingHold',
@@ -2036,6 +2061,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                   !holdReason.trim() ||
                   !holdItemDesc.trim()
                 }
+                title={actionBlockReason(chapterAccess, 'receiving.hold_manage') ?? undefined}
                 onClick={() => {
                   const items: ReceivingHoldItemInput[] = [
                     {

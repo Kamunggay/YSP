@@ -3,6 +3,7 @@ import {
   actionBlockReason,
   isActionPermitted,
 } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { formatManilaTime } from '../api/client.ts';
 import {
   currentManilaIsoDate,
@@ -717,17 +718,19 @@ export function SalesCustomerReleaseReportWorkspace({
                   emptyMessage="No sales orders found."
                 />
               </div>
-              {selectedSo && onNavigateTab && (
-                <div className="s2-btn-row">
-                  <button
-                    type="button"
-                    className="btn-batcave-secondary p02-compact-btn"
-                    onClick={() => onNavigateTab('sales_finance_clocks', { soId: selectedSo.id })}
-                  >
-                    ← Back to Credit &amp; ORs
-                  </button>
-                </div>
-              )}
+              {selectedSo &&
+                onNavigateTab &&
+                canEnterWorkflowTab(chapterAccess, 'sales_finance_clocks', chapterId) === 'allowed' && (
+                  <div className="s2-btn-row">
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      onClick={() => onNavigateTab('sales_finance_clocks', { soId: selectedSo.id })}
+                    >
+                      ← Back to Credit &amp; ORs
+                    </button>
+                  </div>
+                )}
             </div>
 
             {selectedRelease?.status === 'invalidated' && (
@@ -1140,6 +1143,7 @@ export function SalesCustomerReleaseReportWorkspace({
                     type="button"
                     className="btn-batcave-secondary"
                     disabled={busy || Boolean(recBlock) || !toNullableTrimmed(recReason)}
+                    title={recBlock ?? undefined}
                     onClick={() => {
                       if (!toNullableTrimmed(recReason)) return;
                       setBusy(true);
@@ -1190,6 +1194,7 @@ export function SalesCustomerReleaseReportWorkspace({
                       type="button"
                       className="btn-batcave-danger"
                       disabled={busy || Boolean(cancelBlock) || !toNullableTrimmed(cancelReason)}
+                      title={cancelBlock ?? undefined}
                       onClick={() => {
                         if (!toNullableTrimmed(cancelReason)) return;
                         setBusy(true);
@@ -1341,6 +1346,7 @@ export function SalesCustomerReleaseReportWorkspace({
                 type="button"
                 className="btn-batcave-primary p02-compact-btn"
                 disabled={busy || !canReadFinanceReport}
+                title={actionBlockReason(chapterAccess, 'reports.finance.read') ?? undefined}
                 onClick={() => void handleRunFinanceReport()}
               >
                 Run Finance Report
@@ -1349,6 +1355,7 @@ export function SalesCustomerReleaseReportWorkspace({
                 type="button"
                 className="btn-batcave-secondary p02-compact-btn"
                 disabled={busy || !canReadFinanceReport}
+                title={actionBlockReason(chapterAccess, 'reports.finance.read') ?? undefined}
                 onClick={() => {
                   const filters = {
                     date_from: repDateFrom,

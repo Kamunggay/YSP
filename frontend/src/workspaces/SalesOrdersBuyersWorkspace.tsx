@@ -3,6 +3,7 @@ import {
   actionBlockReason,
   isActionPermitted,
 } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { formatManilaTime } from '../api/client.ts';
 import {
   localDateTimeToUtcInstant,
@@ -1747,26 +1748,32 @@ export function SalesOrdersBuyersWorkspace({
                     {selectedSo.material_version}) · Price Binding: {selectedSo.price_policy_status}
                   </p>
                 </div>
-                {onNavigateTab && (
-                  <div className="s2-btn-row">
-                    <button
-                      type="button"
-                      className="btn-batcave-secondary p02-compact-btn"
-                      onClick={() => onNavigateTab('sales_finance_clocks', { soId: selectedSo.id })}
-                    >
-                      Open SI, Payments &amp; Clocks →
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-batcave-secondary p02-compact-btn"
-                      onClick={() =>
-                        onNavigateTab('sales_customer_releases', { soId: selectedSo.id })
-                      }
-                    >
-                      Open Customer DRs →
-                    </button>
-                  </div>
-                )}
+                {onNavigateTab &&
+                  (canEnterWorkflowTab(chapterAccess, 'sales_finance_clocks', chapterId) === 'allowed' ||
+                    canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed') && (
+                    <div className="s2-btn-row">
+                      {canEnterWorkflowTab(chapterAccess, 'sales_finance_clocks', chapterId) === 'allowed' && (
+                        <button
+                          type="button"
+                          className="btn-batcave-secondary p02-compact-btn"
+                          onClick={() => onNavigateTab('sales_finance_clocks', { soId: selectedSo.id })}
+                        >
+                          Open SI, Payments &amp; Clocks →
+                        </button>
+                      )}
+                      {canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed' && (
+                        <button
+                          type="button"
+                          className="btn-batcave-secondary p02-compact-btn"
+                          onClick={() =>
+                            onNavigateTab('sales_customer_releases', { soId: selectedSo.id })
+                          }
+                        >
+                          Open Customer DRs →
+                        </button>
+                      )}
+                    </div>
+                  )}
               </div>
 
               <ObligationsPanel
@@ -2256,15 +2263,19 @@ export function SalesOrdersBuyersWorkspace({
                 onLoadPrintHtml={() => printSalesOrder(chapterId, selectedSo.id)}
                 onOpenRelated={(kind, id) => {
                   if (
-                    kind === 'sales_invoice' ||
-                    kind === 'payment' ||
-                    kind === 'official_receipt'
+                    (kind === 'sales_invoice' ||
+                      kind === 'payment' ||
+                      kind === 'official_receipt') &&
+                    canEnterWorkflowTab(chapterAccess, 'sales_finance_clocks', chapterId) === 'allowed'
                   ) {
                     onNavigateTab?.('sales_finance_clocks', {
                       soId: selectedSo.id,
                       paymentId: kind === 'payment' ? id : undefined,
                     });
-                  } else if (kind === 'customer_release') {
+                  } else if (
+                    kind === 'customer_release' &&
+                    canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed'
+                  ) {
                     onNavigateTab?.('sales_customer_releases', { soId: selectedSo.id });
                   }
                 }}

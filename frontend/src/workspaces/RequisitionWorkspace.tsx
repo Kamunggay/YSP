@@ -176,6 +176,7 @@ export function RequisitionWorkspace({
   useEffect(() => {
     let active = true;
     void (async () => {
+    if (isActionPermitted(chapterAccess, 'catalogue.read')) {
       try {
         const [varRes, unitRes] = await Promise.all([
           apiGet<CatalogueVariantOption[]>(`/api/v1/chapters/${chapterId}/catalogue/variants?state=all&limit=100`),
@@ -188,6 +189,7 @@ export function RequisitionWorkspace({
       } catch {
         // user may have rf.draft without catalogue.read; manual UUID entry remains available
       }
+    }
       if (isActionPermitted(chapterAccess, 'booths.read')) {
         try {
           const [rfEligibleBooths, allChapterBooths] = await Promise.all([
@@ -202,17 +204,19 @@ export function RequisitionWorkspace({
           // ignore if booths policy blocked
         }
       }
-      try {
-        const [evRows, unitRows] = await Promise.all([
-          listAllStage4Events(chapterId).catch(() => [] as ChapterEventCandidate[]),
-          listStage4RequestingUnits(chapterId).catch(() => [] as Stage4RequestingUnitCandidate[]),
-        ]);
-        if (active) {
-          setEvents(evRows);
-          setRequestingUnits(unitRows);
+      if (isActionPermitted(chapterAccess, 'candidates.read')) {
+        try {
+          const [evRows, unitRows] = await Promise.all([
+            listAllStage4Events(chapterId).catch(() => [] as ChapterEventCandidate[]),
+            listStage4RequestingUnits(chapterId).catch(() => [] as Stage4RequestingUnitCandidate[]),
+          ]);
+          if (active) {
+            setEvents(evRows);
+            setRequestingUnits(unitRows);
+          }
+        } catch {
+          // fallback when candidates.read is unpermitted
         }
-      } catch {
-        // fallback when candidates.read is unpermitted
       }
     })();
     return () => {

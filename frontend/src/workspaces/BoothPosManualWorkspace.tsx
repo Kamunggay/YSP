@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason, isActionPermitted } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { formatManilaTime, newActionKey } from '../api/client.ts';
 import {
   localDateTimeToUtcInstant,
@@ -689,26 +690,32 @@ export function BoothPosManualWorkspace({
             subtitle="S-15 / S-16 — Sell eligible booth custody with exact variant scale precision, verified cash/official GCash, Track 1 handoff for out-of-stock requests, and manual OR entry."
             onBack={onBackToDashboard}
           />
-          {onNavigateTab && (
-            <div className="s2-btn-row">
-              <button
-                type="button"
-                className="btn-batcave-secondary p02-compact-btn"
-                onClick={() => onNavigateTab('sales_buyers_orders', { soHandoff: buildTrack1HandoffPayload() })}
-              >
-                Route Out-of-Stock / Custom to Track 1 SO →
-              </button>
-              {selectedBoothId && (
-                <button
-                  type="button"
-                  className="btn-batcave-primary p02-compact-btn"
-                  onClick={() => onNavigateTab('booth_closeout_adj', { boothId: selectedBoothId })}
-                >
-                  Booth Close-out →
-                </button>
-              )}
-            </div>
-          )}
+          {onNavigateTab &&
+            (canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' ||
+              (selectedBoothId &&
+                canEnterWorkflowTab(chapterAccess, 'booth_closeout_adj', chapterId) === 'allowed')) && (
+              <div className="s2-btn-row">
+                {canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' && (
+                  <button
+                    type="button"
+                    className="btn-batcave-secondary p02-compact-btn"
+                    onClick={() => onNavigateTab('sales_buyers_orders', { soHandoff: buildTrack1HandoffPayload() })}
+                  >
+                    Route Out-of-Stock / Custom to Track 1 SO →
+                  </button>
+                )}
+                {selectedBoothId &&
+                  canEnterWorkflowTab(chapterAccess, 'booth_closeout_adj', chapterId) === 'allowed' && (
+                    <button
+                      type="button"
+                      className="btn-batcave-primary p02-compact-btn"
+                      onClick={() => onNavigateTab('booth_closeout_adj', { boothId: selectedBoothId })}
+                    >
+                      Booth Close-out →
+                    </button>
+                  )}
+              </div>
+            )}
         </div>
 
         <OperationBanner
@@ -720,8 +727,9 @@ export function BoothPosManualWorkspace({
 
         <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} onResync={onResyncRealtime} />
 
-        {onNavigateTab && (
-          <div className="s2-panel p03-two-col">
+        {onNavigateTab &&
+          canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' && (
+            <div className="s2-panel p03-two-col">
             <SearchableRecordPicker
               id="booth-pos-track1-handoff-variant"
               label="Out-of-Stock / Custom Item for Track 1 SO Handoff (optional)"
@@ -739,8 +747,8 @@ export function BoothPosManualWorkspace({
                 onChange={(e) => setHandoffQty(e.target.value)}
               />
             </label>
-          </div>
-        )}
+            </div>
+          )}
 
         {pendingSaleAttempt?.state === 'uncertain' && (
           <div className="s2-inline-alert is-warning" role="alert">
@@ -753,8 +761,26 @@ export function BoothPosManualWorkspace({
                 <button
                   type="button"
                   className="btn-batcave-primary p02-compact-btn"
-                  disabled={busy || writeHeld}
-                  title={writeHoldReason ?? undefined}
+                  disabled={
+                    busy ||
+                    writeHeld ||
+                    !isActionPermitted(
+                      chapterAccess,
+                      pendingSaleAttempt.operationName === 'recordBoothLiveSale'
+                        ? 'booth_sales.record'
+                        : 'booth_manual_or.record_sale',
+                    )
+                  }
+                  title={
+                    actionBlockReason(
+                      chapterAccess,
+                      pendingSaleAttempt.operationName === 'recordBoothLiveSale'
+                        ? 'booth_sales.record'
+                        : 'booth_manual_or.record_sale',
+                    ) ??
+                    writeHoldReason ??
+                    undefined
+                  }
                   onClick={() => {
                     if (pendingSaleAttempt.operationName === 'recordBoothLiveSale') {
                       void handleSubmitLiveSale(undefined, pendingSaleAttempt.actionKey);
@@ -871,15 +897,16 @@ export function BoothPosManualWorkspace({
                 {eligibleStock.length === 0 ? (
                   <div className="s2-inline-alert is-info">
                     No eligible booth stock available for this booth.{' '}
-                    {onNavigateTab && (
-                      <button
-                        type="button"
-                        className="btn-batcave-secondary p02-compact-btn"
-                        onClick={() => onNavigateTab('sales_buyers_orders', { soHandoff: buildTrack1HandoffPayload() })}
-                      >
-                        Create Track 1 Sales Order Instead
-                      </button>
-                    )}
+                    {onNavigateTab &&
+                      canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' && (
+                        <button
+                          type="button"
+                          className="btn-batcave-secondary p02-compact-btn"
+                          onClick={() => onNavigateTab('sales_buyers_orders', { soHandoff: buildTrack1HandoffPayload() })}
+                        >
+                          Create Track 1 Sales Order Instead
+                        </button>
+                      )}
                   </div>
                 ) : (
                   <div className="p03-history-list">
@@ -973,7 +1000,7 @@ export function BoothPosManualWorkspace({
                     pendingSaleAttempt?.state === 'uncertain' ||
                     (payChannel === 'gcash' && (!gcashAccountId || !gcashRef.trim()))
                   }
-                  title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_sales.record') ?? undefined}
+                  title={actionBlockReason(chapterAccess, 'booth_sales.record') ?? writeHoldReason ?? undefined}
                 >
                   Confirm Payment &amp; Issue Live Booth OR (₱{cartValidation.totalPhp})
                 </button>
@@ -1039,7 +1066,7 @@ export function BoothPosManualWorkspace({
                       !Number.isInteger(Number.parseInt(bookEnd, 10)) ||
                       Number.parseInt(bookEnd, 10) < Number.parseInt(bookStart, 10)
                     }
-                    title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.allocate') ?? undefined}
+                    title={actionBlockReason(chapterAccess, 'booth_manual_or.allocate') ?? writeHoldReason ?? undefined}
                     onClick={() => {
                       if (writeHeld) {
                         setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
@@ -1208,7 +1235,7 @@ export function BoothPosManualWorkspace({
                         pendingSaleAttempt?.state === 'uncertain' ||
                         (payChannel === 'gcash' && (!gcashAccountId || !gcashRef.trim()))
                       }
-                      title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.record_sale') ?? undefined}
+                      title={actionBlockReason(chapterAccess, 'booth_manual_or.record_sale') ?? writeHoldReason ?? undefined}
                     >
                       Post Delayed Manual Sale (No Second Electronic OR · ₱{cartValidation.totalPhp})
                     </button>
@@ -1258,7 +1285,7 @@ export function BoothPosManualWorkspace({
                             !voidReason.trim() ||
                             !Number.isInteger(Number.parseInt(voidOrNumber, 10))
                           }
-                          title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.manage') ?? undefined}
+                          title={actionBlockReason(chapterAccess, 'booth_manual_or.manage') ?? writeHoldReason ?? undefined}
                           onClick={() => {
                             if (writeHeld) {
                               setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
@@ -1335,7 +1362,7 @@ export function BoothPosManualWorkspace({
                             !canReconcileBook ||
                             (!tailAllUsed && !Number.isInteger(Number.parseInt(firstUnusedNumber, 10)))
                           }
-                          title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? undefined}
+                          title={actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? writeHoldReason ?? undefined}
                           onClick={() => {
                             if (writeHeld) {
                               setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
@@ -1424,7 +1451,7 @@ export function BoothPosManualWorkspace({
                             !missingReason.trim() ||
                             !Number.isInteger(Number.parseInt(missingOrNumber, 10))
                           }
-                          title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? undefined}
+                          title={actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? writeHoldReason ?? undefined}
                           onClick={() => {
                             if (writeHeld) {
                               setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));

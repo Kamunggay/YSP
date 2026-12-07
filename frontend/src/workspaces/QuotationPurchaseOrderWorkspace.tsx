@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { ContractApiError, formatManilaTime } from '../api/client.ts';
 import {
   approvePurchaseOrder,
@@ -903,6 +904,7 @@ export function QuotationPurchaseOrderWorkspace({
                               type="button"
                               className="btn-batcave-secondary p02-compact-btn"
                               disabled={!canQuote || q.is_selected || busy}
+                              title={actionBlockReason(chapterAccess, 'quotation.manage') ?? undefined}
                               onClick={() => {
                                 setEditingQuoteId(q.id);
                                 setSupplierName(q.supplier.supplier_name);
@@ -930,6 +932,7 @@ export function QuotationPurchaseOrderWorkspace({
                               type="button"
                               className="btn-batcave-secondary p02-compact-btn"
                               disabled={!canQuote || q.is_selected || busy}
+                              title={actionBlockReason(chapterAccess, 'quotation.manage') ?? undefined}
                               onClick={() =>
                                 void runPoMutation(
                                   'deleteRepfQuotation',
@@ -1013,6 +1016,7 @@ export function QuotationPurchaseOrderWorkspace({
                   type="button"
                   className="btn-batcave-primary p02-compact-btn"
                   disabled={!canSelectSupplier || busy || !selectionQuoteId || !selectionRationale.trim()}
+                  title={actionBlockReason(chapterAccess, 'quotation.select') ?? undefined}
                   onClick={() => void handleRecordSelection()}
                 >
                   Record Supplier Selection
@@ -1186,6 +1190,7 @@ export function QuotationPurchaseOrderWorkspace({
                   type="submit"
                   className="btn-batcave-primary"
                   disabled={!canQuote || busy || !activeRepf}
+                  title={actionBlockReason(chapterAccess, 'quotation.manage') ?? undefined}
                 >
                   {editingQuoteId ? 'Update Quotation' : 'Save Quotation'}
                 </button>
@@ -1207,7 +1212,8 @@ export function QuotationPurchaseOrderWorkspace({
               </div>
               {selectedPo &&
                 (selectedPo.status === 'issued' ||
-                  selectedPo.status === 'partially_received') && (
+                  selectedPo.status === 'partially_received') &&
+                canEnterWorkflowTab(chapterAccess, 'receiving_discrepancies', chapterId) === 'allowed' && (
                   <button
                     type="button"
                     className="btn-batcave-primary p02-compact-btn"
@@ -1345,6 +1351,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
                         disabled={!canPreparePo || busy}
+                        title={actionBlockReason(chapterAccess, 'po.draft') ?? undefined}
                         onClick={() => {
                           setEditingPoId(selectedPo.id);
                           setDeliveryLocation(selectedPo.delivery_location);
@@ -1372,6 +1379,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
                         disabled={!canSubmitPo || busy}
+                        title={actionBlockReason(chapterAccess, 'po.submit') ?? undefined}
                         onClick={() =>
                           void runPoMutation(
                             'submitPurchaseOrder',
@@ -1395,6 +1403,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
                         disabled={!canApprovePo || busy}
+                        title={actionBlockReason(chapterAccess, 'po.approve') ?? undefined}
                         onClick={() =>
                           void runPoMutation(
                             'approvePurchaseOrder',
@@ -1414,6 +1423,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
                         disabled={!canApprovePo || busy || !poActionReason.trim()}
+                        title={actionBlockReason(chapterAccess, 'po.approve') ?? undefined}
                         onClick={() =>
                           void runPoMutation(
                             'returnPurchaseOrder',
@@ -1433,6 +1443,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
                         disabled={!canApprovePo || busy || !poActionReason.trim()}
+                        title={actionBlockReason(chapterAccess, 'po.approve') ?? undefined}
                         onClick={() =>
                           void runPoMutation(
                             'rejectPurchaseOrder',
@@ -1458,6 +1469,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
                         disabled={!canCloseShortPo || busy || !poActionReason.trim()}
+                        title={actionBlockReason(chapterAccess, 'po.close_short') ?? undefined}
                         onClick={() =>
                           void runPoMutation(
                             'closeShortPurchaseOrder',
@@ -1477,6 +1489,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
                         disabled={!canCancelPo || busy || !poActionReason.trim()}
+                        title={actionBlockReason(chapterAccess, 'po.cancel') ?? undefined}
                         onClick={() =>
                           void runPoMutation(
                             'cancelPurchaseOrder',
@@ -1551,6 +1564,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
                         disabled={!canAckPo || busy}
+                        title={actionBlockReason(chapterAccess, 'po.acknowledge') ?? undefined}
                         onClick={() =>
                           void runPoMutation(
                             'recordPurchaseOrderAcknowledgment',
@@ -1587,6 +1601,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-primary p02-compact-btn"
                         disabled={!canApproveAmend || busy}
+                        title={actionBlockReason(chapterAccess, 'po.amend_approve') ?? undefined}
                         onClick={() =>
                           void runPoMutation(
                             'approvePurchaseOrderAmendment',
@@ -1733,6 +1748,7 @@ export function QuotationPurchaseOrderWorkspace({
                   type="submit"
                   className="btn-batcave-primary"
                   disabled={!canPreparePo || busy || poLines.length === 0}
+                  title={actionBlockReason(chapterAccess, 'po.draft') ?? undefined}
                 >
                   {editingPoId ? 'Replace Draft PO' : 'Create Draft PO'}
                 </button>
@@ -1750,6 +1766,7 @@ export function QuotationPurchaseOrderWorkspace({
                         type="button"
                         className="btn-batcave-secondary p02-compact-btn"
                         disabled={!canAmendPo || busy || !amendReason.trim()}
+                        title={actionBlockReason(chapterAccess, 'po.amend_propose') ?? undefined}
                         onClick={() =>
                           void runPoMutation(
                             'proposePurchaseOrderAmendment',
@@ -1827,9 +1844,15 @@ export function QuotationPurchaseOrderWorkspace({
               onLoadVersion={(v) => readPurchaseOrderVersion(chapterId, selectedPo.id, v)}
               onLoadPrintHtml={() => printPurchaseOrder(chapterId, selectedPo.id)}
               onOpenRelated={(kind, id) => {
-                if (kind === 'repf') {
+                if (
+                  kind === 'repf' &&
+                  canEnterWorkflowTab(chapterAccess, 'replenishment_repf', chapterId) === 'allowed'
+                ) {
                   onNavigateTab('replenishment_repf', { repfId: id });
-                } else if (kind === 'receiving_report' || kind === 'receiving_discrepancy') {
+                } else if (
+                  (kind === 'receiving_report' || kind === 'receiving_discrepancy') &&
+                  canEnterWorkflowTab(chapterAccess, 'receiving_discrepancies', chapterId) === 'allowed'
+                ) {
                   onNavigateTab('receiving_discrepancies');
                 }
               }}

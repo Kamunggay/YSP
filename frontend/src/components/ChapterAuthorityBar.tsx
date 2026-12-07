@@ -16,7 +16,7 @@ interface ChapterAuthorityBarProps {
   onRefreshAccess: () => void;
 }
 
-function humanizeActionState(state: string): string {
+function humanizeActionState(state: string, hasSelectedChapter: boolean): string {
   switch (state) {
     case 'allowed':
       return 'Ready';
@@ -25,7 +25,7 @@ function humanizeActionState(state: string): string {
     case 'duty_denied':
       return 'Role Restricted';
     case 'context_required':
-      return 'Select a Chapter';
+      return hasSelectedChapter ? 'Permitted (record-scoped)' : 'Select a Chapter';
     default:
       return state;
   }
@@ -44,7 +44,7 @@ export function ChapterAuthorityBar({
 }: ChapterAuthorityBarProps) {
   const [showPermissions, setShowPermissions] = useState(true);
   const currentMembership = context?.membership ?? memberships.find((m) => m.chapter.id === selectedChapterId) ?? null;
-  const blockedActions = (access?.actions ?? []).filter((a) => a.state !== 'allowed');
+  const setupBlockedActions = (access?.actions ?? []).filter((a) => a.state === 'setup_blocked');
 
   return (
     <section className="p04-line-card form-stack" aria-label="Chapter roles and permissions">
@@ -131,16 +131,18 @@ export function ChapterAuthorityBar({
         </div>
       </div>
 
-      {blockedActions.length > 0 && (
+      {setupBlockedActions.length > 0 && (
         <div className="callout-banner is-warning">
           <span className="callout-dot dot-warning" aria-hidden="true" />
           <div>
-            <strong>{blockedActions.length} action{blockedActions.length === 1 ? '' : 's'} currently restricted:</strong>{' '}
-            {blockedActions
+            <strong>
+              {setupBlockedActions.length} action{setupBlockedActions.length === 1 ? '' : 's'} currently paused by chapter setup:
+            </strong>{' '}
+            {setupBlockedActions
               .slice(0, 4)
               .map((a) => formatActionName(a.action))
               .join(', ')}
-            {blockedActions.length > 4 ? ` and ${blockedActions.length - 4} more.` : '.'}
+            {setupBlockedActions.length > 4 ? ` and ${setupBlockedActions.length - 4} more.` : '.'}
           </div>
         </div>
       )}
@@ -163,14 +165,14 @@ export function ChapterAuthorityBar({
                   <td>
                     <span
                       className={`s02-status-tag ${
-                        item.state === 'allowed'
+                        item.state === 'allowed' || (item.state === 'context_required' && Boolean(selectedChapterId))
                           ? 'is-ready'
                           : item.state === 'setup_blocked'
                             ? 'is-overdue'
                             : 'is-uncertain'
                       }`}
                     >
-                      {humanizeActionState(item.state)}
+                      {humanizeActionState(item.state, Boolean(selectedChapterId))}
                     </span>
                   </td>
                   <td>

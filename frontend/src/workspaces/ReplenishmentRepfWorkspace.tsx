@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { ContractApiError, formatManilaTime } from '../api/client.ts';
 import {
   cancelRepf,
@@ -744,6 +745,7 @@ export function ReplenishmentRepfWorkspace({
                           type="button"
                           className="btn-batcave-primary p02-compact-btn"
                           disabled={!canDraft}
+                          title={actionBlockReason(chapterAccess, 'repf.draft') ?? undefined}
                           onClick={() => handleSeedFromNeed(need)}
                         >
                           Draft RepF
@@ -832,7 +834,8 @@ export function ReplenishmentRepfWorkspace({
             </p>
           </div>
           {selectedRepf &&
-            (selectedRepf.status === 'approved' || selectedRepf.status === 'partially_ordered') && (
+            (selectedRepf.status === 'approved' || selectedRepf.status === 'partially_ordered') &&
+            canEnterWorkflowTab(chapterAccess, 'quotations_po', chapterId) === 'allowed' && (
               <button
                 type="button"
                 className="btn-batcave-primary p02-compact-btn"
@@ -1007,6 +1010,7 @@ export function ReplenishmentRepfWorkspace({
                     type="button"
                     className="btn-batcave-secondary p02-compact-btn"
                     disabled={!canDraft || busy}
+                    title={actionBlockReason(chapterAccess, 'repf.draft') ?? undefined}
                     onClick={() => handleLoadSelectedForEdit(selectedRepf)}
                   >
                     Load into Editor
@@ -1016,6 +1020,7 @@ export function ReplenishmentRepfWorkspace({
                       type="button"
                       className="btn-batcave-primary p02-compact-btn"
                       disabled={!canSubmit || busy}
+                      title={actionBlockReason(chapterAccess, 'repf.submit') ?? undefined}
                       onClick={() =>
                         void runLifecycleAction(
                           'submitRepf',
@@ -1036,6 +1041,7 @@ export function ReplenishmentRepfWorkspace({
                       type="button"
                       className="btn-batcave-primary p02-compact-btn"
                       disabled={!canDraft || busy}
+                      title={actionBlockReason(chapterAccess, 'repf.draft') ?? undefined}
                       onClick={() =>
                         void runLifecycleAction(
                           'reviseRepf',
@@ -1060,6 +1066,7 @@ export function ReplenishmentRepfWorkspace({
                   type="button"
                   className="btn-batcave-primary p02-compact-btn"
                   disabled={!canReview || busy || !transitionReason.trim()}
+                  title={actionBlockReason(chapterAccess, 'repf.budget_review') ?? undefined}
                   onClick={() =>
                     void runLifecycleAction(
                       'resumeRepfReview',
@@ -1084,6 +1091,7 @@ export function ReplenishmentRepfWorkspace({
                     type="button"
                     className="btn-batcave-secondary p02-compact-btn"
                     disabled={!canCancel || busy || !transitionReason.trim()}
+                    title={actionBlockReason(chapterAccess, 'repf.cancel') ?? undefined}
                     onClick={() =>
                       void runLifecycleAction(
                         'cancelRepf',
@@ -1143,6 +1151,7 @@ export function ReplenishmentRepfWorkspace({
                         busy ||
                         (budgetDecision !== 'approve' && !transitionReason.trim())
                       }
+                      title={actionBlockReason(chapterAccess, 'repf.budget_review') ?? undefined}
                       onClick={() =>
                         void runLifecycleAction(
                           'reviewRepfBudget',
@@ -1547,6 +1556,7 @@ export function ReplenishmentRepfWorkspace({
               type="submit"
               className="btn-batcave-primary"
               disabled={!canDraft || busy}
+              title={actionBlockReason(chapterAccess, 'repf.draft') ?? undefined}
             >
               {busy ? 'Saving...' : editingRepfId ? 'Replace Draft RepF' : 'Save New Draft RepF'}
             </button>
@@ -1583,7 +1593,10 @@ export function ReplenishmentRepfWorkspace({
           onLoadVersion={(ver) => readRepfVersion(chapterId, selectedRepf.id, ver)}
           onLoadPrintHtml={() => printRepf(chapterId, selectedRepf.id)}
           onOpenRelated={(kind) => {
-            if (kind === 'quotation' || kind === 'purchase_order') {
+            if (
+              (kind === 'quotation' || kind === 'purchase_order') &&
+              canEnterWorkflowTab(chapterAccess, 'quotations_po', chapterId) === 'allowed'
+            ) {
               onNavigateTab('quotations_po', { repfId: selectedRepf.id });
             }
           }}

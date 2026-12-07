@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { actionBlockReason, formatActionName, formatDutyName, formatSettingKey } from '../api/access.ts';
+import { formatActionName, formatDutyName, formatSettingKey, isActionPermitted } from '../api/access.ts';
 import { apiGet, formatManilaTime } from '../api/client.ts';
 import { listSalesOrders } from '../api/stage3Client.ts';
 import type { SalesOrder } from '../api/stage3Types.ts';
@@ -14,6 +14,11 @@ import type {
   WorkspaceTab,
 } from '../api/types.ts';
 import type { RealtimeStatus } from '../realtime/reverbClient.ts';
+import {
+  canEnterWorkflowTab,
+  getVisibleNavGroups,
+  getVisibleQuickLaunchRoutes,
+} from '../routing/workflowRegistry.ts';
 import type { MemoryDraftEntry } from '../state/memoryDraftStore.ts';
 import { AuthGate } from './AuthGate.tsx';
 import { ChapterAuthorityBar } from './ChapterAuthorityBar.tsx';
@@ -49,192 +54,55 @@ interface OpeningCountSummaryRow {
   status?: string;
 }
 
-interface NavGroupConfig {
-  id: string;
-  label: string;
-  tone: 'inventory' | 'procurement' | 'sales' | 'operations';
-  items: Array<{
-    tab: WorkspaceTab;
-    label: string;
-    subtitle: string;
-    requiredActions: string[];
-  }>;
+function renderQuickTileIcon(tab: WorkspaceTab) {
+  switch (tab) {
+    case 'catalogue':
+      return <path d="M4 7h16M4 12h16M4 17h10" strokeLinecap="round" />;
+    case 'requisitions':
+      return (
+        <>
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M14 2v6h6M8 13h8M8 17h5" strokeLinecap="round" />
+        </>
+      );
+    case 'reservations_holds':
+      return (
+        <>
+          <rect x="3" y="11" width="18" height="11" rx="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" strokeLinecap="round" />
+        </>
+      );
+    case 'actual_issues':
+      return <path d="m5 12 14-7-7 14-2-5-5-2Z" strokeLinecap="round" strokeLinejoin="round" />;
+    case 'stock':
+      return <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" strokeLinecap="round" strokeLinejoin="round" />;
+    case 'opening':
+      return (
+        <>
+          <path d="M9 11l3 3L22 4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" strokeLinecap="round" />
+        </>
+      );
+    case 'replenishment_repf':
+      return <path d="M12 5v14M5 12h14" strokeLinecap="round" />;
+    case 'quotations_po':
+      return <path d="M4 7h16M4 12h10M4 17h7" strokeLinecap="round" />;
+    case 'receiving_discrepancies':
+      return <path d="M21 8l-9-5-9 5v8l9 5 9-5V8Z" strokeLinecap="round" strokeLinejoin="round" />;
+    case 'donations_restrictions':
+      return <path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10Z" strokeLinecap="round" strokeLinejoin="round" />;
+    case 'sales_buyers_orders':
+    case 'sales_finance_clocks':
+    case 'sales_customer_releases':
+      return <path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-1.5 6h13" strokeLinecap="round" strokeLinejoin="round" />;
+    case 'booth_setup_checkout':
+    case 'booth_pos_manual':
+    case 'booth_closeout_adj':
+      return <path d="M3 10l2-6h14l2 6M5 10v10h14V10M9 20v-6h6v6" strokeLinecap="round" strokeLinejoin="round" />;
+    default:
+      return <path d="M3 3v18h18M7 15l4-4 3 3 5-6" strokeLinecap="round" strokeLinejoin="round" />;
+  }
 }
-
-const WORKSPACE_GROUPS: NavGroupConfig[] = [
-  {
-    id: 'catalogue',
-    label: 'Catalogue',
-    tone: 'inventory',
-    items: [
-      {
-        tab: 'catalogue',
-        label: 'Catalogue',
-        subtitle: 'Items, variants, units & locations',
-        requiredActions: ['catalogue.read'],
-      },
-      {
-        tab: 'opening',
-        label: 'Opening Inventory',
-        subtitle: 'Counts & opening receipts',
-        requiredActions: ['opening.read', 'ipc.read'],
-      },
-      {
-        tab: 'evidence',
-        label: 'Signed Documents',
-        subtitle: 'Proof files & receipts',
-        requiredActions: ['evidence.read'],
-      },
-    ],
-  },
-  {
-    id: 'requests',
-    label: 'Requests',
-    tone: 'procurement',
-    items: [
-      {
-        tab: 'requisitions',
-        label: 'Requisitions',
-        subtitle: 'Create & submit requests',
-        requiredActions: ['rf.read'],
-      },
-      {
-        tab: 'reservations_holds',
-        label: 'Reservations & Holds',
-        subtitle: 'Allocate & freeze stock',
-        requiredActions: ['stock.read'],
-      },
-    ],
-  },
-  {
-    id: 'custody',
-    label: 'Stock',
-    tone: 'operations',
-    items: [
-      {
-        tab: 'stock',
-        label: 'Stock',
-        subtitle: 'Balances & batch availability',
-        requiredActions: ['stock.read'],
-      },
-      {
-        tab: 'actual_issues',
-        label: 'Issue Handover',
-        subtitle: 'Prepare & post stock releases',
-        requiredActions: ['stock.read'],
-      },
-    ],
-  },
-  {
-    id: 'stage2_procurement',
-    label: 'Procurement & Donations',
-    tone: 'procurement',
-    items: [
-      {
-        tab: 'replenishment_repf',
-        label: 'Replenishment & RepF',
-        subtitle: 'Net shortage, ROP & budget review',
-        requiredActions: ['repf.read', 'replenishment.read'],
-      },
-      {
-        tab: 'quotations_po',
-        label: 'Quotations & POs',
-        subtitle: 'Quotes, selection & purchase orders',
-        requiredActions: ['po.read', 'quotation.read'],
-      },
-      {
-        tab: 'receiving_discrepancies',
-        label: 'Receiving & Holds',
-        subtitle: 'PO/DA receipts, discrepancies & holds',
-        requiredActions: ['receiving.read'],
-      },
-      {
-        tab: 'donations_restrictions',
-        label: 'Donations & Restrictions',
-        subtitle: 'In-kind DAs & ADR 0004 resolution',
-        requiredActions: ['da.read'],
-      },
-      {
-        tab: 'stage2_alerts_reports',
-        label: 'Alerts, Queue & Reports',
-        subtitle: 'Officer alerts, INV-09 queue & printouts',
-        requiredActions: [
-          'alerts.read',
-          'allocation_queue.read',
-          'reports.inventory.read',
-          'reports.procurement.read',
-          'reports.control.read',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'stage3_sales',
-    label: 'Sales & Track 1 Releases',
-    tone: 'operations',
-    items: [
-      {
-        tab: 'sales_buyers_orders',
-        label: 'Buyers & Sales Orders',
-        subtitle: 'Counterparties, split reservations & buyer comms',
-        requiredActions: ['sales_orders.read', 'buyers.read'],
-      },
-      {
-        tab: 'sales_finance_clocks',
-        label: 'SI, ORs & Backorder Clocks',
-        subtitle: 'Invoices, verified payments, credit split & cost gate',
-        requiredActions: ['sales_invoices.read', 'payments.read'],
-      },
-      {
-        tab: 'sales_customer_releases',
-        label: 'Customer DR & Finance Report',
-        subtitle: 'Canvas/scan ack, release post & Track 1 reconciliation',
-        requiredActions: ['customer_releases.read', 'reports.finance.read'],
-      },
-    ],
-  },
-  {
-    id: 'stage4_booths',
-    label: 'Booths, Adjustments & Closeout',
-    tone: 'operations',
-    items: [
-      {
-        tab: 'booth_setup_checkout',
-        label: 'Booth Setup & Checkouts',
-        subtitle: 'Event approval, dual-mode stock checkout & cash float',
-        requiredActions: ['booths.read', 'booth_checkouts.read', 'booths.manage'],
-      },
-      {
-        tab: 'booth_pos_manual',
-        label: 'Booth POS & Manual Outage',
-        subtitle: 'Live booth cart, cash/GCash sales & paper OR books',
-        requiredActions: ['booth_sales.read', 'booth_manual_or.read'],
-      },
-      {
-        tab: 'booth_closeout_adj',
-        label: 'Closeout, ADJ & Finance',
-        subtitle: 'Counts, returns, BTH-06 remittances, ADJs & refunds',
-        requiredActions: [
-          'booth_counts.read',
-          'adjs.read',
-          'financial_resolutions.read',
-          'supplier_followups.read',
-        ],
-      },
-      {
-        tab: 'stage4_alerts_reports',
-        label: 'Stage 4 Alerts & Reports',
-        subtitle: 'Derived ops alerts, Booths, Finance & Control reports',
-        requiredActions: [
-          'alerts.read',
-          'reports.booths.read',
-          'reports.finance.read',
-          'reports.control.read',
-        ],
-      },
-    ],
-  },
-];
 
 function computeInitials(name: string): string {
   const parts = name
@@ -360,7 +228,6 @@ export function S02Dashboard({
   soundEnabled = true,
   onSignOut,
 }: S02DashboardProps) {
-  const [dutiesOnly, setDutiesOnly] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
     catalogue: true,
     requests: true,
@@ -380,29 +247,52 @@ export function S02Dashboard({
   const [ipcs, setIpcs] = useState<OpeningCountSummaryRow[] | null>(null);
   const [salesOrders, setSalesOrders] = useState<SalesOrder[] | null>(null);
 
+  const hasSyncedAccess = Boolean(
+    selectedChapterId && chapterAccess && chapterAccess.chapter_id === selectedChapterId,
+  );
+  const canReadRf = hasSyncedAccess && isActionPermitted(chapterAccess, 'rf.read');
+  const canReadStock = hasSyncedAccess && isActionPermitted(chapterAccess, 'stock.read');
+  const canReadIpc = hasSyncedAccess && isActionPermitted(chapterAccess, 'ipc.read');
+  const canReadSalesOrders = hasSyncedAccess && isActionPermitted(chapterAccess, 'sales_orders.read');
+
   const fetchOverview = useCallback(async () => {
-    if (!selectedChapterId) {
+    if (!selectedChapterId || !chapterAccess || chapterAccess.chapter_id !== selectedChapterId) {
+      setRfs(null);
+      setStocks(null);
+      setHolds(null);
+      setIpcs(null);
+      setSalesOrders(null);
       return;
     }
     setLoadingSnapshot(true);
     const neededAtNow = new Date().toISOString().replace(/\.\d+Z$/, '.000000Z');
     const [rfRes, stockRes, holdRes, ipcRes, soRes] = await Promise.allSettled([
-      apiGet<RfSummaryRow[]>(`/api/v1/chapters/${selectedChapterId}/internal-rfs?limit=25`),
-      apiGet<StockSummaryRow[]>(
-        `/api/v1/chapters/${selectedChapterId}/stock?intended_use=internal_use&needed_at=${encodeURIComponent(neededAtNow)}&limit=25`,
-      ),
-      apiGet<StockHoldSummaryRow[]>(`/api/v1/chapters/${selectedChapterId}/stock-holds?limit=25`),
-      apiGet<OpeningCountSummaryRow[]>(`/api/v1/chapters/${selectedChapterId}/ipcs?limit=25`),
-      listSalesOrders(selectedChapterId, { limit: 25 }),
+      canReadRf
+        ? apiGet<RfSummaryRow[]>(`/api/v1/chapters/${selectedChapterId}/internal-rfs?limit=25`)
+        : Promise.resolve(null),
+      canReadStock
+        ? apiGet<StockSummaryRow[]>(
+            `/api/v1/chapters/${selectedChapterId}/stock?intended_use=internal_use&needed_at=${encodeURIComponent(neededAtNow)}&limit=25`,
+          )
+        : Promise.resolve(null),
+      canReadStock
+        ? apiGet<StockHoldSummaryRow[]>(`/api/v1/chapters/${selectedChapterId}/stock-holds?limit=25`)
+        : Promise.resolve(null),
+      canReadIpc
+        ? apiGet<OpeningCountSummaryRow[]>(`/api/v1/chapters/${selectedChapterId}/ipcs?limit=25`)
+        : Promise.resolve(null),
+      canReadSalesOrders
+        ? listSalesOrders(selectedChapterId, { limit: 25 })
+        : Promise.resolve(null),
     ]);
 
-    setRfs(rfRes.status === 'fulfilled' ? rfRes.value.data : null);
-    setStocks(stockRes.status === 'fulfilled' ? stockRes.value.data : null);
-    setHolds(holdRes.status === 'fulfilled' ? holdRes.value.data : null);
-    setIpcs(ipcRes.status === 'fulfilled' ? ipcRes.value.data : null);
-    setSalesOrders(soRes.status === 'fulfilled' ? soRes.value.data : null);
+    setRfs(rfRes.status === 'fulfilled' && rfRes.value ? rfRes.value.data : null);
+    setStocks(stockRes.status === 'fulfilled' && stockRes.value ? stockRes.value.data : null);
+    setHolds(holdRes.status === 'fulfilled' && holdRes.value ? holdRes.value.data : null);
+    setIpcs(ipcRes.status === 'fulfilled' && ipcRes.value ? ipcRes.value.data : null);
+    setSalesOrders(soRes.status === 'fulfilled' && soRes.value ? soRes.value.data : null);
     setLoadingSnapshot(false);
-  }, [selectedChapterId]);
+  }, [canReadIpc, canReadRf, canReadSalesOrders, canReadStock, chapterAccess, selectedChapterId]);
 
   useEffect(() => {
     let active = true;
@@ -438,18 +328,15 @@ export function S02Dashboard({
     });
   }
 
-  const visibleGroups = useMemo(() => {
-    return WORKSPACE_GROUPS.map((group) => ({
-      ...group,
-      items: dutiesOnly
-        ? group.items.filter((item) =>
-            !chapterAccess
-              ? true
-              : item.requiredActions.some((act) => actionBlockReason(chapterAccess, act) === null),
-          )
-        : group.items,
-    })).filter((group) => group.items.length > 0);
-  }, [chapterAccess, dutiesOnly]);
+  const navState = useMemo(
+    () => getVisibleNavGroups(chapterAccess, selectedChapterId),
+    [chapterAccess, selectedChapterId],
+  );
+  const visibleGroups = navState.groups;
+  const quickLaunchRoutes = useMemo(
+    () => getVisibleQuickLaunchRoutes(chapterAccess, selectedChapterId),
+    [chapterAccess, selectedChapterId],
+  );
 
   const openRfList = useMemo(
     () => (rfs ?? []).filter((r) => !['closed', 'cancelled', 'completed'].includes(r.status.toLowerCase())),
@@ -470,8 +357,8 @@ export function S02Dashboard({
       ),
     [ipcs],
   );
-  const blockedActions = useMemo(
-    () => (chapterAccess?.actions ?? []).filter((a) => a.state !== 'allowed'),
+  const setupBlockedActions = useMemo(
+    () => (chapterAccess?.actions ?? []).filter((a) => a.state === 'setup_blocked'),
     [chapterAccess],
   );
 
@@ -579,6 +466,7 @@ interface PriorityItem {
     secondaryActionLabel?: string;
     onSecondaryAction?: () => void;
     actionLabel: string;
+    canNavigate: boolean;
     onAction: () => void;
   }
 
@@ -586,7 +474,7 @@ interface PriorityItem {
     const items: PriorityItem[] = [];
     const q = searchQuery.trim().toLowerCase();
 
-    for (const blockerAct of blockedActions.filter((b) => b.state === 'setup_blocked').slice(0, 3)) {
+    for (const blockerAct of setupBlockedActions.slice(0, 3)) {
       const actionTitle = formatActionName(blockerAct.action);
       const uniqueMessages = Array.from(
         new Set(
@@ -599,6 +487,7 @@ interface PriorityItem {
       );
       const reason = uniqueMessages.join('; ');
       const targetTab = actionToWorkspaceTab(blockerAct.action);
+      const canNavigate = canEnterWorkflowTab(chapterAccess, targetTab, selectedChapterId) === 'allowed';
       items.push({
         id: `blocker-${blockerAct.action}`,
         pill: 'Setup',
@@ -610,6 +499,7 @@ interface PriorityItem {
         secondaryActionLabel: 'Inspect Setup',
         onSecondaryAction: () => setShowSecurityDrawer(true),
         actionLabel: 'Open Workspace',
+        canNavigate,
         onAction: () => onSelectTab(targetTab),
       });
     }
@@ -624,6 +514,7 @@ interface PriorityItem {
         summary: `Fulfillment: ${rf.fulfillment.replace(/_/g, ' ')}`,
         meta: rf.needed_at ? `Needed ${formatManilaTime(rf.needed_at)}` : 'No target date',
         actionLabel: 'Open Request',
+        canNavigate: canEnterWorkflowTab(chapterAccess, 'requisitions', selectedChapterId) === 'allowed',
         onAction: () => onSelectTab('requisitions'),
       });
     }
@@ -638,6 +529,7 @@ interface PriorityItem {
         summary: hold.reason || 'Stock batch currently frozen awaiting verification.',
         meta: 'Stock Custody',
         actionLabel: 'Review Hold',
+        canNavigate: canEnterWorkflowTab(chapterAccess, 'reservations_holds', selectedChapterId) === 'allowed',
         onAction: () => onSelectTab('reservations_holds'),
       });
     }
@@ -652,6 +544,7 @@ interface PriorityItem {
         summary: `On hand: ${item.views?.usable_stockroom_on_hand?.quantity?.value ?? '0'} · Available: ${item.views?.available_to_allocate?.quantity?.value ?? '0'}`,
         meta: 'Inventory Balance',
         actionLabel: 'Check Stock',
+        canNavigate: canEnterWorkflowTab(chapterAccess, 'stock', selectedChapterId) === 'allowed',
         onAction: () => onSelectTab('stock'),
       });
     }
@@ -667,6 +560,7 @@ interface PriorityItem {
         summary: 'Finish count entry, authorization, or opening receipt inspection.',
         meta: 'Opening Baseline',
         actionLabel: 'Continue Opening',
+        canNavigate: canEnterWorkflowTab(chapterAccess, 'opening', selectedChapterId) === 'allowed',
         onAction: () => onSelectTab('opening'),
       });
     }
@@ -683,6 +577,7 @@ interface PriorityItem {
         summary: `${so.order_kind} · ${so.lines.length} line(s)${so.net_total_php ? ` · ₱${so.net_total_php}` : ''}`,
         meta: 'Track 1 Sales',
         actionLabel: 'Open Sales Order',
+        canNavigate: canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', selectedChapterId) === 'allowed',
         onAction: () => onSelectTab('sales_buyers_orders'),
       });
     }
@@ -697,7 +592,7 @@ interface PriorityItem {
         i.pill.toLowerCase().includes(q) ||
         i.tagLabel.toLowerCase().includes(q),
     );
-  }, [activeHoldList, blockedActions, lowStockList, onSelectTab, openIpcList, openRfList, salesOrders, searchQuery]);
+  }, [activeHoldList, chapterAccess, lowStockList, onSelectTab, openIpcList, openRfList, salesOrders, searchQuery, selectedChapterId, setupBlockedActions]);
 
   const dutySummaryText =
     assignedDuties.length > 0 ? assignedDuties.map(formatDutyName).join(' · ') : 'Chapter Member';
@@ -716,17 +611,6 @@ interface PriorityItem {
             </span>
           </div>
         </div>
-
-        <label className="s02-duty-filter-row" htmlFor="s02-duties-only-switch">
-          <span className="s02-duty-filter-label">My duties only</span>
-          <input
-            id="s02-duties-only-switch"
-            type="checkbox"
-            className="s02-switch-input"
-            checked={dutiesOnly}
-            onChange={(e) => setDutiesOnly(e.target.checked)}
-          />
-        </label>
 
         <button
           type="button"
@@ -753,9 +637,17 @@ interface PriorityItem {
         </div>
 
         <nav className="s02-sidebar-nav" aria-label="Operational workspaces">
-          {visibleGroups.length === 0 ? (
+          {!selectedChapterId ? (
             <div className="s02-sidebar-empty">
-              No workspaces match your current duty filter.
+              Select a chapter to view permitted workspaces.
+            </div>
+          ) : navState.loading ? (
+            <div className="s02-sidebar-empty" role="status">
+              Checking permissions...
+            </div>
+          ) : visibleGroups.length === 0 ? (
+            <div className="s02-sidebar-empty">
+              No workspaces are permitted by your assigned duties in this chapter.
             </div>
           ) : (
             visibleGroups.map((group) => {
@@ -919,89 +811,99 @@ interface PriorityItem {
           </div>
         )}
 
-        <section className="s02-kpi-grid" aria-label="Chapter key metrics">
-          <button
-            type="button"
-            className="s02-kpi-card surface-card"
-            onClick={() => onSelectTab('requisitions')}
-          >
-            <div className="s02-kpi-top">
-              <span className="s02-kpi-label">Open Requisitions</span>
-              <span className="s02-kpi-icon tone-indigo" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                  <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2" strokeLinecap="round" />
-                </svg>
-              </span>
-            </div>
-            <div className="s02-kpi-value">{rfs === null ? '—' : openRfList.length}</div>
-            <div className="s02-kpi-sub">
-              {rfs === null ? 'Restricted or unavailable' : `${rfs.length} total request${rfs.length === 1 ? '' : 's'}`}
-            </div>
-          </button>
+        {(canReadRf || canReadStock || canReadIpc) && (
+          <section className="s02-kpi-grid" aria-label="Chapter key metrics">
+            {canReadRf && (
+              <button
+                type="button"
+                className="s02-kpi-card surface-card"
+                onClick={() => onSelectTab('requisitions')}
+              >
+                <div className="s02-kpi-top">
+                  <span className="s02-kpi-label">Open Requisitions</span>
+                  <span className="s02-kpi-icon tone-indigo" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                      <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2" strokeLinecap="round" />
+                    </svg>
+                  </span>
+                </div>
+                <div className="s02-kpi-value">{rfs === null ? '—' : openRfList.length}</div>
+                <div className="s02-kpi-sub">
+                  {rfs === null ? 'Loading requests...' : `${rfs.length} total request${rfs.length === 1 ? '' : 's'}`}
+                </div>
+              </button>
+            )}
 
-          <button
-            type="button"
-            className="s02-kpi-card surface-card"
-            onClick={() => onSelectTab('stock')}
-          >
-            <div className="s02-kpi-top">
-              <span className="s02-kpi-label">Tracked Stock Items</span>
-              <span className="s02-kpi-icon tone-emerald" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </span>
-            </div>
-            <div className="s02-kpi-value">{stocks === null ? '—' : stocks.length}</div>
-            <div className="s02-kpi-sub">
-              {stocks === null
-                ? 'Restricted or unavailable'
-                : `${lowStockList.length} low-stock alert${lowStockList.length === 1 ? '' : 's'}`}
-            </div>
-          </button>
+            {canReadStock && (
+              <button
+                type="button"
+                className="s02-kpi-card surface-card"
+                onClick={() => onSelectTab('stock')}
+              >
+                <div className="s02-kpi-top">
+                  <span className="s02-kpi-label">Tracked Stock Items</span>
+                  <span className="s02-kpi-icon tone-emerald" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                </div>
+                <div className="s02-kpi-value">{stocks === null ? '—' : stocks.length}</div>
+                <div className="s02-kpi-sub">
+                  {stocks === null
+                    ? 'Loading stock balances...'
+                    : `${lowStockList.length} low-stock alert${lowStockList.length === 1 ? '' : 's'}`}
+                </div>
+              </button>
+            )}
 
-          <button
-            type="button"
-            className="s02-kpi-card surface-card"
-            onClick={() => onSelectTab('reservations_holds')}
-          >
-            <div className="s02-kpi-top">
-              <span className="s02-kpi-label">Active Stock Holds</span>
-              <span className="s02-kpi-icon tone-amber" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                  <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0ZM12 9v4M12 17h.01" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </span>
-            </div>
-            <div className="s02-kpi-value">{holds === null ? '—' : activeHoldList.length}</div>
-            <div className="s02-kpi-sub">
-              {holds === null ? 'Restricted or unavailable' : `${holds.length} total recorded hold${holds.length === 1 ? '' : 's'}`}
-            </div>
-          </button>
+            {canReadStock && (
+              <button
+                type="button"
+                className="s02-kpi-card surface-card"
+                onClick={() => onSelectTab('reservations_holds')}
+              >
+                <div className="s02-kpi-top">
+                  <span className="s02-kpi-label">Active Stock Holds</span>
+                  <span className="s02-kpi-icon tone-amber" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0ZM12 9v4M12 17h.01" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                </div>
+                <div className="s02-kpi-value">{holds === null ? '—' : activeHoldList.length}</div>
+                <div className="s02-kpi-sub">
+                  {holds === null ? 'Loading stock holds...' : `${holds.length} total recorded hold${holds.length === 1 ? '' : 's'}`}
+                </div>
+              </button>
+            )}
 
-          <button
-            type="button"
-            className="s02-kpi-card surface-card"
-            onClick={() => onSelectTab('opening')}
-          >
-            <div className="s02-kpi-top">
-              <span className="s02-kpi-label">Opening Counts</span>
-              <span className="s02-kpi-icon tone-violet" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                  <path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </span>
-            </div>
-            <div className="s02-kpi-value">{ipcs === null ? '—' : ipcs.length}</div>
-            <div className="s02-kpi-sub">
-              {drafts.length > 0
-                ? `${drafts.length} unsaved session draft${drafts.length === 1 ? '' : 's'}`
-                : openIpcList.length > 0
-                  ? `${openIpcList.length} count${openIpcList.length === 1 ? '' : 's'} in progress`
-                  : 'Baseline & receipt setup'}
-            </div>
-          </button>
-        </section>
+            {canReadIpc && (
+              <button
+                type="button"
+                className="s02-kpi-card surface-card"
+                onClick={() => onSelectTab('opening')}
+              >
+                <div className="s02-kpi-top">
+                  <span className="s02-kpi-label">Opening Counts</span>
+                  <span className="s02-kpi-icon tone-violet" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                      <path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                </div>
+                <div className="s02-kpi-value">{ipcs === null ? '—' : ipcs.length}</div>
+                <div className="s02-kpi-sub">
+                  {drafts.length > 0
+                    ? `${drafts.length} unsaved session draft${drafts.length === 1 ? '' : 's'}`
+                    : openIpcList.length > 0
+                      ? `${openIpcList.length} count${openIpcList.length === 1 ? '' : 's'} in progress`
+                      : 'Baseline & receipt setup'}
+                </div>
+              </button>
+            )}
+          </section>
+        )}
 
         <div className="s02-body-grid">
           <section className="s02-queue-panel surface-card" aria-label="Priority work queue">
@@ -1086,13 +988,15 @@ interface PriorityItem {
                               {item.secondaryActionLabel}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="btn-batcave-primary p03-shrink-btn"
-                            onClick={item.onAction}
-                          >
-                            {item.actionLabel}
-                          </button>
+                          {item.canNavigate && (
+                            <button
+                              type="button"
+                              className="btn-batcave-primary p03-shrink-btn"
+                              onClick={item.onAction}
+                            >
+                              {item.actionLabel}
+                            </button>
+                          )}
                         </div>
                       </div>
                     </article>
@@ -1148,6 +1052,9 @@ interface PriorityItem {
                 <div className="s02-queue-list">
                   {drafts.map((draft) => {
                     const target = formatDraftTab(draft.formKey);
+                    const canResumeDraft =
+                      target.tab === 'my_work' ||
+                      canEnterWorkflowTab(chapterAccess, target.tab, selectedChapterId) === 'allowed';
                     return (
                       <article key={`${draft.chapterId}-${draft.formKey}`} className="s02-queue-card">
                         <div className="s02-queue-card-top">
@@ -1164,13 +1071,15 @@ interface PriorityItem {
                             <span>Saved {formatManilaTime(draft.updatedAtIso)}</span>
                           </div>
                           <div className="s02-queue-actions">
-                            <button
-                              type="button"
-                              className="btn-batcave-primary p03-shrink-btn"
-                              onClick={() => onSelectTab(target.tab)}
-                            >
-                              Resume in {target.workspaceLabel}
-                            </button>
+                            {canResumeDraft && (
+                              <button
+                                type="button"
+                                className="btn-batcave-primary p03-shrink-btn"
+                                onClick={() => onSelectTab(target.tab)}
+                              >
+                                Resume in {target.workspaceLabel}
+                              </button>
+                            )}
                           </div>
                         </div>
                       </article>
@@ -1187,142 +1096,36 @@ interface PriorityItem {
                 <h2 className="s02-panel-title">Daily Workflows</h2>
                 <span className="s02-panel-caption">Jump directly</span>
               </div>
-              <div className="s02-quick-grid">
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('catalogue')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M4 7h16M4 12h16M4 17h10" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Catalogue</span>
-                    <span className="s02-quick-sub">Items, variants &amp; units</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('requisitions')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M14 2v6h6M8 13h8M8 17h5" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Requisitions</span>
-                    <span className="s02-quick-sub">Create &amp; review requests</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('reservations_holds')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <rect x="3" y="11" width="18" height="11" rx="2" />
-                      <path d="M7 11V7a5 5 0 0 1 10 0v4" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Reservations</span>
-                    <span className="s02-quick-sub">Allocate &amp; freeze stock</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('actual_issues')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="m5 12 14-7-7 14-2-5-5-2Z" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Issue Handover</span>
-                    <span className="s02-quick-sub">Prepare &amp; release stock</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('stock')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Stock</span>
-                    <span className="s02-quick-sub">Balances &amp; lots</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('opening')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M9 11l3 3L22 4" strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Opening</span>
-                    <span className="s02-quick-sub">Baseline counts &amp; receipts</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('replenishment_repf')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Replenishment &amp; RepF</span>
-                    <span className="s02-quick-sub">Net shortage &amp; budget review</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('quotations_po')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M4 7h16M4 12h10M4 17h7" strokeLinecap="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Quotes &amp; POs</span>
-                    <span className="s02-quick-sub">Supplier selection &amp; orders</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('receiving_discrepancies')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M21 8l-9-5-9 5v8l9 5 9-5V8Z" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Receiving &amp; Holds</span>
-                    <span className="s02-quick-sub">PO/DA receipts &amp; discrepancies</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('donations_restrictions')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10Z" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Donations</span>
-                    <span className="s02-quick-sub">In-kind DAs &amp; ADR 0004 rules</span>
-                  </span>
-                </button>
-
-                <button type="button" className="s02-quick-tile" onClick={() => onSelectTab('stage2_alerts_reports')}>
-                  <span className="s02-quick-icon" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M3 3v18h18M7 15l4-4 3 3 5-6" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                  <span className="s02-quick-text">
-                    <span className="s02-quick-title">Alerts &amp; Reports</span>
-                    <span className="s02-quick-sub">INV-09 queue &amp; audit sheets</span>
-                  </span>
-                </button>
-              </div>
+              {navState.loading ? (
+                <div className="s02-empty-caption" role="status">
+                  Checking permissions...
+                </div>
+              ) : quickLaunchRoutes.length === 0 ? (
+                <div className="s02-empty-caption">
+                  No operational workspaces are permitted in this chapter.
+                </div>
+              ) : (
+                <div className="s02-quick-grid">
+                  {quickLaunchRoutes.map((route) => (
+                    <button
+                      key={route.tab}
+                      type="button"
+                      className="s02-quick-tile"
+                      onClick={() => onSelectTab(route.tab)}
+                    >
+                      <span className="s02-quick-icon" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+                          {renderQuickTileIcon(route.tab)}
+                        </svg>
+                      </span>
+                      <span className="s02-quick-text">
+                        <span className="s02-quick-title">{route.quickTitle ?? route.label}</span>
+                        <span className="s02-quick-sub">{route.subtitle}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
 
             <section className="s02-rail-card surface-card">
@@ -1355,10 +1158,18 @@ interface PriorityItem {
                 <div className="s02-readiness-row">
                   <dt className="s02-readiness-key">Workflow Readiness</dt>
                   <dd className="s02-readiness-val">
-                    <span className={`s02-status-dot ${blockedActions.length === 0 ? 'is-green' : 'is-amber'}`} />
-                    {blockedActions.length === 0
-                      ? 'All actions ready'
-                      : `${blockedActions.length} setup needed`}
+                    {!hasSyncedAccess ? (
+                      <span>Verifying permissions...</span>
+                    ) : (
+                      <>
+                        <span
+                          className={`s02-status-dot ${setupBlockedActions.length === 0 ? 'is-green' : 'is-amber'}`}
+                        />
+                        {setupBlockedActions.length === 0
+                          ? 'All actions ready'
+                          : `${setupBlockedActions.length} setup needed`}
+                      </>
+                    )}
                   </dd>
                 </div>
 
