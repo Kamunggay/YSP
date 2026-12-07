@@ -2,6 +2,7 @@
 
 namespace App\Services\Stage4;
 
+use App\Models\FinancialResolution;
 use App\Models\FinancialResolutionObligation;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
@@ -10,11 +11,10 @@ use App\Models\RepfLine;
 use App\Models\SalesOrder;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Sales\SalesFinancePolicyResolver;
+use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 final class SupplierObligationClosureCoordinator
 {
@@ -33,10 +33,8 @@ final class SupplierObligationClosureCoordinator
 
     public function lockFinancialResolutions(SalesOrder $so, Collection $obligations): Collection
     {
-        return Schema::hasTable('financial_resolutions')
-            ? DB::table('financial_resolutions')->where('chapter_id', $so->chapter_id)
-                ->whereIn('obligation_id', $obligations->keys())->orderBy('id')->lockForUpdate()->get()
-            : collect();
+        return FinancialResolution::where('chapter_id', $so->chapter_id)
+            ->whereIn('obligation_id', $obligations->keys())->orderBy('id')->lockForUpdate()->get();
     }
 
     public function lockCommitments(string $chapter, Collection $obligations, Collection $followups, ?string $receiptPo): array
@@ -65,9 +63,18 @@ final class SupplierObligationClosureCoordinator
     public function recalculate(SalesOrder $so, Collection $obligations,
         Collection $financialResolutions, Collection $followups, array $commitments, string $actor, CarbonInterface $now): void
     {
-        $settled = $financialResolutions->where('status', 'executed')->pluck('obligation_id');
-        $ready = $obligations->where('status', 'pending_stage4_resolution')->whereIn('id', $settled)
-            ->filter(fn ($obligation) => $this->supplierLegComplete($obligation, $followups, $commitments));
+        $executed = $financialResolutions->where('status', 'executed')->groupBy('obligation_id');
+        $ready = $obligations->where('status', 'pending_stage4_resolution')
+            ->filter(function (FinancialResolutionObligation $obligation) use ($executed, $followups, $commitments): bool {
+                $resolutions = $executed->get($obligation->id, collect());
+                $total = $resolutions->reduce(
+                    fn (BigDecimal $total, FinancialResolution $resolution) => $total->plus($resolution->amount_php),
+                    BigDecimal::zero(),
+                );
+
+                return $resolutions->isNotEmpty() && $total->compareTo($obligation->amount_php) >= 0
+                    && $this->supplierLegComplete($obligation, $followups, $commitments);
+            });
         if ($ready->isEmpty()) {
             return;
         }

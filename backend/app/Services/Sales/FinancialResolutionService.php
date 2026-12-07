@@ -683,9 +683,21 @@ final class FinancialResolutionService
             $authority->requireAction('financial_resolutions.execute');
             $authority->lockPoliciesFor(['financial_resolutions.execute']);
 
-            $resMeta = FinancialResolution::where('chapter_id', $chapterId)->whereKey($uuid)->first(['id', 'booth_id', 'adj_id', 'obligation_id']);
+            $resMeta = FinancialResolution::where('chapter_id', $chapterId)->whereKey($uuid)->first(['id', 'booth_id', 'adj_id', 'obligation_id', 'so_id', 'resolution_mode']);
             if (! $resMeta) {
                 throw new ContractException(404, 'resource_not_found', 'Financial resolution not found.');
+            }
+
+            if ($resMeta->so_id !== null) {
+                $soIds = [$resMeta->so_id];
+                $targetSoId = $raw['target_so_id'] ?? null;
+                if ($resMeta->resolution_mode === 'credit_reapplication' && is_string($targetSoId) && Str::isUuid($targetSoId)) {
+                    $soIds[] = $targetSoId;
+                }
+                SalesOrder::where('chapter_id', $chapterId)->whereIn('id', $soIds)
+                    ->orderBy('id')->lockForUpdate()->get();
+                FinancialResolutionObligation::where('chapter_id', $chapterId)->where('so_id', $resMeta->so_id)
+                    ->orderBy('id')->lockForUpdate()->get();
             }
 
             $booth = null;
@@ -1021,17 +1033,16 @@ final class FinancialResolutionService
         $now = now('UTC');
         $coverageResult = $this->adjustPaymentCoverageForRefund($res, $adj, $sourceSale, $actorId, $now);
         $obligation = $this->lockResolutionObligation($res);
-        if ($res->so_id !== null) {
-            SalesOrder::where('chapter_id', $chapterId)->whereKey($res->so_id)->lockForUpdate()->firstOrFail();
-        }
+        $so = $res->so_id === null ? null
+            : SalesOrder::where('chapter_id', $chapterId)->whereKey($res->so_id)->lockForUpdate()->firstOrFail();
 
         $res->status = 'executed';
         $res->executed_by = $actorId;
         $res->executed_at = $now;
         $res->disbursement_source = $source;
-        if ($obligation !== null) {
+        if ($obligation !== null && $so !== null) {
             $res->save();
-            $this->closureRecompute->recomputeObligation($obligation, $now);
+            $this->closureRecompute->recomputeObligations($so, $actorId, $now);
         }
         if ($adj !== null) {
             $followups = is_array($adj->followups_json) ? $adj->followups_json : [];
@@ -1228,7 +1239,7 @@ final class FinancialResolutionService
         $res->version += 1;
         $res->save();
 
-        $this->closureRecompute->recomputeObligation($obligation, $now);
+        $this->closureRecompute->recomputeObligations($sourceSo, $actorId, $now);
 
         $sourcePayment->version += 1;
         $sourcePayment->save();

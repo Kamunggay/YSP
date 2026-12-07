@@ -7,7 +7,6 @@ use App\Models\EvidenceBinding;
 use App\Models\EvidenceRecord;
 use App\Services\Authority\ChapterAuthority;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 final class StageFourEvidenceTarget
 {
@@ -27,7 +26,7 @@ final class StageFourEvidenceTarget
         'booth_remittance_proof' => ['booths', 'booth_remittances.read', ['booth_remittances.manage', 'booth_remittances.independent_verify'], self::ACTIVE_BOOTH_STATES],
         'adj_inspection_evidence' => ['adjs', 'adjs.read', ['adjs.inspect'], ['pending_inspection']],
         'adj_variance_count_sheet' => ['adjs', 'adjs.read', ['adjs.recount'], ['pending_recount']],
-        'adj_replacement_acknowledgment' => ['adjs', 'adjs.read', ['adjs.handover'], ['posted_pending_followup']],
+        'adj_replacement_acknowledgment' => ['adj_replacement_handovers', 'adjs.read', ['adjs.handover'], ['prepared']],
         'adj_quarantine_disposition' => ['adjs', 'adjs.read', ['adjs.dispose_quarantine'], ['posted_pending_followup']],
         'refund_execution_proof' => ['financial_resolutions', 'financial_resolutions.read', ['financial_resolutions.execute'], ['approved_pending_execution']],
         'supplier_followup_evidence' => ['supplier_followups', 'supplier_followups.read', ['supplier_followups.resolve'], ['open', 'supplier_contacted', 'under_review']],
@@ -52,9 +51,7 @@ final class StageFourEvidenceTarget
 
         [$table, $read, $write, $states] = self::RULES[$purpose];
         $actions = $editing ? $write : [$read];
-        if (! collect($actions)->contains(fn (string $action) => $authority->allows($action))
-            || ($table === 'supplier_followups' && ! Schema::hasTable($table))
-            || ($table === 'financial_resolutions' && ! Schema::hasColumn($table, 'resolution_mode'))) {
+        if (! collect($actions)->contains(fn (string $action) => $authority->allows($action))) {
             return null;
         }
 
@@ -63,21 +60,39 @@ final class StageFourEvidenceTarget
         if ($table === 'financial_resolutions') {
             $query->where('resolution_mode', 'refund_disbursement');
         }
+        $adj = null;
+        if ($table === 'adj_replacement_handovers') {
+            $adjId = (clone $query)->value('adj_id');
+            $adj = DB::table('adjs')->where('chapter_id', $chapter)->where('id', $adjId);
+        }
         $hasBoothParent = in_array($table, ['booth_checkouts', 'booth_returns', 'booth_manual_or_books', 'adjs'], true);
-        $boothId = $table === 'booths' ? $id : ($hasBoothParent ? (clone $query)->value('booth_id') : null);
+        $boothId = $table === 'booths' ? $id : ($hasBoothParent ? (clone $query)->value('booth_id') : $adj?->value('booth_id'));
         if ($boothId !== null && ! self::canAccessBooth($authority, $boothId, $actions, $editing)) {
             return null;
         }
-        if ($table === 'adjs' && $boothId === null && ! self::hasChapterAdjDuty($authority, $actions)) {
+        if (($table === 'adjs' || $adj !== null) && $boothId === null && ! self::hasChapterAdjDuty($authority, $actions)) {
             return null;
         }
 
+        $parent = $adj === null ? null : ($editing ? $adj->lockForUpdate() : $adj->sharedLock())->first();
+        if ($adj !== null && ($parent === null || $parent->booth_id !== $boothId)) {
+            return null;
+        }
         $target = ($editing ? $query->lockForUpdate() : $query->sharedLock())->first();
         if (! $target || ($hasBoothParent && $target->booth_id !== $boothId)) {
             return null;
         }
 
         $editable = in_array($target->status, $states, true);
+        if ($parent !== null) {
+            $material = json_decode($target->material_json, true);
+            $editable = $editable && $target->adj_id === $parent->id && $parent->status === 'posted_pending_followup'
+                && ($material['adj_material_version'] ?? null) === (int) $parent->material_version;
+        }
+        if ($purpose === 'adj_quarantine_disposition') {
+            $followups = json_decode($target->followups_json ?? '{}', true);
+            $editable = $editable && ($followups['quarantine_pending'] ?? false);
+        }
         if ($purpose === 'supplier_followup_evidence' && $editing && $evidence !== null) {
             $editable = $editable && ! EvidenceBinding::where('chapter_id', $chapter)
                 ->where('evidence_id', $evidence->id)->where('status', 'active')->sharedLock()->exists();

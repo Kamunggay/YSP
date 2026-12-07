@@ -53,7 +53,6 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -130,16 +129,6 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             RefreshDatabaseState::$migrated = false;
         }
         parent::setUp();
-        if ($this->supplierClosure) {
-            RefreshDatabaseState::$migrated = false;
-            Schema::create('financial_resolutions', function ($table): void {
-                $table->uuid('id')->primary();
-                $table->uuid('chapter_id');
-                $table->uuid('obligation_id');
-                $table->string('status');
-            });
-            $this->beforeApplicationDestroyed(fn () => Schema::drop('financial_resolutions'));
-        }
         if ($this->liveNotifications) {
             RefreshDatabaseState::$migrated = false;
             $this->useNotificationGateway();
@@ -1940,6 +1929,9 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $financial->insert([
             'id' => (string) Str::uuid(), 'chapter_id' => $so->chapter_id, 'obligation_id' => $obligation->id,
             'status' => $moneyFirst ? 'executed' : 'approved_pending_execution',
+            'source_kind' => 'financial_obligation', 'resolution_mode' => 'refund_disbursement',
+            'so_id' => $so->id, 'amount_php' => $obligation->amount_php, 'reason' => 'Funded cancellation',
+            'prepared_by' => $actor,
         ]);
         $this->assertTrue($so->refresh()->blocks_so_closure);
         if ($poId !== null) {
