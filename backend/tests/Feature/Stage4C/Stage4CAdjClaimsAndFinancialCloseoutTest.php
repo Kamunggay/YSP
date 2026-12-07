@@ -1144,9 +1144,13 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         foreach ($subjects as $name => $id) {
             $event = $pending->where('event_name', $name)->where('resource_id', $id)->sole();
             foreach ($watchers as $role => [$user]) {
+                // The broker checks account status before the subject read. Verify account fencing on the socket below.
+                if ($revoked && $role === 'revoked_account') {
+                    continue;
+                }
                 $isRevokedRole = in_array($role, ['revoked', 'revoked_membership', 'revoked_account'], true);
                 $allowed = $role === 'allowed' || ($isRevokedRole && ! $revoked);
-                $this->assertSame($allowed, DB::transaction(fn () => app(NotificationSubjectRead::class)->allows($user, $event)));
+                $this->assertSame($allowed, DB::transaction(fn () => app(NotificationSubjectRead::class)->allows($user, $event)), "{$name}: {$role}");
             }
         }
 
