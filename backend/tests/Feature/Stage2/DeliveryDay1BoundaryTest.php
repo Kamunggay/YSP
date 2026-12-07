@@ -74,8 +74,6 @@ class DeliveryDay1BoundaryTest extends TestCase
             ->all();
 
         $forbiddenFragments = [
-            '/booths',
-            '/adj',
             '/official-receipts',
             '/prepare-receiving',
             '/apply-lot-restriction',
@@ -83,12 +81,6 @@ class DeliveryDay1BoundaryTest extends TestCase
 
         foreach ($forbiddenFragments as $fragment) {
             foreach ($apiUris as $uri) {
-                if ($fragment === '/adj' && str_contains($uri, '/sales-invoices/{si_id}/adjustments')) {
-                    continue;
-                }
-                if ($fragment === '/booths' && str_ends_with($uri, '/booths/{booth_id}/eligible-stock')) {
-                    continue;
-                }
                 $this->assertStringNotContainsString(
                     $fragment,
                     $uri,
@@ -99,8 +91,6 @@ class DeliveryDay1BoundaryTest extends TestCase
 
         $chapterId = (string) Str::uuid();
         foreach ([
-            ['GET', "/api/v1/chapters/{$chapterId}/booths"],
-            ['POST', "/api/v1/chapters/{$chapterId}/booths"],
             ['POST', "/api/v1/chapters/{$chapterId}/adjustments"],
             ['POST', "/api/v1/chapters/{$chapterId}/adj"],
             ['POST', "/api/v1/chapters/{$chapterId}/official-receipts"],
@@ -129,6 +119,9 @@ class DeliveryDay1BoundaryTest extends TestCase
         $this->assertSame(['channel' => 'chapter', 'resource_kind' => 'stock_lot'], $eventMap['stage1.stock-lot.changed.v1'] ?? null);
 
         foreach (array_keys($eventMap) as $eventName) {
+            if (! str_starts_with($eventName, 'stage1.') && ! str_starts_with($eventName, 'stage2.')) {
+                continue;
+            }
             $this->assertStringNotContainsString('booth', $eventName);
             $this->assertStringNotContainsString('adjustment', $eventName);
             $this->assertStringNotContainsString('handover', $eventName);

@@ -1019,12 +1019,39 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
         $financialEvent = ['stage4.financial-resolution.changed.v1' => $resId];
         $supplierEvent = ['stage4.supplier-followup.changed.v1' => $followupId];
+        $secondExecute = function (int $expectedVersion, ?string $actionKey = null) use ($base, $resId, $proof) {
+            return $this->asBrowserOfficer($this->financeId, $actionKey ?? (string) Str::uuid())
+                ->postJson("{$base}/financial-resolutions/{$resId}/execute", [
+                    'expected_version' => $expectedVersion, 'disbursement_source' => 'chapter_treasury', 'disbursement_channel' => 'gcash',
+                    'booth_id' => null, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
+                ]);
+        };
+        $secondResolve = function (int $expectedVersion, ?string $actionKey = null) use ($followups, $followupId, $supplierProof) {
+            return $this->asBrowserOfficer($this->headId, $actionKey ?? (string) Str::uuid())
+                ->postJson("{$followups}/{$followupId}/resolve", [
+                    'expected_version' => $expectedVersion, 'disposition' => 'po_canceled', 'rm_id' => null,
+                    'supplier_followup_evidence' => $supplierProof, 'reason' => 'Supplier confirmed cancellation',
+                ]);
+        };
         if ($this->liveNotifications) {
             $this->assertResolutionDelivery($watchers, ($moneyFirst ? $financialEvent : $supplierEvent)
                 + ['stage2.purchase-order.changed.v1' => $po->id]);
-            $watchers['revoked'][0]->dutyGrants()->update(['status' => 'revoked']);
+            $watchers['revoked'][0]->dutyGrants()->update(['status' => 'revoked', 'version' => 2]);
+            $watchers['revoked_membership'][0]->memberships()->update(['membership_status' => 'revoked', 'version' => 2]);
+            $watchers['revoked_account'][0]->update(['status' => 'disabled', 'version' => 2]);
+            $staleAttempt = ($moneyFirst ? $secondResolve : $secondExecute)(99, (string) Str::uuid());
+            $staleAttempt->assertConflict()->assertJsonPath('error.code', 'version_conflict');
+            $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
+            foreach (['allowed', 'denied'] as $quietRole) {
+                $this->assertQuiet($watchers[$quietRole][1]);
+            }
+            $replayKey = (string) Str::uuid();
+            ($moneyFirst ? $secondResolve : $secondExecute)(2, $replayKey)->assertOk();
+            $replayResponse = ($moneyFirst ? $secondResolve : $secondExecute)(2, $replayKey);
+            $replayResponse->assertOk()->assertHeader('X-Action-Replayed', 'true');
+        } else {
+            $second();
         }
-        $second();
         if ($untracked) {
             $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
             $this->assertTrue($ob->fresh()->blocks_so_closure);
@@ -1048,7 +1075,13 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
     {
         $this->assertSame(0, Artisan::call('notifications:dispatch', ['--once' => true]));
         $watchers = [];
-        foreach (['allowed' => ['FINANCE', 'CHAPTER_HEAD'], 'revoked' => ['FINANCE', 'CHAPTER_HEAD'], 'denied' => ['COMMITTEE_REQUESTER']] as $name => $duties) {
+        foreach ([
+            'allowed' => ['FINANCE', 'CHAPTER_HEAD'],
+            'revoked' => ['FINANCE', 'CHAPTER_HEAD'],
+            'revoked_membership' => ['FINANCE', 'CHAPTER_HEAD'],
+            'revoked_account' => ['FINANCE', 'CHAPTER_HEAD'],
+            'denied' => ['COMMITTEE_REQUESTER'],
+        ] as $name => $duties) {
             $user = User::findOrFail($this->seedUser("{$name}-live@ysp.invalid", $duties));
             $user->update(['password_hash' => Hash::make(self::PASSWORD)]);
             $cookies = $this->signIn($user);
@@ -1069,7 +1102,8 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         foreach ($subjects as $name => $id) {
             $event = $pending->where('event_name', $name)->where('resource_id', $id)->sole();
             foreach ($watchers as $role => [$user]) {
-                $allowed = $role === 'allowed' || ($role === 'revoked' && ! $revoked);
+                $isRevokedRole = in_array($role, ['revoked', 'revoked_membership', 'revoked_account'], true);
+                $allowed = $role === 'allowed' || ($isRevokedRole && ! $revoked);
                 $this->assertSame($allowed, DB::transaction(fn () => app(NotificationSubjectRead::class)->allows($user, $event)));
             }
         }
@@ -1081,7 +1115,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 
                 continue;
             }
-            if ($role === 'revoked' && $revoked) {
+            if (in_array($role, ['revoked', 'revoked_membership', 'revoked_account'], true) && $revoked) {
                 $this->assertFenced($socket);
 
                 continue;

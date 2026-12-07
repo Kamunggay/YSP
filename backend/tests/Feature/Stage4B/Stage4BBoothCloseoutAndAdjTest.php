@@ -125,12 +125,14 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             $this->markTestSkipped('Requires the isolated gateway, Reverb and MySQL test services.');
         }
         $this->supplierClosure = $this->name() === 'test_supplier_followup_closes_funded_obligation_after_both_legs';
-        if ($this->supplierClosure) {
+        if ($this->supplierClosure || $this->liveNotifications) {
             RefreshDatabaseState::$migrated = false;
         }
         parent::setUp();
-        if ($this->liveNotifications) {
+        if ($this->supplierClosure || $this->liveNotifications) {
             RefreshDatabaseState::$migrated = false;
+        }
+        if ($this->liveNotifications) {
             $this->useNotificationGateway();
         }
 

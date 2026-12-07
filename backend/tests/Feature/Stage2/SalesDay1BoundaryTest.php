@@ -85,20 +85,11 @@ class SalesDay1BoundaryTest extends TestCase
 
         $deferredOrExcludedFragments = [
             '/official-receipts',
-            '/booths',
-            '/adj',
-            '/reports/booth',
             '/export',
         ];
 
         foreach ($deferredOrExcludedFragments as $fragment) {
             foreach ($apiUris as $uri) {
-                if ($fragment === '/adj' && str_contains($uri, '/sales-invoices/{si_id}/adjustments')) {
-                    continue;
-                }
-                if ($fragment === '/booths' && str_ends_with($uri, '/booths/{booth_id}/eligible-stock')) {
-                    continue;
-                }
                 $this->assertStringNotContainsString(
                     $fragment,
                     $uri,
@@ -110,7 +101,6 @@ class SalesDay1BoundaryTest extends TestCase
         $chapterId = (string) Str::uuid();
         foreach ([
             ['GET', "/api/v1/chapters/{$chapterId}/official-receipts"],
-            ['GET', "/api/v1/chapters/{$chapterId}/booths"],
             ['POST', "/api/v1/chapters/{$chapterId}/adjustments"],
             ['POST', "/api/v1/chapters/{$chapterId}/adj"],
             ['GET', "/api/v1/chapters/{$chapterId}/reports/booth"],
