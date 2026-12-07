@@ -138,17 +138,12 @@ final class BoothManualOrService
                 throw BoothSupport::validationError('/issued_to_user_id', 'invalid_format', 'issued_to_user_id must hold an active BOOTH_CUSTODIAN, BOOTH_CASHIER, or FINANCE duty.');
             }
 
-            // Serialize range checks by (chapter_id, series_prefix)
-            DB::table('booth_manual_or_series')->insertOrIgnore([
+            // Take the series write lock before checking ranges, including when the series already exists.
+            DB::table('booth_manual_or_series')->upsert([
                 'id' => (string) Str::uuid(),
                 'chapter_id' => $chapterId,
                 'series_prefix' => $prefix,
-            ]);
-            DB::table('booth_manual_or_series')
-                ->where('chapter_id', $chapterId)
-                ->where('series_prefix', $prefix)
-                ->lockForUpdate()
-                ->first();
+            ], ['chapter_id', 'series_prefix'], ['series_prefix']);
 
             $overlap = BoothManualOrBook::where('chapter_id', $chapterId)
                 ->where('series_prefix', $prefix)
