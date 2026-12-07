@@ -1051,11 +1051,12 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         }
         $financialEvent = ['stage4.financial-resolution.changed.v1' => $resId];
         $supplierEvent = ['stage4.supplier-followup.changed.v1' => $followupId];
-        $secondExecute = function (int $expectedVersion, ?string $actionKey = null) use ($base, $resId, $proof) {
+        $disbursedAt = $this->utc(now('UTC'));
+        $secondExecute = function (int $expectedVersion, ?string $actionKey = null) use ($base, $resId, $proof, $disbursedAt) {
             return $this->asBrowserOfficer($this->financeId, $actionKey ?? (string) Str::uuid())
                 ->postJson("{$base}/financial-resolutions/{$resId}/execute", [
                     'expected_version' => $expectedVersion, 'disbursement_source' => 'chapter_treasury', 'disbursement_channel' => 'gcash',
-                    'booth_id' => null, 'disbursed_at' => $this->utc(now('UTC')), 'refund_execution_proof' => $proof,
+                    'booth_id' => null, 'disbursed_at' => $disbursedAt, 'refund_execution_proof' => $proof,
                 ]);
         };
         $secondResolve = function (int $expectedVersion, ?string $actionKey = null) use ($followups, $followupId, $supplierProof) {
