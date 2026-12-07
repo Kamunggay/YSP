@@ -25,6 +25,7 @@ use App\Http\Controllers\DonationMutationController;
 use App\Http\Controllers\DonationOperationController;
 use App\Http\Controllers\FinanceOperationController;
 use App\Http\Controllers\FinanceReportController;
+use App\Http\Controllers\FinancialResolutionController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\InternalRfController;
 use App\Http\Controllers\NotificationSubscriptionController;
@@ -486,6 +487,13 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads',
     Route::get('/adjs/{adj_id}/versions/{version}', [AdjController::class, 'showVersion'])->middleware('stage-one.action:adjs.read');
     Route::get('/adjs/{adj_id}/related', [AdjController::class, 'related'])->middleware('stage-one.action:adjs.read');
     Route::get('/adjs/{adj_id}/print', [AdjController::class, 'print'])->middleware('stage-one.action:adjs.read');
+    Route::get('/candidates/claim-sources', [AdjController::class, 'claimSourceCandidates'])->middleware('stage-one.action:adjs.read');
+    Route::get('/candidates/financial-obligations', [FinancialResolutionController::class, 'obligationCandidates'])->middleware('stage-one.action:financial_resolutions.read');
+    Route::get('/financial-resolutions', [FinancialResolutionController::class, 'index'])->middleware('stage-one.action:financial_resolutions.read');
+    Route::get('/financial-resolutions/{resolution_id}', [FinancialResolutionController::class, 'show'])->middleware('stage-one.action:financial_resolutions.read');
+    Route::get('/financial-resolutions/{resolution_id}/history', [FinancialResolutionController::class, 'history'])->middleware('stage-one.action:financial_resolutions.read');
+    Route::get('/financial-resolutions/{resolution_id}/related', [FinancialResolutionController::class, 'related'])->middleware('stage-one.action:financial_resolutions.read');
+    Route::get('/financial-resolutions/{resolution_id}/print', [FinancialResolutionController::class, 'print'])->middleware('stage-one.action:financial_resolutions.read');
 });
 
 // The report uses one MySQL repeatable-read snapshot for its cohort and all linked records.
@@ -556,4 +564,14 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority:reads,r
     Route::post('/adjs/{adj_id}/revise', [AdjController::class, 'revise'])->name('reviseAdj')->middleware('stage-one.action:adjs.manage');
     Route::post('/adjs/{adj_id}/cancel', [AdjController::class, 'cancel'])->name('cancelAdj')->middleware('stage-one.action:adjs.manage');
     Route::post('/adjs/{adj_id}/post', [AdjController::class, 'post'])->name('postAdj')->middleware('stage-one.action:adjs.post');
+    Route::post('/adjs/{adj_id}/inspection', [AdjController::class, 'inspect'])->name('recordAdjInspection')->middleware('stage-one.action:adjs.inspect');
+    Route::post('/adjs/{adj_id}/replacement-handover/prepare', [AdjController::class, 'prepareReplacementHandover'])->name('prepareAdjReplacementHandover')->middleware('stage-one.action:adjs.handover');
+    Route::post('/adjs/{adj_id}/replacement-handover/acknowledgments', [AdjController::class, 'matchReplacementAcknowledgment'])->name('matchAdjReplacementAcknowledgment')->middleware('stage-one.action:adjs.handover');
+    Route::post('/adjs/{adj_id}/replacement-handover/post', [AdjController::class, 'postReplacementHandover'])->name('postAdjReplacementHandover')->middleware('stage-one.action:adjs.handover');
+    Route::post('/adjs/{adj_id}/quarantine-dispositions', [AdjController::class, 'disposeQuarantine'])->name('recordAdjQuarantineDisposition')->middleware('stage-one.action:adjs.dispose_quarantine');
+    Route::post('/financial-resolutions', [FinancialResolutionController::class, 'store'])->name('createFinancialResolution')->middleware('stage-one.action:financial_resolutions.manage');
+    Route::post('/financial-resolutions/{resolution_id}/approve', [FinancialResolutionController::class, 'approve'])->name('approveFinancialResolution')->middleware('stage-one.action:financial_resolutions.approve');
+    Route::post('/financial-resolutions/{resolution_id}/reject', [FinancialResolutionController::class, 'reject'])->name('rejectFinancialResolution')->middleware('stage-one.action:financial_resolutions.approve');
+    Route::post('/financial-resolutions/{resolution_id}/execute', [FinancialResolutionController::class, 'execute'])->name('executeFinancialResolution')->middleware('stage-one.action:financial_resolutions.execute');
+    Route::post('/financial-resolutions/{resolution_id}/collect-additional-payment', [FinancialResolutionController::class, 'collectAdditionalPayment'])->name('collectUnequalExchangePayment')->middleware('stage-one.action:financial_resolutions.execute');
 });

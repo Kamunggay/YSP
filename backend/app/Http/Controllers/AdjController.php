@@ -18,6 +18,11 @@ final class AdjController extends Controller
         return $this->service->list($request, $chapterId);
     }
 
+    public function claimSourceCandidates(Request $request, string $chapterId): JsonResponse
+    {
+        return $this->service->claimSourceCandidates($request, $chapterId);
+    }
+
     public function store(Request $request, string $chapterId): JsonResponse
     {
         return $this->service->create($request, $chapterId);
@@ -91,5 +96,30 @@ final class AdjController extends Controller
     public function cancel(Request $request, string $chapterId, string $adjId): JsonResponse
     {
         return $this->service->cancel($request, $chapterId, $adjId);
+    }
+
+    public function inspect(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        return $this->service->inspect($request, $chapterId, $adjId);
+    }
+
+    public function prepareReplacementHandover(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        return $this->service->prepareReplacementHandover($request, $chapterId, $adjId);
+    }
+
+    public function matchReplacementAcknowledgment(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        return $this->service->matchReplacementAcknowledgment($request, $chapterId, $adjId);
+    }
+
+    public function postReplacementHandover(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        return $this->service->postReplacementHandover($request, $chapterId, $adjId);
+    }
+
+    public function disposeQuarantine(Request $request, string $chapterId, string $adjId): JsonResponse
+    {
+        return $this->service->disposeQuarantine($request, $chapterId, $adjId);
     }
 }

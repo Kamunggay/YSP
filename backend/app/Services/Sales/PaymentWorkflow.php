@@ -164,7 +164,9 @@ final class PaymentWorkflow
         }
 
         $query = Payment::where('chapter_id', $chapterId)
+            ->whereNotNull('so_id')
             ->with(['allocations'])
+            ->withSum('refundAdjustments as refunded_unallocated_credit', 'unallocated_credit_reduction_php')
             ->orderByDesc('submitted_at')
             ->orderBy('id');
 
@@ -353,7 +355,10 @@ final class PaymentWorkflow
 
         $so = SalesOrder::where('chapter_id', $chapterId)
             ->whereKey($soUuid)
-            ->with(['lines', 'salesInvoice', 'payments.allocations', 'financialResolutionObligations'])
+            ->with([
+                'lines', 'salesInvoice', 'payments.allocations', 'financialResolutionObligations',
+                'payments' => fn ($query) => $query->withSum('refundAdjustments as refunded_unallocated_credit', 'unallocated_credit_reduction_php'),
+            ])
             ->sharedLock()
             ->first();
 
@@ -384,14 +389,15 @@ final class PaymentWorkflow
         foreach ($verifiedPayments as $vp) {
             $verifiedTotal = BcMath::add($verifiedTotal, (string) $vp->amount_php);
             $allocatedTotal = BcMath::add($allocatedTotal, (string) $vp->allocated_total_php);
-            $unallocatedTotal = BcMath::add($unallocatedTotal, (string) $vp->unallocated_credit_php);
+            $unallocated = $vp->availableUnallocatedCredit();
+            $unallocatedTotal = BcMath::add($unallocatedTotal, $unallocated);
             $verifiedReceipts[] = [
                 'payment_id' => $vp->id,
                 'or_reference' => $vp->or_reference,
                 'channel' => $vp->channel,
                 'amount_php' => BcMath::format((string) $vp->amount_php, 2),
                 'allocated_amount_php' => BcMath::format((string) $vp->allocated_total_php, 2),
-                'unallocated_amount_php' => BcMath::format((string) $vp->unallocated_credit_php, 2),
+                'unallocated_amount_php' => $unallocated,
                 'actual_received_at' => $vp->actual_received_at->utc()->format('Y-m-d\TH:i:s.u\Z'),
                 'independent_reconciliation_required' => (bool) $vp->independent_reconciliation_required,
             ];
@@ -1292,7 +1298,7 @@ final class PaymentWorkflow
                     $reqTotal = BcMath::add($reqTotal, BcMath::format($item['amount_php'], 2));
                 }
 
-                if (BcMath::comp($reqTotal, BcMath::format((string) $payment->unallocated_credit_php, 2)) > 0) {
+                if (BcMath::comp($reqTotal, $payment->availableUnallocatedCredit(lock: true)) > 0) {
                     throw SalesFinancePolicyResolver::conflict(
                         'allocation_exceeds_credit',
                         'Requested credit allocation total exceeds payment unallocated_credit_php.',
@@ -1441,7 +1447,7 @@ final class PaymentWorkflow
                 }
 
                 $newAllocated = BcMath::format(BcMath::add((string) $payment->allocated_total_php, $reqTotal), 2);
-                $newUnallocated = BcMath::format(BcMath::max('0.00', BcMath::sub((string) $payment->amount_php, $newAllocated)), 2);
+                $newUnallocated = BcMath::format(BcMath::max('0.00', BcMath::sub((string) $payment->unallocated_credit_php, $reqTotal)), 2);
                 $newVer = (int) $payment->version + 1;
                 $newMatVer = (int) $payment->material_version + 1;
 
@@ -1628,6 +1634,7 @@ final class PaymentWorkflow
         $id = OpeningDraftInput::requireUuid($paymentId, 'payment identifier');
         $authority = $request->attributes->get(ChapterAuthority::class);
         $query = Payment::where('chapter_id', $authority->chapter->id)
+            ->whereNotNull('so_id')
             ->whereKey($id)
             ->with(['allocations']);
 
@@ -1643,7 +1650,7 @@ final class PaymentWorkflow
     {
         return match ($eligibleFor) {
             'verify', 'reject' => $payment->status === 'pending_verification',
-            'allocate' => $payment->status === 'verified' && BcMath::isPositive((string) $payment->unallocated_credit_php),
+            'allocate' => $payment->status === 'verified' && BcMath::isPositive($payment->availableUnallocatedCredit()),
             'print' => $payment->status === 'verified',
             default => false,
         };

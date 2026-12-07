@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Services\Shared\BcMath;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -54,6 +55,23 @@ class Payment extends Model
             'created_at' => 'immutable_datetime',
             'updated_at' => 'immutable_datetime',
         ];
+    }
+
+    public function availableUnallocatedCredit(bool $lock = false): string
+    {
+        $reduction = ! $lock && array_key_exists('refunded_unallocated_credit', $this->getAttributes())
+            ? $this->refunded_unallocated_credit
+            : $this->refundAdjustments()
+                ->where('chapter_id', $this->chapter_id)
+                ->when($lock, fn ($query) => $query->lockForUpdate())
+                ->sum('unallocated_credit_reduction_php');
+
+        return BcMath::max('0.00', BcMath::sub((string) $this->unallocated_credit_php, (string) ($reduction ?? '0.00'), 2), 2);
+    }
+
+    public function refundAdjustments(): HasMany
+    {
+        return $this->hasMany(PaymentRefundAdjustment::class)->whereNull('booth_sale_id');
     }
 
     public function salesOrder(): BelongsTo

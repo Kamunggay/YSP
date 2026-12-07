@@ -155,8 +155,8 @@ final class AdjAndFinanceHistoryReadService
                 $requiredSlots[] = 'independent_co_approver';
             }
             $slotAuthority = [
-                ['slot' => 'chapter_head', 'allowed_duties' => ['CHAPTER_HEAD'], 'approved_alternate_permitted' => true],
-                ['slot' => 'finance', 'allowed_duties' => ['FINANCE'], 'approved_alternate_permitted' => true],
+                ['slot' => 'chapter_head', 'allowed_duties' => ['CHAPTER_HEAD'], 'approved_alternate_permitted' => false],
+                ['slot' => 'finance', 'allowed_duties' => ['FINANCE'], 'approved_alternate_permitted' => false],
             ];
             if ($requiresCoApprover) {
                 $slotAuthority[] = [
@@ -168,14 +168,14 @@ final class AdjAndFinanceHistoryReadService
         } else {
             $requiredSlots = ['ordinary_claim'];
             $slotAuthority = [
-                ['slot' => 'ordinary_claim', 'allowed_duties' => array_values($ordinaryDuties), 'approved_alternate_permitted' => true],
+                ['slot' => 'ordinary_claim', 'allowed_duties' => array_values($ordinaryDuties), 'approved_alternate_permitted' => false],
             ];
             if ($needsFinanceClaim) {
-                $requiredSlots[] = 'finance';
+                $requiredSlots[] = 'claim_finance';
                 $slotAuthority[] = [
-                    'slot' => 'finance',
+                    'slot' => 'claim_finance',
                     'allowed_duties' => ['FINANCE'],
-                    'approved_alternate_permitted' => true,
+                    'approved_alternate_permitted' => false,
                 ];
             }
             $requiresCoApprover = false;
@@ -200,7 +200,7 @@ final class AdjAndFinanceHistoryReadService
         }
         if ($isGov06 && $remainingSlots !== []) {
             $blockers[] = 'dual_approval_incomplete';
-        } elseif ($needsFinanceClaim && ! isset($filledSlots['finance'])) {
+        } elseif ($needsFinanceClaim && ! isset($filledSlots['claim_finance'])) {
             $blockers[] = 'finance_approval_required';
         }
 
@@ -396,7 +396,7 @@ final class AdjAndFinanceHistoryReadService
 
         $obligations = [];
         if (Schema::hasTable('financial_resolution_obligations')) {
-            $openRepfSo = $this->openLinkedProcurementSos($chapterId);
+            $openProcBySo = $this->openLinkedProcurementBySo($chapterId);
             $rows = FinancialResolutionObligation::where('chapter_id', $chapterId)
                 ->orderBy('created_at')
                 ->orderBy('id')
@@ -406,10 +406,27 @@ final class AdjAndFinanceHistoryReadService
                 $res = $resByObligation[$ob->id] ?? null;
                 $linkedFollowups = $followupsByObligation[$ob->id] ?? [];
                 $moneyExecuted = $res !== null && $res['status'] === 'executed';
-                $allFollowupsResolved = $linkedFollowups === []
-                    ? ! isset($openRepfSo[$ob->so_id])
-                    : collect($linkedFollowups)->every(fn (array $f): bool => ($f['status'] ?? null) === 'resolved');
-                $resolved = $moneyExecuted && $allFollowupsResolved && ! isset($openRepfSo[$ob->so_id]);
+                $allFollowupsResolved = collect($linkedFollowups)->every(
+                    fn (array $f): bool => ($f['status'] ?? null) === 'resolved',
+                );
+                $soProc = $openProcBySo[$ob->so_id] ?? ['repf' => [], 'po' => []];
+                $reqRepfs = $ob->kind === 'funded_so_cancellation'
+                    ? array_values(array_unique(array_filter([$ob->repf_id, ...$soProc['repf']])))
+                    : $soProc['repf'];
+                $reqPos = $ob->kind === 'funded_so_cancellation'
+                    ? array_values(array_unique(array_filter([$ob->po_id, ...$soProc['po']])))
+                    : $soProc['po'];
+                $resolvedRepfs = array_values(array_filter(array_map(
+                    fn (array $f): ?string => ($f['status'] ?? null) === 'resolved' ? ($f['repf_id'] ?? null) : null,
+                    $linkedFollowups,
+                )));
+                $resolvedPos = array_values(array_filter(array_map(
+                    fn (array $f): ?string => ($f['status'] ?? null) === 'resolved' ? ($f['po_id'] ?? null) : null,
+                    $linkedFollowups,
+                )));
+                $allProcCovered = empty(array_diff($reqRepfs, $resolvedRepfs)) && empty(array_diff($reqPos, $resolvedPos));
+                $resolved = ($ob->status === 'resolved' && ! $ob->blocks_so_closure)
+                    || ($moneyExecuted && $allFollowupsResolved && $allProcCovered);
 
                 $obligations[] = [
                     'obligation_id' => $ob->id,
@@ -661,37 +678,40 @@ final class AdjAndFinanceHistoryReadService
         };
     }
 
-    /** @return array<string, true> */
-    private function openLinkedProcurementSos(string $chapterId): array
+    /** @return array<string, array{repf: list<string>, po: list<string>}> */
+    private function openLinkedProcurementBySo(string $chapterId): array
     {
         if (! Schema::hasTable('repf_lines') || ! Schema::hasColumn('repf_lines', 'so_id')) {
             return [];
         }
 
-        $openRepfSo = DB::table('repf_lines as rl')
+        $bySo = [];
+        $openRepfs = DB::table('repf_lines as rl')
             ->join('repfs as r', 'r.id', '=', 'rl.repf_id')
             ->where('r.chapter_id', $chapterId)
             ->whereNotNull('rl.so_id')
             ->whereNotIn('r.status', ['canceled', 'rejected', 'ordered', 'closed'])
-            ->pluck('rl.so_id')
-            ->filter()
-            ->flip()
-            ->all();
+            ->get(['rl.so_id', 'r.id']);
+        foreach ($openRepfs as $row) {
+            $bySo[(string) $row->so_id]['repf'][] = (string) $row->id;
+            $bySo[(string) $row->so_id]['po'] ??= [];
+        }
 
-        $openPoSo = Schema::hasTable('purchase_order_lines')
-            ? DB::table('purchase_order_lines as pol')
+        if (Schema::hasTable('purchase_order_lines')) {
+            $openPos = DB::table('purchase_order_lines as pol')
                 ->join('purchase_orders as po', 'po.id', '=', 'pol.po_id')
                 ->join('repf_lines as rl', 'rl.id', '=', 'pol.repf_line_id')
                 ->where('po.chapter_id', $chapterId)
                 ->whereNotNull('rl.so_id')
                 ->whereNotIn('po.status', ['canceled', 'rejected', 'closed', 'closed_short', 'completed', 'receiving_complete'])
-                ->pluck('rl.so_id')
-                ->filter()
-                ->flip()
-                ->all()
-            : [];
+                ->get(['rl.so_id', 'po.id']);
+            foreach ($openPos as $row) {
+                $bySo[(string) $row->so_id]['repf'] ??= [];
+                $bySo[(string) $row->so_id]['po'][] = (string) $row->id;
+            }
+        }
 
-        return $openRepfSo + $openPoSo;
+        return $bySo;
     }
 
     /**
