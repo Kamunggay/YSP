@@ -1836,14 +1836,16 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         ]);
 
         foreach ([
-            'po_canceled' => 'canceled',
-            'po_closed_short' => 'closed_short',
-            'supplier_replacement_received' => 'receiving_complete',
-            'reallocated_to_chapter_stock' => 'receiving_complete',
-            'supplier_credit_received' => 'closed_short',
-            'approved_write_off' => 'closed_short',
-        ] as $disposition => $verifiedStatus) {
-            $po->update(['status' => $disposition === 'po_closed_short' ? 'receiving_complete' : 'issued']);
+            ['po_canceled', 'canceled', null],
+            ['po_closed_short', 'closed_short', null],
+            ['po_closed_short', 'receiving_complete', null],
+            ['supplier_replacement_received', 'receiving_complete', $rm->id],
+            ['reallocated_to_chapter_stock', 'receiving_complete', $rm->id],
+            ['reallocated_to_chapter_stock', 'receiving_complete', null],
+            ['supplier_credit_received', 'closed_short', null],
+            ['approved_write_off', 'closed_short', null],
+        ] as [$disposition, $verifiedStatus, $rmId]) {
+            $po->update(['status' => 'issued']);
             $followup = SupplierFollowup::create([
                 'chapter_id' => $this->chapterId, 'prepared_by' => $actor, 'status' => 'supplier_contacted',
                 'kind' => 'funded_cancellation_commitment', 'obligation_id' => $obligation->id,
@@ -1854,19 +1856,26 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             $key = (string) Str::uuid();
             $resolve = [
                 'expected_version' => 1, 'disposition' => $disposition, 'reason' => 'Supplier confirmed',
-                'rm_id' => in_array($disposition, ['supplier_replacement_received', 'reallocated_to_chapter_stock'], true) ? $rm->id : null,
+                'rm_id' => $rmId,
                 'supplier_followup_evidence' => $proof,
             ];
             $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve)
                 ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
             $po->update(['status' => $verifiedStatus]);
+            if ($disposition === 'po_closed_short' && $verifiedStatus === 'receiving_complete') {
+                $line->update(['so_id' => $so->id, 'outstanding_quantity' => 1]);
+                $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve)
+                    ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
+                $line->update(['outstanding_quantity' => 0]);
+            }
             if ($disposition === 'supplier_replacement_received') {
+                $line->update(['so_id' => null]);
                 $rm->update(['status' => 'posted', 'posted_at' => $obligation->created_at->addSecond()]);
                 $this->asBrowserOfficer($actor, $key)->postJson($url, $resolve)
                     ->assertConflict()->assertJsonPath('error.code', 'supplier_followup_pending');
                 $line->update(['so_id' => $so->id]);
             }
-            if ($disposition === 'reallocated_to_chapter_stock') {
+            if ($disposition === 'reallocated_to_chapter_stock' && $rmId !== null) {
                 $line->update(['linked_demand_canceled' => true]);
                 InventoryLot::create($variant + [
                     'chapter_id' => $this->chapterId, 'location_id' => $this->stockroomLocationId,

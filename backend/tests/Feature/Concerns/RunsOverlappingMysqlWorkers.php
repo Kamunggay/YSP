@@ -34,17 +34,21 @@ trait RunsOverlappingMysqlWorkers
         $workerScript = base_path('tests/Fixtures/opening-post-worker.php');
         $procs = [];
         $pipesList = [];
+        $errorFiles = [];
         foreach ($jobs as $i => $job) {
+            $errorFile = tmpfile();
+            $this->assertIsResource($errorFile);
             $proc = proc_open(['php', $workerScript], [
                 0 => ['pipe', 'r'],
                 1 => ['pipe', 'w'],
-                2 => ['pipe', 'w'],
+                2 => $errorFile,
             ], $pipes);
             $this->assertIsResource($proc);
             fwrite($pipes[0], json_encode($job, JSON_THROW_ON_ERROR));
             fclose($pipes[0]);
             $procs[$i] = $proc;
             $pipesList[$i] = $pipes;
+            $errorFiles[$i] = $errorFile;
             if ($waitForFirstWorker && $i === 0) {
                 $queuedBy = microtime(true) + 15.0;
                 while ($lockWaiters() === 0 && microtime(true) < $queuedBy && proc_get_status($proc)['running']) {
@@ -84,10 +88,11 @@ trait RunsOverlappingMysqlWorkers
         $results = [];
         foreach ($procs as $i => $proc) {
             $stdout = stream_get_contents($pipesList[$i][1]);
-            $stderr = stream_get_contents($pipesList[$i][2]);
             fclose($pipesList[$i][1]);
-            fclose($pipesList[$i][2]);
             $exit = proc_close($proc);
+            rewind($errorFiles[$i]);
+            $stderr = stream_get_contents($errorFiles[$i]);
+            fclose($errorFiles[$i]);
             $this->assertSame(0, $exit, "Worker {$i} exited {$exit}: {$stderr} {$stdout}");
             $results[$i] = json_decode((string) $stdout, true, flags: JSON_THROW_ON_ERROR);
         }

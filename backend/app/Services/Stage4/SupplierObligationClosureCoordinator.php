@@ -64,15 +64,26 @@ final class SupplierObligationClosureCoordinator
         Collection $financialResolutions, Collection $followups, array $commitments, string $actor, CarbonInterface $now): void
     {
         $executed = $financialResolutions->where('status', 'executed')->groupBy('obligation_id');
-        $ready = $obligations->where('status', 'pending_stage4_resolution')
-            ->filter(function (FinancialResolutionObligation $obligation) use ($executed, $followups, $commitments): bool {
-                $resolutions = $executed->get($obligation->id, collect());
-                $total = $resolutions->reduce(
-                    fn (BigDecimal $total, FinancialResolution $resolution) => $total->plus($resolution->amount_php),
-                    BigDecimal::zero(),
-                );
+        $settled = $obligations->filter(function (FinancialResolutionObligation $obligation) use ($executed): bool {
+            $resolutions = $executed->get($obligation->id, collect());
+            $total = $resolutions->reduce(
+                fn (BigDecimal $total, FinancialResolution $resolution) => $total->plus($resolution->amount_php),
+                BigDecimal::zero(),
+            );
 
-                return $resolutions->isNotEmpty() && $total->compareTo($obligation->amount_php) >= 0
+            return $resolutions->isNotEmpty() && $total->compareTo($obligation->amount_php) >= 0;
+        });
+        $positiveFundedObligations = $obligations->where('kind', 'funded_so_cancellation')
+            ->filter(fn (FinancialResolutionObligation $obligation) => BigDecimal::of($obligation->amount_php)->isPositive());
+        $fundedSettlementExecuted = $positiveFundedObligations->isNotEmpty()
+            && $positiveFundedObligations->every(fn (FinancialResolutionObligation $obligation) => $settled->has($obligation->id));
+        $ready = $obligations->where('status', 'pending_stage4_resolution')
+            ->filter(function (FinancialResolutionObligation $obligation) use ($settled, $fundedSettlementExecuted, $followups, $commitments): bool {
+                $procurementOnly = $obligation->kind === 'funded_so_cancellation'
+                    && ($obligation->repf_id !== null || $obligation->po_id !== null)
+                    && BigDecimal::of($obligation->amount_php)->isZero() && $obligation->or_ids === [];
+
+                return ($settled->has($obligation->id) || ($procurementOnly && $fundedSettlementExecuted))
                     && $this->supplierLegComplete($obligation, $followups, $commitments);
             });
         if ($ready->isEmpty()) {
