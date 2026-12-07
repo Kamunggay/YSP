@@ -40,11 +40,11 @@ use App\Services\Shared\CanonicalJson;
 use App\Services\Shared\ReferenceSequenceService;
 use App\Services\Shared\SnapshotPage;
 use App\Services\Stage4\Stage4ClosureRecomputeService;
+use App\Services\Stage4\SupplierFollowupWorkflow;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
-use App\Services\Stage4\SupplierFollowupWorkflow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -384,6 +384,21 @@ final class AdjService
                     $now,
                     excludeAdjId: $adj->id,
                 );
+                $targetId = $adj->source_json['official_receipt_id'] ?? $adj->source_json['booth_sale_id'];
+                try {
+                    $this->evidence->verifyCurrentBytes(
+                        $chapterId,
+                        $adj->claim_evidence_json ?? [],
+                        'adj_claim_evidence',
+                        fn (EvidenceRecord $record): bool => $record->record_id === $targetId,
+                    );
+                } catch (ContractException $exception) {
+                    if ($exception->errorCode === 'evidence_missing') {
+                        throw BoothSupport::conflict('evidence_mismatch', 'The draft claim evidence is unavailable.');
+                    }
+
+                    throw $exception;
+                }
             }
 
             if ($adj->reference_number === null) {
@@ -2036,9 +2051,7 @@ final class AdjService
             if ($dr->status !== 'posted' || $dr->posted_at === null) {
                 throw BoothSupport::conflict('invalid_transition', 'Customer DR must be posted before filing a claim.');
             }
-            $drEvidenceId = $dr->acknowledgment_json['evidence_binding']['bytes']['evidence_id']
-                ?? $dr->acknowledgment_json['bytes']['evidence_id'] ?? null;
-            if ($drEvidenceId !== $srcSpec['signed_customer_dr_evidence_id']) {
+            if ($dr->signedAcknowledgmentEvidenceId() !== $srcSpec['signed_customer_dr_evidence_id']) {
                 throw BoothSupport::conflict('evidence_missing', 'Customer DR lacks matching signed acknowledgment evidence.');
             }
             $this->requireVerifiedClaimReceipt($chapterId, $srcSpec['official_receipt_id'], $dr->so_id);

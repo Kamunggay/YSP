@@ -3,6 +3,7 @@
 namespace App\Services\Evidence;
 
 use App\Models\Booth;
+use App\Models\CustomerRelease;
 use App\Models\EvidenceBinding;
 use App\Models\EvidenceRecord;
 use App\Services\Authority\ChapterAuthority;
@@ -114,8 +115,10 @@ final class StageFourEvidenceTarget
         if ($payment) {
             return self::hasChapterAdjDuty($authority, $actions)
                 && $payment->status === 'verified' && filled($payment->or_reference)
-                && DB::table('customer_releases')->where('chapter_id', $chapter)->where('so_id', $payment->so_id)
-                    ->where('status', 'posted')->whereNotNull('acknowledgment_id')->sharedLock()->exists();
+                && CustomerRelease::where('chapter_id', $chapter)->where('so_id', $payment->so_id)
+                    ->where('status', 'posted')->whereNotNull('posted_at')->whereNotNull('acknowledgment_id')
+                    ->sharedLock()->get(['acknowledgment_json'])
+                    ->contains(fn (CustomerRelease $release) => $release->signedAcknowledgmentEvidenceId() !== null);
         }
 
         // A booth sale has no separate posted status. The inventory posting records completion.

@@ -325,11 +325,10 @@ final class FinancialResolutionService
                 if ($mode === 'additional_payment_collection') {
                     throw BoothSupport::conflict('invalid_transition', 'additional_payment_collection is only valid on claim_unequal_exchange ADJs.');
                 }
-                $existingSum = $this->activeResolutionSum($chapterId, adjId: null, obligationId: $obId);
-                $obligation = FinancialResolutionObligation::where('chapter_id', $chapterId)
-                    ->whereKey($obId)
-                    ->lockForUpdate()
-                    ->first();
+                $obligationQuery = FinancialResolutionObligation::where('chapter_id', $chapterId)->whereKey($obId);
+                $sourceSoId = (clone $obligationQuery)->value('so_id');
+                SalesOrder::where('chapter_id', $chapterId)->whereKey($sourceSoId)->lockForUpdate()->first();
+                $obligation = $obligationQuery->lockForUpdate()->first();
                 if (! $obligation) {
                     throw new ContractException(404, 'resource_not_found', 'Financial obligation not found.');
                 }
@@ -339,6 +338,7 @@ final class FinancialResolutionService
                 if ($obligation->status !== 'pending_stage4_resolution') {
                     throw BoothSupport::conflict('invalid_transition', 'Financial obligation is already resolved.');
                 }
+                $existingSum = $this->activeResolutionSum($chapterId, adjId: null, obligationId: $obId);
                 if (BcMath::comp(BcMath::add($existingSum, $amountPhp, 2), Stage4Value::php($obligation->amount_php), 2) > 0) {
                     throw BoothSupport::conflict('invalid_transition', 'Financial resolution amount exceeds obligation balance.');
                 }
@@ -688,7 +688,7 @@ final class FinancialResolutionService
                 throw new ContractException(404, 'resource_not_found', 'Financial resolution not found.');
             }
 
-            if ($resMeta->so_id !== null) {
+            if ($resMeta->obligation_id !== null && $resMeta->so_id !== null) {
                 $soIds = [$resMeta->so_id];
                 $targetSoId = $raw['target_so_id'] ?? null;
                 if ($resMeta->resolution_mode === 'credit_reapplication' && is_string($targetSoId) && Str::isUuid($targetSoId)) {

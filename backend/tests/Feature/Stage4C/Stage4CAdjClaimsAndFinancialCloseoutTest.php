@@ -23,6 +23,7 @@ use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBinding;
 use App\Models\EvidenceBlob;
+use App\Models\EvidenceRecord;
 use App\Models\FinancialResolution;
 use App\Models\FinancialResolutionObligation;
 use App\Models\InventoryLot;
@@ -115,7 +116,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->liveNotifications = $this->dataName() === 'live Reverb';
+        $this->liveNotifications = str_starts_with((string) $this->dataName(), 'live Reverb');
         if ($this->liveNotifications && ! getenv('NOTIFICATION_TEST_GATEWAY')) {
             $this->markTestSkipped('Requires isolated MySQL and the Reverb gateway.');
         }
@@ -128,6 +129,7 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             $this->useNotificationGateway();
         }
 
+        $this->withServerVariables(['REMOTE_ADDR' => '198.18.'.random_int(0, 255).'.'.random_int(0, 255)]);
         Storage::fake('evidence');
         $this->browserOrigin = 'https://stage4c.example.invalid';
         config(['app.url' => $this->browserOrigin]);
@@ -229,11 +231,12 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
         }
 
         $ackId = $t1['dr']->acknowledgment_id;
-        $t1['dr']->update(['acknowledgment_id' => null]);
+        $signed = $t1['dr']->acknowledgment_json;
+        $t1['dr']->update(['acknowledgment_json' => null]);
         $selectors = http_build_query(['purpose' => 'adj_claim_evidence', 'record_id' => $t1['payment']->id]);
         $this->asBrowserOfficer($this->salesOfficerId)->get("{$base}/candidates/evidence?{$selectors}")
             ->assertNotFound()->assertJsonPath('error.code', 'resource_not_found');
-        $t1['dr']->update(['acknowledgment_id' => $ackId]);
+        $t1['dr']->update(['acknowledgment_json' => $signed]);
 
         // Reject unsigned/unposted DR claim.
         $ev1 = $this->uploadAndPickPngEvidence($this->chapterId, $this->salesOfficerId, 'adj_claim_evidence', $t1['payment']->id, withInk: true);
@@ -520,6 +523,12 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'lines' => [['source_line_id' => $t1['line_id'], 'claimed_quantity' => '1']],
             'claim_evidence' => $evClaim,
         ])->assertCreated()->json('data.id');
+
+        $record = EvidenceRecord::findOrFail($evClaim['evidence_id']);
+        $record->update(['technical_state' => 'invalid']);
+        $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 1])
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_invalid');
+        $record->update(['technical_state' => 'ready']);
 
         $this->asBrowserOfficer($this->salesOfficerId, (string) Str::uuid())->postJson("{$base}/adjs/{$adjId}/submit", ['expected_version' => 1])->assertOk();
         $inspMat = ['adj_id' => $adjId, 'material_version' => 1, 'lines' => [[
@@ -908,8 +917,10 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
 
     #[TestWith([true])]
     #[TestWith([false])]
-    #[TestWith([true], 'live Reverb')]
-    public function test_funded_cancellation_obligation_retains_block_across_both_completion_orders(bool $moneyFirst): void
+    #[TestWith([true, true], 'untracked open PO')]
+    #[TestWith([true], 'live Reverb money first')]
+    #[TestWith([false], 'live Reverb supplier first')]
+    public function test_funded_cancellation_obligation_retains_block_across_both_completion_orders(bool $moneyFirst, bool $untracked = false): void
     {
         $base = "/api/v1/chapters/{$this->chapterId}";
         $t1 = $this->seedTrack1Source(qty: '1', unitPricePhp: '300.00', postedAt: now('UTC')->subHours(2), withUnconsumedCredit: '300.00');
@@ -991,27 +1002,36 @@ final class Stage4CAdjClaimsAndFinancialCloseoutTest extends TestCase
             'expected_version' => 1, 'expected_material_version' => 1, 'reason' => 'Supplier accepted cancellation',
         ]);
         $cancel->assertOk();
+        if ($untracked) {
+            $open = $po->replicate(['id', 'po_reference', 'review_json']);
+            $open->fill(['status' => 'issued', 'po_reference' => 'PO-UNTRACKED'])->save();
+        }
         $first = $moneyFirst ? $execute : $resolve;
         $second = $moneyFirst ? $resolve : $execute;
         $first();
         $this->assertTrue($ob->fresh()->blocks_so_closure);
         $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
+        $financialEvent = ['stage4.financial-resolution.changed.v1' => $resId];
+        $supplierEvent = ['stage4.supplier-followup.changed.v1' => $followupId];
         if ($this->liveNotifications) {
-            $this->assertResolutionDelivery($watchers, [
-                'stage4.financial-resolution.changed.v1' => $resId,
-                'stage2.purchase-order.changed.v1' => $po->id,
-            ]);
+            $this->assertResolutionDelivery($watchers, ($moneyFirst ? $financialEvent : $supplierEvent)
+                + ['stage2.purchase-order.changed.v1' => $po->id]);
             $watchers['revoked'][0]->dutyGrants()->update(['status' => 'revoked']);
         }
         $second();
+        if ($untracked) {
+            $this->assertSame('pending_stage4_resolution', $ob->fresh()->status);
+            $this->assertTrue($ob->fresh()->blocks_so_closure);
+            $this->assertTrue($t1['so']->fresh()->blocks_so_closure);
+
+            return;
+        }
         $this->assertFalse((bool) $ob->fresh()->blocks_so_closure);
         $this->assertSame('resolved', $ob->fresh()->status);
         $this->assertFalse((bool) $t1['so']->fresh()->blocks_so_closure);
         if ($this->liveNotifications) {
-            $this->assertResolutionDelivery($watchers, [
-                'stage4.supplier-followup.changed.v1' => $followupId,
-                'stage3.sales-order.changed.v1' => $t1['so']->id,
-            ], revoked: true);
+            $this->assertResolutionDelivery($watchers, ($moneyFirst ? $supplierEvent : $financialEvent)
+                + ['stage3.sales-order.changed.v1' => $t1['so']->id], revoked: true);
             foreach ($watchers as [, $socket]) {
                 fclose($socket);
             }

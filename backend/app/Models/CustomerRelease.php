@@ -55,6 +55,14 @@ class CustomerRelease extends Model
         ];
     }
 
+    public function signedAcknowledgmentEvidenceId(): ?string
+    {
+        $id = $this->acknowledgment_json['evidence_binding']['bytes']['evidence_id']
+            ?? $this->acknowledgment_json['bytes']['evidence_id'] ?? null;
+
+        return is_string($id) && filled($id) ? $id : null;
+    }
+
     public function salesOrder(): BelongsTo
     {
         return $this->belongsTo(SalesOrder::class, 'so_id');
