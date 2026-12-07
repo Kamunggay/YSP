@@ -24,7 +24,6 @@ use App\Services\Shared\Stage2ReportRecords as Records;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 final class OfficerAlerts
 {
@@ -277,10 +276,6 @@ final class OfficerAlerts
         if ($authority->allows('financial_resolutions.read') && $authority->allows('financial_resolutions.execute')) {
             $add('refund_approved_pending_execution', 'warning', 'financial_resolution', ['FINANCE'], 'financial-resolutions/{id}',
                 'Approved refund awaits independent execution.', function () use ($chapter, $actor) {
-                    if (! Schema::hasTable('financial_resolutions')) {
-                        return [];
-                    }
-
                     return DB::table('financial_resolutions')->where('chapter_id', $chapter)
                         ->where('status', 'approved_pending_execution')->where('resolution_mode', 'refund_disbursement')
                         ->where('prepared_by', '!=', $actor)->where('approved_by', '!=', $actor)

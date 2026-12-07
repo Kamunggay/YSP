@@ -21,10 +21,8 @@ use App\Models\StockReservation;
 use App\Models\User;
 use App\Services\Shared\CanonicalJson;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\Feature\Concerns\AuthenticatesBrowserOfficer;
 use Tests\TestCase;
@@ -54,20 +52,6 @@ class OfficerReportsTest extends TestCase
 
     public function test_refund_alert_requires_independent_finance_and_clears_after_execution(): void
     {
-        if (DB::getDriverName() !== 'sqlite' || Schema::hasTable('financial_resolutions')) {
-            $this->markTestSkipped('Pre-4C table fixture uses transactional SQLite DDL.');
-        }
-
-        Schema::create('financial_resolutions', function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-            $table->uuid('chapter_id');
-            $table->uuid('prepared_by');
-            $table->uuid('approved_by');
-            $table->string('status');
-            $table->string('resolution_mode');
-            $table->dateTime('updated_at');
-        });
-
         $chapter = Chapter::create(['code' => 'REFUND-ALERT', 'name' => 'Refund alert']);
         $foreign = Chapter::create(['code' => 'OTHER-REFUND', 'name' => 'Other chapter']);
         $preparer = $this->officer($chapter, 'FINANCE');
@@ -76,7 +60,8 @@ class OfficerReportsTest extends TestCase
         $refundId = (string) Str::uuid();
         $refund = [
             'prepared_by' => $preparer->id, 'approved_by' => $approver->id, 'status' => 'approved_pending_execution',
-            'resolution_mode' => 'refund_disbursement', 'updated_at' => now(),
+            'source_kind' => 'financial_obligation', 'resolution_mode' => 'refund_disbursement',
+            'amount_php' => '100.00', 'reason' => 'Refund', 'updated_at' => now(),
         ];
         DB::table('financial_resolutions')->insert([
             $refund + ['chapter_id' => $chapter->id, 'id' => $refundId],
