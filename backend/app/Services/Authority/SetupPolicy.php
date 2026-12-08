@@ -176,7 +176,7 @@ final class SetupPolicy
             ],
             'RfReferenceSeriesPolicyValue', 'IssueReferenceSeriesPolicyValue',
             'RepfReferenceSeriesPolicyValue', 'PoReferenceSeriesPolicyValue', 'DaReferenceSeriesPolicyValue',
-            'SiReferenceSeriesPolicyValue', 'OrReferenceSeriesPolicyValue', 'DrReferenceSeriesPolicyValue',
+            'SoReferenceSeriesPolicyValue', 'SiReferenceSeriesPolicyValue', 'OrReferenceSeriesPolicyValue', 'DrReferenceSeriesPolicyValue',
             'BoothReferenceSeriesPolicyValue', 'AdjReferenceSeriesPolicyValue', 'RfndReferenceSeriesPolicyValue' => [
                 'document_kind' => 'required|in:'.array_search($schema, ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS, true),
                 'prefix' => 'required|string|regex:/\A[A-Z0-9]{1,12}\z/',
