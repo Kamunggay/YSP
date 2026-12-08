@@ -439,7 +439,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 
         $this->asBrowserOfficer($this->financeId)
             ->get("{$base}/reports/booths/print?date_from={$date}&date_to={$date}&booth_id={$boothId}")
-            ->assertOk()->assertSee('Posted Stock Checkouts')->assertSee('<td>34</td>', false);
+            ->assertOk()->assertSee('Posted Stock Checkouts')->assertSee('<td>34 ', false);
 
         // Protected HTML print omits raw evidence URLs / signature images.
         $print = $this->asBrowserOfficer($this->financeId)

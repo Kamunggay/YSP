@@ -718,7 +718,7 @@ export function Stage4AlertsReportsWorkspace({
                                 <tr key={`${checkout.id}-${index}`}>
                                   <td>{formatManilaTime(checkout.posted_at)}</td>
                                   <td>{candidates.describeVariant(line.variant_id)}</td>
-                                  <td>{line.actual_quantity}</td>
+                                  <td>{line.actual_quantity} {boothsReport.stock_units.find((stock) => stock.variant_id === line.variant_id)?.unit}</td>
                                 </tr>
                               )))}
                             </tbody>
