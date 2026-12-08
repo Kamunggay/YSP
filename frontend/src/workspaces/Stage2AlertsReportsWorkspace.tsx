@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { actionBlockReason } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { ContractApiError, formatManilaTime } from '../api/client.ts';
 import {
   currentManilaIsoDate,
@@ -357,22 +358,16 @@ export function Stage2AlertsReportsWorkspace({
     }
   }
 
-  function jumpFromAlert(alert: OfficerAlert) {
-    const deepLinkOpts =
-      alert.record_kind === 'sales_order'
-        ? { soId: alert.record_id }
-        : alert.record_kind === 'payment'
-          ? { paymentId: alert.record_id }
-          : undefined;
-
+  function alertTargetTab(alert: OfficerAlert): WorkspaceTab {
     if (
       alert.alert_type === 'so_pending_review' ||
       alert.alert_type === 'so_reservation_expired_notify_buyer' ||
       alert.alert_type === 'so_financial_resolution_pending' ||
       alert.record_kind === 'financial_resolution_obligation'
     ) {
-      onNavigateTab('sales_buyers_orders', deepLinkOpts);
-    } else if (
+      return 'sales_buyers_orders';
+    }
+    if (
       alert.alert_type === 'so_backorder_cost_pending' ||
       alert.alert_type === 'so_backorder_cost_exceeded' ||
       alert.alert_type === 'so_payment_verification_pending' ||
@@ -380,38 +375,70 @@ export function Stage2AlertsReportsWorkspace({
       alert.record_kind === 'payment' ||
       alert.record_kind === 'sales_order_line'
     ) {
-      onNavigateTab('sales_finance_clocks', deepLinkOpts);
-    } else if (alert.alert_type === 'so_pickup_overdue') {
-      onNavigateTab('sales_customer_releases', deepLinkOpts);
-    } else if (alert.record_kind === 'sales_order') {
-      onNavigateTab('sales_buyers_orders', deepLinkOpts);
-    } else if (
+      return 'sales_finance_clocks';
+    }
+    if (alert.alert_type === 'so_pickup_overdue') {
+      return 'sales_customer_releases';
+    }
+    if (alert.record_kind === 'sales_order') {
+      return 'sales_buyers_orders';
+    }
+    if (
       alert.record_kind === 'repf' ||
       alert.alert_type === 'low_stock_rop' ||
       alert.alert_type === 'open_rf_shortage'
     ) {
-      onNavigateTab('replenishment_repf');
-    } else if (alert.record_kind === 'purchase_order') {
-      onNavigateTab('quotations_po');
-    } else if (alert.record_kind === 'donation') {
-      onNavigateTab('donations_restrictions');
-    } else if (alert.record_kind === 'receiving_discrepancy' || alert.record_kind === 'receiving_hold') {
-      onNavigateTab('receiving_discrepancies');
-    } else if (alert.alert_type === 'booth_pending_approval') {
-      onNavigateTab('booth_setup_checkout');
-    } else if (alert.alert_type === 'booth_manual_or_reconciliation_pending') {
-      onNavigateTab('booth_pos_manual');
-    } else if (
+      return 'replenishment_repf';
+    }
+    if (alert.record_kind === 'purchase_order') {
+      return 'quotations_po';
+    }
+    if (alert.record_kind === 'donation') {
+      return 'donations_restrictions';
+    }
+    if (alert.record_kind === 'receiving_discrepancy' || alert.record_kind === 'receiving_hold') {
+      return 'receiving_discrepancies';
+    }
+    if (alert.alert_type === 'booth_pending_approval') {
+      return 'booth_setup_checkout';
+    }
+    if (alert.alert_type === 'booth_manual_or_reconciliation_pending') {
+      return 'booth_pos_manual';
+    }
+    if (
       alert.record_kind === 'booth' ||
       alert.record_kind === 'adj' ||
       alert.record_kind === 'financial_resolution' ||
       alert.record_kind === 'supplier_followup'
     ) {
-      onNavigateTab('booth_closeout_adj');
-    } else {
-      onNavigateTab('requisitions');
+      return 'booth_closeout_adj';
     }
+    return 'requisitions';
   }
+
+  function jumpFromAlert(alert: OfficerAlert) {
+    const targetTab = alertTargetTab(alert);
+    if (canEnterWorkflowTab(chapterAccess, targetTab, chapterId) !== 'allowed') {
+      return;
+    }
+    const deepLinkOpts =
+      alert.record_kind === 'sales_order'
+        ? { soId: alert.record_id }
+        : alert.record_kind === 'payment'
+          ? { paymentId: alert.record_id }
+          : undefined;
+    onNavigateTab(targetTab, deepLinkOpts);
+  }
+
+  const activeReportAction =
+    reportKind === 'inventory'
+      ? 'reports.inventory.read'
+      : reportKind === 'procurement'
+        ? 'reports.procurement.read'
+        : 'reports.control.read';
+  const activeReportBlockReason = actionBlockReason(chapterAccess, activeReportAction);
+  const canHandoffReserve = canEnterWorkflowTab(chapterAccess, 'reservations_holds', chapterId) === 'allowed';
+  const canHandoffIssue = canEnterWorkflowTab(chapterAccess, 'actual_issues', chapterId) === 'allowed';
 
   return (
     <div className="workspace-stack">
@@ -558,13 +585,15 @@ export function Stage2AlertsReportsWorkspace({
                     <div>{al.summary}</div>
                     <div className="s2-muted-sm">Detected {formatManilaTime(al.detected_at)}</div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-batcave-primary p02-compact-btn"
-                    onClick={() => jumpFromAlert(al)}
-                  >
-                    Open Workflow →
-                  </button>
+                  {canEnterWorkflowTab(chapterAccess, alertTargetTab(al), chapterId) === 'allowed' && (
+                    <button
+                      type="button"
+                      className="btn-batcave-primary p02-compact-btn"
+                      onClick={() => jumpFromAlert(al)}
+                    >
+                      Open Workflow →
+                    </button>
+                  )}
                 </div>
               ))}
               {alertsCursor && (
@@ -701,32 +730,36 @@ export function Stage2AlertsReportsWorkspace({
                       </td>
                       <td>
                         <div className="s2-inline-actions">
-                          <button
-                            type="button"
-                            className="btn-batcave-secondary p02-compact-btn"
-                            onClick={() =>
-                              onHandoffAllocation({
-                                targetTab: 'reservations_holds',
-                                rfId: row.rf_id,
-                                rfLineId: row.rf_line_id,
-                              })
-                            }
-                          >
-                            Reserve
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-batcave-primary p02-compact-btn"
-                            onClick={() =>
-                              onHandoffAllocation({
-                                targetTab: 'actual_issues',
-                                rfId: row.rf_id,
-                                rfLineId: row.rf_line_id,
-                              })
-                            }
-                          >
-                            Issue Batch
-                          </button>
+                          {canHandoffReserve && (
+                            <button
+                              type="button"
+                              className="btn-batcave-secondary p02-compact-btn"
+                              onClick={() =>
+                                onHandoffAllocation({
+                                  targetTab: 'reservations_holds',
+                                  rfId: row.rf_id,
+                                  rfLineId: row.rf_line_id,
+                                })
+                              }
+                            >
+                              Reserve
+                            </button>
+                          )}
+                          {canHandoffIssue && (
+                            <button
+                              type="button"
+                              className="btn-batcave-primary p02-compact-btn"
+                              onClick={() =>
+                                onHandoffAllocation({
+                                  targetTab: 'actual_issues',
+                                  rfId: row.rf_id,
+                                  rfLineId: row.rf_line_id,
+                                })
+                              }
+                            >
+                              Issue Batch
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -871,7 +904,8 @@ export function Stage2AlertsReportsWorkspace({
             <button
               type="button"
               className="btn-batcave-primary p02-compact-btn"
-              disabled={busy}
+              disabled={busy || activeReportBlockReason !== null}
+              title={activeReportBlockReason ?? undefined}
               onClick={() => void handleRunReport(false)}
             >
               {busy ? 'Generating...' : 'Run JSON Report'}
@@ -879,7 +913,8 @@ export function Stage2AlertsReportsWorkspace({
             <button
               type="button"
               className="btn-batcave-secondary p02-compact-btn"
-              disabled={busy}
+              disabled={busy || activeReportBlockReason !== null}
+              title={activeReportBlockReason ?? undefined}
               onClick={() => void handleRunReport(true)}
             >
               Run &amp; Open Printable HTML

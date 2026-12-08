@@ -111,6 +111,24 @@ export async function ensureCsrf(force = false): Promise<void> {
   await csrfPromise;
 }
 
+let onAccessDeniedHandler: ((err: ContractApiError) => void) | null = null;
+
+/** Register a shell-level listener triggered when any endpoint returns HTTP 403 duty_denied/policy_blocked. */
+export function setOnAccessDeniedHandler(handler: ((err: ContractApiError) => void) | null): void {
+  onAccessDeniedHandler = handler;
+}
+
+function emitAccessDeniedIfApplicable(err: ContractApiError): never {
+  if (err.status === 403 && (err.code === 'duty_denied' || err.code === 'policy_blocked') && onAccessDeniedHandler) {
+    try {
+      onAccessDeniedHandler(err);
+    } catch {
+      // Never mask the ContractApiError returned to the calling handler.
+    }
+  }
+  throw err;
+}
+
 async function throwParsedError(response: Response): Promise<never> {
   const retryRaw = response.headers.get('Retry-After');
   const retryAfterSeconds = retryRaw && /^\d+$/.test(retryRaw) ? Number.parseInt(retryRaw, 10) : undefined;
@@ -127,26 +145,32 @@ async function throwParsedError(response: Response): Promise<never> {
     if (rawPayload.error && typeof rawPayload.error === 'object' && 'code' in rawPayload.error) {
       const errObj = payload as ApiErrorEnvelope;
       if (errObj.error && typeof errObj.error.code === 'string') {
-        throw new ContractApiError(response.status, errObj.error.code, errObj.error.message || 'Request rejected.', {
-          fields: Array.isArray(errObj.error.fields) ? errObj.error.fields : [],
-          requestId: errObj.request_id,
-          retryAfterSeconds,
-          extra: errObj,
-        });
+        emitAccessDeniedIfApplicable(
+          new ContractApiError(response.status, errObj.error.code, errObj.error.message || 'Request rejected.', {
+            fields: Array.isArray(errObj.error.fields) ? errObj.error.fields : [],
+            requestId: errObj.request_id,
+            retryAfterSeconds,
+            extra: errObj,
+          }),
+        );
       }
     }
     if (typeof rawPayload.error === 'string') {
       const message = typeof rawPayload.message === 'string' && rawPayload.message !== '' ? rawPayload.message : rawPayload.error;
-      throw new ContractApiError(response.status, rawPayload.error, message, {
-        requestId: rawPayload.request_id,
-        retryAfterSeconds,
-      });
+      emitAccessDeniedIfApplicable(
+        new ContractApiError(response.status, rawPayload.error, message, {
+          requestId: rawPayload.request_id,
+          retryAfterSeconds,
+        }),
+      );
     }
   }
 
-  throw new ContractApiError(response.status, `http_${response.status}`, `HTTP ${response.status} error.`, {
-    retryAfterSeconds,
-  });
+  emitAccessDeniedIfApplicable(
+    new ContractApiError(response.status, `http_${response.status}`, `HTTP ${response.status} error.`, {
+      retryAfterSeconds,
+    }),
+  );
 }
 
 export async function checkHealth(signal?: AbortSignal): Promise<ConnectionState> {

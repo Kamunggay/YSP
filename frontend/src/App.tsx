@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiGet, apiMutate, checkHealth, ContractApiError } from './api/client.ts';
+import {
+  apiGet,
+  apiMutate,
+  checkHealth,
+  ContractApiError,
+  setOnAccessDeniedHandler,
+} from './api/client.ts';
 import type {
   ChapterAccessSnapshot,
   ChapterContext,
@@ -13,7 +19,14 @@ import { AuthGate } from './components/AuthGate.tsx';
 import { BatCaveShell } from './components/BatCaveShell.tsx';
 import { useBatCaveToast } from './components/batcaveToast.ts';
 import { OperationBanner } from './components/OperationBanner.tsx';
+import { RequirePermission } from './components/RequirePermission.tsx';
 import { S02Dashboard } from './components/S02Dashboard.tsx';
+import {
+  getWorkflowByTab,
+  normalizeAppPath,
+  resolvePathname,
+  type ResolvedRouteTarget,
+} from './routing/workflowRegistry.ts';
 import { getRefreshDomainsForNotice } from './realtime/stage2NoticeRouter.ts';
 import type { Stage2RefreshDomain } from './realtime/stage2NoticeRouter.ts';
 import { getStage3RefreshDomainsForNotice } from './realtime/stage3NoticeRouter.ts';
@@ -85,7 +98,10 @@ export function App() {
     rfLineId?: string;
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('my_work');
+  const [routeTarget, setRouteTarget] = useState<ResolvedRouteTarget>(() =>
+    resolvePathname(typeof window !== 'undefined' ? window.location.pathname : '/'),
+  );
+  const activeTab: WorkspaceTab = routeTarget.kind === 'matched' ? routeTarget.route.tab : 'my_work';
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>('disconnected');
   const [realtimeDetail, setRealtimeDetail] = useState<string | undefined>(undefined);
   const [recentNotices, setRecentNotices] = useState<Stage1EventNotice[]>([]);
@@ -103,6 +119,7 @@ export function App() {
 
   const reverbRef = useRef<Stage1ReverbClient | null>(null);
   const contextGenRef = useRef(0);
+  const lastDeniedRefreshAtRef = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -150,8 +167,26 @@ export function App() {
     const res = await apiGet<ChapterMembership[]>(`/api/v1/auth/memberships${qs}`);
     setMemberships((prev) => (cursor ? [...prev, ...res.data] : res.data));
     setMembershipCursor(res.page?.next_cursor ?? null);
-    if (!cursor && res.data.length === 1) {
-      setSelectedChapterId(res.data[0].chapter.id);
+    if (!cursor) {
+      const currentChapterId = selectedChapterIdRef.current;
+      const loadedAll = !res.page?.next_cursor;
+      if (
+        currentChapterId &&
+        (res.data.length === 0 || (loadedAll && !res.data.some((m) => m.chapter.id === currentChapterId)))
+      ) {
+        contextGenRef.current += 1;
+        setSelectedChapterId(res.data.length === 1 && loadedAll ? res.data[0].chapter.id : null);
+        setChapterContext(null);
+        setChapterAccess(null);
+        setStage2DeepLink({});
+        setStage3DeepLink({});
+        setStage4DeepLink({});
+        setRfHandoff(null);
+        return;
+      }
+      if (!currentChapterId && res.data.length === 1) {
+        setSelectedChapterId(res.data[0].chapter.id);
+      }
     }
   }, []);
 
@@ -176,6 +211,10 @@ export function App() {
           setSession(null);
           clearProtectedState();
         } else {
+          if (err instanceof ContractApiError && err.status === 403) {
+            setChapterContext(null);
+            setChapterAccess(null);
+          }
           setGlobalError(err);
         }
       }
@@ -385,6 +424,46 @@ export function App() {
     };
   }, [realtimeStatus, selectedChapterId, sessionState]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const handlePopState = () => {
+      setRouteTarget(resolvePathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sessionState !== 'authenticated' || !sessionUserId) {
+      setOnAccessDeniedHandler(null);
+      return undefined;
+    }
+    setOnAccessDeniedHandler((err) => {
+      showToast({
+        tone: 'warning',
+        text: err.message || 'Access check failed for your current chapter duties. Refreshing permissions...',
+      });
+      const now = Date.now();
+      if (now - lastDeniedRefreshAtRef.current < 750) {
+        return;
+      }
+      lastDeniedRefreshAtRef.current = now;
+      void loadMembershipsRef.current().catch((memberErr: unknown) => setGlobalError(memberErr));
+      const currentChapterId = selectedChapterIdRef.current;
+      if (currentChapterId) {
+        contextGenRef.current += 1;
+        void loadChapterStateRef.current(currentChapterId, contextGenRef.current);
+      }
+    });
+    return () => {
+      setOnAccessDeniedHandler(null);
+    };
+  }, [sessionState, sessionUserId, showToast]);
+
   function handleSessionUpdated(next: SessionProjection | null) {
     const prevUserId = session?.user.id;
     setSession(next);
@@ -401,16 +480,39 @@ export function App() {
     showToast({ tone, text });
   }
 
+  const navigateToPath = useCallback((pathname: string, options?: { replace?: boolean }) => {
+    const normalized = normalizeAppPath(pathname);
+    const nextTarget = resolvePathname(normalized);
+    if (typeof window !== 'undefined' && normalizeAppPath(window.location.pathname) !== normalized) {
+      if (options?.replace) {
+        window.history.replaceState(null, '', normalized);
+      } else {
+        window.history.pushState(null, '', normalized);
+      }
+    }
+    setRouteTarget(nextTarget);
+  }, []);
+
+  const navigateToTab = useCallback(
+    (nextTab: WorkspaceTab, options?: { keepDeepLinks?: boolean }) => {
+      playClickPen(soundEnabledRef.current);
+      if (!options?.keepDeepLinks) {
+        setStage2DeepLink({});
+        setStage3DeepLink({});
+        setStage4DeepLink({});
+        setRfHandoff(null);
+      }
+      navigateToPath(getWorkflowByTab(nextTab).path);
+    },
+    [navigateToPath],
+  );
+
   function handleSelectTab(nextTab: WorkspaceTab) {
-    playClickPen(soundEnabled);
-    setStage4DeepLink({});
-    setActiveTab(nextTab);
+    navigateToTab(nextTab);
   }
 
   function handleBackToDashboard() {
-    playClickPen(soundEnabled);
-    setStage4DeepLink({});
-    setActiveTab('my_work');
+    navigateToTab('my_work');
   }
 
   async function handleSignOut() {
@@ -481,6 +583,15 @@ export function App() {
     );
   }
 
+  const selectedMembership = memberships.find((m) => m.chapter.id === selectedChapterId) ?? null;
+  const activeChapterSummary =
+    chapterContext?.membership.chapter.id === selectedChapterId
+      ? chapterContext.membership.chapter
+      : selectedMembership?.chapter ?? null;
+  const chapterDisplay = activeChapterSummary
+    ? `${activeChapterSummary.reference} - ${activeChapterSummary.display_name}`
+    : null;
+
   return (
     <BatCaveShell
       soundEnabled={soundEnabled}
@@ -489,7 +600,7 @@ export function App() {
       toastExiting={isExiting}
       onDismissToast={dismissToast}
     >
-      {activeTab === 'my_work' ? (
+      {routeTarget.kind === 'matched' && routeTarget.route.tab === 'my_work' ? (
         <S02Dashboard
           session={session}
           connection={connection}
@@ -539,7 +650,16 @@ export function App() {
       ) : (
         <>
           <OperationBanner error={globalError} />
-          {selectedChapterId ? (
+          <RequirePermission
+            session={session}
+            selectedChapterId={selectedChapterId}
+            chapterAccess={chapterAccess}
+            target={routeTarget}
+            chapterDisplay={chapterDisplay}
+            membershipCount={memberships.length}
+            onReturnToMyWork={handleBackToDashboard}
+          >
+            {selectedChapterId ? (
             <>
               {activeTab === 'catalogue' && (
                 <CatalogueWorkspace
@@ -614,8 +734,10 @@ export function App() {
                   onNavigateTab={(tab, opts) => {
                     if (opts?.boothId) {
                       setStage4DeepLink({ boothId: opts.boothId });
+                    } else {
+                      setStage4DeepLink({});
                     }
-                    setActiveTab(tab);
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -630,8 +752,12 @@ export function App() {
                   chapterAccess={chapterAccess}
                   initialRepfId={stage2DeepLink.repfId ?? null}
                   onNavigateTab={(tab, opts) => {
-                    if (opts) setStage2DeepLink(opts);
-                    setActiveTab(tab);
+                    if (opts) {
+                      setStage2DeepLink(opts);
+                    } else {
+                      setStage2DeepLink({});
+                    }
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -650,8 +776,12 @@ export function App() {
                   initialRepfId={stage2DeepLink.repfId ?? null}
                   initialPoId={stage2DeepLink.poId ?? null}
                   onNavigateTab={(tab, opts) => {
-                    if (opts) setStage2DeepLink(opts);
-                    setActiveTab(tab);
+                    if (opts) {
+                      setStage2DeepLink(opts);
+                    } else {
+                      setStage2DeepLink({});
+                    }
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -668,7 +798,7 @@ export function App() {
                     (stage2DomainSignals.receiving_hold ?? 0)
                   }
                   chapterAccess={chapterAccess}
-                  onNavigateTab={(tab) => setActiveTab(tab)}
+                  onNavigateTab={(tab) => navigateToTab(tab)}
                   onBackToDashboard={handleBackToDashboard}
                 />
               )}
@@ -681,7 +811,7 @@ export function App() {
                   domainSignal={stage2DomainSignals.donation ?? 0}
                   chapterAccess={chapterAccess}
                   initialDaId={stage2DeepLink.daId ?? null}
-                  onNavigateTab={(tab) => setActiveTab(tab)}
+                  onNavigateTab={(tab) => navigateToTab(tab)}
                   onBackToDashboard={handleBackToDashboard}
                 />
               )}
@@ -698,11 +828,15 @@ export function App() {
                   chapterAccess={chapterAccess}
                   onHandoffAllocation={({ targetTab, rfId, rfLineId }) => {
                     setRfHandoff({ rfId, rfLineId });
-                    setActiveTab(targetTab);
+                    navigateToTab(targetTab, { keepDeepLinks: true });
                   }}
                   onNavigateTab={(tab, opts) => {
-                    if (opts) setStage3DeepLink(opts);
-                    setActiveTab(tab);
+                    if (opts) {
+                      setStage3DeepLink(opts);
+                    } else {
+                      setStage3DeepLink({});
+                    }
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -724,8 +858,12 @@ export function App() {
                   initialSoId={stage3DeepLink.soId ?? null}
                   initialHandoff={stage3DeepLink.soHandoff ?? null}
                   onNavigateTab={(tab, opts) => {
-                    if (opts) setStage3DeepLink(opts);
-                    setActiveTab(tab);
+                    if (opts) {
+                      setStage3DeepLink(opts);
+                    } else {
+                      setStage3DeepLink({});
+                    }
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -748,8 +886,12 @@ export function App() {
                   initialSoId={stage3DeepLink.soId ?? null}
                   initialPaymentId={stage3DeepLink.paymentId ?? null}
                   onNavigateTab={(tab, opts) => {
-                    if (opts) setStage3DeepLink(opts);
-                    setActiveTab(tab);
+                    if (opts) {
+                      setStage3DeepLink(opts);
+                    } else {
+                      setStage3DeepLink({});
+                    }
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -771,8 +913,12 @@ export function App() {
                   initialSoId={stage3DeepLink.soId ?? null}
                   initialReleaseId={stage3DeepLink.releaseId ?? null}
                   onNavigateTab={(tab, opts) => {
-                    if (opts) setStage3DeepLink(opts);
-                    setActiveTab(tab);
+                    if (opts) {
+                      setStage3DeepLink(opts);
+                    } else {
+                      setStage3DeepLink({});
+                    }
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -800,9 +946,17 @@ export function App() {
                   initialBoothId={stage4DeepLink.boothId ?? null}
                   initialSection={stage4DeepLink.boothSection ?? 'setup'}
                   onNavigateTab={(tab, opts) => {
-                    if (opts?.rfId) setRfHandoff({ rfId: opts.rfId });
-                    if (opts?.boothId) setStage4DeepLink({ boothId: opts.boothId });
-                    setActiveTab(tab);
+                    if (opts?.rfId) {
+                      setRfHandoff({ rfId: opts.rfId });
+                    } else {
+                      setRfHandoff(null);
+                    }
+                    if (opts?.boothId) {
+                      setStage4DeepLink({ boothId: opts.boothId });
+                    } else {
+                      setStage4DeepLink({});
+                    }
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -834,9 +988,15 @@ export function App() {
                         soId: opts.soId,
                         soHandoff: opts.soHandoff,
                       });
+                    } else {
+                      setStage3DeepLink({});
                     }
-                    if (opts?.boothId) setStage4DeepLink({ boothId: opts.boothId });
-                    setActiveTab(tab);
+                    if (opts?.boothId) {
+                      setStage4DeepLink({ boothId: opts.boothId });
+                    } else {
+                      setStage4DeepLink({});
+                    }
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -866,21 +1026,28 @@ export function App() {
                     void reverbRef.current?.runResyncCatchUp();
                   }}
                   chapterAccess={chapterAccess}
+                  chapterContext={chapterContext}
                   initialSection={stage4DeepLink.section ?? 'closeout'}
                   initialBoothId={stage4DeepLink.boothId ?? null}
                   initialAdjId={stage4DeepLink.adjId ?? null}
                   initialResolutionId={stage4DeepLink.resolutionId ?? null}
                   initialFollowupId={stage4DeepLink.followupId ?? null}
                   onNavigateTab={(tab, opts) => {
-                    if (opts?.soId) setStage3DeepLink({ soId: opts.soId });
+                    if (opts?.soId) {
+                      setStage3DeepLink({ soId: opts.soId });
+                    } else {
+                      setStage3DeepLink({});
+                    }
                     if (opts?.boothId || opts?.posSection || opts?.boothSection) {
                       setStage4DeepLink({
                         boothId: opts.boothId,
                         boothSection: opts.boothSection,
                         posSection: opts.posSection,
                       });
+                    } else {
+                      setStage4DeepLink({});
                     }
-                    setActiveTab(tab);
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
@@ -912,6 +1079,8 @@ export function App() {
                         soId: opts.soId,
                         paymentId: opts.paymentId,
                       });
+                    } else {
+                      setStage3DeepLink({});
                     }
                     if (
                       opts?.boothId ||
@@ -929,36 +1098,17 @@ export function App() {
                         section: opts.section,
                         posSection: opts.posSection,
                       });
+                    } else {
+                      setStage4DeepLink({});
                     }
-                    setActiveTab(tab);
+                    navigateToTab(tab, { keepDeepLinks: true });
                   }}
                   onBackToDashboard={handleBackToDashboard}
                 />
               )}
             </>
-          ) : (
-            <main className="p03-workspace-shell">
-              <div className="p03-workspace-inner">
-                <section className="p03-card surface-card">
-                  <div className="p03-card-header-row">
-                    <div>
-                      <h1 className="p03-main-title">Select a Chapter</h1>
-                      <p className="form-card-subtitle">
-                        Choose an authorized chapter in My Work before opening chapter operations.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn-batcave-secondary p03-shrink-btn"
-                      onClick={handleBackToDashboard}
-                    >
-                      Back to Chapter Workspace
-                    </button>
-                  </div>
-                </section>
-              </div>
-            </main>
-          )}
+          ) : null}
+          </RequirePermission>
         </>
       )}
     </BatCaveShell>

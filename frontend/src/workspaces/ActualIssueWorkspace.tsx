@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useState } from 'react';
-import { actionBlockReason, unwrapMutationData } from '../api/access.ts';
+import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { apiGet, apiGetText, apiMutate, buildQuery, ContractApiError, formatManilaTime, newActionKey } from '../api/client.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { readAuthorizedPages } from '../api/pagination.ts';
@@ -336,6 +337,10 @@ export function ActualIssueWorkspace({
   });
 
   useEffect(() => {
+    if (!isActionPermitted(chapterAccess, 'rf.read')) {
+      setRfs([]);
+      return undefined;
+    }
     let active = true;
     void readAuthorizedPages<Rf>(base + '/internal-rfs', () => active)
       .then((rows) => {
@@ -353,17 +358,23 @@ export function ActualIssueWorkspace({
         setError(failure);
       });
     return () => { active = false; };
-  }, [base, refreshSignal, reload]);
+  }, [base, chapterAccess, refreshSignal, reload]);
 
   useEffect(() => {
-    if (!rfId) return;
+    if (!rfId || !isActionPermitted(chapterAccess, 'rf.read')) return undefined;
     let active = true;
     const current = () => active;
     const record = base + '/internal-rfs/' + rfId;
+    const canReadIssues = isActionPermitted(chapterAccess, 'issue.read');
+    const canReadStock = isActionPermitted(chapterAccess, 'stock.read');
     void Promise.all([
       apiGet<Rf>(record),
-      readAuthorizedPages<IssueWire>(record + '/actual-issues', current),
-      readAuthorizedPages<Reservation>(record + '/reservations', current),
+      canReadIssues
+        ? readAuthorizedPages<IssueWire>(record + '/actual-issues', current)
+        : Promise.resolve([] as IssueWire[]),
+      canReadStock
+        ? readAuthorizedPages<Reservation>(record + '/reservations', current)
+        : Promise.resolve([] as Reservation[]),
     ]).then(async ([{ data }, batches, stock]) => {
       if (!active) return;
       if (data.id !== rfId || !['approved', 'closed'].includes(data.status)) {
@@ -371,7 +382,7 @@ export function ActualIssueWorkspace({
       }
       const scopedStock = stock.filter((row) => row.rf_id === rfId);
       try {
-        if (scopedStock.some((row) => row.active_hold_ids.length > 0)) {
+        if (canReadStock && scopedStock.some((row) => row.active_hold_ids.length > 0)) {
           const holds = await readAuthorizedPages<StockHold>(base + '/stock-holds', current, { status: 'active' });
           if (!active) return;
           const byId = new Map(holds.map((hold) => [hold.id, hold.ranges]));
@@ -405,7 +416,7 @@ export function ActualIssueWorkspace({
       setError(failure);
     });
     return () => { active = false; };
-  }, [base, chapterId, rfId, refreshSignal, reload]);
+  }, [base, chapterAccess, chapterId, rfId, refreshSignal, reload]);
 
   const selectedReservations = issueLines.map((line) => line.reservation_id).join(',');
   useEffect(() => {
@@ -816,19 +827,20 @@ export function ActualIssueWorkspace({
                   This requisition is tagged for booth checkout. After stock reservation, continue in{' '}
                   <strong>S-14 Booth Setup &amp; Checkouts</strong> rather than regular internal issue handover.
                 </div>
-                {onNavigateTab && (
-                  <button
-                    type="button"
-                    className="btn-batcave-secondary p03-shrink-btn"
-                    onClick={() =>
-                      onNavigateTab('booth_setup_checkout', {
-                        boothId: rf.booth_id ?? undefined,
-                      })
-                    }
-                  >
-                    Open Booth Setup &amp; Checkouts →
-                  </button>
-                )}
+                {onNavigateTab &&
+                  canEnterWorkflowTab(chapterAccess, 'booth_setup_checkout', chapterId) === 'allowed' && (
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p03-shrink-btn"
+                      onClick={() =>
+                        onNavigateTab('booth_setup_checkout', {
+                          boothId: rf.booth_id ?? undefined,
+                        })
+                      }
+                    >
+                      Open Booth Setup &amp; Checkouts →
+                    </button>
+                  )}
               </div>
             </div>
           )}
@@ -851,72 +863,87 @@ export function ActualIssueWorkspace({
                 />
 
                 <div className="p02-compact-btn-group">
-                  <button
-                    type="button"
-                    className="p02-compact-btn"
-                    onClick={() => {
-                      void readIssuePart('detail');
-                      setViewTab('status');
-                    }}
-                    disabled={!issueId.trim()}
-                  >
-                    Read Detail
-                  </button>
-                  <button
-                    type="button"
-                    className="p02-compact-btn"
-                    onClick={() => {
-                      void readIssuePart('history');
-                      setViewTab('inspect');
-                    }}
-                    disabled={!issueId.trim()}
-                  >
-                    History
-                  </button>
-                  <button
-                    type="button"
-                    className="p02-compact-btn"
-                    onClick={() => {
-                      void readIssuePart('movements');
-                      setViewTab('inspect');
-                    }}
-                    disabled={!issueId.trim()}
-                  >
-                    Movements
-                  </button>
-                  <button
-                    type="button"
-                    className="p02-compact-btn"
-                    onClick={() => {
-                      void readIssuePart('related');
-                      setViewTab('inspect');
-                    }}
-                    disabled={!issueId.trim()}
-                  >
-                    Related
-                  </button>
-                  <button
-                    type="button"
-                    className="p02-compact-btn"
-                    onClick={() => {
-                      void readIssuePart('reconciliation');
-                      setViewTab('inspect');
-                    }}
-                    disabled={!issueId.trim()}
-                  >
-                    Reconciliation
-                  </button>
-                  <button
-                    type="button"
-                    className="p02-compact-btn"
-                    onClick={() => {
-                      void readIssuePart('print');
-                      setViewTab('status');
-                    }}
-                    disabled={!issueId.trim()}
-                  >
-                    Print Sheet
-                  </button>
+                  {(() => {
+                    const issueReadReason = actionBlockReason(chapterAccess, 'issue.read');
+                    const issueHistoryReason = actionBlockReason(chapterAccess, 'issue.read', 'history.read');
+                    const issueMoveReason = actionBlockReason(chapterAccess, 'issue.read', 'stock.read', 'history.read');
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          className="p02-compact-btn"
+                          onClick={() => {
+                            void readIssuePart('detail');
+                            setViewTab('status');
+                          }}
+                          disabled={!issueId.trim() || issueReadReason !== null}
+                          title={issueReadReason ?? undefined}
+                        >
+                          Read Detail
+                        </button>
+                        <button
+                          type="button"
+                          className="p02-compact-btn"
+                          onClick={() => {
+                            void readIssuePart('history');
+                            setViewTab('inspect');
+                          }}
+                          disabled={!issueId.trim() || issueHistoryReason !== null}
+                          title={issueHistoryReason ?? undefined}
+                        >
+                          History
+                        </button>
+                        <button
+                          type="button"
+                          className="p02-compact-btn"
+                          onClick={() => {
+                            void readIssuePart('movements');
+                            setViewTab('inspect');
+                          }}
+                          disabled={!issueId.trim() || issueMoveReason !== null}
+                          title={issueMoveReason ?? undefined}
+                        >
+                          Movements
+                        </button>
+                        <button
+                          type="button"
+                          className="p02-compact-btn"
+                          onClick={() => {
+                            void readIssuePart('related');
+                            setViewTab('inspect');
+                          }}
+                          disabled={!issueId.trim() || issueHistoryReason !== null}
+                          title={issueHistoryReason ?? undefined}
+                        >
+                          Related
+                        </button>
+                        <button
+                          type="button"
+                          className="p02-compact-btn"
+                          onClick={() => {
+                            void readIssuePart('reconciliation');
+                            setViewTab('inspect');
+                          }}
+                          disabled={!issueId.trim() || issueReadReason !== null}
+                          title={issueReadReason ?? undefined}
+                        >
+                          Reconciliation
+                        </button>
+                        <button
+                          type="button"
+                          className="p02-compact-btn"
+                          onClick={() => {
+                            void readIssuePart('print');
+                            setViewTab('status');
+                          }}
+                          disabled={!issueId.trim() || issueReadReason !== null}
+                          title={issueReadReason ?? undefined}
+                        >
+                          Print Sheet
+                        </button>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </section>

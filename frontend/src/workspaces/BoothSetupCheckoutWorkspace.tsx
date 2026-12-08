@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { actionBlockReason, isActionPermitted } from '../api/access.ts';
+import { actionBlockReason, eitherActionBlockReason, isActionPermitted } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { apiGet, formatManilaTime, newActionKey } from '../api/client.ts';
 import {
   localDateTimeToUtcInstant,
@@ -706,15 +707,17 @@ export function BoothSetupCheckoutWorkspace({
             subtitle="S-14 — Configure event booth terms, independent Chapter Head & Finance approvals, signed IS/AR checkouts, and non-revenue float."
             onBack={onBackToDashboard}
           />
-          {onNavigateTab && selectedBooth && (
-            <button
-              type="button"
-              className="btn-batcave-primary p02-compact-btn p03-shrink-btn"
-              onClick={() => onNavigateTab('booth_pos_manual', { boothId: selectedBooth.id })}
-            >
-              Open POS &amp; Manual OR →
-            </button>
-          )}
+          {onNavigateTab &&
+            selectedBooth &&
+            canEnterWorkflowTab(chapterAccess, 'booth_pos_manual', chapterId) === 'allowed' && (
+              <button
+                type="button"
+                className="btn-batcave-primary p02-compact-btn p03-shrink-btn"
+                onClick={() => onNavigateTab('booth_pos_manual', { boothId: selectedBooth.id })}
+              >
+                Open POS &amp; Manual OR →
+              </button>
+            )}
         </div>
 
         <OperationBanner
@@ -908,7 +911,7 @@ export function BoothSetupCheckoutWorkspace({
                         >
                           Print Setup
                         </button>
-                        {onNavigateTab && (
+                        {onNavigateTab && canEnterWorkflowTab(chapterAccess, 'requisitions', chapterId) === 'allowed' && (
                           <button
                             type="button"
                             className="btn-batcave-secondary p02-compact-btn"
@@ -1145,7 +1148,7 @@ export function BoothSetupCheckoutWorkspace({
                         prices.length === 0 ||
                         prices.some((p) => !p.variant_id.trim() || !p.price_php.trim())
                       }
-                      title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booths.manage') ?? undefined}
+                      title={actionBlockReason(chapterAccess, 'booths.manage') ?? writeHoldReason ?? undefined}
                     >
                       {editingBoothId ? 'Save Booth Changes' : 'Create Booth Draft'}
                     </button>
@@ -1190,7 +1193,7 @@ export function BoothSetupCheckoutWorkspace({
                           type="button"
                           className="btn-batcave-primary p02-compact-btn"
                           disabled={busy || writeHeld || !canManageBooth}
-                          title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booths.manage') ?? undefined}
+                          title={actionBlockReason(chapterAccess, 'booths.manage') ?? writeHoldReason ?? undefined}
                           onClick={() =>
                             void runBoothMutation(
                               'submitBooth',
@@ -1205,7 +1208,7 @@ export function BoothSetupCheckoutWorkspace({
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
                           disabled={busy || writeHeld || !canApproveOp}
-                          title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booths.approve_operational') ?? undefined}
+                          title={actionBlockReason(chapterAccess, 'booths.approve_operational') ?? writeHoldReason ?? undefined}
                           onClick={() =>
                             void runBoothMutation(
                               'approveBoothOperational',
@@ -1226,7 +1229,7 @@ export function BoothSetupCheckoutWorkspace({
                           type="button"
                           className="btn-batcave-secondary p02-compact-btn"
                           disabled={busy || writeHeld || !canApproveFin}
-                          title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booths.approve_financial') ?? undefined}
+                          title={actionBlockReason(chapterAccess, 'booths.approve_financial') ?? writeHoldReason ?? undefined}
                           onClick={() =>
                             void runBoothMutation(
                               'approveBoothFinancial',
@@ -1266,11 +1269,13 @@ export function BoothSetupCheckoutWorkspace({
                             className="btn-batcave-secondary p02-compact-btn"
                             disabled={busy || writeHeld || (!canApproveOp && !canApproveFin) || !actionReason.trim()}
                             title={
+                              eitherActionBlockReason(
+                                chapterAccess,
+                                'booths.approve_operational',
+                                'booths.approve_financial',
+                              ) ??
                               writeHoldReason ??
-                              ((!canApproveOp && !canApproveFin
-                                ? actionBlockReason(chapterAccess, 'booths.approve_operational') ??
-                                  actionBlockReason(chapterAccess, 'booths.approve_financial')
-                                : undefined) ?? undefined)
+                              undefined
                             }
                             onClick={() =>
                               void runBoothMutation(
@@ -1293,7 +1298,7 @@ export function BoothSetupCheckoutWorkspace({
                             type="button"
                             className="btn-batcave-secondary p02-compact-btn"
                             disabled={busy || writeHeld || !canManageBooth || !actionReason.trim()}
-                            title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booths.manage') ?? undefined}
+                            title={actionBlockReason(chapterAccess, 'booths.manage') ?? writeHoldReason ?? undefined}
                             onClick={() =>
                               void runBoothMutation(
                                 'reviseBooth',
@@ -1315,7 +1320,7 @@ export function BoothSetupCheckoutWorkspace({
                             type="button"
                             className="btn-batcave-secondary p02-compact-btn"
                             disabled={busy || writeHeld || !canManageBooth || !actionReason.trim()}
-                            title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booths.manage') ?? undefined}
+                            title={actionBlockReason(chapterAccess, 'booths.manage') ?? writeHoldReason ?? undefined}
                             onClick={() =>
                               void runBoothMutation(
                                 'cancelBooth',
@@ -1364,7 +1369,7 @@ export function BoothSetupCheckoutWorkspace({
                       type="button"
                       className="btn-batcave-primary"
                       disabled={busy || writeHeld || !canPrepareCheckout || !selectedRfId}
-                      title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_checkouts.prepare') ?? undefined}
+                      title={actionBlockReason(chapterAccess, 'booth_checkouts.prepare') ?? writeHoldReason ?? undefined}
                       onClick={() => void handlePrepareCheckoutFromRf()}
                     >
                       Prepare Signed Checkout (IS_AR)
@@ -1452,7 +1457,7 @@ export function BoothSetupCheckoutWorkspace({
                                 type="button"
                                 className="btn-batcave-primary"
                                 disabled={busy || writeHeld || !canAckCheckout || !ackBinding}
-                                title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_checkouts.acknowledge') ?? undefined}
+                                title={actionBlockReason(chapterAccess, 'booth_checkouts.acknowledge') ?? writeHoldReason ?? undefined}
                                 onClick={() => void handleMatchCheckoutAck()}
                               >
                                 Match Custodian Acknowledgment
@@ -1470,7 +1475,7 @@ export function BoothSetupCheckoutWorkspace({
                                 !canPostCheckout ||
                                 selectedCheckout.status !== 'acknowledgment_matched'
                               }
-                              title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_checkouts.post') ?? undefined}
+                              title={actionBlockReason(chapterAccess, 'booth_checkouts.post') ?? writeHoldReason ?? undefined}
                               onClick={() =>
                                 void runBoothMutation(
                                   'postBoothCheckout',
@@ -1502,7 +1507,7 @@ export function BoothSetupCheckoutWorkspace({
                                     type="button"
                                     className="btn-batcave-secondary p02-compact-btn"
                                     disabled={busy || writeHeld || !canPrepareCheckout || !ackCancelReason.trim()}
-                                    title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_checkouts.prepare') ?? undefined}
+                                    title={actionBlockReason(chapterAccess, 'booth_checkouts.prepare') ?? writeHoldReason ?? undefined}
                                     onClick={() =>
                                       void runBoothMutation(
                                         'cancelBoothCheckout',
@@ -1580,7 +1585,7 @@ export function BoothSetupCheckoutWorkspace({
                       type="button"
                       className="btn-batcave-primary"
                       disabled={busy || writeHeld || !canManageFloat}
-                      title={writeHoldReason ?? actionBlockReason(chapterAccess, 'booth_remittances.manage') ?? undefined}
+                      title={actionBlockReason(chapterAccess, 'booth_remittances.manage') ?? writeHoldReason ?? undefined}
                       onClick={() =>
                         void runBoothMutation(
                           'recordBoothFloatMovement',

@@ -3,6 +3,7 @@ import {
   actionBlockReason,
   isActionPermitted,
 } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import {
   localDateTimeToUtcInstant,
   nowUtcInstant,
@@ -889,24 +890,31 @@ export function SalesFinanceClocksWorkspace({
               emptyMessage="No sales orders available in this chapter."
             />
           </div>
-          {selectedSo && onNavigateTab && (
-            <div className="s2-btn-row">
-              <button
-                type="button"
-                className="btn-batcave-secondary p02-compact-btn"
-                onClick={() => onNavigateTab('sales_buyers_orders', { soId: selectedSo.id })}
-              >
-                ← SO Detail &amp; Comms
-              </button>
-              <button
-                type="button"
-                className="btn-batcave-secondary p02-compact-btn"
-                onClick={() => onNavigateTab('sales_customer_releases', { soId: selectedSo.id })}
-              >
-                Customer DR Release →
-              </button>
-            </div>
-          )}
+          {selectedSo &&
+            onNavigateTab &&
+            (canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' ||
+              canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed') && (
+              <div className="s2-btn-row">
+                {canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' && (
+                  <button
+                    type="button"
+                    className="btn-batcave-secondary p02-compact-btn"
+                    onClick={() => onNavigateTab('sales_buyers_orders', { soId: selectedSo.id })}
+                  >
+                    ← SO Detail &amp; Comms
+                  </button>
+                )}
+                {canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed' && (
+                  <button
+                    type="button"
+                    className="btn-batcave-secondary p02-compact-btn"
+                    onClick={() => onNavigateTab('sales_customer_releases', { soId: selectedSo.id })}
+                  >
+                    Customer DR Release →
+                  </button>
+                )}
+              </div>
+            )}
         </div>
 
         {financialSummary && (
@@ -1370,6 +1378,7 @@ export function SalesFinanceClocksWorkspace({
                       type="button"
                       className="btn-batcave-danger p02-compact-btn"
                       disabled={busy || Boolean(rejectPayBlock) || !toNullableTrimmed(rejectReason)}
+                      title={rejectPayBlock ?? undefined}
                       onClick={() => {
                         if (!toNullableTrimmed(rejectReason)) return;
                         void rejectPaymentSubmission(chapterId, selectedPayment.id, {
@@ -1471,6 +1480,7 @@ export function SalesFinanceClocksWorkspace({
                       type="button"
                       className="btn-batcave-primary"
                       disabled={busy || Boolean(allocPayBlock) || !splitSummary?.valid}
+                      title={allocPayBlock ?? undefined}
                       onClick={() => void handleAllocateCredit()}
                     >
                       Commit Credit Allocation

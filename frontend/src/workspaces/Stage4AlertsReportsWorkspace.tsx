@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason, isActionPermitted } from '../api/access.ts';
+import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { formatManilaTime } from '../api/client.ts';
 import { currentManilaIsoDate, openSandboxedPrintableHtml } from '../api/stage2Client.ts';
 import type {
@@ -413,7 +414,35 @@ export function Stage4AlertsReportsWorkspace({
     }
   }
 
+  function alertTargetTab(alert: OfficerAlert): WorkspaceTab {
+    switch (alert.record_kind) {
+      case 'booth':
+        if (alert.alert_type === 'booth_pending_approval') {
+          return 'booth_setup_checkout';
+        }
+        if (alert.alert_type === 'booth_manual_or_reconciliation_pending') {
+          return 'booth_pos_manual';
+        }
+        return 'booth_closeout_adj';
+      case 'adj':
+      case 'financial_resolution':
+      case 'supplier_followup':
+      case 'financial_resolution_obligation':
+        return 'booth_closeout_adj';
+      case 'sales_order':
+        return 'sales_buyers_orders';
+      case 'sales_order_line':
+      case 'payment':
+        return 'sales_finance_clocks';
+      default:
+        return 'stage2_alerts_reports';
+    }
+  }
+
   function jumpFromAlert(alert: OfficerAlert) {
+    if (canEnterWorkflowTab(chapterAccess, alertTargetTab(alert), chapterId) !== 'allowed') {
+      return;
+    }
     switch (alert.record_kind) {
       case 'booth':
         if (alert.alert_type === 'booth_pending_approval') {
@@ -577,13 +606,15 @@ export function Stage4AlertsReportsWorkspace({
                           <span className="p03-version-pill">{al.responsible_duty}</span>
                           <span className="s2-muted-sm">{al.record_reference ?? al.record_id}</span>
                         </div>
-                        <button
-                          type="button"
-                          className="btn-batcave-primary p02-compact-btn"
-                          onClick={() => jumpFromAlert(al)}
-                        >
-                          Open Record →
-                        </button>
+                        {canEnterWorkflowTab(chapterAccess, alertTargetTab(al), chapterId) === 'allowed' && (
+                          <button
+                            type="button"
+                            className="btn-batcave-primary p02-compact-btn"
+                            onClick={() => jumpFromAlert(al)}
+                          >
+                            Open Record →
+                          </button>
+                        )}
                       </div>
                       <p>{al.summary}</p>
                     </article>
@@ -640,6 +671,7 @@ export function Stage4AlertsReportsWorkspace({
                   type="button"
                   className="btn-batcave-secondary"
                   disabled={!canReadBoothsReport}
+                  title={actionBlockReason(chapterAccess, 'reports.booths.read') ?? undefined}
                   onClick={() =>
                     void handlePrint(() =>
                       printBoothsReport(chapterId, {
@@ -761,6 +793,7 @@ export function Stage4AlertsReportsWorkspace({
                   type="button"
                   className="btn-batcave-secondary"
                   disabled={!canReadFinanceReport}
+                  title={actionBlockReason(chapterAccess, 'reports.finance.read') ?? undefined}
                   onClick={() =>
                     void handlePrint(() =>
                       printStage4FinanceReport(chapterId, {
@@ -970,6 +1003,7 @@ export function Stage4AlertsReportsWorkspace({
                   type="button"
                   className="btn-batcave-secondary"
                   disabled={!canReadControlReport}
+                  title={actionBlockReason(chapterAccess, 'reports.control.read') ?? undefined}
                   onClick={() =>
                     void handlePrint(() =>
                       printStage4ControlReport(chapterId, {
