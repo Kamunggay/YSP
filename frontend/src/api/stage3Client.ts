@@ -626,6 +626,33 @@ const PROTECTED_RESERVATION_STATUSES = new Set([
   'backorder_replenished_protected',
 ]);
 
+export function isProtectedSoReservation(reservation: SoStockReservation): boolean {
+  return PROTECTED_RESERVATION_STATUSES.has(reservation.status);
+}
+
+/**
+ * Computes remaining active quantity on a reservation from its active intervals
+ * (falling back to quantity - consumed - released when intervals are absent).
+ */
+export function remainingReservationQuantity(reservation: SoStockReservation): string {
+  const scale = reservation.quantity_scale;
+  if (reservation.intervals.length > 0) {
+    let total = 0n;
+    for (const iv of reservation.intervals) {
+      const qty = parseDecimalScaled(iv.quantity, scale);
+      if (qty !== null && qty > 0n) {
+        total += qty;
+      }
+    }
+    return formatScaledDecimal(total, scale);
+  }
+  const reserved = parseDecimalScaled(reservation.quantity, scale) ?? 0n;
+  const consumed = parseDecimalScaled(reservation.consumed_quantity, scale) ?? 0n;
+  const released = parseDecimalScaled(reservation.released_quantity, scale) ?? 0n;
+  const remaining = reserved - consumed - released;
+  return formatScaledDecimal(remaining > 0n ? remaining : 0n, scale);
+}
+
 /**
  * Keeps per-reservation release quantities synchronized when protected
  * reservations are added/consumed without wiping the officer's current edits.
@@ -637,10 +664,11 @@ export function syncReservationSelectionQtys(
 ): Record<string, string> {
   const next: Record<string, string> = {};
   for (const r of reservations) {
-    if (!PROTECTED_RESERVATION_STATUSES.has(r.status)) {
+    if (!isProtectedSoReservation(r)) {
       continue;
     }
-    next[r.reservation_id] = reset ? r.quantity : (prev[r.reservation_id] ?? r.quantity);
+    const remaining = remainingReservationQuantity(r);
+    next[r.reservation_id] = reset ? remaining : (prev[r.reservation_id] ?? remaining);
   }
   return next;
 }
@@ -655,10 +683,10 @@ export function buildCustomerReleaseLineSelections(
 ): CustomerReleaseLineSelectionInput[] {
   const lineInputs: CustomerReleaseLineSelectionInput[] = [];
   for (const r of reservations) {
-    if (!PROTECTED_RESERVATION_STATUSES.has(r.status)) {
+    if (!isProtectedSoReservation(r)) {
       continue;
     }
-    const requestedQty = (qtyByReservation[r.reservation_id] ?? r.quantity).trim();
+    const requestedQty = (qtyByReservation[r.reservation_id] ?? remainingReservationQuantity(r)).trim();
     const scaled = parseDecimalScaled(requestedQty, r.quantity_scale);
     if (scaled === null) {
       throw new Error(`Invalid release quantity "${requestedQty}" for reservation ${r.reservation_id}.`);

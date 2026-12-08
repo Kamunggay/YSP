@@ -913,6 +913,11 @@ class OpeningAuthorizeAndMatchTest extends TestCase
 
         $this->assertDatabaseCount('opening_rms', 0);
 
+        // RECEIVING without ipc.draft cannot upload opening_receipt targeting the IPC
+        $this->uploadPaper($this->observerId, 'opening_receipt', $ipcId, (string) Str::uuid())
+            ->assertNotFound()
+            ->assertJsonPath('error.code', 'evidence_not_found');
+
         // 2. INVENTORY officer uploads and binds signed IPC directly against $ipcId before any RM exists
         $signedIpcPaper = $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())
             ->assertCreated()
@@ -930,8 +935,11 @@ class OpeningAuthorizeAndMatchTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.evidence.0.evidence_id', $signedIpcPaper['evidence_id']);
 
-        // 3. Submit and authorize IPC using the IPC-targeted signed paper
+        // 3. Submit and authorize IPC using the IPC-targeted signed paper; once submitted, IPC target locks against replacement
         $this->submitAndAuthorize($ipcId, 4, 2, $signedIpcPaper);
+        $this->replacePaper($this->custodianId, $signedIpcPaper['evidence_id'], 1, 'While authorized', (string) Str::uuid())
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'target_locked');
 
         // 4. Prepare and inspect Opening RM
         $rmId = $this->asOfficer($this->observerId, (string) Str::uuid())

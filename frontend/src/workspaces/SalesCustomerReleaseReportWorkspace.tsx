@@ -17,6 +17,7 @@ import {
   cancelCustomerRelease,
   extractStage3Conflict,
   findCustomerReleaseOperationByKey,
+  isProtectedSoReservation,
   listAllBuyerCandidates,
   listAllCustomerReleases,
   listAllPaymentAccountCandidates,
@@ -35,6 +36,7 @@ import {
   readFinanceReport,
   readSalesOrder,
   recordCustomerReleaseReconciliation,
+  remainingReservationQuantity,
   reviseCustomerRelease,
   syncReservationSelectionQtys,
   toNullableTrimmed,
@@ -194,12 +196,13 @@ export function SalesCustomerReleaseReportWorkspace({
 
   const protectedReservations: SoStockReservation[] = useMemo(() => {
     if (!selectedSo) return [];
-    return selectedSo.reservations.filter(
-      (r) =>
-        r.status === 'reserved_paid_protected' ||
-        r.status === 'backorder_replenished_protected',
-    );
+    return selectedSo.reservations.filter(isProtectedSoReservation);
   }, [selectedSo]);
+
+  const soLinesById = useMemo(
+    () => new Map((selectedSo?.lines ?? []).map((l) => [l.id, l])),
+    [selectedSo],
+  );
 
   const selectedSoIdRef = useRef(selectedSoId);
   const selectedReleaseIdRef = useRef(selectedReleaseId);
@@ -808,7 +811,8 @@ export function SalesCustomerReleaseReportWorkspace({
                   </div>
                 ) : (
                   protectedReservations.map((r) => {
-                    const line = selectedSo?.lines.find((l) => l.id === r.so_line_id);
+                    const line = soLinesById.get(r.so_line_id);
+                    const remainingQty = remainingReservationQuantity(r);
                     return (
                       <div key={r.reservation_id} className="s2-grid-2">
                         <div>
@@ -816,12 +820,12 @@ export function SalesCustomerReleaseReportWorkspace({
                             {line ? `Line #${line.line_number} · ` : ''}
                             {r.status}
                           </strong>{' '}
-                          · max {r.quantity} ({r.intervals.length} interval(s))
+                          · max {remainingQty} ({r.intervals.length} interval(s))
                         </div>
                         <input
                           className="form-control"
                           aria-label={`Release quantity for ${r.reservation_id}`}
-                          value={lineSelectionQtys[r.reservation_id] ?? r.quantity}
+                          value={lineSelectionQtys[r.reservation_id] ?? remainingQty}
                           onChange={(e) =>
                             setLineSelectionQtys((prev) => ({
                               ...prev,

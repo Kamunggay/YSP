@@ -31,6 +31,7 @@ import {
   recordCustomerReleaseReconciliation,
   recordPaymentSubmission,
   registerStage3PreviewAdapter,
+  remainingReservationQuantity,
   reviseCustomerRelease,
   sliceReservationIntervalsForRelease,
   syncReservationSelectionQtys,
@@ -862,7 +863,7 @@ test('Adapter E2E boundary suite: snapshot_stale retry, duplicate OR guard, PAY-
     assert.throws(() => normalizeNegativeAdjustmentPhp('0.00'), /strictly negative/);
     assert.throws(() => normalizeNegativeAdjustmentPhp('250.00'), /strictly negative/);
 
-    // 13. Multi-reservation Customer DR selection on the same SO line
+    // 13. Multi-reservation Customer DR selection on the same SO line & partial-reservation remaining qty
     const sharedLineReservations: import('../src/api/stage3Types.ts').SoStockReservation[] = [
       {
         reservation_id: 'res-1',
@@ -872,10 +873,10 @@ test('Adapter E2E boundary suite: snapshot_stale retry, duplicate OR guard, PAY-
         unit_id: 'unit-1',
         quantity_scale: 0,
         status: 'reserved_paid_protected',
-        quantity: '1',
-        consumed_quantity: '0',
+        quantity: '2',
+        consumed_quantity: '1',
         released_quantity: '0',
-        intervals: [{ lot_id: 'lot-1', basis_segment_id: 'seg-1', offset_quantity: '0', quantity: '1' }],
+        intervals: [{ lot_id: 'lot-1', basis_segment_id: 'seg-1', offset_quantity: '1', quantity: '1' }],
         source_lot_condition: 'usable',
         source_lot_custody: 'stockroom',
         excluded_non_saleable_lot_ids: [],
@@ -892,13 +893,17 @@ test('Adapter E2E boundary suite: snapshot_stale retry, duplicate OR guard, PAY-
         quantity: '1',
         consumed_quantity: '0',
         released_quantity: '0',
-        intervals: [{ lot_id: 'lot-1', basis_segment_id: 'seg-1', offset_quantity: '1', quantity: '1' }],
+        intervals: [{ lot_id: 'lot-1', basis_segment_id: 'seg-1', offset_quantity: '2', quantity: '1' }],
         source_lot_condition: 'usable',
         source_lot_custody: 'stockroom',
         excluded_non_saleable_lot_ids: [],
         rsv_01_expires_at: null,
       },
     ];
+
+    assert.equal(remainingReservationQuantity(sharedLineReservations[0]), '1');
+    const syncedInitial = syncReservationSelectionQtys({}, sharedLineReservations, true);
+    assert.deepEqual(syncedInitial, { 'res-1': '1', 'res-2': '1' });
 
     const syncedAfterSecondPayment = syncReservationSelectionQtys(
       { 'res-1': '1', 'stale-res': '2' },
@@ -916,8 +921,8 @@ test('Adapter E2E boundary suite: snapshot_stale retry, duplicate OR guard, PAY-
     assert.equal(combinedLines[1].so_line_id, STAGE3_TEST_IDS.soLine1Id);
     assert.equal(combinedLines[0].reservation_id, 'res-1');
     assert.equal(combinedLines[1].reservation_id, 'res-2');
-    assert.equal(combinedLines[0].intervals[0].offset_quantity, '0');
-    assert.equal(combinedLines[1].intervals[0].offset_quantity, '1');
+    assert.equal(combinedLines[0].intervals[0].offset_quantity, '1');
+    assert.equal(combinedLines[1].intervals[0].offset_quantity, '2');
 
     assert.throws(
       () => buildCustomerReleaseLineSelections(sharedLineReservations, { 'res-1': '2', 'res-2': '1' }),
@@ -925,16 +930,23 @@ test('Adapter E2E boundary suite: snapshot_stale retry, duplicate OR guard, PAY-
     );
 
     let capturedPrepareBody: unknown = null;
+    let combinedDr: import('../src/api/stage3Types.ts').CustomerRelease = {
+      ...initialRelease,
+      id: 'rel-combined-1',
+      version: 1,
+      material_version: 1,
+      status: 'prepared',
+      acknowledgment: null,
+      total_merchandise_value_php: '50.00',
+      total_consumed_coverage_php: '0.00',
+    };
     registerStage3PreviewAdapter({
       isEnabled: () => true,
       handleJson: async (req) => {
         if (req.method === 'POST' && req.path.endsWith(`/sales-orders/${STAGE3_TEST_IDS.soId}/customer-releases`)) {
           capturedPrepareBody = req.body;
-          return {
-            ...initialRelease,
-            id: 'rel-combined-1',
-            status: 'prepared',
-            acknowledgment: null,
+          combinedDr = {
+            ...combinedDr,
             material: {
               ...initialRelease.material,
               lines: (req.body as { lines: typeof combinedLines }).lines.map((l) => ({
@@ -946,6 +958,29 @@ test('Adapter E2E boundary suite: snapshot_stale retry, duplicate OR guard, PAY-
               })),
             },
           };
+          return combinedDr;
+        }
+        if (req.method === 'POST' && req.path.endsWith(`/customer-releases/${combinedDr.id}/acknowledgments`)) {
+          combinedDr = {
+            ...combinedDr,
+            version: 2,
+            status: 'acknowledged',
+            acknowledgment: {
+              ...initialRelease.acknowledgment!,
+              acknowledgment_id: 'ack-combined-1',
+            },
+          };
+          return combinedDr;
+        }
+        if (req.method === 'POST' && req.path.endsWith(`/customer-releases/${combinedDr.id}/post`)) {
+          combinedDr = {
+            ...combinedDr,
+            version: 3,
+            status: 'posted',
+            handover_fence: 'committed',
+            total_consumed_coverage_php: '50.00',
+          };
+          return combinedDr;
         }
         return null;
       },
@@ -967,6 +1002,44 @@ test('Adapter E2E boundary suite: snapshot_stale retry, duplicate OR guard, PAY-
     assert.equal(preparedCombined.data.status, 'prepared');
     assert.equal(preparedCombined.data.material.lines.length, 2);
     assert.equal((capturedPrepareBody as { lines: typeof combinedLines }).lines.length, 2);
+
+    const ackedCombined = await matchCustomerReleaseAcknowledgment(
+      STAGE3_TEST_IDS.chapterId,
+      preparedCombined.data.id,
+      {
+        expected_version: preparedCombined.data.version,
+        expected_material_version: preparedCombined.data.material_version,
+        expected_snapshot: preparedCombined.data.snapshot,
+        evidence: {
+          evidence_id: STAGE3_TEST_IDS.evidenceId,
+          version_id: STAGE3_TEST_IDS.evidenceVersionId,
+          attachments: [
+            { attachment_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3', sha256: 'a'.repeat(64) },
+          ],
+        },
+        capture_mode: 'signed_paper_scan',
+        attachment_media_type: 'application/pdf',
+        canvas_stroke_metadata: null,
+        handed_over_at: '2026-11-30T03:05:00.000000Z',
+        acknowledged_at: '2026-11-30T03:06:00.000000Z',
+        matches_recipient_proof: true,
+      },
+    );
+    assert.equal(ackedCombined.data.status, 'acknowledged');
+
+    const postedCombined = await postCustomerRelease(
+      STAGE3_TEST_IDS.chapterId,
+      ackedCombined.data.id,
+      {
+        expected_version: ackedCombined.data.version,
+        expected_material_version: ackedCombined.data.material_version,
+        expected_so_version: 3,
+        expected_so_material_version: 2,
+        acknowledgment_id: ackedCombined.data.acknowledgment!.acknowledgment_id,
+      },
+    );
+    assert.equal(postedCombined.data.status, 'posted');
+    assert.equal(postedCombined.data.total_consumed_coverage_php, '50.00');
   } finally {
     registerStage3PreviewAdapter(null);
   }

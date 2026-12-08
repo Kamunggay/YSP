@@ -11,7 +11,7 @@ import {
   listReceivingReports,
   listRepfs,
 } from '../api/stage2Client.ts';
-import { filterEvidenceTargetOptions } from './openingIpcDraft.ts';
+import { filterEvidenceTargetOptions } from './paperEvidenceOptions.ts';
 import type { ChapterAccessSnapshot, EvidencePurpose } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';

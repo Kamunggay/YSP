@@ -213,35 +213,7 @@ final class Stage3BCustomerReleaseMysqlTest extends TestCase
             'canonical_reserved_quantity' => '2',
             'line_net_php' => '100.00',
         ]);
-        $res2 = \App\Models\SoStockReservation::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $this->chapterId,
-            'so_id' => $so->id,
-            'so_line_id' => $line->id,
-            'variant_id' => $this->variantId,
-            'unit_id' => $this->unitId,
-            'quantity_scale' => 0,
-            'status' => 'reserved_paid_protected',
-            'quantity_reserved' => '1',
-            'quantity_consumed' => '0',
-            'quantity_released' => '0',
-            'quantity_active' => '1',
-            'version' => 1,
-        ]);
-        \App\Models\SoReservationLotInterval::create([
-            'id' => (string) Str::uuid(),
-            'chapter_id' => $this->chapterId,
-            'so_reservation_id' => $res2->id,
-            'so_id' => $so->id,
-            'so_line_id' => $line->id,
-            'lot_id' => $this->lotId,
-            'basis_segment_id' => $this->basisSegmentId,
-            'offset_quantity' => '1',
-            'quantity' => '1',
-            'consumed_quantity' => '0',
-            'released_quantity' => '0',
-            'status' => 'active',
-        ]);
+        $res2 = $this->seedSecondLineReservation($so->id, $line->id, '1', '1');
         $alloc1 = $this->seedVerifiedAllocation($so->id, $line->id, '25.00');
         $alloc1->update(['allocated_at' => now('UTC')->subMinutes(5)]);
         $alloc2 = $this->seedVerifiedAllocation($so->id, $line->id, '25.00');

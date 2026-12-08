@@ -3,8 +3,11 @@
 namespace App\Services\Evidence;
 
 use App\Models\EvidenceRecord;
+use App\Models\OpeningCount;
+use App\Models\OpeningRm;
 use App\Models\SalesOrderLine;
 use App\Services\Authority\ChapterAuthority;
+use App\Services\Inventory\OpeningDraftService;
 use Illuminate\Support\Facades\DB;
 
 final class PaperEvidenceTarget
@@ -50,6 +53,27 @@ final class PaperEvidenceTarget
     public static function supports(string $purpose): bool
     {
         return isset(self::RULES[$purpose]) || StageFourEvidenceTarget::supports($purpose);
+    }
+
+    public static function authorizeOpeningReceipt(ChapterAuthority $authority, string $id, bool $editing): ?bool
+    {
+        $chapter = $authority->chapter->id;
+        if ($authority->allows($editing ? 'ipc.draft' : 'ipc.read')) {
+            $ipcQuery = OpeningCount::where('chapter_id', $chapter)->whereKey($id);
+            $ipc = ($editing ? $ipcQuery->lockForUpdate() : $ipcQuery->sharedLock())->first();
+            if ($ipc) {
+                return OpeningDraftService::ipcState($ipc) === 'draft';
+            }
+        }
+        if ($authority->allows($editing ? 'opening_rm.prepare' : 'opening_rm.read')) {
+            $rmQuery = OpeningRm::where('chapter_id', $chapter)->whereKey($id);
+            $rm = ($editing ? $rmQuery->lockForUpdate() : $rmQuery->sharedLock())->first();
+            if ($rm) {
+                return in_array(strtolower((string) $rm->status), ['draft', 'inspected', 'matched', 'evidence_matched'], true);
+            }
+        }
+
+        return null;
     }
 
     public static function authorize(

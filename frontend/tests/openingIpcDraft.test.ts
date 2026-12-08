@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  filterEvidenceTargetOptions,
   savedIpcInput,
   toIpcMaterial,
   type IpcDraftRecord,
 } from '../src/workspaces/openingIpcDraft.ts';
+import { filterEvidenceTargetOptions } from '../src/workspaces/paperEvidenceOptions.ts';
+import { toWireEvidenceBinding } from '../src/components/structuredInputHelpers.ts';
 
 test('saving a corrected IPC selection preserves the rest of the saved draft', () => {
   const material: IpcDraftRecord['material'] = {
@@ -93,4 +94,15 @@ test('opening_receipt target picker includes Opening Count before an Opening RM 
     filterEvidenceTargetOptions('opening_receipt', withRm).map((o) => o.id),
     ['ipc-1', 'rm-1'],
   );
+
+  const wireBinding = toWireEvidenceBinding({
+    evidence_id: ' ev-ipc-1 ',
+    version_id: ' ver-ipc-1 ',
+    attachments: [{ attachment_id: ' att-1 ', sha256: ` ${'a'.repeat(64)} ` }],
+  });
+  assert.deepEqual(wireBinding, {
+    evidence_id: 'ev-ipc-1',
+    version_id: 'ver-ipc-1',
+    attachments: [{ attachment_id: 'att-1', sha256: 'a'.repeat(64) }],
+  });
 });
