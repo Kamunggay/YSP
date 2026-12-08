@@ -81,18 +81,18 @@ export class Stage1ReverbClient {
     if (contextChanged) {
       this.noticeTracker.clear();
       this.hasCompletedInitialSync = false;
+      this.resyncInProgress = false;
     }
     if (!contextChanged && this.socket && this.socket.readyState <= WebSocket.OPEN) {
       return;
     }
 
     this.generation += 1;
-    const activeGen = this.generation;
     this.userId = userId;
     this.chapterId = chapterId;
 
     if (this.socket && this.socket.readyState <= WebSocket.OPEN && this.socketId && !this.intentionalClose) {
-      void this.syncSubscriptions(activeGen);
+      void this.syncSubscriptions(this.generation);
       return;
     }
 
@@ -101,7 +101,7 @@ export class Stage1ReverbClient {
     this.onStatus('connecting');
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const appKey = import.meta.env.VITE_REVERB_APP_KEY || DEFAULT_REVERB_KEY;
+    const appKey = import.meta.env?.VITE_REVERB_APP_KEY || DEFAULT_REVERB_KEY;
     const url = `${proto}//${window.location.host}/app/${encodeURIComponent(appKey)}?protocol=7&client=ysp-stage1&version=1.0`;
 
     try {
@@ -109,7 +109,7 @@ export class Stage1ReverbClient {
       this.socket = ws;
 
       ws.onmessage = (event) => {
-        if (activeGen !== this.generation || typeof event.data !== 'string') {
+        if (!this.isActiveSocket(ws) || typeof event.data !== 'string') {
           return;
         }
         let frame: PusherFrame;
@@ -123,7 +123,7 @@ export class Stage1ReverbClient {
           const parsed = typeof frame.data === 'string' ? (JSON.parse(frame.data) as { socket_id?: string }) : (frame.data as { socket_id?: string });
           if (parsed?.socket_id) {
             this.socketId = parsed.socket_id;
-            void this.syncSubscriptions(activeGen);
+            void this.syncSubscriptions(this.generation);
           }
           return;
         }
@@ -134,11 +134,14 @@ export class Stage1ReverbClient {
         }
 
         if (frame.event === 'pusher_internal:subscription_succeeded') {
+          if (frame.channel && !this.subscribedChannels.has(frame.channel)) {
+            return;
+          }
           this.onStatus('connected', frame.channel);
           if (this.reconnecting || !this.hasCompletedInitialSync) {
             this.reconnecting = false;
             this.hasCompletedInitialSync = true;
-            void this.runResyncCatchUp(activeGen);
+            void this.runResyncCatchUp(this.generation);
           }
           return;
         }
@@ -184,32 +187,45 @@ export class Stage1ReverbClient {
       };
 
       ws.onclose = () => {
-        if (activeGen !== this.generation || this.intentionalClose) {
+        if (!this.isActiveSocket(ws)) {
           return;
         }
+        const closeGen = this.generation;
+        this.socket = null;
         this.socketId = null;
         this.subscribedChannels.clear();
         this.reconnecting = true;
         this.onStatus('stale_reconnect', 'WebSocket closed; refreshing HTTP state before retry.');
-        void this.runResyncCatchUp(activeGen);
-        if (this.reconnectTimer !== null) {
-          window.clearTimeout(this.reconnectTimer);
-        }
-        this.reconnectTimer = window.setTimeout(() => {
-          if (activeGen === this.generation && this.userId) {
-            this.connect(this.userId, this.chapterId);
-          }
-        }, 4000);
+        void this.runResyncCatchUp(closeGen);
+        this.scheduleReconnect(closeGen);
       };
 
       ws.onerror = () => {
-        if (activeGen === this.generation) {
+        if (this.isActiveSocket(ws)) {
           this.onStatus('stale_reconnect', 'WebSocket transport error.');
         }
       };
     } catch {
+      this.reconnecting = true;
       this.onStatus('stale_reconnect', 'WebSocket unavailable.');
+      this.scheduleReconnect(this.generation);
     }
+  }
+
+  private isActiveSocket(ws: WebSocket): boolean {
+    return ws === this.socket && !this.intentionalClose;
+  }
+
+  private scheduleReconnect(expectedGen: number): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+    }
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (expectedGen === this.generation && this.userId && !this.intentionalClose) {
+        this.connect(this.userId, this.chapterId);
+      }
+    }, 4000);
   }
 
   disconnect(): void {

@@ -1426,6 +1426,7 @@ html.dark .s02-nav-item.is-active {
 @media (max-width: 1024px) {
   .app-shell-layout {
     grid-template-columns: minmax(0, 1fr);
+    z-index: auto;
   }
 
   .app-sidebar-desktop-collapse,
@@ -1458,61 +1459,7 @@ html.dark .s02-nav-item.is-active {
     transform: translateX(0);
   }
 
-  .app-sidebar-desktop-collapse {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  border: 1px solid var(--glass-field-border);
-  background: transparent;
-  color: rgb(var(--g500));
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: color var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
-}
-
-.app-sidebar-desktop-collapse:hover {
-  color: rgb(var(--ink));
-  border-color: var(--glass-border-hover);
-  background: rgb(var(--ink) / 0.06);
-}
-
-.app-inline-nav-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  flex-wrap: wrap;
-}
-
-.app-inline-nav-bar.is-mobile-bar-only {
-  display: none;
-}
-
-.app-inline-menu-mobile {
-  display: none !important;
-}
-
-.app-inline-breadcrumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.28rem 0.72rem 0.28rem 0.48rem;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  font-size: 0.78rem;
-  color: rgb(var(--g600));
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.app-sidebar-mobile-close {
+  .app-sidebar-mobile-close {
     display: inline-flex;
   }
 

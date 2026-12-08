@@ -127,3 +127,30 @@ test('persistent WorkspaceSidebar and unified BatCave alert styles are wired', (
   assert.equal(/border-left(-width)?:\s*3px/.test(batcaveCss + stage1Css), false, 'No thick 3px side color stripes');
   assert.match(batcaveCss, /\.p03-check-indicator\s*\{[^}]*color:\s*transparent;/s);
 });
+
+test('mobile navigation menu rules inside 1024px media query are not overridden by desktop defaults', () => {
+  const mediaIdx = stage1Css.indexOf('@media (max-width: 1024px)');
+  assert.ok(mediaIdx >= 0, 'stage1.css must define @media (max-width: 1024px)');
+  const endIdx = stage1Css.indexOf('/* ==================== Grouped Workflow Guide', mediaIdx);
+  assert.ok(endIdx > mediaIdx, 'stage1.css mobile media query section must end cleanly');
+  const mobileBlock = stage1Css.slice(mediaIdx, endIdx);
+
+  assert.match(mobileBlock, /\.app-shell-layout\s*\{[^}]*z-index:\s*auto;/s);
+  assert.match(mobileBlock, /\.app-inline-nav-bar\.is-mobile-bar-only\s*\{\s*display:\s*flex;\s*\}/);
+  assert.match(mobileBlock, /\.app-inline-menu-mobile\s*\{\s*display:\s*inline-flex\s*!important;\s*\}/);
+  assert.equal(
+    /\.app-inline-menu-mobile\s*\{\s*display:\s*none\b/.test(mobileBlock),
+    false,
+    'mobile media query must not re-hide .app-inline-menu-mobile',
+  );
+  assert.equal(
+    /\.app-inline-nav-bar\.is-mobile-bar-only\s*\{\s*display:\s*none\b/.test(mobileBlock),
+    false,
+    'mobile media query must not re-hide .app-inline-nav-bar.is-mobile-bar-only',
+  );
+  assert.equal(
+    /\.app-sidebar-desktop-collapse\s*\{\s*width:\s*28px;/.test(mobileBlock),
+    false,
+    'mobile media query must not re-enable .app-sidebar-desktop-collapse',
+  );
+});
