@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiGetText, apiMutate, buildQuery, newActionKey } from '../api/client.ts';
 import { readAuthorizedPages } from '../api/pagination.ts';
+import type { OfficerCandidate } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { SearchableRecordPicker } from '../components/SearchableRecordPicker.tsx';
@@ -43,12 +44,6 @@ interface CatOption {
   item_id?: string;
   unit_id?: string;
   quantity_scale?: number;
-}
-
-interface OfficerCandidate {
-  user_id: string;
-  public_id: string;
-  display_name: string;
 }
 
 interface IpcCountEntryInput {
@@ -543,7 +538,7 @@ export function OpeningBaselineWorkspace({
     const key = newActionKey();
     try {
       const { result } = await apiMutate<Record<string, unknown>>(target.method, target.path, buildOpeningBody(), key);
-      const { record, operationId } = unwrapMutationData<Record<string, unknown>>(result.data);
+      const { record, operationId } = unwrapMutationData<Partial<IpcDraftRecord> & Record<string, unknown>>(result.data);
       memoryDraftStore.clearDraft(userId, chapterId, formKey);
       setReplayed(result.replayed);
       setDetailJson(result.data);
@@ -559,9 +554,8 @@ export function OpeningBaselineWorkspace({
       }
       if (typeof record.revision === 'number') {
         setExpectedRevision(String(record.revision));
-        if (actionEndpoint === 'replaceIpc') {
-          const revision = record.revision;
-          setIpcEdit((current) => current && current.id === record.id ? { ...current, revision } : current);
+        if (actionEndpoint === 'replaceIpc' && record.id === selectedIpcId && record.material) {
+          setIpcEdit({ id: record.id, revision: record.revision, draft: savedIpcInput(record.material) });
         }
       }
       if (typeof record.material_version === 'number') {
@@ -972,7 +966,7 @@ export function OpeningBaselineWorkspace({
                 )}
 
                 {preparingIpc && (!editingIpc || loadedIpc) && (
-                  <div className="form-stack">
+                  <fieldset className="form-stack" disabled={busy} style={{ border: 0, margin: 0, minWidth: 0, padding: 0 }}>
                     <div className="form-group">
                       <label className="form-label" htmlFor="opening-cutoff">Count Cutoff Date &amp; Time (optional)</label>
                       <input
@@ -1323,7 +1317,7 @@ export function OpeningBaselineWorkspace({
                         onChange={({ target: { value } }) => updateIpcDraft(() => ({ notes: value }))}
                       />
                     </div>
-                  </div>
+                  </fieldset>
                 )}
 
                 {actionEndpoint === 'saveCount' && (
