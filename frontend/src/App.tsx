@@ -359,17 +359,21 @@ export function App() {
         try {
           const s = await apiGet<SessionProjection>('/api/v1/auth/session');
           setSession(s.data);
-          if (s.data.state === 'authenticated') {
-            await loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
-            const currentChapterId = selectedChapterIdRef.current;
-            if (currentChapterId) {
-              await loadChapterStateRef.current(currentChapterId, contextGenRef.current);
-            }
-            setRefreshSignal((sig) => sig + 1);
+          if (s.data.state !== 'authenticated') {
+            clearProtectedStateRef.current();
+            return;
           }
-        } catch {
-          setSession(null);
-          clearProtectedStateRef.current();
+          await loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
+          const currentChapterId = selectedChapterIdRef.current;
+          if (currentChapterId) {
+            await loadChapterStateRef.current(currentChapterId, contextGenRef.current);
+          }
+          setRefreshSignal((sig) => sig + 1);
+        } catch (err: unknown) {
+          if (err instanceof ContractApiError && (err.status === 401 || err.code === 'mfa_incomplete')) {
+            setSession(null);
+            clearProtectedStateRef.current();
+          }
         }
       },
     });
