@@ -1,13 +1,15 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
+import { createSelectionGuardController } from '../workspaces/stage4CloseoutHelpers.ts';
+
+export { createSelectionGuardController };
 
 export function useSelectionGuard() {
-  const generation = useRef(0);
-  const invalidate = useCallback(() => { generation.current += 1; }, []);
+  const [guard] = useState(() => createSelectionGuardController());
+  const invalidate = useCallback(() => {
+    guard.invalidate();
+  }, [guard]);
   useLayoutEffect(() => invalidate, [invalidate]);
 
-  const capture = useCallback(() => {
-    const started = generation.current;
-    return () => started === generation.current;
-  }, []);
+  const capture = useCallback(() => guard.capture(), [guard]);
   return { capture, invalidate };
 }

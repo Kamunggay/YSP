@@ -4,6 +4,12 @@ import {
   isSupportedStageEventName,
   Stage2NoticeTracker,
 } from './stage2NoticeRouter.ts';
+import {
+  getStage4RefreshDomainsForNotice,
+  isStage4EventName,
+  Stage4NoticeTracker,
+  type Stage4RefreshDomain,
+} from './stage4NoticeRouter.ts';
 
 export type RealtimeStatus = 'disconnected' | 'connecting' | 'connected' | 'stale_reconnect' | 'denied';
 
@@ -22,28 +28,59 @@ export class Stage1ReverbClient {
   private chapterId: string | null = null;
   private generation = 0;
   private readonly noticeTracker = new Stage2NoticeTracker();
+  private readonly stage4Tracker = new Stage4NoticeTracker();
   private reconnectTimer: number | null = null;
   private intentionalClose = false;
   private subscribedChannels = new Set<string>();
+  private reconnecting = false;
+  private hasCompletedInitialSync = false;
+  private resyncInProgress = false;
 
   private readonly onStatus: (status: RealtimeStatus, detail?: string) => void;
   private readonly onNotice: (notice: Stage1EventNotice) => void;
-  private readonly onResyncNeeded: () => void;
+  private readonly onResyncNeeded: () => Promise<void> | void;
+  private readonly onStage4Domains?: (domains: Stage4RefreshDomain[], notice?: Stage1EventNotice) => void;
 
   constructor(options: {
     onStatus: (status: RealtimeStatus, detail?: string) => void;
     onNotice: (notice: Stage1EventNotice) => void;
-    onResyncNeeded: () => void;
+    onResyncNeeded: () => Promise<void> | void;
+    onStage4Domains?: (domains: Stage4RefreshDomain[], notice?: Stage1EventNotice) => void;
   }) {
     this.onStatus = options.onStatus;
     this.onNotice = options.onNotice;
     this.onResyncNeeded = options.onResyncNeeded;
+    this.onStage4Domains = options.onStage4Domains;
+  }
+
+  getStage4Tracker(): Stage4NoticeTracker {
+    return this.stage4Tracker;
+  }
+
+  async runResyncCatchUp(expectedGen = this.generation): Promise<void> {
+    if (expectedGen !== this.generation || this.intentionalClose) {
+      return;
+    }
+    this.resyncInProgress = true;
+    try {
+      await this.onResyncNeeded();
+    } finally {
+      if (expectedGen === this.generation && !this.intentionalClose) {
+        this.resyncInProgress = false;
+        const drained = this.stage4Tracker.drainReconnectHints();
+        if (drained.length > 0) {
+          this.onStage4Domains?.(drained);
+        }
+      }
+    }
   }
 
   connect(userId: string, chapterId: string | null): void {
     const contextChanged = this.userId !== userId || this.chapterId !== chapterId;
+    this.stage4Tracker.setContext(userId, chapterId);
     if (contextChanged) {
       this.noticeTracker.clear();
+      this.hasCompletedInitialSync = false;
     }
     if (!contextChanged && this.socket && this.socket.readyState <= WebSocket.OPEN) {
       return;
@@ -98,6 +135,11 @@ export class Stage1ReverbClient {
 
         if (frame.event === 'pusher_internal:subscription_succeeded') {
           this.onStatus('connected', frame.channel);
+          if (this.reconnecting || !this.hasCompletedInitialSync) {
+            this.reconnecting = false;
+            this.hasCompletedInitialSync = true;
+            void this.runResyncCatchUp(activeGen);
+          }
           return;
         }
 
@@ -110,12 +152,33 @@ export class Stage1ReverbClient {
               return;
             }
           }
+          if (isStage4EventName(frame.event)) {
+            const evaluated4 = this.stage4Tracker.evaluate(payload, this.chapterId, this.userId);
+            if (evaluated4.accepted) {
+              if (this.resyncInProgress) {
+                this.stage4Tracker.bufferReconnectHint(evaluated4.notice);
+              } else {
+                this.onNotice(evaluated4.notice);
+                this.onStage4Domains?.(evaluated4.domains, evaluated4.notice);
+              }
+            }
+            return;
+          }
           const evaluated = this.noticeTracker.evaluate(payload, this.chapterId);
           if (evaluated.accepted) {
             if (evaluated.notice.event_name === 'stage1.authority.changed.v1') {
               this.noticeTracker.clear();
+              this.stage4Tracker.clear();
             }
-            this.onNotice(evaluated.notice);
+            if (this.resyncInProgress) {
+              this.stage4Tracker.bufferReconnectHint(evaluated.notice);
+            } else {
+              this.onNotice(evaluated.notice);
+              const s4Domains = getStage4RefreshDomainsForNotice(evaluated.notice);
+              if (s4Domains.length > 0) {
+                this.onStage4Domains?.(s4Domains, evaluated.notice);
+              }
+            }
           }
         }
       };
@@ -126,8 +189,9 @@ export class Stage1ReverbClient {
         }
         this.socketId = null;
         this.subscribedChannels.clear();
+        this.reconnecting = true;
         this.onStatus('stale_reconnect', 'WebSocket closed; refreshing HTTP state before retry.');
-        this.onResyncNeeded();
+        void this.runResyncCatchUp(activeGen);
         if (this.reconnectTimer !== null) {
           window.clearTimeout(this.reconnectTimer);
         }
@@ -151,9 +215,13 @@ export class Stage1ReverbClient {
   disconnect(): void {
     this.generation += 1;
     this.intentionalClose = true;
+    this.reconnecting = false;
     this.userId = null;
     this.chapterId = null;
     this.noticeTracker.clear();
+    this.stage4Tracker.clear();
+    this.hasCompletedInitialSync = false;
+    this.resyncInProgress = false;
     this.teardownSocketOnly();
     this.onStatus('disconnected');
   }

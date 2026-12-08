@@ -193,6 +193,47 @@ const WORKSPACE_GROUPS: NavGroupConfig[] = [
       },
     ],
   },
+  {
+    id: 'stage4_booths',
+    label: 'Booths, Adjustments & Closeout',
+    tone: 'operations',
+    items: [
+      {
+        tab: 'booth_setup_checkout',
+        label: 'Booth Setup & Checkouts',
+        subtitle: 'Event approval, dual-mode stock checkout & cash float',
+        requiredActions: ['booths.read', 'booth_checkouts.read', 'booths.manage'],
+      },
+      {
+        tab: 'booth_pos_manual',
+        label: 'Booth POS & Manual Outage',
+        subtitle: 'Live booth cart, cash/GCash sales & paper OR books',
+        requiredActions: ['booth_sales.read', 'booth_manual_or.read'],
+      },
+      {
+        tab: 'booth_closeout_adj',
+        label: 'Closeout, ADJ & Finance',
+        subtitle: 'Counts, returns, BTH-06 remittances, ADJs & refunds',
+        requiredActions: [
+          'booth_counts.read',
+          'adjs.read',
+          'financial_resolutions.read',
+          'supplier_followups.read',
+        ],
+      },
+      {
+        tab: 'stage4_alerts_reports',
+        label: 'Stage 4 Alerts & Reports',
+        subtitle: 'Derived ops alerts, Booths, Finance & Control reports',
+        requiredActions: [
+          'alerts.read',
+          'reports.booths.read',
+          'reports.finance.read',
+          'reports.control.read',
+        ],
+      },
+    ],
+  },
 ];
 
 function computeInitials(name: string): string {
@@ -211,17 +252,27 @@ function computeInitials(name: string): string {
 
 function formatEventTitle(eventName: string): string {
   const cleaned = eventName
-    .replace(/^(stage1|stage2|stage3)\./i, '')
+    .replace(/^(stage1|stage2|stage3|stage4)\./i, '')
     .replace(/\.v\d+$/i, '')
     .replace(/[._-]/g, ' ')
     .replace(/\bipc\b/gi, 'opening count')
     .replace(/\bopening rm\b/gi, 'opening receipt')
     .replace(/\brepf\b/gi, 'replenishment requisition')
-    .replace(/\brf\b/gi, 'requisition');
+    .replace(/\brf\b/gi, 'requisition')
+    .replace(/\badj\b/gi, 'adjustment');
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
 function formatDraftTab(formKey: string): { tab: WorkspaceTab; workspaceLabel: string } {
+  if (formKey.startsWith('stage4_booth_setup')) {
+    return { tab: 'booth_setup_checkout', workspaceLabel: 'Booth Setup & Checkouts' };
+  }
+  if (formKey.startsWith('stage4_booth_pos')) {
+    return { tab: 'booth_pos_manual', workspaceLabel: 'Booth POS & Manual Outage' };
+  }
+  if (formKey.startsWith('stage4_closeout') || formKey.startsWith('stage4_adj')) {
+    return { tab: 'booth_closeout_adj', workspaceLabel: 'Closeout, ADJ & Finance' };
+  }
   if (formKey.startsWith('stage3_buyer') || formKey.startsWith('stage3_sales_order')) {
     return { tab: 'sales_buyers_orders', workspaceLabel: 'Buyers & Sales Orders' };
   }
@@ -316,6 +367,7 @@ export function S02Dashboard({
     custody: true,
     stage2_procurement: true,
     stage3_sales: true,
+    stage4_booths: true,
   });
   const [searchQuery, setSearchQuery] = useState('');
   const [activeQueueTab, setActiveQueueTab] = useState<'priority' | 'updates' | 'drafts'>('priority');
@@ -382,6 +434,7 @@ export function S02Dashboard({
       custody: nextState,
       stage2_procurement: nextState,
       stage3_sales: nextState,
+      stage4_booths: nextState,
     });
   }
 
@@ -453,7 +506,14 @@ function actionToWorkspaceTab(action: string): WorkspaceTab {
   if (action.startsWith('da.')) {
     return 'donations_restrictions';
   }
-  if (action.startsWith('allocation_queue.') || action.startsWith('alerts.') || (action.startsWith('reports.') && !action.startsWith('reports.finance.'))) {
+  if (
+    action.startsWith('allocation_queue.') ||
+    action.startsWith('alerts.') ||
+    (action.startsWith('reports.') &&
+      !action.startsWith('reports.finance.') &&
+      !action.startsWith('reports.booths.') &&
+      !action.startsWith('reports.control.'))
+  ) {
     return 'stage2_alerts_reports';
   }
   if (
@@ -479,6 +539,31 @@ function actionToWorkspaceTab(action: string): WorkspaceTab {
     action.startsWith('reports.finance.')
   ) {
     return 'sales_customer_releases';
+  }
+  if (
+    action === 'booths.close' ||
+    action.startsWith('booth_counts.') ||
+    action.startsWith('booth_returns.') ||
+    action.startsWith('booth_remittances.') ||
+    action.startsWith('adjs.') ||
+    action.startsWith('adj_operations.') ||
+    action.startsWith('financial_resolutions.') ||
+    action.startsWith('supplier_followups.')
+  ) {
+    return 'booth_closeout_adj';
+  }
+  if (
+    action.startsWith('booths.') ||
+    action.startsWith('booth_checkouts.') ||
+    action.startsWith('booth_operations.')
+  ) {
+    return 'booth_setup_checkout';
+  }
+  if (action.startsWith('booth_sales.') || action.startsWith('booth_manual_or.')) {
+    return 'booth_pos_manual';
+  }
+  if (action.startsWith('reports.booths.') || action.startsWith('reports.control.')) {
+    return 'stage4_alerts_reports';
   }
   return 'stock';
 }
@@ -702,6 +787,12 @@ interface PriorityItem {
                           )}
                           {group.id === 'stage2_procurement' && (
                             <path d="M3 7h18v12H3zM7 7V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2M8 13h8" strokeLinecap="round" strokeLinejoin="round" />
+                          )}
+                          {group.id === 'stage3_sales' && (
+                            <path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-1.5 6h13" strokeLinecap="round" strokeLinejoin="round" />
+                          )}
+                          {group.id === 'stage4_booths' && (
+                            <path d="M3 10l2-6h14l2 6M5 10v10h14V10M9 20v-6h6v6" strokeLinecap="round" strokeLinejoin="round" />
                           )}
                         </svg>
                       </span>

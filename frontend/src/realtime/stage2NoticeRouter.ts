@@ -4,6 +4,11 @@ import {
   isStage3EventName,
   parseStage3RealtimeEnvelope,
 } from './stage3NoticeRouter.ts';
+import {
+  allowsEqualVersionUnseenRefreshStage4,
+  isStage4EventName,
+  parseStage4RealtimeEnvelope,
+} from './stage4NoticeRouter.ts';
 
 export type Stage2EventName =
   | 'stage2.repf.changed.v1'
@@ -176,8 +181,16 @@ const STAGE3_CO_EMITTED_TO_STAGE2_DOMAINS: Record<string, Stage2RefreshDomain[]>
   'stage3.customer-release.changed.v1': ['alerts', 'replenishment', 'stock', 'reports'],
 };
 
+const STAGE4_CO_EMITTED_TO_STAGE2_DOMAINS: Record<string, Stage2RefreshDomain[]> = {
+  'stage4.booth.changed.v1': ['alerts', 'reports'],
+  'stage4.booth-sale.changed.v1': ['alerts', 'reports'],
+  'stage4.adj.changed.v1': ['alerts', 'reports', 'stock', 'replenishment'],
+  'stage4.financial-resolution.changed.v1': ['alerts', 'reports'],
+  'stage4.supplier-followup.changed.v1': ['alerts', 'reports', 'purchase_order'],
+};
+
 export function isSupportedStageEventName(eventName: string): boolean {
-  if (STAGE2_EVENT_SET.has(eventName) || isStage3EventName(eventName)) {
+  if (STAGE2_EVENT_SET.has(eventName) || isStage3EventName(eventName) || isStage4EventName(eventName)) {
     return true;
   }
   return eventName.startsWith('stage1.') && eventName.endsWith('.changed.v1');
@@ -185,7 +198,7 @@ export function isSupportedStageEventName(eventName: string): boolean {
 
 /**
  * Validates the closed 8-field event envelope defined in `contracts/stage2/events.schema.yaml`
- * and delegates Stage 3 envelopes to `parseStage3RealtimeEnvelope`.
+ * and delegates Stage 3 / Stage 4 envelopes to their respective parsers.
  */
 export function parseRealtimeNoticeEnvelope(raw: unknown): Stage1EventNotice | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
@@ -194,6 +207,9 @@ export function parseRealtimeNoticeEnvelope(raw: unknown): Stage1EventNotice | n
   const obj = raw as Record<string, unknown>;
   if (typeof obj.event_name === 'string' && obj.event_name.startsWith('stage3.')) {
     return parseStage3RealtimeEnvelope(raw);
+  }
+  if (typeof obj.event_name === 'string' && obj.event_name.startsWith('stage4.')) {
+    return parseStage4RealtimeEnvelope(raw);
   }
   const keys = Object.keys(obj);
   if (keys.length !== CLOSED_ENVELOPE_KEYS.size) {
@@ -243,6 +259,9 @@ export function getRefreshDomainsForNotice(notice: Stage1EventNotice): Stage2Ref
   }
   if (STAGE3_CO_EMITTED_TO_STAGE2_DOMAINS[notice.event_name]) {
     return STAGE3_CO_EMITTED_TO_STAGE2_DOMAINS[notice.event_name];
+  }
+  if (STAGE4_CO_EMITTED_TO_STAGE2_DOMAINS[notice.event_name]) {
+    return STAGE4_CO_EMITTED_TO_STAGE2_DOMAINS[notice.event_name];
   }
   return STAGE1_CO_EMITTED_DOMAINS[notice.event_name] ?? [];
 }
@@ -323,6 +342,13 @@ export class Stage2NoticeTracker {
           if (
             notice.event_name.startsWith('stage3.') &&
             !allowsEqualVersionUnseenRefreshStage3(notice.event_name)
+          ) {
+            return { accepted: false, reason: 'stale_version' };
+          }
+          if (
+            notice.resource_version === previous &&
+            notice.event_name.startsWith('stage4.') &&
+            !allowsEqualVersionUnseenRefreshStage4(notice.event_name)
           ) {
             return { accepted: false, reason: 'stale_version' };
           }

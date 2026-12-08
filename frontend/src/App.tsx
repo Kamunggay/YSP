@@ -18,6 +18,8 @@ import { getRefreshDomainsForNotice } from './realtime/stage2NoticeRouter.ts';
 import type { Stage2RefreshDomain } from './realtime/stage2NoticeRouter.ts';
 import { getStage3RefreshDomainsForNotice } from './realtime/stage3NoticeRouter.ts';
 import type { Stage3RefreshDomain } from './realtime/stage3NoticeRouter.ts';
+import type { Stage4ToSoHandoff } from './api/stage4Types.ts';
+import type { Stage4RefreshDomain } from './realtime/stage4NoticeRouter.ts';
 import { Stage1ReverbClient, type RealtimeStatus } from './realtime/reverbClient.ts';
 import { memoryDraftStore, type MemoryDraftEntry } from './state/memoryDraftStore.ts';
 import { getInitialSoundsEnabled, playClickPen, playOutageSwitch } from './theme/batcaveAudio.ts';
@@ -33,6 +35,10 @@ import { ReservationAndHoldWorkspace } from './workspaces/ReservationAndHoldWork
 import { SalesCustomerReleaseReportWorkspace } from './workspaces/SalesCustomerReleaseReportWorkspace.tsx';
 import { SalesFinanceClocksWorkspace } from './workspaces/SalesFinanceClocksWorkspace.tsx';
 import { SalesOrdersBuyersWorkspace } from './workspaces/SalesOrdersBuyersWorkspace.tsx';
+import { BoothSetupCheckoutWorkspace } from './workspaces/BoothSetupCheckoutWorkspace.tsx';
+import { BoothPosManualWorkspace } from './workspaces/BoothPosManualWorkspace.tsx';
+import { BoothCloseoutAdjWorkspace } from './workspaces/BoothCloseoutAdjWorkspace.tsx';
+import { Stage4AlertsReportsWorkspace } from './workspaces/Stage4AlertsReportsWorkspace.tsx';
 import { Stage2AlertsReportsWorkspace } from './workspaces/Stage2AlertsReportsWorkspace.tsx';
 import { DonationRestrictionWorkspace } from './workspaces/DonationRestrictionWorkspace.tsx';
 import { StockWorkspace } from './workspaces/StockWorkspace.tsx';
@@ -63,6 +69,16 @@ export function App() {
     soId?: string;
     paymentId?: string;
     releaseId?: string;
+    soHandoff?: Stage4ToSoHandoff;
+  }>({});
+  const [stage4DeepLink, setStage4DeepLink] = useState<{
+    boothId?: string;
+    adjId?: string;
+    resolutionId?: string;
+    followupId?: string;
+    boothSection?: 'setup' | 'checkout' | 'float' | 'history';
+    section?: 'closeout' | 'adj' | 'finance' | 'supplier';
+    posSection?: 'pos' | 'manual_or' | 'sales';
   }>({});
   const [rfHandoff, setRfHandoff] = useState<{
     rfId: string;
@@ -79,6 +95,9 @@ export function App() {
   >({});
   const [stage3DomainSignals, setStage3DomainSignals] = useState<
     Partial<Record<Stage3RefreshDomain, number>>
+  >({});
+  const [stage4DomainSignals, setStage4DomainSignals] = useState<
+    Partial<Record<Stage4RefreshDomain, number>>
   >({});
   const [drafts, setDrafts] = useState<MemoryDraftEntry[]>([]);
 
@@ -104,6 +123,7 @@ export function App() {
   const clearProtectedState = useCallback((purgeUserId?: string) => {
     contextGenRef.current += 1;
     reverbRef.current?.disconnect();
+    reverbRef.current = null;
     if (purgeUserId) {
       memoryDraftStore.purgeUser(purgeUserId);
     } else {
@@ -112,8 +132,10 @@ export function App() {
     stage2EvidenceStore.clearAll();
     setStage2DomainSignals({});
     setStage3DomainSignals({});
+    setStage4DomainSignals({});
     setStage2DeepLink({});
     setStage3DeepLink({});
+    setStage4DeepLink({});
     setRfHandoff(null);
     setMemberships([]);
     setMembershipCursor(null);
@@ -186,17 +208,33 @@ export function App() {
     };
   }, []);
 
+  const sessionState = session?.state ?? null;
+  const sessionUserId = session?.state === 'authenticated' ? session.user.id : null;
+  const selectedChapterIdRef = useRef<string | null>(selectedChapterId);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  const loadMembershipsRef = useRef(loadMemberships);
+  const loadChapterStateRef = useRef(loadChapterState);
+  const clearProtectedStateRef = useRef(clearProtectedState);
+
   useEffect(() => {
-    if (!session || session.state !== 'authenticated') {
+    selectedChapterIdRef.current = selectedChapterId;
+    soundEnabledRef.current = soundEnabled;
+    loadMembershipsRef.current = loadMemberships;
+    loadChapterStateRef.current = loadChapterState;
+    clearProtectedStateRef.current = clearProtectedState;
+  }, [clearProtectedState, loadChapterState, loadMemberships, selectedChapterId, soundEnabled]);
+
+  useEffect(() => {
+    if (sessionState !== 'authenticated' || !sessionUserId) {
       return;
     }
     return memoryDraftStore.subscribe(() => {
-      setDrafts(memoryDraftStore.listAllForUser(session.user.id));
+      setDrafts(memoryDraftStore.listAllForUser(sessionUserId));
     });
-  }, [session]);
+  }, [sessionState, sessionUserId]);
 
   useEffect(() => {
-    if (!session || session.state !== 'authenticated') {
+    if (sessionState !== 'authenticated') {
       return;
     }
     let active = true;
@@ -212,10 +250,10 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [session, loadMemberships]);
+  }, [sessionState, sessionUserId, loadMemberships]);
 
   useEffect(() => {
-    if (!session || session.state !== 'authenticated' || !selectedChapterId) {
+    if (sessionState !== 'authenticated' || !selectedChapterId) {
       return;
     }
     contextGenRef.current += 1;
@@ -229,81 +267,114 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [session, selectedChapterId, loadChapterState]);
+  }, [sessionState, sessionUserId, selectedChapterId, loadChapterState]);
 
   useEffect(() => {
-    if (!session || session.state !== 'authenticated') {
+    if (sessionState !== 'authenticated' || !sessionUserId) {
       reverbRef.current?.disconnect();
+      reverbRef.current = null;
       return;
     }
-    if (!reverbRef.current) {
-      reverbRef.current = new Stage1ReverbClient({
-        onStatus: (st, detail) => {
-          setRealtimeStatus(st);
-          setRealtimeDetail(detail);
-        },
-        onNotice: (notice) => {
-          playOutageSwitch(soundEnabled);
-          setRecentNotices((prev) => [notice, ...prev].slice(0, 25));
-          if (notice.event_name === 'stage1.authority.changed.v1') {
-            void loadMemberships().catch((err: unknown) => setGlobalError(err));
-            if (selectedChapterId) {
-              void loadChapterState(selectedChapterId, contextGenRef.current);
-            }
+    const client = new Stage1ReverbClient({
+      onStatus: (st, detail) => {
+        setRealtimeStatus(st);
+        setRealtimeDetail(detail);
+      },
+      onNotice: (notice) => {
+        playOutageSwitch(soundEnabledRef.current);
+        setRecentNotices((prev) => [notice, ...prev].slice(0, 25));
+        const currentChapterId = selectedChapterIdRef.current;
+        if (notice.event_name === 'stage1.authority.changed.v1') {
+          void loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
+          if (currentChapterId) {
+            void loadChapterStateRef.current(currentChapterId, contextGenRef.current);
           }
-          if (notice.chapter_id && notice.chapter_id === selectedChapterId) {
-            setRefreshSignal((s) => s + 1);
-            const domains = getRefreshDomainsForNotice(notice);
-            if (domains.length > 0) {
-              setStage2DomainSignals((prev) => {
-                const next = { ...prev };
-                for (const d of domains) {
-                  next[d] = (next[d] ?? 0) + 1;
-                }
-                return next;
-              });
-            }
-            const s3Domains = getStage3RefreshDomainsForNotice(notice);
-            if (s3Domains.length > 0) {
-              setStage3DomainSignals((prev) => {
-                const next = { ...prev };
-                for (const d of s3Domains) {
-                  next[d] = (next[d] ?? 0) + 1;
-                }
-                return next;
-              });
-            }
-          }
-        },
-        onResyncNeeded: () => {
-          void apiGet<SessionProjection>('/api/v1/auth/session')
-            .then((s) => {
-              setSession(s.data);
-              if (s.data.state === 'authenticated' && selectedChapterId) {
-                return loadChapterState(selectedChapterId, contextGenRef.current);
+        } else if (
+          notice.event_name === 'stage1.chapter-setup.changed.v1' &&
+          currentChapterId &&
+          notice.chapter_id === currentChapterId
+        ) {
+          void loadChapterStateRef.current(currentChapterId, contextGenRef.current);
+        }
+        if (notice.chapter_id && notice.chapter_id === currentChapterId) {
+          setRefreshSignal((s) => s + 1);
+          const domains = getRefreshDomainsForNotice(notice);
+          if (domains.length > 0) {
+            setStage2DomainSignals((prev) => {
+              const next = { ...prev };
+              for (const d of domains) {
+                next[d] = (next[d] ?? 0) + 1;
               }
-              return undefined;
-            })
-            .catch(() => {
-              setSession(null);
-              clearProtectedState();
+              return next;
             });
-        },
-      });
-    }
-    reverbRef.current.connect(session.user.id, selectedChapterId);
+          }
+          const s3Domains = getStage3RefreshDomainsForNotice(notice);
+          if (s3Domains.length > 0) {
+            setStage3DomainSignals((prev) => {
+              const next = { ...prev };
+              for (const d of s3Domains) {
+                next[d] = (next[d] ?? 0) + 1;
+              }
+              return next;
+            });
+          }
+        }
+      },
+      onStage4Domains: (domains) => {
+        if (domains.length === 0) {
+          return;
+        }
+        setRefreshSignal((s) => s + 1);
+        setStage4DomainSignals((prev) => {
+          const next = { ...prev };
+          for (const d of domains) {
+            next[d] = (next[d] ?? 0) + 1;
+          }
+          return next;
+        });
+      },
+      onResyncNeeded: async () => {
+        try {
+          const s = await apiGet<SessionProjection>('/api/v1/auth/session');
+          setSession(s.data);
+          if (s.data.state === 'authenticated') {
+            await loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
+            const currentChapterId = selectedChapterIdRef.current;
+            if (currentChapterId) {
+              await loadChapterStateRef.current(currentChapterId, contextGenRef.current);
+            }
+            setRefreshSignal((sig) => sig + 1);
+          }
+        } catch {
+          setSession(null);
+          clearProtectedStateRef.current();
+        }
+      },
+    });
+    reverbRef.current = client;
+    client.connect(sessionUserId, selectedChapterIdRef.current);
     return () => {
-      reverbRef.current?.disconnect();
+      client.disconnect();
+      if (reverbRef.current === client) {
+        reverbRef.current = null;
+      }
     };
-  }, [session, selectedChapterId, loadMemberships, loadChapterState, clearProtectedState, soundEnabled]);
+  }, [sessionState, sessionUserId]);
 
   useEffect(() => {
-    if (!session || session.state !== 'authenticated' || !selectedChapterId) {
+    if (sessionState !== 'authenticated' || !sessionUserId) {
+      return;
+    }
+    reverbRef.current?.connect(sessionUserId, selectedChapterId);
+  }, [sessionState, sessionUserId, selectedChapterId]);
+
+  useEffect(() => {
+    if (sessionState !== 'authenticated' || !selectedChapterId) {
       return undefined;
     }
     const handleResyncCheck = () => {
       if (realtimeStatus !== 'connected') {
-        void loadChapterState(selectedChapterId, contextGenRef.current);
+        void reverbRef.current?.runResyncCatchUp();
       }
     };
     window.addEventListener('focus', handleResyncCheck);
@@ -312,7 +383,7 @@ export function App() {
       window.removeEventListener('focus', handleResyncCheck);
       window.removeEventListener('online', handleResyncCheck);
     };
-  }, [loadChapterState, realtimeStatus, selectedChapterId, session]);
+  }, [realtimeStatus, selectedChapterId, sessionState]);
 
   function handleSessionUpdated(next: SessionProjection | null) {
     const prevUserId = session?.user.id;
@@ -332,11 +403,13 @@ export function App() {
 
   function handleSelectTab(nextTab: WorkspaceTab) {
     playClickPen(soundEnabled);
+    setStage4DeepLink({});
     setActiveTab(nextTab);
   }
 
   function handleBackToDashboard() {
     playClickPen(soundEnabled);
+    setStage4DeepLink({});
     setActiveTab('my_work');
   }
 
@@ -439,9 +512,11 @@ export function App() {
             setChapterAccess(null);
             setStage2DeepLink({});
             setStage3DeepLink({});
+            setStage4DeepLink({});
             setRfHandoff(null);
             setStage2DomainSignals({});
             setStage3DomainSignals({});
+            setStage4DomainSignals({});
             setSelectedChapterId(cid);
           }}
           onLoadMoreMemberships={() => void loadMemberships(membershipCursor)}
@@ -536,6 +611,12 @@ export function App() {
                   chapterAccess={chapterAccess}
                   initialRfId={rfHandoff?.rfId ?? null}
                   initialRfLineId={rfHandoff?.rfLineId ?? null}
+                  onNavigateTab={(tab, opts) => {
+                    if (opts?.boothId) {
+                      setStage4DeepLink({ boothId: opts.boothId });
+                    }
+                    setActiveTab(tab);
+                  }}
                   onBackToDashboard={handleBackToDashboard}
                 />
               )}
@@ -641,6 +722,7 @@ export function App() {
                   chapterAccess={chapterAccess}
                   initialBuyerId={stage3DeepLink.buyerId ?? null}
                   initialSoId={stage3DeepLink.soId ?? null}
+                  initialHandoff={stage3DeepLink.soHandoff ?? null}
                   onNavigateTab={(tab, opts) => {
                     if (opts) setStage3DeepLink(opts);
                     setActiveTab(tab);
@@ -690,6 +772,164 @@ export function App() {
                   initialReleaseId={stage3DeepLink.releaseId ?? null}
                   onNavigateTab={(tab, opts) => {
                     if (opts) setStage3DeepLink(opts);
+                    setActiveTab(tab);
+                  }}
+                  onBackToDashboard={handleBackToDashboard}
+                />
+              )}
+              {activeTab === 'booth_setup_checkout' && (
+                <BoothSetupCheckoutWorkspace
+                  key={`${session.user.id}::${selectedChapterId}::s4bsc::${stage4DeepLink.boothId ?? ''}::${stage4DeepLink.boothSection ?? 'setup'}`}
+                  userId={session.user.id}
+                  chapterId={selectedChapterId}
+                  refreshSignal={refreshSignal}
+                  domainSignal={
+                    (stage4DomainSignals.chapter_setup ?? 0) +
+                    (stage4DomainSignals.booths ?? 0) +
+                    (stage4DomainSignals.booth_checkouts ?? 0) +
+                    (stage4DomainSignals.booth_float ?? 0) +
+                    (stage4DomainSignals.internal_rfs ?? 0) +
+                    (stage4DomainSignals.rf_reservations ?? 0)
+                  }
+                  evidenceSignal={stage4DomainSignals.evidence ?? 0}
+                  realtimeStatus={realtimeStatus}
+                  onResyncRealtime={() => {
+                    void reverbRef.current?.runResyncCatchUp();
+                  }}
+                  chapterAccess={chapterAccess}
+                  initialBoothId={stage4DeepLink.boothId ?? null}
+                  initialSection={stage4DeepLink.boothSection ?? 'setup'}
+                  onNavigateTab={(tab, opts) => {
+                    if (opts?.rfId) setRfHandoff({ rfId: opts.rfId });
+                    if (opts?.boothId) setStage4DeepLink({ boothId: opts.boothId });
+                    setActiveTab(tab);
+                  }}
+                  onBackToDashboard={handleBackToDashboard}
+                />
+              )}
+              {activeTab === 'booth_pos_manual' && (
+                <BoothPosManualWorkspace
+                  key={`${session.user.id}::${selectedChapterId}::s4pos::${stage4DeepLink.boothId ?? ''}::${stage4DeepLink.posSection ?? 'pos'}`}
+                  userId={session.user.id}
+                  chapterId={selectedChapterId}
+                  refreshSignal={refreshSignal}
+                  domainSignal={
+                    (stage4DomainSignals.chapter_setup ?? 0) +
+                    (stage4DomainSignals.booths ?? 0) +
+                    (stage4DomainSignals.booth_eligible_stock ?? 0) +
+                    (stage4DomainSignals.booth_sales ?? 0) +
+                    (stage4DomainSignals.booth_manual_or ?? 0)
+                  }
+                  evidenceSignal={stage4DomainSignals.evidence ?? 0}
+                  realtimeStatus={realtimeStatus}
+                  onResyncRealtime={() => {
+                    void reverbRef.current?.runResyncCatchUp();
+                  }}
+                  chapterAccess={chapterAccess}
+                  initialBoothId={stage4DeepLink.boothId ?? null}
+                  initialSection={stage4DeepLink.posSection ?? 'pos'}
+                  onNavigateTab={(tab, opts) => {
+                    if (opts?.soId || opts?.soHandoff) {
+                      setStage3DeepLink({
+                        soId: opts.soId,
+                        soHandoff: opts.soHandoff,
+                      });
+                    }
+                    if (opts?.boothId) setStage4DeepLink({ boothId: opts.boothId });
+                    setActiveTab(tab);
+                  }}
+                  onBackToDashboard={handleBackToDashboard}
+                />
+              )}
+              {activeTab === 'booth_closeout_adj' && (
+                <BoothCloseoutAdjWorkspace
+                  key={`${session.user.id}::${selectedChapterId}::s4ca::${stage4DeepLink.section ?? 'closeout'}::${stage4DeepLink.boothId ?? ''}::${stage4DeepLink.adjId ?? ''}::${stage4DeepLink.resolutionId ?? ''}::${stage4DeepLink.followupId ?? ''}`}
+                  userId={session.user.id}
+                  chapterId={selectedChapterId}
+                  refreshSignal={refreshSignal}
+                  domainSignal={
+                    (stage4DomainSignals.chapter_setup ?? 0) +
+                    (stage4DomainSignals.booths ?? 0) +
+                    (stage4DomainSignals.booth_counts ?? 0) +
+                    (stage4DomainSignals.booth_returns ?? 0) +
+                    (stage4DomainSignals.booth_remittances ?? 0) +
+                    (stage4DomainSignals.booth_float ?? 0) +
+                    (stage4DomainSignals.adjs ?? 0) +
+                    (stage4DomainSignals.claim_sources ?? 0) +
+                    (stage4DomainSignals.financial_resolutions ?? 0) +
+                    (stage4DomainSignals.financial_obligations ?? 0) +
+                    (stage4DomainSignals.supplier_followups ?? 0)
+                  }
+                  evidenceSignal={stage4DomainSignals.evidence ?? 0}
+                  realtimeStatus={realtimeStatus}
+                  onResyncRealtime={() => {
+                    void reverbRef.current?.runResyncCatchUp();
+                  }}
+                  chapterAccess={chapterAccess}
+                  initialSection={stage4DeepLink.section ?? 'closeout'}
+                  initialBoothId={stage4DeepLink.boothId ?? null}
+                  initialAdjId={stage4DeepLink.adjId ?? null}
+                  initialResolutionId={stage4DeepLink.resolutionId ?? null}
+                  initialFollowupId={stage4DeepLink.followupId ?? null}
+                  onNavigateTab={(tab, opts) => {
+                    if (opts?.soId) setStage3DeepLink({ soId: opts.soId });
+                    if (opts?.boothId || opts?.posSection || opts?.boothSection) {
+                      setStage4DeepLink({
+                        boothId: opts.boothId,
+                        boothSection: opts.boothSection,
+                        posSection: opts.posSection,
+                      });
+                    }
+                    setActiveTab(tab);
+                  }}
+                  onBackToDashboard={handleBackToDashboard}
+                />
+              )}
+              {activeTab === 'stage4_alerts_reports' && (
+                <Stage4AlertsReportsWorkspace
+                  key={`${session.user.id}::${selectedChapterId}::s4ar`}
+                  chapterId={selectedChapterId}
+                  refreshSignal={refreshSignal}
+                  domainSignal={
+                    (stage4DomainSignals.chapter_setup ?? 0) +
+                    (stage4DomainSignals.alerts ?? 0) +
+                    (stage4DomainSignals.reports_booths ?? 0) +
+                    (stage4DomainSignals.reports_finance ?? 0) +
+                    (stage4DomainSignals.reports_control ?? 0) +
+                    (stage4DomainSignals.booths ?? 0) +
+                    (stage4DomainSignals.adjs ?? 0) +
+                    (stage4DomainSignals.financial_resolutions ?? 0) +
+                    (stage4DomainSignals.supplier_followups ?? 0)
+                  }
+                  realtimeStatus={realtimeStatus}
+                  onResyncRealtime={() => {
+                    void reverbRef.current?.runResyncCatchUp();
+                  }}
+                  chapterAccess={chapterAccess}
+                  onNavigateTab={(tab, opts) => {
+                    if (opts?.soId || opts?.paymentId) {
+                      setStage3DeepLink({
+                        soId: opts.soId,
+                        paymentId: opts.paymentId,
+                      });
+                    }
+                    if (
+                      opts?.boothId ||
+                      opts?.adjId ||
+                      opts?.resolutionId ||
+                      opts?.followupId ||
+                      opts?.section ||
+                      opts?.posSection
+                    ) {
+                      setStage4DeepLink({
+                        boothId: opts.boothId,
+                        adjId: opts.adjId,
+                        resolutionId: opts.resolutionId,
+                        followupId: opts.followupId,
+                        section: opts.section,
+                        posSection: opts.posSection,
+                      });
+                    }
                     setActiveTab(tab);
                   }}
                   onBackToDashboard={handleBackToDashboard}

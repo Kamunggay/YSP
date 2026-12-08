@@ -60,6 +60,7 @@ import type {
   Stage3ConflictPayload,
 } from '../api/stage3Types.ts';
 import type { Stage2EvidenceByteBinding } from '../api/stage2Types.ts';
+import type { Stage4ToSoHandoff } from '../api/stage4Types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
@@ -86,6 +87,7 @@ interface SalesOrdersBuyersWorkspaceProps {
   chapterAccess: ChapterAccessSnapshot | null;
   initialBuyerId?: string | null;
   initialSoId?: string | null;
+  initialHandoff?: Stage4ToSoHandoff | null;
   onNavigateTab?: (tab: WorkspaceTab, opts?: { soId?: string; paymentId?: string }) => void;
   onBackToDashboard: () => void;
 }
@@ -185,6 +187,7 @@ export function SalesOrdersBuyersWorkspace({
   chapterAccess,
   initialBuyerId = null,
   initialSoId = null,
+  initialHandoff = null,
   onNavigateTab,
   onBackToDashboard,
 }: SalesOrdersBuyersWorkspaceProps) {
@@ -507,6 +510,40 @@ export function SalesOrdersBuyersWorkspace({
       }
     }
   }, [chapterId, soFormKey, userId]);
+
+  const appliedHandoffKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (!initialHandoff || editingSoId !== null || memoryDraftStore.getDraft(userId, chapterId, soFormKey)) {
+      return;
+    }
+    const key = `${chapterId}::${initialHandoff.boothId ?? ''}::${initialHandoff.items.map((i) => `${i.variantId}:${i.quantity}`).join(',')}`;
+    if (appliedHandoffKeyRef.current === key) {
+      return;
+    }
+    appliedHandoffKeyRef.current = key;
+    setSection('orders');
+    setSoNotes(
+      `Track 1 out-of-stock / custom handoff from ${initialHandoff.boothName ?? 'Booth'}${
+        initialHandoff.searchQuery ? ` (search: ${initialHandoff.searchQuery})` : ''
+      }. No booth custody transferred.`,
+    );
+    if (initialHandoff.items.length > 0) {
+      setSoLines(
+        initialHandoff.items.map((item, idx) => {
+          const vMeta = candidates.variants.find((v) => v.id === item.variantId);
+          return {
+            key: `handoff-${idx}-${item.variantId}`,
+            variant_id: item.variantId,
+            unit_id: vMeta?.unit_id ?? vMeta?.default_unit_id ?? '',
+            ordered_quantity: item.quantity || '1',
+            discount_percent: '0.00',
+            discount_reason: '',
+            notes: 'Booth out-of-stock / custom Track 1 handoff',
+          };
+        }),
+      );
+    }
+  }, [candidates.variants, chapterId, editingSoId, initialHandoff, soFormKey, userId]);
 
   const buyerCandidateOptions: Array<SearchablePickerOption<BuyerCandidate>> = useMemo(
     () =>

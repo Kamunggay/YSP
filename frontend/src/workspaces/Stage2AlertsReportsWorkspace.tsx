@@ -397,6 +397,17 @@ export function Stage2AlertsReportsWorkspace({
       onNavigateTab('donations_restrictions');
     } else if (alert.record_kind === 'receiving_discrepancy' || alert.record_kind === 'receiving_hold') {
       onNavigateTab('receiving_discrepancies');
+    } else if (alert.alert_type === 'booth_pending_approval') {
+      onNavigateTab('booth_setup_checkout');
+    } else if (alert.alert_type === 'booth_manual_or_reconciliation_pending') {
+      onNavigateTab('booth_pos_manual');
+    } else if (
+      alert.record_kind === 'booth' ||
+      alert.record_kind === 'adj' ||
+      alert.record_kind === 'financial_resolution' ||
+      alert.record_kind === 'supplier_followup'
+    ) {
+      onNavigateTab('booth_closeout_adj');
     } else {
       onNavigateTab('requisitions');
     }
