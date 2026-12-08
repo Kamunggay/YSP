@@ -853,6 +853,9 @@ test('End-to-end Stage 4 workflow via Stage4PreviewAdapter: S-14 through S-20, c
       date_to: '2026-12-07',
     });
     assert.equal(boothsRep.business_timezone, 'Asia/Manila');
+    assert.deepEqual(boothsRep.booths[0]?.checkouts.flatMap((entry) =>
+      entry.lines.map((line) => [line.variant_id, line.actual_quantity]),
+    ), [[STAGE4_TEST_IDS.variantWholeId, '10']]);
     assert.ok((await printBoothsReport(STAGE4_TEST_IDS.chapterId, { date_from: '2026-12-01', date_to: '2026-12-07' })).includes('Booths Report HTML'));
     assert.equal(
       (
@@ -1251,6 +1254,7 @@ test('PR #59 blocker regressions: return derivation, GOV-06 slot sync, 9 blocker
     booth,
     selectedCount: closingCount,
     stockroomReceiverId: STAGE4_TEST_IDS.userCustodian,
+    returns: [],
     allocations: allocs,
   });
   assert.equal(builtReturn.ok, true);
@@ -1265,6 +1269,7 @@ test('PR #59 blocker regressions: return derivation, GOV-06 slot sync, 9 blocker
     booth,
     selectedCount: closingCount,
     stockroomReceiverId: STAGE4_TEST_IDS.userCustodian,
+    returns: [],
     allocations: [{ ...allocs[0], variantId: '' }],
   });
   assert.equal(missingVariantGuard.ok, false);

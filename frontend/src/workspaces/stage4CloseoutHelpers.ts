@@ -374,6 +374,22 @@ export function buildSegmentPickerOptions(params: {
   }));
 }
 
+function remainingUsableByVariant(count: BoothCount, returns: BoothReturn[]): Map<string, bigint> {
+  const remaining = new Map(count.lines.map((line) => [
+    line.variant_id, parseScaledUnits(line.usable_quantity, 6) ?? 0n,
+  ]));
+  for (const ret of returns) {
+    if (ret.material.count_id !== count.id || ret.status === 'canceled') {
+      continue;
+    }
+    for (const line of ret.material.lines) {
+      const units = parseScaledUnits(line.quantity, 6) ?? 0n;
+      remaining.set(line.variant_id, (remaining.get(line.variant_id) ?? 0n) - units);
+    }
+  }
+  return remaining;
+}
+
 export function deriveReturnAllocationsFromCount(params: {
   count: BoothCount | null;
   returns: BoothReturn[];
@@ -384,18 +400,14 @@ export function deriveReturnAllocationsFromCount(params: {
   if (!count) {
     return [];
   }
-  const committed = params.returns
-    .filter((ret) => ret.material.count_id === count.id && ret.status !== 'canceled')
-    .flatMap((ret) => ret.material.lines);
+  const remainingByVariant = remainingUsableByVariant(count, params.returns);
   const drafts: ReturnLineAllocationDraft[] = [];
-  for (const line of count.lines) {
-    const reserved = committed.filter((row) => row.variant_id === line.variant_id)
-      .reduce((sum, row) => sum + (parseScaledUnits(row.quantity, 6) ?? 0n), 0n);
-    let remaining = (parseScaledUnits(line.usable_quantity, 6) ?? 0n) - reserved;
-    if (remaining <= 0n || !line.variant_id) {
+  for (const [variantId, usable] of remainingByVariant) {
+    let remaining = usable;
+    if (remaining <= 0n || !variantId) {
       continue;
     }
-    for (const lot of params.stockLots.filter((lot) => lot.variant_id === line.variant_id)) {
+    for (const lot of params.stockLots.filter((lot) => lot.variant_id === variantId)) {
       for (const range of params.lotEligibilityById[lot.id]?.free_intervals ?? []) {
         const available = parseScaledUnits(range.quantity, 6) ?? 0n;
         if (available <= 0n) {
@@ -405,7 +417,7 @@ export function deriveReturnAllocationsFromCount(params: {
         remaining -= quantity;
         drafts.push({
           id: `${count.id}:${lot.id}:${range.basis_segment_id}:${range.offset_quantity}`,
-          variantId: line.variant_id,
+          variantId,
           lotId: lot.id,
           basisSegmentId: range.basis_segment_id,
           offsetQuantity: range.offset_quantity,
@@ -422,6 +434,7 @@ export function buildPrepareBoothReturnPayload(params: {
   booth: Booth | null;
   selectedCount: BoothCount | null;
   stockroomReceiverId: string;
+  returns: BoothReturn[];
   allocations: ReturnLineAllocationDraft[];
 }):
   | { ok: true; payload: PrepareBoothReturnInput }
@@ -440,7 +453,7 @@ export function buildPrepareBoothReturnPayload(params: {
     return { ok: false, reason: 'Selected closing count has no positive usable return quantities.' };
   }
   const lines = new Map<string, PrepareBoothReturnInput['lines'][number]>();
-  const totals = new Map<string, bigint>();
+  const remainingByVariant = remainingUsableByVariant(params.selectedCount, params.returns);
   for (const alloc of params.allocations) {
     const qty = alloc.quantity.trim() || '0';
     const units = parseScaledUnits(qty, 6);
@@ -451,12 +464,11 @@ export function buildPrepareBoothReturnPayload(params: {
     if (units === null || units > available || !alloc.variantId || !alloc.lotId || !alloc.basisSegmentId) {
       return { ok: false, reason: 'Enter a quantity within the available stock range.' };
     }
-    const counted = params.selectedCount.lines.find((line) => line.variant_id === alloc.variantId);
-    const total = (totals.get(alloc.variantId) ?? 0n) + units;
-    if (total > (parseScaledUnits(counted?.usable_quantity ?? '0', 6) ?? 0n)) {
-      return { ok: false, reason: 'Return quantities cannot exceed the usable closing count.' };
+    const remaining = (remainingByVariant.get(alloc.variantId) ?? 0n) - units;
+    if (remaining < 0n) {
+      return { ok: false, reason: 'Return quantities cannot exceed the remaining usable closing count.' };
     }
-    totals.set(alloc.variantId, total);
+    remainingByVariant.set(alloc.variantId, remaining);
     const line = lines.get(alloc.lotId) ?? {
       variant_id: alloc.variantId, lot_id: alloc.lotId, quantity: '0', ranges: [],
     };

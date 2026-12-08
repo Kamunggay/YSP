@@ -180,6 +180,16 @@ final class BoothReportService
             $sections[] = '<tr><th>Closure Ready</th><td>'.($row['closure_ready'] ? 'yes' : 'no').'</td></tr>';
             $sections[] = '</tbody></table>';
 
+            if ($row['checkouts'] !== []) {
+                $sections[] = '<h3>Posted Stock Checkouts</h3><table><thead><tr><th>Posted At</th><th>Variant</th><th>Quantity</th></tr></thead><tbody>';
+                foreach ($row['checkouts'] as $checkout) {
+                    foreach ($checkout['lines'] as $line) {
+                        $sections[] = '<tr><td>'.e($checkout['posted_at']).'</td><td>'.e($line['variant_id']).'</td><td>'.e($line['actual_quantity']).'</td></tr>';
+                    }
+                }
+                $sections[] = '</tbody></table>';
+            }
+
             if (! empty($row['sales'])) {
                 $sections[] = '<table><thead><tr><th>Receipt</th><th>Mode</th><th>Original Sold At</th><th>Entered At</th><th>Total (PHP)</th></tr></thead><tbody>';
                 foreach ($row['sales'] as $sale) {

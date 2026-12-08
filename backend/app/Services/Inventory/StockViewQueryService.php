@@ -3,6 +3,7 @@
 namespace App\Services\Inventory;
 
 use App\Models\ActualIssueLine;
+use App\Models\Booth;
 use App\Models\CatalogueVariant;
 use App\Models\CustomerReleaseMovement;
 use App\Models\InternalRf;
@@ -25,6 +26,18 @@ class StockViewQueryService
         private StockEligibilityEvaluator $eligibility,
         private OpenProcurementSupplyProvider $supply,
     ) {}
+
+    /** @return list<array{basis_segment_id: string, offset: string, quantity: string}> */
+    public function readBoothReturnIntervals(InventoryLot $lot, CarbonInterface $at): array
+    {
+        $eventId = Booth::where('chapter_id', $lot->chapter_id)
+            ->where('location_id', $lot->location_id)->orderByDesc('created_at')->orderByDesc('id')->value('event_id');
+        $ranges = $this->loadBoothLotRanges(
+            collect([$lot]), at: $at, eventIdsByLot: $eventId === null ? [] : [$lot->id => $eventId],
+        )[$lot->id];
+
+        return $this->freeBoothReturnIntervals($lot, [...$ranges['consumed'], ...$ranges['holds'], ...$ranges['pending_returns']]);
+    }
 
     /**
      * @param  list<array{offset: string, quantity: string}>  $blocked

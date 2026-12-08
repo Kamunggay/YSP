@@ -305,13 +305,7 @@ class StockQueryController extends Controller
         );
         $available = $availability($intendedUse);
         if ($isBoothReturn) {
-            $event = $request->query('event_id');
-            $boothRanges = $this->stockViewService->loadBoothLotRanges(
-                collect([$lot]), at: $at, eventIdsByLot: $event === null ? [] : [$lot->id => $event],
-            )[$lot->id];
-            $free = $this->stockViewService->freeBoothReturnIntervals($lot, [
-                ...$boothRanges['consumed'], ...$boothRanges['holds'], ...$boothRanges['pending_returns'],
-            ]);
+            $free = $this->stockViewService->readBoothReturnIntervals($lot, $at);
             $available['eligible_free_quantity'] = BcMath::intervalUnionLength($free);
             $available['free_intervals'] = array_map(fn (array $interval): array => [
                 'basis_segment_id' => $interval['basis_segment_id'],

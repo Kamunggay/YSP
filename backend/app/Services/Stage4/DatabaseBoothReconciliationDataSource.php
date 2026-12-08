@@ -32,7 +32,9 @@ final class DatabaseBoothReconciliationDataSource implements BoothReconciliation
         }
 
         return array_map(function (array $checkout): array {
-            $checkout['lines'] = $checkout['material']['lines'] ?? $checkout['lines'] ?? [];
+            if ($checkout['status'] === 'posted') {
+                $checkout['lines'] = $checkout['material']['lines'] ?? $checkout['lines'] ?? [];
+            }
 
             return $checkout;
         }, $this->queryRows('booth_checkouts', $chapterId, $boothId, ['posted_at', 'id'], $lock));

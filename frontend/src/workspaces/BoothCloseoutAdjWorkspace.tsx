@@ -275,6 +275,8 @@ export function BoothCloseoutAdjWorkspace({
   const [officers, setOfficers] = useState<OfficerCandidate[]>([]);
   const [returnReceiverId, setReturnReceiverId] = useState(userId);
   const [returnQuantities, setReturnQuantities] = useState<Record<string, string>>({});
+  const [returnStockBoothId, setReturnStockBoothId] = useState('');
+  const [returnStockLoading, setReturnStockLoading] = useState(false);
   const [returnLots, setReturnLots] = useState<Stage4StockLotSummary[]>([]);
   const [returnEligibility, setReturnEligibility] = useState<Record<string, Stage4StockLotEligibility>>({});
   const [returnCancelReason, setReturnCancelReason] = useState('');
@@ -427,7 +429,7 @@ export function BoothCloseoutAdjWorkspace({
       return;
     }
     const gen = ++loadGenRef.current;
-    setReturnLots([]);
+    setReturnStockLoading(true);
     const nowMs = Date.now();
     const todayIso = new Date(nowMs).toISOString().slice(0, 10);
     const from360Iso = new Date(nowMs - 360 * 86_400_000).toISOString().slice(0, 10);
@@ -547,17 +549,9 @@ export function BoothCloseoutAdjWorkspace({
         setSelectedBooth(bDetail);
         setCounts(cList);
         setBoothCheckouts(coList);
-        const resolvedCountId =
-          selectedCountId && cList.some((c) => c.id === selectedCountId)
-            ? selectedCountId
-            : (cList[0]?.id ?? '');
-        if (resolvedCountId && resolvedCountId !== selectedCountId) {
-          setSelectedCountId(resolvedCountId);
-        }
+        setSelectedCountId((id) => cList.some((count) => count.id === id) ? id : (cList[0]?.id ?? ''));
         setReturnsList(rList);
-        if (rList.length > 0 && (!selectedReturnId || !rList.some((r) => r.id === selectedReturnId))) {
-          setSelectedReturnId(rList[0].id);
-        }
+        setSelectedReturnId((id) => rList.some((ret) => ret.id === id) ? id : (rList[0]?.id ?? ''));
         if (remList) {
           setRemittances(remList.data);
           setRemittanceSummary(remList.reconciliation);
@@ -565,26 +559,33 @@ export function BoothCloseoutAdjWorkspace({
           setRemittances([]);
           setRemittanceSummary(null);
         }
-        const boothLots = bDetail && cList.length > 0 && isActionPermitted(chapterAccess, 'booth_returns.prepare')
+        const countedVariants = new Set(cList.flatMap((count) => count.lines)
+          .filter((line) => Number(line.usable_quantity) > 0).map((line) => line.variant_id));
+        const boothLots = bDetail && countedVariants.size > 0 && isActionPermitted(chapterAccess, 'booth_returns.prepare')
           ? lotRows.filter((lot) =>
               lot.location_id === bDetail.setup.location_id && lot.custody === 'booth' && lot.condition === 'usable' &&
-              Number(lot.quantity) > 0,
+              Number(lot.quantity) > 0 && countedVariants.has(lot.variant_id),
             )
           : [];
         const eligibleLots = await Promise.all(boothLots.map((lot) =>
           readStage4StockLotEligibility(chapterId, lot.id, {
             intended_use: 'booth_custody',
-            event_id: bDetail?.setup.event_id,
           }),
         ));
         if (loadGenRef.current === gen) {
           setReturnEligibility(Object.fromEntries(eligibleLots.map((eligibility) => [eligibility.stock_lot_id, eligibility])));
           setReturnLots(boothLots);
+          setReturnStockBoothId(activeBoothId);
         }
       }
     } catch (err) {
       if (loadGenRef.current === gen) {
+        setReturnStockBoothId('');
         setError(err);
+      }
+    } finally {
+      if (loadGenRef.current === gen) {
+        setReturnStockLoading(false);
       }
     }
   }, [
@@ -592,8 +593,6 @@ export function BoothCloseoutAdjWorkspace({
     chapterAccess,
     chapterId,
     selectedBoothId,
-    selectedCountId,
-    selectedReturnId,
   ]);
 
   useEffect(() => {
@@ -656,7 +655,7 @@ export function BoothCloseoutAdjWorkspace({
   const returnLineAllocations = deriveReturnAllocationsFromCount({
     count: selectedCloseoutCount,
     returns: returnsList,
-    stockLots: returnLots,
+    stockLots: returnStockBoothId === selectedBooth?.id ? returnLots : [],
     lotEligibilityById: returnEligibility,
   }).map((row) => ({ ...row, quantity: returnQuantities[row.id] ?? row.quantity }));
 
@@ -1373,14 +1372,14 @@ export function BoothCloseoutAdjWorkspace({
 
                       {returnLineAllocations.length === 0 ? (
                         <p className="p03-muted-copy">
-                          No returnable stock ranges available for this closing count.
+                          {returnStockLoading ? 'Loading returnable stock ranges?' : 'No returnable stock ranges available for this closing count.'}
                         </p>
                       ) : (
                         returnLineAllocations.map((alloc) => (
                           <label key={alloc.id} className="s2-panel form-group">
                             <strong>{candidates.describeVariant(alloc.variantId)}</strong>
                             <span className="form-label">
-                              {describeLot(alloc.lotId)} ? Offset {alloc.offsetQuantity} ? {alloc.availableQuantity} returnable
+                              Lot {alloc.lotId.slice(-8)} ? Offset {alloc.offsetQuantity} ? {alloc.availableQuantity} returnable
                             </span>
                             <input
                               type="text"
@@ -1401,13 +1400,14 @@ export function BoothCloseoutAdjWorkspace({
                           booth: selectedBooth,
                           selectedCount: selectedCloseoutCount,
                           stockroomReceiverId: returnReceiverId,
+                          returns: returnsList,
                           allocations: returnLineAllocations,
                         });
                         return (
                           <button
                             type="button"
                             className="btn-batcave-secondary"
-                            disabled={busy || writeHeld || !canPrepareReturn || !prep.ok}
+                            disabled={busy || writeHeld || !canPrepareReturn || returnStockLoading || !prep.ok}
                             title={
                               actionBlockReason(chapterAccess, 'booth_returns.prepare') ??
                               writeHoldReason ??

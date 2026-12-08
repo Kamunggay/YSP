@@ -433,9 +433,13 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
 
         $date = now('Asia/Manila')->toDateString();
         $reportLines = $this->asBrowserOfficer($this->financeId)
-            ->getJson("{$base}/reports/booths?date_from={$date}&date_to={$date}&booth_id={$boothId}")
+            ->get("{$base}/reports/booths?date_from={$date}&date_to={$date}&booth_id={$boothId}")
             ->assertOk()->assertJsonCount(3, 'booths.0.checkouts.0.lines')->json('booths.0.checkouts.0.lines');
         $this->assertEqualsCanonicalizing(['34', '33', '33'], array_column($reportLines, 'actual_quantity'));
+
+        $this->asBrowserOfficer($this->financeId)
+            ->get("{$base}/reports/booths/print?date_from={$date}&date_to={$date}&booth_id={$boothId}")
+            ->assertOk()->assertSee('Posted Stock Checkouts')->assertSee('<td>34</td>', false);
 
         // Protected HTML print omits raw evidence URLs / signature images.
         $print = $this->asBrowserOfficer($this->financeId)
@@ -596,7 +600,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data.free_intervals')
             ->assertJsonPath('data.free_intervals.0.offset_quantity', $freeOffset)
-            ->assertJsonPath('data.free_intervals.0.quantity', '61');
+            ->assertJsonPath('data.free_intervals.0.quantity', '65');
         $returnConflict = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/returns", [
                 'expected_booth_version' => $boothVer,

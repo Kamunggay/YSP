@@ -708,6 +708,23 @@ export function Stage4AlertsReportsWorkspace({
                       <div className="s2-muted-sm">
                         Live: ₱{row.sales_totals.live_sales_php} · Manual: ₱{row.sales_totals.manual_sales_php} · Float movements: {row.float_movements.length} · Remittances: {row.verified_remittances.length}
                       </div>
+                      {row.checkouts.length > 0 && (
+                        <div className="s2-table-wrap">
+                          <table className="s2-table">
+                            <caption>Posted Stock Checkouts</caption>
+                            <thead><tr><th>Posted At</th><th>Variant</th><th>Quantity</th></tr></thead>
+                            <tbody>
+                              {row.checkouts.flatMap((checkout) => checkout.lines.map((line, index) => (
+                                <tr key={`${checkout.id}-${index}`}>
+                                  <td>{formatManilaTime(checkout.posted_at)}</td>
+                                  <td>{candidates.describeVariant(line.variant_id)}</td>
+                                  <td>{line.actual_quantity}</td>
+                                </tr>
+                              )))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                       {row.sales.length > 0 && (
                         <div className="s2-table-wrap">
                           <table className="s2-table">
