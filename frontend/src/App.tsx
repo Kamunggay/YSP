@@ -4,6 +4,7 @@ import {
   apiGet,
   apiMutate,
   ContractApiError,
+  isAuthInvalidationError,
   setOnAccessDeniedHandler,
 } from './api/client.ts';
 import type {
@@ -191,7 +192,7 @@ export function App() {
         if (gen !== contextGenRef.current) {
           return;
         }
-        if (err instanceof ContractApiError && (err.status === 401 || err.code === 'mfa_incomplete')) {
+        if (isAuthInvalidationError(err)) {
           setSession(null);
           clearProtectedState();
         } else {
@@ -370,7 +371,7 @@ export function App() {
           }
           setRefreshSignal((sig) => sig + 1);
         } catch (err: unknown) {
-          if (err instanceof ContractApiError && (err.status === 401 || err.code === 'mfa_incomplete')) {
+          if (isAuthInvalidationError(err)) {
             setSession(null);
             clearProtectedStateRef.current();
           }

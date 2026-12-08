@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Stage1EventNotice } from '../src/api/types.ts';
+import { apiGet, isAuthInvalidationError } from '../src/api/client.ts';
+import type { SessionProjection, Stage1EventNotice } from '../src/api/types.ts';
 import { Stage1ReverbClient, type RealtimeStatus } from '../src/realtime/reverbClient.ts';
 import { memoryDraftStore } from '../src/state/memoryDraftStore.ts';
 
@@ -21,6 +22,7 @@ class FakeWebSocket {
   static readonly CLOSING = 2;
   static readonly CLOSED = 3;
   static instances: FakeWebSocket[] = [];
+  static throwOnConstruct = false;
 
   readonly url: string;
   readyState = FakeWebSocket.OPEN;
@@ -30,6 +32,9 @@ class FakeWebSocket {
   onerror: (() => void) | null = null;
 
   constructor(url: string) {
+    if (FakeWebSocket.throwOnConstruct) {
+      throw new Error('WebSocket temporarily unavailable');
+    }
     this.url = url;
     FakeWebSocket.instances.push(this);
   }
@@ -58,41 +63,48 @@ function flushMicrotasks(): Promise<void> {
   });
 }
 
-function makePoNotice(chapterId: string, eventId: string, version: number): Stage1EventNotice {
+function makeNotice(
+  eventName: Stage1EventNotice['event_name'],
+  chapterId: string,
+  eventId: string,
+  version: number,
+): Stage1EventNotice {
+  const isBooth = eventName === 'stage4.booth.changed.v1';
   return {
     event_id: eventId,
-    event_name: 'stage2.purchase-order.changed.v1',
-    committed_at: '2026-12-08T14:51:24.108999Z',
+    event_name: eventName,
+    committed_at: isBooth ? '2026-12-08T14:52:00.000001Z' : '2026-12-08T14:51:24.108999Z',
     chapter_id: chapterId,
-    resource_kind: 'purchase_order',
-    resource_id: PO_RESOURCE_ID,
-    resource_version: version,
-    material_version: 1,
-  };
-}
-
-function makeStage4BoothNotice(chapterId: string, eventId: string, version: number): Stage1EventNotice {
-  return {
-    event_id: eventId,
-    event_name: 'stage4.booth.changed.v1',
-    committed_at: '2026-12-08T14:52:00.000001Z',
-    chapter_id: chapterId,
-    resource_kind: 'booth',
-    resource_id: BOOTH_RESOURCE_ID,
+    resource_kind: isBooth ? 'booth' : 'purchase_order',
+    resource_id: isBooth ? BOOTH_RESOURCE_ID : PO_RESOURCE_ID,
     resource_version: version,
     material_version: 1,
   };
 }
 
 function setupBrowserGlobals() {
-  const prevWindow = globalThis.window;
-  const prevWebSocket = globalThis.WebSocket;
-  const prevFetch = globalThis.fetch;
-  const prevDocument = globalThis.document;
+  const saved: Array<[string, unknown]> = [
+    ['window', globalThis.window],
+    ['WebSocket', globalThis.WebSocket],
+    ['fetch', globalThis.fetch],
+    ['document', globalThis.document],
+  ];
 
   FakeWebSocket.instances = [];
+  FakeWebSocket.throwOnConstruct = false;
   let nextTimerId = 1;
   const timers = new Map<number, { delay: number; fn: () => void }>();
+
+  let sessionResponse: { status: number; body: unknown } | Error = {
+    status: 200,
+    body: {
+      data: {
+        state: 'authenticated',
+        user: { id: USER_GLENN, display_name: 'Glenn Demo' },
+        expires_at: '2026-12-09T14:00:00.000000Z',
+      },
+    },
+  };
 
   const fakeWindow = {
     location: { protocol: 'http:', host: 'localhost:18087' },
@@ -106,37 +118,46 @@ function setupBrowserGlobals() {
     },
   };
 
-  Object.defineProperty(globalThis, 'window', { value: fakeWindow, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'WebSocket', { value: FakeWebSocket, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'document', {
-    value: { cookie: 'XSRF-TOKEN=test-token' },
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(globalThis, 'fetch', {
-    value: async (input: string | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/notification-subscriptions/authorize')) {
-        return {
-          ok: true,
+  const replacements: Array<[string, unknown]> = [
+    ['window', fakeWindow],
+    ['WebSocket', FakeWebSocket],
+    ['document', { cookie: 'XSRF-TOKEN=test-token' }],
+    [
+      'fetch',
+      async (input: string | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/notification-subscriptions/authorize')) {
+          return new Response(JSON.stringify({ auth: 'ysp-stage1:signed-auth' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.includes('/api/v1/auth/session')) {
+          if (sessionResponse instanceof Error) {
+            throw sessionResponse;
+          }
+          return new Response(JSON.stringify(sessionResponse.body), {
+            status: sessionResponse.status,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({}), {
           status: 200,
-          headers: new Headers(),
-          json: async () => ({ auth: 'ysp-stage1:signed-auth' }),
-        };
-      }
-      return {
-        ok: true,
-        status: 200,
-        headers: new Headers(),
-        json: async () => ({}),
-      };
-    },
-    configurable: true,
-    writable: true,
-  });
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    ],
+  ];
+
+  for (const [key, value] of replacements) {
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
 
   return {
     timers,
+    setSessionResponse(next: { status: number; body: unknown } | Error): void {
+      sessionResponse = next;
+    },
     runTimers(): void {
       for (const [id, entry] of Array.from(timers.entries())) {
         timers.delete(id);
@@ -144,10 +165,9 @@ function setupBrowserGlobals() {
       }
     },
     restore(): void {
-      Object.defineProperty(globalThis, 'window', { value: prevWindow, configurable: true, writable: true });
-      Object.defineProperty(globalThis, 'WebSocket', { value: prevWebSocket, configurable: true, writable: true });
-      Object.defineProperty(globalThis, 'fetch', { value: prevFetch, configurable: true, writable: true });
-      Object.defineProperty(globalThis, 'document', { value: prevDocument, configurable: true, writable: true });
+      for (const [key, value] of saved) {
+        Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+      }
       memoryDraftStore.purgeAll();
     },
   };
@@ -213,15 +233,15 @@ test('reused socket processes pings, subscription confirmations, and Stage 2/4 n
     assert.equal(socket.sent.some((f) => f.event === 'pusher:pong'), true);
 
     // Foreign-chapter notice is filtered; active Chapter A Stage 2 & Stage 4 notices are delivered.
-    const foreignNotice = makePoNotice(CHAPTER_B, '11111111-1111-4111-8111-111111111111', 1);
+    const foreignNotice = makeNotice('stage2.purchase-order.changed.v1', CHAPTER_B, '11111111-1111-4111-8111-111111111111', 1);
     socket.receive(foreignNotice.event_name, JSON.stringify(foreignNotice), chapterAChannel);
     assert.equal(notices.length, 0);
 
-    const poNotice = makePoNotice(CHAPTER_A, '22222222-2222-4222-8222-222222222222', 3);
+    const poNotice = makeNotice('stage2.purchase-order.changed.v1', CHAPTER_A, '22222222-2222-4222-8222-222222222222', 3);
     socket.receive(poNotice.event_name, JSON.stringify(poNotice), chapterAChannel);
     assert.deepEqual(notices, [poNotice]);
 
-    const boothNotice = makeStage4BoothNotice(CHAPTER_A, '33333333-3333-4333-8333-333333333333', 2);
+    const boothNotice = makeNotice('stage4.booth.changed.v1', CHAPTER_A, '33333333-3333-4333-8333-333333333333', 2);
     socket.receive(boothNotice.event_name, JSON.stringify(boothNotice), chapterAChannel);
     assert.equal(notices.length, 2);
     assert.equal(stage4Events.length, 2);
@@ -233,11 +253,12 @@ test('reused socket processes pings, subscription confirmations, and Stage 2/4 n
   }
 });
 
-test('transient close on reused socket triggers reconnect and preserves unsaved drafts', async () => {
+test('transient close and session outage on reused socket preserve unsaved drafts and auto-reconnect', async () => {
   const env = setupBrowserGlobals();
   try {
     const statuses: RealtimeStatus[] = [];
     const notices: Stage1EventNotice[] = [];
+    let sessionState: 'authenticated' | null = 'authenticated';
     let resyncCount = 0;
 
     memoryDraftStore.saveDraft({
@@ -253,8 +274,20 @@ test('transient close on reused socket triggers reconnect and preserves unsaved 
     const client = new Stage1ReverbClient({
       onStatus: (status) => statuses.push(status),
       onNotice: (notice) => notices.push(notice),
-      onResyncNeeded: () => {
+      onResyncNeeded: async () => {
         resyncCount += 1;
+        try {
+          const s = await apiGet<SessionProjection>('/api/v1/auth/session');
+          if (s.data.state !== 'authenticated') {
+            sessionState = null;
+            memoryDraftStore.purgeAll();
+          }
+        } catch (err: unknown) {
+          if (isAuthInvalidationError(err)) {
+            sessionState = null;
+            memoryDraftStore.purgeAll();
+          }
+        }
       },
     });
 
@@ -271,22 +304,40 @@ test('transient close on reused socket triggers reconnect and preserves unsaved 
     socket1.receive('pusher_internal:subscription_succeeded', {}, `private-stage1.chapter.${CHAPTER_A}.user.${USER_GLENN}`);
     await flushMicrotasks();
 
-    // Drop the reused socket unexpectedly.
+    // Simulate transient 503 during disconnect; session & draft must stay intact.
+    env.setSessionResponse({ status: 503, body: { error: { code: 'unavailable', message: 'Temporary outage' } } });
     socket1.dropFromServer();
     await flushMicrotasks();
 
     assert.equal(statuses.at(-1), 'stale_reconnect');
     assert.equal(resyncCount, 2);
+    assert.equal(sessionState, 'authenticated');
     assert.equal(env.timers.size, 1);
     const scheduled = Array.from(env.timers.values())[0];
     assert.equal(scheduled.delay, 4000);
 
-    // Unsaved draft stays intact across disconnect.
     const draftDuringOutage = memoryDraftStore.getDraft(USER_GLENN, CHAPTER_A, 'internal_rf');
     assert.ok(draftDuringOutage);
     assert.match(draftDuringOutage.payloadJson, /Need 112 kits for chapter outreach/);
 
-    // Timer fires and opens a replacement WebSocket.
+    // First retry hits a synchronous WebSocket constructor throw; another retry must still be scheduled.
+    FakeWebSocket.throwOnConstruct = true;
+    env.runTimers();
+    assert.equal(FakeWebSocket.instances.length, 1);
+    assert.equal(env.timers.size, 1);
+
+    // Backend recovers and second retry connects cleanly.
+    FakeWebSocket.throwOnConstruct = false;
+    env.setSessionResponse({
+      status: 200,
+      body: {
+        data: {
+          state: 'authenticated',
+          user: { id: USER_GLENN, display_name: 'Glenn Demo' },
+          expires_at: '2026-12-09T14:00:00.000000Z',
+        },
+      },
+    });
     env.runTimers();
     assert.equal(FakeWebSocket.instances.length, 2);
     const socket2 = FakeWebSocket.instances[1];
@@ -299,17 +350,23 @@ test('transient close on reused socket triggers reconnect and preserves unsaved 
     assert.equal(resyncCount, 3);
 
     // Late message on old closed socket1 is ignored; notice on socket2 is delivered.
-    const staleNotice = makePoNotice(CHAPTER_A, '44444444-4444-4444-8444-444444444444', 4);
+    const staleNotice = makeNotice('stage2.purchase-order.changed.v1', CHAPTER_A, '44444444-4444-4444-8444-444444444444', 4);
     socket1.receive(staleNotice.event_name, JSON.stringify(staleNotice));
     assert.equal(notices.length, 0);
 
-    const liveNotice = makePoNotice(CHAPTER_A, '55555555-5555-4555-8555-555555555555', 5);
+    const liveNotice = makeNotice('stage2.purchase-order.changed.v1', CHAPTER_A, '55555555-5555-4555-8555-555555555555', 5);
     socket2.receive(liveNotice.event_name, JSON.stringify(liveNotice));
     assert.deepEqual(notices, [liveNotice]);
 
     const draftAfterReconnect = memoryDraftStore.getDraft(USER_GLENN, CHAPTER_A, 'internal_rf');
     assert.ok(draftAfterReconnect);
     assert.match(draftAfterReconnect.payloadJson, /Need 112 kits for chapter outreach/);
+
+    // Real 401 auth invalidation still clears session and drafts.
+    env.setSessionResponse({ status: 401, body: { error: { code: 'unauthenticated', message: 'Expired' } } });
+    await client.runResyncCatchUp();
+    assert.equal(sessionState, null);
+    assert.equal(memoryDraftStore.getDraft(USER_GLENN, CHAPTER_A, 'internal_rf'), null);
 
     client.disconnect();
   } finally {
@@ -345,7 +402,7 @@ test('disconnect and chapter switch during pending resync prevent stale blocking
     await flushMicrotasks();
 
     // Notice for Chapter B must NOT be trapped by resyncInProgress from Chapter A.
-    const bNotice = makePoNotice(CHAPTER_B, '66666666-6666-4666-8666-666666666666', 1);
+    const bNotice = makeNotice('stage2.purchase-order.changed.v1', CHAPTER_B, '66666666-6666-4666-8666-666666666666', 1);
     socket.receive(bNotice.event_name, JSON.stringify(bNotice));
     assert.deepEqual(notices, [bNotice]);
 

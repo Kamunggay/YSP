@@ -109,7 +109,7 @@ export class Stage1ReverbClient {
       this.socket = ws;
 
       ws.onmessage = (event) => {
-        if (ws !== this.socket || this.intentionalClose || typeof event.data !== 'string') {
+        if (!this.isActiveSocket(ws) || typeof event.data !== 'string') {
           return;
         }
         let frame: PusherFrame;
@@ -187,7 +187,7 @@ export class Stage1ReverbClient {
       };
 
       ws.onclose = () => {
-        if (ws !== this.socket || this.intentionalClose) {
+        if (!this.isActiveSocket(ws)) {
           return;
         }
         const closeGen = this.generation;
@@ -197,25 +197,35 @@ export class Stage1ReverbClient {
         this.reconnecting = true;
         this.onStatus('stale_reconnect', 'WebSocket closed; refreshing HTTP state before retry.');
         void this.runResyncCatchUp(closeGen);
-        if (this.reconnectTimer !== null) {
-          window.clearTimeout(this.reconnectTimer);
-        }
-        this.reconnectTimer = window.setTimeout(() => {
-          this.reconnectTimer = null;
-          if (closeGen === this.generation && this.userId && !this.intentionalClose) {
-            this.connect(this.userId, this.chapterId);
-          }
-        }, 4000);
+        this.scheduleReconnect(closeGen);
       };
 
       ws.onerror = () => {
-        if (ws === this.socket && !this.intentionalClose) {
+        if (this.isActiveSocket(ws)) {
           this.onStatus('stale_reconnect', 'WebSocket transport error.');
         }
       };
     } catch {
+      this.reconnecting = true;
       this.onStatus('stale_reconnect', 'WebSocket unavailable.');
+      this.scheduleReconnect(this.generation);
     }
+  }
+
+  private isActiveSocket(ws: WebSocket): boolean {
+    return ws === this.socket && !this.intentionalClose;
+  }
+
+  private scheduleReconnect(expectedGen: number): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+    }
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (expectedGen === this.generation && this.userId && !this.intentionalClose) {
+        this.connect(this.userId, this.chapterId);
+      }
+    }, 4000);
   }
 
   disconnect(): void {
