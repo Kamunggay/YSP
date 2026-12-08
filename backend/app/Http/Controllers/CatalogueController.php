@@ -155,8 +155,6 @@ class CatalogueController extends Controller
         return $operationId;
     }
 
-    // ================= UNITS =================
-
     private function cataloguePage(
         Request $request,
         string $chapterId,
@@ -215,6 +213,8 @@ class CatalogueController extends Controller
 
         return response()->json($page)->header('Cache-Control', 'no-store');
     }
+
+    // ================= UNITS =================
 
     public function listUnits(Request $request, string $chapter_id): JsonResponse
     {
