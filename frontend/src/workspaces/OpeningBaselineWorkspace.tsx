@@ -6,6 +6,7 @@ import type { OfficerCandidate } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { SearchableRecordPicker } from '../components/SearchableRecordPicker.tsx';
+import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
 import {
   emptyEvidenceBinding,
   toWireEvidenceBinding,
@@ -860,6 +861,7 @@ export function OpeningBaselineWorkspace({
                       disabled={busy}
                       onChange={(e) => {
                         resetIpcEdit();
+                        setEvidenceBinding(emptyEvidenceBinding());
                         setActionEndpoint(e.target.value as OpeningEndpoint);
                       }}
                     >
@@ -1446,6 +1448,28 @@ export function OpeningBaselineWorkspace({
                         </div>
                       </div>
                     )}
+                    <Stage2EvidenceUploader
+                      chapterId={chapterId}
+                      purpose="opening_receipt"
+                      recordId={actionEndpoint === 'submitIpc' ? selectedIpcId : selectedRmId}
+                      recordLabel={
+                        actionEndpoint === 'submitIpc'
+                          ? (ipcs.find((i) => i.id === selectedIpcId)?.reference || 'Opening Count (IPC)')
+                          : (rms.find((r) => r.id === selectedRmId)?.reference || 'Opening RM')
+                      }
+                      selectedBinding={
+                        evidenceBinding.evidence_id &&
+                        evidenceBinding.version_id &&
+                        evidenceBinding.attachments.length > 0 &&
+                        evidenceBinding.attachments.every((a) => a.attachment_id && a.sha256)
+                          ? evidenceBinding
+                          : null
+                      }
+                      onSelectBinding={(binding) => setEvidenceBinding(binding ?? emptyEvidenceBinding())}
+                      disabled={busy}
+                      reloadToken={refreshSignal}
+                      fetchCandidates={Boolean((actionEndpoint === 'submitIpc' ? selectedIpcId : selectedRmId).trim())}
+                    />
                     <EvidenceBindingFields
                       label={actionEndpoint === 'submitIpc' ? 'Signed Inventory Count Document' : 'Signed Opening Receipt Document'}
                       value={evidenceBinding}

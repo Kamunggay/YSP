@@ -6,6 +6,7 @@ import type { ChapterAccessSnapshot } from '../src/api/types.ts';
 import {
   allocatePaymentCredit,
   buildAccessSetupConflict,
+  buildCustomerReleaseLineSelections,
   classifyClockDeadline,
   computePaymentAllocationSplit,
   detectDirtyMaterialConflict,
@@ -24,6 +25,7 @@ import {
   normalizeNegativeAdjustmentPhp,
   parseDecimalScaled,
   postCustomerRelease,
+  prepareCustomerRelease,
   readFinanceReport,
   readSalesOrderFinancialSummary,
   recordCustomerReleaseReconciliation,
@@ -31,6 +33,7 @@ import {
   registerStage3PreviewAdapter,
   reviseCustomerRelease,
   sliceReservationIntervalsForRelease,
+  syncReservationSelectionQtys,
   toNullableTrimmed,
   validateCostExceedanceResolutionInput,
   validateCustomerReleaseAckInput,
@@ -858,6 +861,112 @@ test('Adapter E2E boundary suite: snapshot_stale retry, duplicate OR guard, PAY-
     assert.equal(normalizeNegativeAdjustmentPhp('-0.01'), '-0.01');
     assert.throws(() => normalizeNegativeAdjustmentPhp('0.00'), /strictly negative/);
     assert.throws(() => normalizeNegativeAdjustmentPhp('250.00'), /strictly negative/);
+
+    // 13. Multi-reservation Customer DR selection on the same SO line
+    const sharedLineReservations: import('../src/api/stage3Types.ts').SoStockReservation[] = [
+      {
+        reservation_id: 'res-1',
+        so_id: STAGE3_TEST_IDS.soId,
+        so_line_id: STAGE3_TEST_IDS.soLine1Id,
+        variant_id: 'var-1',
+        unit_id: 'unit-1',
+        quantity_scale: 0,
+        status: 'reserved_paid_protected',
+        quantity: '1',
+        consumed_quantity: '0',
+        released_quantity: '0',
+        intervals: [{ lot_id: 'lot-1', basis_segment_id: 'seg-1', offset_quantity: '0', quantity: '1' }],
+        source_lot_condition: 'usable',
+        source_lot_custody: 'stockroom',
+        excluded_non_saleable_lot_ids: [],
+        rsv_01_expires_at: null,
+      },
+      {
+        reservation_id: 'res-2',
+        so_id: STAGE3_TEST_IDS.soId,
+        so_line_id: STAGE3_TEST_IDS.soLine1Id,
+        variant_id: 'var-1',
+        unit_id: 'unit-1',
+        quantity_scale: 0,
+        status: 'reserved_paid_protected',
+        quantity: '1',
+        consumed_quantity: '0',
+        released_quantity: '0',
+        intervals: [{ lot_id: 'lot-1', basis_segment_id: 'seg-1', offset_quantity: '1', quantity: '1' }],
+        source_lot_condition: 'usable',
+        source_lot_custody: 'stockroom',
+        excluded_non_saleable_lot_ids: [],
+        rsv_01_expires_at: null,
+      },
+    ];
+
+    const syncedAfterSecondPayment = syncReservationSelectionQtys(
+      { 'res-1': '1', 'stale-res': '2' },
+      sharedLineReservations,
+      false,
+    );
+    assert.deepEqual(syncedAfterSecondPayment, { 'res-1': '1', 'res-2': '1' });
+
+    const combinedLines = buildCustomerReleaseLineSelections(
+      sharedLineReservations,
+      syncedAfterSecondPayment,
+    );
+    assert.equal(combinedLines.length, 2);
+    assert.equal(combinedLines[0].so_line_id, STAGE3_TEST_IDS.soLine1Id);
+    assert.equal(combinedLines[1].so_line_id, STAGE3_TEST_IDS.soLine1Id);
+    assert.equal(combinedLines[0].reservation_id, 'res-1');
+    assert.equal(combinedLines[1].reservation_id, 'res-2');
+    assert.equal(combinedLines[0].intervals[0].offset_quantity, '0');
+    assert.equal(combinedLines[1].intervals[0].offset_quantity, '1');
+
+    assert.throws(
+      () => buildCustomerReleaseLineSelections(sharedLineReservations, { 'res-1': '2', 'res-2': '1' }),
+      /exceeds reserved interval total/,
+    );
+
+    let capturedPrepareBody: unknown = null;
+    registerStage3PreviewAdapter({
+      isEnabled: () => true,
+      handleJson: async (req) => {
+        if (req.method === 'POST' && req.path.endsWith(`/sales-orders/${STAGE3_TEST_IDS.soId}/customer-releases`)) {
+          capturedPrepareBody = req.body;
+          return {
+            ...initialRelease,
+            id: 'rel-combined-1',
+            status: 'prepared',
+            acknowledgment: null,
+            material: {
+              ...initialRelease.material,
+              lines: (req.body as { lines: typeof combinedLines }).lines.map((l) => ({
+                ...initialRelease.material.lines[0],
+                so_line_id: l.so_line_id,
+                reservation_id: l.reservation_id,
+                release_quantity: l.release_quantity,
+                intervals: l.intervals,
+              })),
+            },
+          };
+        }
+        return null;
+      },
+      handleText: async () => null,
+    });
+
+    const preparedCombined = await prepareCustomerRelease(STAGE3_TEST_IDS.chapterId, STAGE3_TEST_IDS.soId, {
+      expected_so_version: 3,
+      expected_so_material_version: 2,
+      recipient_name: 'Maria Santos',
+      recipient_relationship: 'buyer_self',
+      recipient_id_presented: null,
+      handed_over_at: null,
+      acknowledged_at: null,
+      recipient_accepts_partial: true,
+      lines: combinedLines,
+      notes: 'Combined DR',
+    });
+    assert.equal(preparedCombined.data.status, 'prepared');
+    assert.equal(preparedCombined.data.material.lines.length, 2);
+    assert.equal((capturedPrepareBody as { lines: typeof combinedLines }).lines.length, 2);
   } finally {
     registerStage3PreviewAdapter(null);
   }

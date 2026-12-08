@@ -1139,7 +1139,6 @@ final class CustomerReleaseService
             ->keyBy('id');
 
         $seenReservations = [];
-        $seenLines = [];
         $materialLines = [];
         $coverageItems = [];
         $valueByLine = [];
@@ -1148,11 +1147,10 @@ final class CustomerReleaseService
         foreach ($selectedLines as $sel) {
             $lineId = (string) $sel['so_line_id'];
             $resId = (string) $sel['reservation_id'];
-            if (isset($seenReservations[$resId]) || isset($seenLines[$lineId])) {
-                throw $this->conflict('reservation_conflict', 'Duplicate Sales Order line or reservation in release batch.', $current);
+            if (isset($seenReservations[$resId])) {
+                throw $this->conflict('reservation_conflict', 'Duplicate reservation in release batch.', $current);
             }
             $seenReservations[$resId] = true;
-            $seenLines[$lineId] = true;
 
             /** @var SalesOrderLine|null $soLine */
             $soLine = $soLines->get($lineId);
@@ -1252,7 +1250,7 @@ final class CustomerReleaseService
                 'so_line_id' => $lineId,
                 'required_merchandise_value_php' => $lineValue,
             ];
-            $valueByLine[$lineId] = $lineValue;
+            $valueByLine[$lineId] = BcMath::format(BcMath::add($valueByLine[$lineId] ?? '0.00', $lineValue), 2);
             $totalValue = BcMath::format(BcMath::add($totalValue, $lineValue), 2);
         }
 

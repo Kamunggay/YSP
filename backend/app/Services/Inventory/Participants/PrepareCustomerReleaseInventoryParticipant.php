@@ -220,8 +220,15 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
             $resByLine[$ri['so_line_id']] = $ri;
         }
         $materialLinesBySoLine = [];
+        $materialLinesByReservation = [];
+        $materialLineCountsBySoLine = [];
         foreach ($release->material_json['lines'] ?? [] as $ml) {
-            $materialLinesBySoLine[$ml['so_line_id']] = $ml;
+            $lid = (string) $ml['so_line_id'];
+            $materialLinesBySoLine[$lid] = $ml;
+            $materialLineCountsBySoLine[$lid] = ($materialLineCountsBySoLine[$lid] ?? 0) + 1;
+            if (isset($ml['reservation_id'])) {
+                $materialLinesByReservation[(string) $ml['reservation_id']] = $ml;
+            }
         }
 
         $movementModels = [];
@@ -230,6 +237,7 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
 
         foreach ($input['lines'] as $line) {
             $soLineId = (string) $line['so_line_id'];
+            $reservationId = (string) $line['reservation_id'];
             $soLine = $soLines->get($soLineId);
             $scale = (int) ($soLine?->quantity_scale ?? 0);
             $relQty = BcMath::format((string) $line['quantity'], $scale);
@@ -243,7 +251,7 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
                 'release_material_version' => (int) $release->material_version,
                 'so_id' => $so->id,
                 'so_line_id' => $soLineId,
-                'reservation_id' => (string) $line['reservation_id'],
+                'reservation_id' => $reservationId,
                 'variant_id' => (string) $line['variant_id'],
                 'unit_id' => (string) $line['unit_id'],
                 'location_id' => (string) $line['location_id'],
@@ -261,18 +269,21 @@ final class PrepareCustomerReleaseInventoryParticipant implements CustomerReleas
                 : '0';
             $cov = $coverageByLine[$soLineId] ?? [];
             $resItem = $resByLine[$soLineId] ?? [];
-            $matLine = $materialLinesBySoLine[$soLineId] ?? [];
+            $matLine = $materialLinesByReservation[$reservationId] ?? $materialLinesBySoLine[$soLineId] ?? [];
+            $consumedOutcomePhp = ($materialLineCountsBySoLine[$soLineId] ?? 1) > 1
+                ? (string) ($matLine['batch_line_merchandise_value_php'] ?? '0.00')
+                : (string) ($cov['consumed_coverage_php'] ?? $matLine['batch_line_merchandise_value_php'] ?? '0.00');
 
             $lineOutcomes[] = [
                 'so_line_id' => $soLineId,
-                'reservation_id' => (string) $line['reservation_id'],
+                'reservation_id' => $reservationId,
                 'variant_id' => (string) $line['variant_id'],
                 'released_quantity' => $relQty,
                 'so_line_fulfilled_quantity_after' => $fulfilledAfter,
                 'so_line_remaining_quantity_after' => $remainingAfter,
                 'from_demand_state' => (string) ($matLine['reservation_status'] ?? 'reserved_paid_protected'),
                 'to_demand_state' => (string) ($resItem['line_demand_state_after'] ?? $soLine?->demand_state ?? 'fulfilled'),
-                'consumed_coverage_php' => BcMath::format((string) ($cov['consumed_coverage_php'] ?? $matLine['batch_line_merchandise_value_php'] ?? '0.00'), 2),
+                'consumed_coverage_php' => BcMath::format($consumedOutcomePhp, 2),
                 'remaining_line_coverage_php' => BcMath::format((string) ($cov['remaining_line_coverage_php'] ?? '0.00'), 2),
                 'stock_lot_ids' => array_values(array_unique(array_column($line['intervals'], 'lot_id'))),
             ];

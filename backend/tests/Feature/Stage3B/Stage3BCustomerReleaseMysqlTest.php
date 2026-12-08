@@ -203,6 +203,120 @@ final class Stage3BCustomerReleaseMysqlTest extends TestCase
         return ['duplicate' => ['duplicate'], 'competing' => ['competing'], 'coverage' => ['coverage'], 'hold' => ['hold']];
     }
 
+    public function test_multi_reservation_same_so_line_dr_serializes_and_posts_atomically_on_mysql(): void
+    {
+        ['so' => $so, 'line' => $line, 'reservation' => $res1] = $this->seedProtectedSo('CEBSO-2026-000288', '1', '25.00');
+        $line->update([
+            'ordered_quantity' => '4',
+            'canonical_ordered_quantity' => '4',
+            'reserved_quantity' => '2',
+            'canonical_reserved_quantity' => '2',
+            'line_net_php' => '100.00',
+        ]);
+        $res2 = \App\Models\SoStockReservation::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'so_id' => $so->id,
+            'so_line_id' => $line->id,
+            'variant_id' => $this->variantId,
+            'unit_id' => $this->unitId,
+            'quantity_scale' => 0,
+            'status' => 'reserved_paid_protected',
+            'quantity_reserved' => '1',
+            'quantity_consumed' => '0',
+            'quantity_released' => '0',
+            'quantity_active' => '1',
+            'version' => 1,
+        ]);
+        \App\Models\SoReservationLotInterval::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'so_reservation_id' => $res2->id,
+            'so_id' => $so->id,
+            'so_line_id' => $line->id,
+            'lot_id' => $this->lotId,
+            'basis_segment_id' => $this->basisSegmentId,
+            'offset_quantity' => '1',
+            'quantity' => '1',
+            'consumed_quantity' => '0',
+            'released_quantity' => '0',
+            'status' => 'active',
+        ]);
+        $alloc1 = $this->seedVerifiedAllocation($so->id, $line->id, '25.00');
+        $alloc1->update(['allocated_at' => now('UTC')->subMinutes(5)]);
+        $alloc2 = $this->seedVerifiedAllocation($so->id, $line->id, '25.00');
+        $alloc2->update(['allocated_at' => now('UTC')->subMinute()]);
+
+        $base = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}";
+        $prepared = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/sales-orders/{$so->id}/customer-releases", [
+                'expected_so_version' => 1,
+                'expected_so_material_version' => 1,
+                'recipient_name' => 'Buyer Post',
+                'recipient_relationship' => 'buyer_self',
+                'recipient_id_presented' => null,
+                'handed_over_at' => '2026-12-04T02:00:00.000000Z',
+                'acknowledged_at' => null,
+                'recipient_accepts_partial' => true,
+                'lines' => [
+                    [
+                        'so_line_id' => $line->id,
+                        'reservation_id' => $res1->id,
+                        'release_quantity' => '1',
+                        'intervals' => [['lot_id' => $this->lotId, 'basis_segment_id' => $this->basisSegmentId, 'offset_quantity' => '0', 'quantity' => '1']],
+                    ],
+                    [
+                        'so_line_id' => $line->id,
+                        'reservation_id' => $res2->id,
+                        'release_quantity' => '1',
+                        'intervals' => [['lot_id' => $this->lotId, 'basis_segment_id' => $this->basisSegmentId, 'offset_quantity' => '1', 'quantity' => '1']],
+                    ],
+                ],
+                'notes' => 'MySQL combined DR',
+            ])->assertCreated();
+        $releaseId = $prepared->json('data.id');
+        $evidence = $this->uploadEvidence($releaseId, 'sig.png', 'image/png', $this->validPngBytes());
+        $ack = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$base}/customer-releases/{$releaseId}/acknowledgments", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'expected_snapshot' => $prepared->json('data.snapshot'),
+                'evidence' => $evidence,
+                'capture_mode' => 'canvas_signature',
+                'attachment_media_type' => 'image/png',
+                'canvas_stroke_metadata' => null,
+                'handed_over_at' => '2026-12-04T02:00:00.000000Z',
+                'acknowledged_at' => '2026-12-04T02:01:00.000000Z',
+                'matches_recipient_proof' => true,
+            ])->assertOk();
+
+        $postBody = [
+            'expected_version' => 2,
+            'expected_material_version' => 1,
+            'expected_so_version' => 1,
+            'expected_so_material_version' => 1,
+            'acknowledgment_id' => $ack->json('data.acknowledgment.acknowledgment_id'),
+        ];
+        $postPath = "/api/v1/chapters/{$this->chapterId}/customer-releases/{$releaseId}/post";
+        $key = (string) Str::uuid();
+        [$results, $waiters] = $this->runOverlappingWorkers(
+            'SELECT id FROM customer_releases WHERE id = ? FOR UPDATE',
+            [$releaseId],
+            [
+                $this->job($this->dispatchId, $postPath, $postBody, $key),
+                $this->job($this->dispatchId, $postPath, $postBody, $key),
+            ],
+        );
+
+        $this->assertSame(2, $waiters, json_encode($results));
+        $this->assertSame([200, 200], array_column($results, 'status'));
+        $this->assertSame(['false', 'true'], collect($results)->pluck('replayed')->sort()->values()->all());
+        $this->assertSame('25.00', $alloc1->fresh()->consumed_release_coverage_php);
+        $this->assertSame('25.00', $alloc2->fresh()->consumed_release_coverage_php);
+        $this->assertSame('2.000000', $line->fresh()->fulfilled_quantity);
+        $this->assertSame(2, CustomerReleaseMovement::count());
+    }
+
     private function job(string $actor, string $path, array $body, string $actionKey): array
     {
         return $this->browserSessionFor($actor) + [

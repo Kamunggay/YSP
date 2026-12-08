@@ -13,6 +13,7 @@ import {
   utcInstantToLocalDateTimeInput,
 } from '../api/stage2Client.ts';
 import {
+  buildCustomerReleaseLineSelections,
   cancelCustomerRelease,
   extractStage3Conflict,
   findCustomerReleaseOperationByKey,
@@ -35,7 +36,7 @@ import {
   readSalesOrder,
   recordCustomerReleaseReconciliation,
   reviseCustomerRelease,
-  sliceReservationIntervalsForRelease,
+  syncReservationSelectionQtys,
   toNullableTrimmed,
   validateCustomerReleaseAckInput,
   validateFinanceReportFilters,
@@ -279,17 +280,8 @@ export function SalesCustomerReleaseReportWorkspace({
           lastAutoRecipientSoIdRef.current = so.id;
           setRecipientName(so.buyer_snapshot.display_name);
         }
-        const qtys: Record<string, string> = {};
-        for (const r of so.reservations) {
-          if (
-            r.status === 'reserved_paid_protected' ||
-            r.status === 'backorder_replenished_protected'
-          ) {
-            qtys[r.reservation_id] = r.quantity;
-          }
-        }
         setLineSelectionQtys((prev) =>
-          switchedSo || Object.keys(prev).length === 0 ? qtys : prev,
+          syncReservationSelectionQtys(prev, so.reservations, switchedSo || Object.keys(prev).length === 0),
         );
       }
       if (listRes.status === 'fulfilled') {
@@ -420,6 +412,9 @@ export function SalesCustomerReleaseReportWorkspace({
     setAcceptsPartial(rel.material.recipient_accepts_partial);
     setPrepNotes(rel.notes ?? '');
     const map: Record<string, string> = {};
+    for (const r of protectedReservations) {
+      map[r.reservation_id] = '0';
+    }
     for (const l of rel.material.lines) {
       map[l.reservation_id] = l.release_quantity;
     }
@@ -437,24 +432,7 @@ export function SalesCustomerReleaseReportWorkspace({
     }
     let lineInputs: CustomerReleaseLineSelectionInput[];
     try {
-      lineInputs = protectedReservations
-        .filter((r) => {
-          const q = Number.parseFloat(lineSelectionQtys[r.reservation_id] ?? '0');
-          return Number.isFinite(q) && q > 0;
-        })
-        .map((r) => {
-          const requestedQty = (lineSelectionQtys[r.reservation_id] ?? r.quantity).trim();
-          return {
-            so_line_id: r.so_line_id,
-            reservation_id: r.reservation_id,
-            release_quantity: requestedQty,
-            intervals: sliceReservationIntervalsForRelease(
-              r.intervals,
-              requestedQty,
-              r.quantity_scale,
-            ),
-          };
-        });
+      lineInputs = buildCustomerReleaseLineSelections(protectedReservations, lineSelectionQtys);
     } catch (sliceErr) {
       setError(sliceErr);
       return;
@@ -829,25 +807,31 @@ export function SalesCustomerReleaseReportWorkspace({
                     No paid or restock-reserved items are ready for handover on this order yet. Verify payment and allocate release coverage first.
                   </div>
                 ) : (
-                  protectedReservations.map((r) => (
-                    <div key={r.reservation_id} className="s2-grid-2">
-                      <div>
-                        <strong>{r.status}</strong> · max {r.quantity} ({r.intervals.length}{' '}
-                        interval(s))
+                  protectedReservations.map((r) => {
+                    const line = selectedSo?.lines.find((l) => l.id === r.so_line_id);
+                    return (
+                      <div key={r.reservation_id} className="s2-grid-2">
+                        <div>
+                          <strong>
+                            {line ? `Line #${line.line_number} · ` : ''}
+                            {r.status}
+                          </strong>{' '}
+                          · max {r.quantity} ({r.intervals.length} interval(s))
+                        </div>
+                        <input
+                          className="form-control"
+                          aria-label={`Release quantity for ${r.reservation_id}`}
+                          value={lineSelectionQtys[r.reservation_id] ?? r.quantity}
+                          onChange={(e) =>
+                            setLineSelectionQtys((prev) => ({
+                              ...prev,
+                              [r.reservation_id]: e.target.value,
+                            }))
+                          }
+                        />
                       </div>
-                      <input
-                        className="form-control"
-                        aria-label={`Release quantity for ${r.reservation_id}`}
-                        value={lineSelectionQtys[r.reservation_id] ?? r.quantity}
-                        onChange={(e) =>
-                          setLineSelectionQtys((prev) => ({
-                            ...prev,
-                            [r.reservation_id]: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                  ))
+                    );
+                  })
                 )}
 
                 {editingReleaseId && (

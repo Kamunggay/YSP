@@ -888,6 +888,136 @@ class OpeningAuthorizeAndMatchTest extends TestCase
             ->assertJsonPath('error.code', 'source_not_authorized');
     }
 
+    public function test_natural_opening_sequence_allows_signed_ipc_upload_before_opening_rm_exists(): void
+    {
+        $policies = $this->seedEffectivePolicies();
+        $line1 = (string) Str::uuid();
+        $lines = [$this->makeLine($line1, 'usable', '4', [$this->custodianId])];
+
+        // 1. Create and populate IPC before any Opening RM exists
+        $ipcId = $this->asOfficer($this->custodianId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs", ['material' => $this->emptyIpcMaterial()])
+            ->assertCreated()
+            ->json('data.record.id');
+
+        $this->asOfficer($this->custodianId, (string) Str::uuid())
+            ->putJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}", [
+                'expected_revision' => 1,
+                'reason' => 'Populate natural sequence count sheet',
+                'material' => $this->completeMaterial($policies, $lines),
+            ])->assertOk();
+
+        $countedAt = now('UTC')->subSeconds(30)->format('Y-m-d\TH:i:s.u\Z');
+        $this->saveCount($this->custodianId, $ipcId, 2, 2, $countedAt, $line1, '4', 'usable')->assertOk();
+        $this->saveCount($this->observerId, $ipcId, 3, 2, $countedAt, $line1, '4', 'usable')->assertOk();
+
+        $this->assertDatabaseCount('opening_rms', 0);
+
+        // 2. INVENTORY officer uploads and binds signed IPC directly against $ipcId before any RM exists
+        $signedIpcPaper = $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())
+            ->assertCreated()
+            ->assertJsonPath('data.target.purpose', 'opening_receipt')
+            ->assertJsonPath('data.target.record_id', $ipcId)
+            ->json('data');
+
+        $this->asOfficer($this->custodianId)
+            ->get("/api/v1/chapters/{$this->chapterId}/candidates/evidence?purpose=opening_receipt&record_id={$ipcId}")
+            ->assertOk()
+            ->assertJsonPath('data.0.evidence_id', $signedIpcPaper['evidence_id']);
+
+        $this->asOfficer($this->custodianId)
+            ->get("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/related")
+            ->assertOk()
+            ->assertJsonPath('data.evidence.0.evidence_id', $signedIpcPaper['evidence_id']);
+
+        // 3. Submit and authorize IPC using the IPC-targeted signed paper
+        $this->submitAndAuthorize($ipcId, 4, 2, $signedIpcPaper);
+
+        // 4. Prepare and inspect Opening RM
+        $rmId = $this->asOfficer($this->observerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/opening-rms", [
+                'ipc_id' => $ipcId,
+                'material' => [
+                    'ipc_material_version' => 2,
+                    'lines' => [[
+                        'ipc_line_id' => $line1,
+                        'accepted_quantity' => '4',
+                        'damaged_quantity' => '0',
+                        'rejected_quantity' => '0',
+                        'accepted_value' => '100.00',
+                        'finding_reason' => null,
+                    ]],
+                    'notes' => 'Natural sequence RM',
+                ],
+            ])->assertCreated()->json('data.record.id');
+
+        $inspected = $this->asOfficer($this->observerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/opening-rms/{$rmId}/inspection", [
+                'expected_revision' => 1,
+                'ipc_material_version' => 2,
+                'inspected_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
+                'technical_representative_id' => null,
+                'inspection_notes' => 'Inspected after IPC authorization',
+            ])->assertOk();
+        $sha = $inspected->json('data.record.snapshot_sha256');
+        $ackAt = now('UTC')->format('Y-m-d\TH:i:s.u\Z');
+
+        // 5. IPC-targeted signed paper cannot be reused as the RM's receipt evidence
+        $this->asOfficer($this->observerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/opening-rms/{$rmId}/evidence-match", [
+                'expected_revision' => 2,
+                'material_version' => 1,
+                'snapshot_sha256' => $sha,
+                'bytes' => $this->byteBinding($signedIpcPaper),
+                'acknowledged_at' => $ackAt,
+            ])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'evidence_mismatch');
+
+        // 6. Upload RM receipt paper, match, and post opening RM; verify idempotency and post-lock
+        $rmPaper = $this->uploadPaper($this->observerId, 'opening_receipt', $rmId, (string) Str::uuid())
+            ->assertCreated()->json('data');
+        $matched = $this->asOfficer($this->observerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/opening-rms/{$rmId}/evidence-match", [
+                'expected_revision' => 2,
+                'material_version' => 1,
+                'snapshot_sha256' => $sha,
+                'bytes' => $this->byteBinding($rmPaper),
+                'acknowledged_at' => $ackAt,
+            ])->assertOk();
+        $ackId = $matched->json('data.record.acknowledgment.acknowledgment_id');
+
+        $postKey = (string) Str::uuid();
+        $postBody = [
+            'expected_revision' => 3,
+            'material_version' => 1,
+            'ipc_material_version' => 2,
+            'acknowledgment_id' => $ackId,
+        ];
+        $this->asOfficer($this->observerId, $postKey)
+            ->postJson("/api/v1/chapters/{$this->chapterId}/opening-rms/{$rmId}/post", $postBody)
+            ->assertOk()
+            ->assertHeader('X-Action-Replayed', 'false')
+            ->assertJsonPath('data.record.state', 'posted');
+
+        $this->asOfficer($this->observerId, $postKey)
+            ->postJson("/api/v1/chapters/{$this->chapterId}/opening-rms/{$rmId}/post", $postBody)
+            ->assertOk()
+            ->assertHeader('X-Action-Replayed', 'true');
+
+        $this->asOfficer($this->observerId, (string) Str::uuid())
+            ->postJson("/api/v1/chapters/{$this->chapterId}/opening-rms/{$rmId}/post", $postBody)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'baseline_already_posted');
+
+        $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'target_locked');
+        $this->replacePaper($this->custodianId, $signedIpcPaper['evidence_id'], 1, 'After post', (string) Str::uuid())
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'target_locked');
+    }
+
     /** @return array{string, string, array<string, mixed>} */
     private function prepareCountedIpcAndRm(array $policies, array $lines): array
     {
