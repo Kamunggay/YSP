@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiGetText, apiMutate, buildQuery, newActionKey } from '../api/client.ts';
 import { readAuthorizedPages } from '../api/pagination.ts';
+import { readAuthorizedPages } from '../api/pagination.ts';
 import type { OfficerCandidate } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
@@ -381,16 +382,16 @@ export function OpeningBaselineWorkspace({
     void (async () => {
       try {
         const [iRes, vRes, uRes, lRes] = await Promise.all([
-          apiGet<CatOption[]>(`/api/v1/chapters/${chapterId}/catalogue/items?state=all&limit=100`),
-          apiGet<CatOption[]>(`/api/v1/chapters/${chapterId}/catalogue/variants?state=all&limit=100`),
-          apiGet<CatOption[]>(`/api/v1/chapters/${chapterId}/catalogue/units?state=all&limit=100`),
-          apiGet<CatOption[]>(`/api/v1/chapters/${chapterId}/catalogue/locations?state=all&limit=100`),
+          readAuthorizedPages<CatOption>(`/api/v1/chapters/${chapterId}/catalogue/items`, () => active, { state: 'all' }),
+          readAuthorizedPages<CatOption>(`/api/v1/chapters/${chapterId}/catalogue/variants`, () => active, { state: 'all' }),
+          readAuthorizedPages<CatOption>(`/api/v1/chapters/${chapterId}/catalogue/units`, () => active, { state: 'all' }),
+          readAuthorizedPages<CatOption>(`/api/v1/chapters/${chapterId}/catalogue/locations`, () => active, { state: 'all' }),
         ]);
         if (active) {
-          setCatItems(iRes.data);
-          setCatVariants(vRes.data);
-          setCatUnits(uRes.data);
-          setCatLocations(lRes.data);
+          setCatItems(iRes);
+          setCatVariants(vRes);
+          setCatUnits(uRes);
+          setCatLocations(lRes);
         }
       } catch {
         // user may lack catalogue.read; manual UUID fields still work

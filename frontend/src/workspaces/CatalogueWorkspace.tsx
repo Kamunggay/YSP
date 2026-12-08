@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { actionBlockReason } from '../api/access.ts';
 import { apiGet, apiMutate, buildQuery, newActionKey } from '../api/client.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
@@ -50,6 +50,7 @@ export function CatalogueWorkspace({
   const [stateFilter, setStateFilter] = useState<'active' | 'retired' | 'all'>('active');
   const [queryText, setQueryText] = useState('');
   const [rows, setRows] = useState<CatalogueRecord[]>([]);
+  const listRequest = useRef(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<CatalogueRecord | null>(null);
   const [historyJson, setHistoryJson] = useState<unknown>(null);
@@ -105,13 +106,16 @@ export function CatalogueWorkspace({
 
   const loadList = useCallback(
     async (cursor?: string | null) => {
+      const request = ++listRequest.current;
+      if (!cursor) setNextCursor(null);
       const qs = buildQuery({
         state: stateFilter,
-        q: queryText.trim() || undefined,
+        q: queryText.replace(/^ +| +$/g, '') || undefined,
         limit: 25,
         cursor: cursor ?? undefined,
       });
       const res = await apiGet<CatalogueRecord[]>(`/api/v1/chapters/${chapterId}/catalogue/${entity}${qs}`);
+      if (request !== listRequest.current) return;
       setRows((prev) => (cursor ? [...prev, ...res.data] : res.data));
       setNextCursor(res.page?.next_cursor ?? null);
     },
@@ -134,6 +138,7 @@ export function CatalogueWorkspace({
     })();
     return () => {
       active = false;
+      listRequest.current += 1;
     };
   }, [loadList, refreshSignal]);
 
