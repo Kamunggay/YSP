@@ -529,7 +529,7 @@ export interface Stage4OpeningRmSummary {
 }
 
 export interface Stage4RequestingUnitCandidate {
-  id: string;
+  unit_id: string;
   chapter_id?: string;
   code: string;
   name: string;

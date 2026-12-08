@@ -530,6 +530,23 @@ class ActualIssueTest extends TestCase
             'recipient_accepts_partial' => true,
         ])->assertStatus(201)->json('data');
 
+        $chapterPath = "/api/v1/chapters/{$this->chapterId}";
+        $issueListPath = $chapterPath."/internal-rfs/{$rf['id']}/actual-issues";
+        $projectedActions = collect($this->asBrowserOfficer($this->custodianId)
+            ->getJson($chapterPath.'/access')->assertOk()->json('data.actions'))->keyBy('action');
+        foreach (['issue.prepare', 'rf.read', 'stock.read', 'evidence.read'] as $action) {
+            $this->assertContains($projectedActions->get($action)['state'], ['allowed', 'context_required']);
+        }
+
+        $this->asBrowserOfficer($this->custodianId)->getJson($issueListPath)
+            ->assertOk()->assertHeader('Cache-Control', 'no-store')
+            ->assertJsonPath('data.0.id', $prep['id'])->assertJsonPath('data.0.status', 'prepared');
+
+        $this->asBrowserOfficer($this->financeUserId)->getJson($issueListPath)
+            ->assertForbidden()->assertJsonPath('error.code', 'duty_denied');
+        $this->asBrowserOfficer($this->financeUserId)->getJson($chapterPath."/actual-issues/{$prep['id']}")
+            ->assertForbidden()->assertJsonPath('error.code', 'duty_denied');
+
         [, , $byteBinding] = $this->createEvidenceForIssue($prep['id']);
 
         // Match first -> sets status=acknowledged, handover_fence=unresolved
