@@ -1223,15 +1223,30 @@ test('PR #59 blocker regressions: return derivation, GOV-06 slot sync, 9 blocker
       available_quantity: '15',
     },
   ];
+  lots.push({ ...lots[0], id: 'second-lot' }, { ...lots[0], id: 'unavailable-lot' });
+  const basis = STAGE4_TEST_IDS.basisSegmentId;
   const allocs = deriveReturnAllocationsFromCount({
     count: closingCount,
-    checkouts: [],
+    returns: [],
     stockLots: lots,
-    lotDetailsById: { [STAGE4_TEST_IDS.lotId]: lots[0] },
-    lotEligibilityById: {},
+    lotEligibilityById: {
+      [lots[0].id]: {
+        stock_lot_id: lots[0].id,
+        free_intervals: [
+          { basis_segment_id: basis, offset_quantity: '3', quantity: '4' },
+          { basis_segment_id: basis, offset_quantity: '10', quantity: '2' },
+        ],
+      },
+      'second-lot': {
+        stock_lot_id: 'second-lot',
+        free_intervals: [{ basis_segment_id: basis, offset_quantity: '0', quantity: '12' }],
+      },
+      'unavailable-lot': { stock_lot_id: 'unavailable-lot', free_intervals: [] },
+    },
   });
-  assert.equal(allocs.length, 1);
-  assert.equal(allocs[0].variantId, STAGE4_TEST_IDS.variantWholeId);
+  assert.deepEqual(allocs.map(({ offsetQuantity, quantity }) => [offsetQuantity, quantity]), [
+    ['3', '4'], ['10', '2'], ['0', '9'],
+  ]);
   const builtReturn = buildPrepareBoothReturnPayload({
     booth,
     selectedCount: closingCount,
@@ -1240,6 +1255,8 @@ test('PR #59 blocker regressions: return derivation, GOV-06 slot sync, 9 blocker
   });
   assert.equal(builtReturn.ok, true);
   if (builtReturn.ok) {
+    assert.deepEqual(builtReturn.payload.lines.map(({ quantity }) => quantity), ['6', '9']);
+    assert.deepEqual(builtReturn.payload.lines[0]?.ranges.map(({ offset_quantity }) => offset_quantity), ['3', '10']);
     assert.equal(builtReturn.payload.lines[0]?.variant_id, STAGE4_TEST_IDS.variantWholeId);
     assert.equal(builtReturn.payload.lines[0]?.lot_id, STAGE4_TEST_IDS.lotId);
     assert.equal(builtReturn.payload.lines[0]?.ranges[0]?.basis_segment_id, STAGE4_TEST_IDS.basisSegmentId);
@@ -1248,7 +1265,7 @@ test('PR #59 blocker regressions: return derivation, GOV-06 slot sync, 9 blocker
     booth,
     selectedCount: closingCount,
     stockroomReceiverId: STAGE4_TEST_IDS.userCustodian,
-    allocations: [{ variantId: '', lotId: STAGE4_TEST_IDS.lotId, basisSegmentId: STAGE4_TEST_IDS.basisSegmentId, offsetQuantity: '0', quantity: '5' }],
+    allocations: [{ ...allocs[0], variantId: '' }],
   });
   assert.equal(missingVariantGuard.ok, false);
 

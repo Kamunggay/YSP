@@ -247,7 +247,9 @@ class StockQueryController extends Controller
             ], 404, ['Cache-Control' => 'no-store']);
         }
 
-        $isUsable = strtoupper($lot->condition) === 'USABLE' && strtoupper($lot->custody) === 'STOCKROOM';
+        $isBoothReturn = $intendedUse === 'booth_custody' && strtoupper($lot->custody) === 'BOOTH'
+            && strtoupper($lot->condition) === 'USABLE';
+        $isUsable = $isBoothReturn || (strtoupper($lot->condition) === 'USABLE' && strtoupper($lot->custody) === 'STOCKROOM');
         $blockers = [];
         if (! $isUsable) {
             $blockers[] = 'unsupported_condition';
@@ -302,6 +304,22 @@ class StockQueryController extends Controller
             ranges: $ranges,
         );
         $available = $availability($intendedUse);
+        if ($isBoothReturn) {
+            $event = $request->query('event_id');
+            $boothRanges = $this->stockViewService->loadBoothLotRanges(
+                collect([$lot]), at: $at, eventIdsByLot: $event === null ? [] : [$lot->id => $event],
+            )[$lot->id];
+            $free = $this->stockViewService->freeBoothReturnIntervals($lot, [
+                ...$boothRanges['consumed'], ...$boothRanges['holds'], ...$boothRanges['pending_returns'],
+            ]);
+            $available['eligible_free_quantity'] = BcMath::intervalUnionLength($free);
+            $available['free_intervals'] = array_map(fn (array $interval): array => [
+                'basis_segment_id' => $interval['basis_segment_id'],
+                'offset_quantity' => BcMath::format($interval['offset'], $scale),
+                'quantity' => BcMath::format($interval['quantity'], $scale),
+            ], $free);
+        }
+
         $canAllocate = fn (array $projection) => BcMath::isPositive($projection['eligible_free_quantity'])
             && ($quantity === null || BcMath::comp($projection['eligible_free_quantity'], $quantity) >= 0)
             && $request->query('unit_id', $lot->unit_id) === $lot->unit_id;

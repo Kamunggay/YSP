@@ -231,7 +231,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
     public function test_ac05_exact_100_30_70_reconciliation_and_clean_closure(): void
     {
         $base = "/api/v1/chapters/{$this->chapterId}";
-        $booth = $this->createCheckedOutBooth($base, '100');
+        $booth = $this->createCheckedOutBooth($base, '100', ['34', '33', '33']);
         $boothId = $booth['id'];
 
         // Issue PHP 2,000.00 float and record 30 cash sales (30 * 50.00 = 1500.00).
@@ -297,32 +297,44 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->assertJsonCount(1, 'data');
 
         // Prepare return of 70, cancel once to verify IS_AR retention + entitlement release, then re-prepare.
-        $boothLot = InventoryLot::where('chapter_id', $this->chapterId)
+        $boothLots = InventoryLot::where('chapter_id', $this->chapterId)
             ->where('location_id', $this->boothLocationId)
             ->where('custody', 'BOOTH')
-            ->firstOrFail();
-        $boothVer = (int) Booth::findOrFail($boothId)->version;
+            ->get();
+        $this->assertCount(3, $boothLots);
+        $eligibility = fn (InventoryLot $lot) => $this->asBrowserOfficer($this->inventoryId)
+            ->getJson("{$base}/stock/lots/{$lot->id}/eligibility?intended_use=booth_custody&event_id={$this->eventId}")
+            ->assertOk()->assertHeader('Cache-Control', 'no-store')->json('data.free_intervals');
+        $lines = $boothLots->map(function (InventoryLot $lot) use ($eligibility): array {
+            $ranges = $eligibility($lot);
+            $this->assertCount(1, $ranges);
+            $range = $ranges[0];
+            $this->assertSame($lot->basis_segment_id, $range['basis_segment_id']);
+            $this->assertSame((string) (int) $lot->quantity_on_hand, $range['quantity']);
+            $this->assertSame((string) ($lot->original_quantity - $lot->quantity_on_hand), $range['offset_quantity']);
+
+            return [
+                'variant_id' => $this->variantId,
+                'lot_id' => $lot->id,
+                'quantity' => $range['quantity'],
+                'ranges' => [['stock_lot_id' => $lot->id, ...$range]],
+            ];
+        });
+        $this->assertSame(70, $lines->sum('quantity'));
         $retPayload = [
-            'expected_booth_version' => $boothVer,
+            'expected_booth_version' => (int) Booth::findOrFail($boothId)->version,
             'count_id' => $countId,
             'stockroom_receiver_id' => $this->dispatchId,
-            'lines' => [[
-                'variant_id' => $this->variantId,
-                'lot_id' => $boothLot->id,
-                'quantity' => '70',
-                'ranges' => [[
-                    'stock_lot_id' => $boothLot->id,
-                    'basis_segment_id' => $boothLot->basis_segment_id,
-                    'offset_quantity' => '30',
-                    'quantity' => '70',
-                ]],
-            ]],
+            'lines' => $lines->all(),
         ];
 
         $ret1 = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/returns", $retPayload)
             ->assertCreated();
         $ret1Ref = $ret1->json('data.material.reference');
+        foreach ($boothLots as $lot) {
+            $this->assertSame([], $eligibility($lot));
+        }
         $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/returns/{$ret1->json('data.id')}/cancel", [
                 'expected_version' => 1,
@@ -407,6 +419,23 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->assertSame($postingsBefore + 1, InventoryPosting::count());
         $this->assertSame('0', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('location_id', $this->boothLocationId)->where('custody', 'BOOTH')->sum('quantity_on_hand'));
         $this->assertSame('70', (string) (int) InventoryLot::where('chapter_id', $this->chapterId)->where('custody', 'STOCKROOM')->where('condition', 'USABLE')->sum('quantity_on_hand'));
+
+        foreach ($boothLots as $lot) {
+            $this->assertSame([], $eligibility($lot));
+        }
+        $blocked = $this->asBrowserOfficer($this->headId, (string) Str::uuid())
+            ->postJson("{$base}/booths/{$boothId}/close", ['expected_version' => (int) Booth::findOrFail($boothId)->version])
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'booth_closure_blocked');
+        $codes = array_column($blocked->json('closure_blockers'), 'code');
+        $this->assertContains('cash_unreconciled', $codes);
+        $this->assertContains('independent_review_missing', $codes);
+
+        $date = now('Asia/Manila')->toDateString();
+        $reportLines = $this->asBrowserOfficer($this->financeId)
+            ->getJson("{$base}/reports/booths?date_from={$date}&date_to={$date}&booth_id={$boothId}")
+            ->assertOk()->assertJsonCount(3, 'booths.0.checkouts.0.lines')->json('booths.0.checkouts.0.lines');
+        $this->assertEqualsCanonicalizing(['34', '33', '33'], array_column($reportLines, 'actual_quantity'));
 
         // Protected HTML print omits raw evidence URLs / signature images.
         $print = $this->asBrowserOfficer($this->financeId)
@@ -562,6 +591,12 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             ->where('custody', 'BOOTH')
             ->firstOrFail();
         $boothVer = (int) Booth::findOrFail($boothId)->version;
+        $this->asBrowserOfficer($this->inventoryId)
+            ->getJson("{$base}/stock/lots/{$boothLot->id}/eligibility?intended_use=booth_custody&event_id={$this->eventId}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data.free_intervals')
+            ->assertJsonPath('data.free_intervals.0.offset_quantity', $freeOffset)
+            ->assertJsonPath('data.free_intervals.0.quantity', '61');
         $returnConflict = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/returns", [
                 'expected_booth_version' => $boothVer,
@@ -1514,7 +1549,7 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function createCheckedOutBooth(string $base, string $qty): array
+    private function createCheckedOutBooth(string $base, string $qty, array $lotQuantities = []): array
     {
         $createRes = $this->asBrowserOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("{$base}/booths", [
@@ -1534,14 +1569,6 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
         $this->asBrowserOfficer($this->headId, (string) Str::uuid())->postJson("{$base}/booths/{$boothId}/approve-operational", ['expected_version' => 2])->assertOk();
         $approved = $this->asBrowserOfficer($this->financeId, (string) Str::uuid())->postJson("{$base}/booths/{$boothId}/approve-financial", ['expected_version' => 3])->assertOk()->json('data');
 
-        $lot = InventoryLot::create([
-            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
-            'location_id' => $this->stockroomLocationId, 'lot_code' => 'STK-4B', 'condition' => 'USABLE', 'custody' => 'STOCKROOM',
-            'quantity_on_hand' => $qty, 'original_quantity' => $qty, 'quantity_scale' => 0, 'stock_version' => 1, 'material_version' => 1,
-            'immediately_allocatable' => true, 'restriction_state' => 'unrestricted',
-        ]);
-        $lot->update(['basis_segment_id' => $lot->id, 'segments' => [['basis_segment_id' => $lot->id, 'offset_quantity' => '0', 'quantity' => $qty]]]);
-
         $rf = InternalRf::create([
             'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'rf_number' => 'CEBRF-2026-'.Str::random(6),
             'requester_user_id' => $this->requesterId, 'event_id' => $this->eventId, 'booth_id' => $boothId,
@@ -1552,24 +1579,35 @@ final class Stage4BBoothCloseoutAndAdjTest extends TestCase
             'id' => (string) Str::uuid(), 'rf_id' => $rf->id, 'line_order' => 1, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
             'requested_quantity' => $qty, 'approved_quantity' => $qty, 'reserved_quantity' => $qty, 'issued_quantity' => '0', 'canceled_quantity' => '0',
         ]);
-        $res = StockReservation::create([
-            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'source_type' => 'REQUISITION', 'source_id' => $rf->id,
-            'source_line_id' => $rfLine->id, 'rf_line_id' => $rfLine->id, 'lot_id' => $lot->id,
-            'quantity' => $qty, 'committed_quantity' => $qty, 'active_quantity' => $qty, 'fulfilled_quantity' => '0',
-            'status' => 'ACTIVE', 'state' => 'active', 'version' => 1, 'material_version' => 1,
-        ]);
-        RfReservationAllocation::create([
-            'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'reservation_id' => $res->id, 'lot_id' => $lot->id,
-            'basis_segment_id' => $lot->id, 'offset_quantity' => '0', 'quantity' => $qty, 'consumed_quantity' => '0', 'released_quantity' => '0', 'status' => 'active',
-        ]);
+        $checkoutLines = [];
+        foreach (($lotQuantities ?: [$qty]) as $index => $lotQty) {
+            $lot = InventoryLot::create([
+                'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'variant_id' => $this->variantId, 'unit_id' => $this->unitId,
+                'location_id' => $this->stockroomLocationId, 'lot_code' => 'STK-4B-'.$index, 'condition' => 'USABLE', 'custody' => 'STOCKROOM',
+                'quantity_on_hand' => $lotQty, 'original_quantity' => $lotQty, 'quantity_scale' => 0, 'stock_version' => 1, 'material_version' => 1,
+                'immediately_allocatable' => true, 'restriction_state' => 'unrestricted',
+            ]);
+            $lot->update(['basis_segment_id' => $lot->id, 'segments' => [['basis_segment_id' => $lot->id, 'offset_quantity' => '0', 'quantity' => $lotQty]]]);
+            $res = StockReservation::create([
+                'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'source_type' => 'REQUISITION', 'source_id' => $rf->id,
+                'source_line_id' => $rfLine->id, 'rf_line_id' => $rfLine->id, 'lot_id' => $lot->id,
+                'quantity' => $lotQty, 'committed_quantity' => $lotQty, 'active_quantity' => $lotQty, 'fulfilled_quantity' => '0',
+                'status' => 'ACTIVE', 'state' => 'active', 'version' => 1, 'material_version' => 1,
+            ]);
+            RfReservationAllocation::create([
+                'id' => (string) Str::uuid(), 'chapter_id' => $this->chapterId, 'reservation_id' => $res->id, 'lot_id' => $lot->id,
+                'basis_segment_id' => $lot->id, 'offset_quantity' => '0', 'quantity' => $lotQty, 'consumed_quantity' => '0', 'released_quantity' => '0', 'status' => 'active',
+            ]);
+            $checkoutLines[] = [
+                'rf_line_id' => $rfLine->id, 'reservation_id' => $res->id, 'expected_reservation_version' => 1, 'expected_reservation_material_version' => 1,
+                'targets' => [['stock_lot_id' => $lot->id, 'basis_segment_id' => $lot->id, 'offset_quantity' => '0', 'quantity' => $lotQty, 'expected_lot_material_version' => 1, 'expected_stock_version' => 1]],
+            ];
+        }
 
         $prep = $this->asBrowserOfficer($this->inventoryId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$boothId}/checkouts", [
                 'rf_id' => $rf->id, 'expected_rf_version' => 1, 'expected_booth_version' => (int) $approved['version'],
-                'lines' => [[
-                    'rf_line_id' => $rfLine->id, 'reservation_id' => $res->id, 'expected_reservation_version' => 1, 'expected_reservation_material_version' => 1,
-                    'targets' => [['stock_lot_id' => $lot->id, 'basis_segment_id' => $lot->id, 'offset_quantity' => '0', 'quantity' => $qty, 'expected_lot_material_version' => 1, 'expected_stock_version' => 1]],
-                ]],
+                'lines' => $checkoutLines,
             ])->assertCreated();
         $coId = $prep->json('data.id');
         $ev = $this->uploadAndPickPngEvidence($this->chapterId, $this->custodianId, 'booth_checkout_acknowledgment', $coId, withInk: true);

@@ -26,6 +26,26 @@ class StockViewQueryService
         private OpenProcurementSupplyProvider $supply,
     ) {}
 
+    /**
+     * @param  list<array{offset: string, quantity: string}>  $blocked
+     * @return list<array{basis_segment_id: string, offset: string, quantity: string}>
+     */
+    public function freeBoothReturnIntervals(InventoryLot $lot, array $blocked): array
+    {
+        $free = [];
+        foreach ($this->eligibility->segments($lot) as $segment) {
+            foreach (BcMath::subtractIntervals([$segment], $blocked) as $interval) {
+                $free[] = [
+                    'basis_segment_id' => $segment['basis_segment_id'],
+                    'offset' => $interval['offset'],
+                    'quantity' => $interval['quantity'],
+                ];
+            }
+        }
+
+        return $free;
+    }
+
     public function getLotAvailability(
         InventoryLot $lot,
         CarbonInterface $at,

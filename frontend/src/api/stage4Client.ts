@@ -2143,6 +2143,7 @@ export async function readStage4StockLotEligibility(
   stockLotId: string,
   params: {
     intended_use?: 'internal_use' | 'sale' | 'booth_custody';
+    event_id?: string;
     unit_id?: string;
     quantity?: string;
   } = {},

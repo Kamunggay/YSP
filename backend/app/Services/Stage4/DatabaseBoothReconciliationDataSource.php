@@ -31,7 +31,11 @@ final class DatabaseBoothReconciliationDataSource implements BoothReconciliation
             return [];
         }
 
-        return $this->queryRows('booth_checkouts', $chapterId, $boothId, ['posted_at', 'id'], $lock);
+        return array_map(function (array $checkout): array {
+            $checkout['lines'] = $checkout['material']['lines'] ?? $checkout['lines'] ?? [];
+
+            return $checkout;
+        }, $this->queryRows('booth_checkouts', $chapterId, $boothId, ['posted_at', 'id'], $lock));
     }
 
     public function sales(string $chapterId, string $boothId, bool $lock = false): array
