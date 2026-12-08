@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useState } from 'react';
 import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiGetText, apiMutate, buildQuery, newActionKey } from '../api/client.ts';
+import { readAuthorizedPages } from '../api/pagination.ts';
+import type { OfficerCandidate } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
+import { SearchableRecordPicker } from '../components/SearchableRecordPicker.tsx';
 import {
   emptyEvidenceBinding,
   toWireEvidenceBinding,
 } from '../components/structuredInputHelpers.ts';
 import { EvidenceBindingFields } from '../components/StructuredInputRows.tsx';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
+import {
+  EMPTY_COUNTER,
+  emptyIpcLine,
+  savedIpcInput,
+  toIpcMaterial,
+  type IpcDraftInput,
+  type IpcDraftRecord,
+  type IpcLineInput,
+  type IpcPolicyBindingInput,
+  type IpcTeamMemberInput,
+} from './openingIpcDraft.ts';
 
 interface OpeningRecord {
   id: string;
@@ -30,37 +44,6 @@ interface CatOption {
   item_id?: string;
   unit_id?: string;
   quantity_scale?: number;
-}
-
-interface IpcTeamMemberInput {
-  user_id: string;
-  regular_custodian: boolean;
-}
-
-interface IpcPolicyBindingInput {
-  setting_key: string;
-  policy_id: string;
-  version: string;
-}
-
-interface IpcLineInput {
-  line_id: string;
-  item_id: string;
-  variant_id: string;
-  variant_material_version: string;
-  unit_id: string;
-  unit_material_version: string;
-  quantity_scale: string;
-  historical_variant_label: string;
-  location_id: string;
-  location_material_version: string;
-  regular_custodian_ids_csv: string;
-  condition: 'usable' | 'damaged' | 'rejected';
-  counted_quantity: string;
-  unit_value: string;
-  valuation_basis: string;
-  provenance_reference: string;
-  restriction_state: 'unrestricted' | 'bounded' | 'uninterpreted';
 }
 
 interface IpcCountEntryInput {
@@ -114,28 +97,6 @@ const OPENING_REQUIRED_ACTIONS: Record<OpeningEndpoint, string[]> = {
 
 function nowUtcMicro(): string {
   return new Date().toISOString().replace(/\.\d+Z$/, '.000000Z');
-}
-
-function emptyIpcLine(): IpcLineInput {
-  return {
-    line_id: newActionKey(),
-    item_id: '',
-    variant_id: '',
-    variant_material_version: '1',
-    unit_id: '',
-    unit_material_version: '1',
-    quantity_scale: '0',
-    historical_variant_label: '',
-    location_id: '',
-    location_material_version: '1',
-    regular_custodian_ids_csv: '',
-    condition: 'usable',
-    counted_quantity: '',
-    unit_value: '',
-    valuation_basis: '',
-    provenance_reference: '',
-    restriction_state: 'unrestricted',
-  };
 }
 
 export function OpeningBaselineWorkspace({
@@ -200,12 +161,24 @@ export function OpeningBaselineWorkspace({
   const [reason, setReason] = useState(initialDraft.reason ?? '');
 
   // IPC material fields
-  const [cutoffAt, setCutoffAt] = useState(initialDraft.cutoffAt ?? '');
-  const [suspended, setSuspended] = useState(true);
-  const [team, setTeam] = useState<IpcTeamMemberInput[]>([{ user_id: '', regular_custodian: false }]);
-  const [policies, setPolicies] = useState<IpcPolicyBindingInput[]>([]);
-  const [ipcLines, setIpcLines] = useState<IpcLineInput[]>([emptyIpcLine()]);
-  const [notes, setNotes] = useState(initialDraft.notes ?? '');
+  const [newIpc, setNewIpc] = useState<IpcDraftInput>(() => ({
+    cutoffAt: initialDraft.cutoffAt ?? '',
+    suspended: true,
+    team: [EMPTY_COUNTER],
+    policies: [],
+    ipcLines: [emptyIpcLine()],
+    notes: initialDraft.notes ?? '',
+  }));
+  const [ipcEdit, setIpcEdit] = useState<{ id: string; revision: number; draft: IpcDraftInput } | null>(null);
+  const [ipcLoadFailure, setIpcLoadFailure] = useState<{ id: string; error: unknown } | null>(null);
+  const [ipcLoadAttempt, setIpcLoadAttempt] = useState(0);
+  const [officerRefresh, setOfficerRefresh] = useState(0);
+  const [officerResult, setOfficerResult] = useState<{
+    access: ChapterAccessSnapshot;
+    refreshSignal: number;
+    officerRefresh: number;
+    candidates?: OfficerCandidate[];
+  }>();
 
   // Count / Submit / Authorize
   const [countedAt, setCountedAt] = useState(nowUtcMicro);
@@ -241,6 +214,99 @@ export function OpeningBaselineWorkspace({
   const [replayed, setReplayed] = useState(false);
 
   const opBlockReason = actionBlockReason(chapterAccess, ...OPENING_REQUIRED_ACTIONS[actionEndpoint]);
+  const editingIpc = actionEndpoint === 'replaceIpc';
+  const preparingIpc = actionEndpoint === 'createIpc' || editingIpc;
+  const canReadIpc = chapterAccess?.chapter_id === chapterId && isActionPermitted(chapterAccess, 'ipc.read');
+  const loadedIpc = editingIpc && canReadIpc && ipcEdit?.id === selectedIpcId ? ipcEdit : null;
+  const ipcDraft = loadedIpc?.draft ?? newIpc;
+  const { cutoffAt, suspended, team, policies, ipcLines } = ipcDraft;
+  const officerAccess = chapterAccess?.chapter_id === chapterId &&
+    isActionPermitted(chapterAccess, 'ipc.draft', 'candidates.read') ? chapterAccess : null;
+  const currentOfficers = officerAccess && officerResult?.access === officerAccess &&
+    officerResult.refreshSignal === refreshSignal && officerResult.officerRefresh === officerRefresh
+    ? officerResult : null;
+  const officerOptions = currentOfficers?.candidates?.map((officer) => ({
+    id: officer.user_id,
+    label: officer.display_name + ' / ' + officer.public_id,
+  })) ?? [];
+  const officerLabels = new Map(officerOptions.map(({ id, label }) => [id, label]));
+  const missingOfficer = (id: string) => Boolean(currentOfficers?.candidates && id && !officerLabels.has(id));
+  const ipcBlockReason = (() => {
+    if (!preparingIpc) return null;
+    if (editingIpc && !loadedIpc) return 'Load the selected count form before saving.';
+    if (!officerAccess) return 'Chapter officer choices are unavailable.';
+    if (!currentOfficers) return 'Loading chapter officers…';
+    if (!currentOfficers.candidates) return 'Could not load chapter officers. Select Refresh to try again.';
+    if (team.some((member) => missingOfficer(member.user_id)) ||
+      ipcLines.some((line) => line.regular_custodian_ids.some(missingOfficer))) {
+      return 'Replace or remove unavailable officers before saving.';
+    }
+    if (ipcLines.some((line) => line.regular_custodian_ids.length === 0)) {
+      return 'Select at least one custodian for each count line.';
+    }
+    return null;
+  })();
+  const submitBlockReason = opBlockReason ?? ipcBlockReason;
+
+  useEffect(() => {
+    if (!officerAccess) return;
+    let active = true;
+    void readAuthorizedPages<OfficerCandidate>(`/api/v1/chapters/${chapterId}/candidates/officers`, () => active)
+      .then((candidates) => {
+        if (active) setOfficerResult({ access: officerAccess, refreshSignal, officerRefresh, candidates });
+      })
+      .catch(() => {
+        if (active) setOfficerResult({ access: officerAccess, refreshSignal, officerRefresh });
+      });
+    return () => { active = false; };
+  }, [chapterId, officerAccess, officerRefresh, refreshSignal]);
+
+  useEffect(() => {
+    if (!editingIpc || !selectedIpcId || !canReadIpc) return;
+    let active = true;
+    void apiGet<IpcDraftRecord>(`/api/v1/chapters/${chapterId}/ipcs/${selectedIpcId}`)
+      .then(({ data }) => {
+        if (!active) return;
+        setIpcEdit({ id: data.id, revision: data.revision, draft: savedIpcInput(data.material) });
+        setExpectedRevision(String(data.revision));
+        setMaterialVersion(String(data.material_version));
+      })
+      .catch((error: unknown) => {
+        if (active) setIpcLoadFailure({ id: selectedIpcId, error });
+      });
+    return () => { active = false; };
+  }, [canReadIpc, chapterId, editingIpc, ipcLoadAttempt, selectedIpcId]);
+
+  function updateIpcDraft(update: (draft: IpcDraftInput) => Partial<IpcDraftInput>) {
+    if (editingIpc) {
+      setIpcEdit((current) => current && { ...current, draft: { ...current.draft, ...update(current.draft) } });
+    } else {
+      setNewIpc((current) => ({ ...current, ...update(current) }));
+    }
+  }
+
+  function resetIpcEdit() {
+    setIpcEdit(null);
+    setIpcLoadFailure(null);
+  }
+
+  function selectIpc(id: string) {
+    if (id === selectedIpcId) return;
+    resetIpcEdit();
+    setSelectedIpcId(id);
+  }
+
+  function updateTeamMember(idx: number, patch: Partial<IpcTeamMemberInput>) {
+    updateIpcDraft((draft) => ({
+      team: draft.team.map((member, i) => i === idx ? { ...member, ...patch } : member),
+    }));
+  }
+
+  function updatePolicy(idx: number, patch: Partial<IpcPolicyBindingInput>) {
+    updateIpcDraft((draft) => ({
+      policies: draft.policies.map((policy, i) => i === idx ? { ...policy, ...patch } : policy),
+    }));
+  }
 
   function parkDraftInMemory() {
     memoryDraftStore.saveDraft({
@@ -255,7 +321,7 @@ export function OpeningBaselineWorkspace({
         selectedRmId,
         actionEndpoint,
         cutoffAt,
-        notes,
+        notes: ipcDraft.notes,
         reason,
         inspectionNotes,
         snapshotSha256,
@@ -296,9 +362,6 @@ export function OpeningBaselineWorkspace({
     void (async () => {
       try {
         await loadAll();
-        if (active) {
-          setError(null);
-        }
       } catch (err) {
         if (active) {
           setError(err);
@@ -339,8 +402,8 @@ export function OpeningBaselineWorkspace({
   }, [chapterAccess, chapterId, refreshSignal]);
 
   function updateIpcLine(idx: number, patch: Partial<IpcLineInput>) {
-    setIpcLines((prev) =>
-      prev.map((row, i) => {
+    updateIpcDraft((draft) => ({
+      ipcLines: draft.ipcLines.map((row, i) => {
         if (i !== idx) {
           return row;
         }
@@ -373,52 +436,7 @@ export function OpeningBaselineWorkspace({
         }
         return next;
       }),
-    );
-  }
-
-  function buildIpcMaterialPayload() {
-    return {
-      cutoff_at: cutoffAt.trim() || null,
-      informal_movements_suspended: suspended,
-      count_team: team
-        .filter((t) => t.user_id.trim() !== '')
-        .map((t) => ({ user_id: t.user_id.trim(), regular_custodian: t.regular_custodian })),
-      policies: policies
-        .filter((p) => p.policy_id.trim() !== '')
-        .map((p) => ({ setting_key: p.setting_key, policy_id: p.policy_id.trim(), version: Number.parseInt(p.version, 10) || 1 })),
-      lines: ipcLines.map((l) => ({
-        line_id: l.line_id.trim(),
-        item_id: l.item_id.trim(),
-        variant_id: l.variant_id.trim(),
-        variant_material_version: Number.parseInt(l.variant_material_version, 10) || 1,
-        unit_id: l.unit_id.trim(),
-        unit_material_version: Number.parseInt(l.unit_material_version, 10) || 1,
-        quantity_scale: Number.parseInt(l.quantity_scale, 10) || 0,
-        historical_variant_label: l.historical_variant_label.trim(),
-        location_id: l.location_id.trim(),
-        location_material_version: Number.parseInt(l.location_material_version, 10) || 1,
-        regular_custodian_ids: l.regular_custodian_ids_csv
-          .split(',')
-          .map((x) => x.trim())
-          .filter(Boolean),
-        condition: l.condition,
-        counted_quantity: l.counted_quantity.trim() || null,
-        unit_value: l.unit_value.trim() || null,
-        valuation_basis: l.valuation_basis.trim() || null,
-        provenance_reference: l.provenance_reference.trim() || null,
-        restrictions: {
-          state: l.restriction_state,
-          allowed_uses: [],
-          event_ids: [],
-          requesting_unit_ids: [],
-          effective_from: null,
-          effective_until: null,
-          interpretation_id: null,
-          source_condition_reference: null,
-        },
-      })),
-      notes: notes.trim() || null,
-    };
+    }));
   }
 
   function buildRmMaterialPayload() {
@@ -432,7 +450,7 @@ export function OpeningBaselineWorkspace({
         accepted_value: l.accepted_value.trim() || null,
         finding_reason: l.finding_reason.trim() || null,
       })),
-      notes: notes.trim() || null,
+      notes: newIpc.notes.trim() || null,
     };
   }
 
@@ -443,9 +461,9 @@ export function OpeningBaselineWorkspace({
 
     switch (actionEndpoint) {
       case 'createIpc':
-        return { material: buildIpcMaterialPayload() };
+        return { material: toIpcMaterial(ipcDraft) };
       case 'replaceIpc':
-        return { expected_revision: rev, reason: reason.trim() || null, material: buildIpcMaterialPayload() };
+        return { expected_revision: loadedIpc?.revision, reason: reason.trim() || null, material: toIpcMaterial(ipcDraft) };
       case 'saveCount':
         return {
           expected_revision: rev,
@@ -496,6 +514,7 @@ export function OpeningBaselineWorkspace({
 
   async function runOpeningAction(e: React.FormEvent) {
     e.preventDefault();
+    if (busy || submitBlockReason) return;
     setBusy(true);
     setError(null);
     setReplayed(false);
@@ -519,7 +538,7 @@ export function OpeningBaselineWorkspace({
     const key = newActionKey();
     try {
       const { result } = await apiMutate<Record<string, unknown>>(target.method, target.path, buildOpeningBody(), key);
-      const { record, operationId } = unwrapMutationData<Record<string, unknown>>(result.data);
+      const { record, operationId } = unwrapMutationData<Partial<IpcDraftRecord> & Record<string, unknown>>(result.data);
       memoryDraftStore.clearDraft(userId, chapterId, formKey);
       setReplayed(result.replayed);
       setDetailJson(result.data);
@@ -535,6 +554,9 @@ export function OpeningBaselineWorkspace({
       }
       if (typeof record.revision === 'number') {
         setExpectedRevision(String(record.revision));
+        if (actionEndpoint === 'replaceIpc' && record.id === selectedIpcId && record.material) {
+          setIpcEdit({ id: record.id, revision: record.revision, draft: savedIpcInput(record.material) });
+        }
       }
       if (typeof record.material_version === 'number') {
         setMaterialVersion(String(record.material_version));
@@ -692,7 +714,10 @@ export function OpeningBaselineWorkspace({
               <button
                 type="button"
                 className="p03-search-action-btn"
-                onClick={() => void loadAll()}
+                onClick={() => {
+                  setOfficerRefresh((attempt) => attempt + 1);
+                  void loadAll().catch(setError);
+                }}
               >
                 Refresh
               </button>
@@ -768,7 +793,8 @@ export function OpeningBaselineWorkspace({
                 id="ipc-sel"
                 className="form-control"
                 value={selectedIpcId}
-                onChange={(e) => setSelectedIpcId(e.target.value)}
+                disabled={busy}
+                onChange={(e) => selectIpc(e.target.value)}
               >
                 <option value="">-- Select Count Form ({ipcs.length}) --</option>
                 {ipcs.map((i) => (
@@ -831,7 +857,11 @@ export function OpeningBaselineWorkspace({
                       id="op-act"
                       className="form-control"
                       value={actionEndpoint}
-                      onChange={(e) => setActionEndpoint(e.target.value as OpeningEndpoint)}
+                      disabled={busy}
+                      onChange={(e) => {
+                        resetIpcEdit();
+                        setActionEndpoint(e.target.value as OpeningEndpoint);
+                      }}
                     >
                       <option value="createIpc">1. Start Opening Inventory Count</option>
                       <option value="replaceIpc">Edit Opening Count Form</option>
@@ -848,13 +878,15 @@ export function OpeningBaselineWorkspace({
 
                   {actionEndpoint !== 'createIpc' && actionEndpoint !== 'createRm' && (
                     <div className="form-group">
-                      <label className="form-label">Current Revision</label>
+                      <label className="form-label" htmlFor="opening-revision">Current Revision</label>
                       <input
+                        id="opening-revision"
                         className="form-control"
                         type="number"
                         min={1}
                         required
-                        value={expectedRevision}
+                        readOnly={editingIpc}
+                        value={editingIpc ? loadedIpc?.revision ?? '' : expectedRevision}
                         onChange={(e) => setExpectedRevision(e.target.value)}
                       />
                     </div>
@@ -908,24 +940,41 @@ export function OpeningBaselineWorkspace({
 
                 {(actionEndpoint === 'replaceIpc' || actionEndpoint === 'replaceRm') && (
                   <div className="form-group">
-                    <label className="form-label">Reason for Edit</label>
+                    <label className="form-label" htmlFor="opening-edit-reason">Reason for Edit</label>
                     <input
+                      id="opening-edit-reason"
                       className="form-control"
+                      required={editingIpc}
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}
                     />
                   </div>
                 )}
 
-                {(actionEndpoint === 'createIpc' || actionEndpoint === 'replaceIpc') && (
-                  <div className="form-stack">
+                {editingIpc && !loadedIpc && (
+                  !selectedIpcId ? <p role="status">Select the count form to edit.</p>
+                    : !canReadIpc ? <p role="status">Chapter access is required to load the count form.</p>
+                      : ipcLoadFailure?.id === selectedIpcId ? (
+                        <>
+                          <OperationBanner error={ipcLoadFailure.error} />
+                          <button type="button" className="p02-compact-btn" onClick={() => {
+                            setIpcLoadFailure(null);
+                            setIpcLoadAttempt((attempt) => attempt + 1);
+                          }}>Retry loading count form</button>
+                        </>
+                      ) : <p role="status">Loading count form…</p>
+                )}
+
+                {preparingIpc && (!editingIpc || loadedIpc) && (
+                  <fieldset className="form-stack" disabled={busy} style={{ border: 0, margin: 0, minWidth: 0, padding: 0 }}>
                     <div className="form-group">
-                      <label className="form-label">Count Cutoff Date &amp; Time (optional)</label>
+                      <label className="form-label" htmlFor="opening-cutoff">Count Cutoff Date &amp; Time (optional)</label>
                       <input
+                        id="opening-cutoff"
                         className="form-control"
                         value={cutoffAt}
                         placeholder="2026-11-26T00:00:00.000000Z"
-                        onChange={(e) => setCutoffAt(e.target.value)}
+                        onChange={({ target: { value } }) => updateIpcDraft(() => ({ cutoffAt: value }))}
                       />
                     </div>
                     <label className={`p03-checkbox-row ${suspended ? 'is-checked' : ''}`}>
@@ -933,7 +982,7 @@ export function OpeningBaselineWorkspace({
                         type="checkbox"
                         className="p03-sr-checkbox"
                         checked={suspended}
-                        onChange={(e) => setSuspended(e.target.checked)}
+                        onChange={({ target: { checked } }) => updateIpcDraft(() => ({ suspended: checked }))}
                       />
                       <span className={`p03-check-indicator ${suspended ? 'is-checked' : ''}`} aria-hidden="true">
                         ✓
@@ -949,7 +998,7 @@ export function OpeningBaselineWorkspace({
                         <button
                           type="button"
                           className="p02-compact-btn"
-                          onClick={() => setTeam((p) => [...p, { user_id: '', regular_custodian: false }])}
+                          onClick={() => updateIpcDraft((draft) => ({ team: [...draft.team, EMPTY_COUNTER] }))}
                         >
                           + Counter
                         </button>
@@ -958,24 +1007,31 @@ export function OpeningBaselineWorkspace({
                         {team.map((t, idx) => (
                           <div key={idx} className="p04-line-card">
                             <div className="p03-two-col">
-                              <input
-                                className="form-control"
-                                placeholder="Team Member Reference"
-                                value={t.user_id}
-                                onChange={(e) =>
-                                  setTeam((p) => p.map((x, i) => (i === idx ? { ...x, user_id: e.target.value } : x)))
-                                }
-                              />
+                              <div className="form-stack">
+                                {missingOfficer(t.user_id) && (
+                                  <div className="form-stack">
+                                    <p role="status">Counter {idx + 1} is unavailable. Choose a replacement or remove this counter.</p>
+                                    <button type="button" className="p02-compact-btn" onClick={() => updateTeamMember(idx, EMPTY_COUNTER)}>
+                                      Remove counter {idx + 1}
+                                    </button>
+                                  </div>
+                                )}
+                                <SearchableRecordPicker
+                                  label={`Counter ${idx + 1}`}
+                                  options={officerOptions.filter(({ id }) =>
+                                    id === t.user_id || !team.some((member) => member.user_id === id))}
+                                  value={officerLabels.has(t.user_id) ? t.user_id : ''}
+                                  disabled={busy || !currentOfficers?.candidates}
+                                  onSelect={(userId) => updateTeamMember(idx, userId ? { user_id: userId } : EMPTY_COUNTER)}
+                                />
+                              </div>
                               <label className={`p03-checkbox-row ${t.regular_custodian ? 'is-checked' : ''}`}>
                                 <input
                                   type="checkbox"
                                   className="p03-sr-checkbox"
                                   checked={t.regular_custodian}
-                                  onChange={(e) =>
-                                    setTeam((p) =>
-                                      p.map((x, i) => (i === idx ? { ...x, regular_custodian: e.target.checked } : x)),
-                                    )
-                                  }
+                                  disabled={!t.user_id || busy}
+                                  onChange={(e) => updateTeamMember(idx, { regular_custodian: e.target.checked })}
                                 />
                                 <span
                                   className={`p03-check-indicator ${t.regular_custodian ? 'is-checked' : ''}`}
@@ -1000,7 +1056,9 @@ export function OpeningBaselineWorkspace({
                           type="button"
                           className="p02-compact-btn"
                           onClick={() =>
-                            setPolicies((p) => [...p, { setting_key: 'ipc_authorization', policy_id: '', version: '1' }])
+                            updateIpcDraft((draft) => ({
+                              policies: [...draft.policies, { setting_key: 'ipc_authorization', policy_id: '', version: '1' }],
+                            }))
                           }
                         >
                           + Policy Binding
@@ -1014,11 +1072,7 @@ export function OpeningBaselineWorkspace({
                                 <select
                                   className="form-control"
                                   value={p.setting_key}
-                                  onChange={(e) =>
-                                    setPolicies((prev) =>
-                                      prev.map((x, i) => (i === idx ? { ...x, setting_key: e.target.value } : x)),
-                                    )
-                                  }
+                                  onChange={(e) => updatePolicy(idx, { setting_key: e.target.value })}
                                 >
                                   <option value="ipc_authorization">Count Authorization Rule</option>
                                   <option value="reference_series">Reference Numbering Rule</option>
@@ -1029,22 +1083,14 @@ export function OpeningBaselineWorkspace({
                                   className="form-control"
                                   placeholder="Policy Reference"
                                   value={p.policy_id}
-                                  onChange={(e) =>
-                                    setPolicies((prev) =>
-                                      prev.map((x, i) => (i === idx ? { ...x, policy_id: e.target.value } : x)),
-                                    )
-                                  }
+                                  onChange={(e) => updatePolicy(idx, { policy_id: e.target.value })}
                                 />
                                 <input
                                   className="form-control"
                                   type="number"
                                   min={1}
                                   value={p.version}
-                                  onChange={(e) =>
-                                    setPolicies((prev) =>
-                                      prev.map((x, i) => (i === idx ? { ...x, version: e.target.value } : x)),
-                                    )
-                                  }
+                                  onChange={(e) => updatePolicy(idx, { version: e.target.value })}
                                 />
                               </div>
                             </div>
@@ -1061,7 +1107,10 @@ export function OpeningBaselineWorkspace({
                         <button
                           type="button"
                           className="p02-compact-btn"
-                          onClick={() => setIpcLines((p) => [...p, emptyIpcLine()])}
+                          onClick={() => {
+                            const line = emptyIpcLine();
+                            updateIpcDraft((draft) => ({ ipcLines: [...draft.ipcLines, line] }));
+                          }}
                         >
                           + Add Count Line
                         </button>
@@ -1160,15 +1209,37 @@ export function OpeningBaselineWorkspace({
                                   onChange={(e) => updateIpcLine(idx, { historical_variant_label: e.target.value })}
                                 />
                               </div>
-                              <div className="form-group">
-                                <label className="form-label">Custodians (comma-separated)</label>
-                                <input
-                                  className="form-control"
-                                  required
-                                  value={ln.regular_custodian_ids_csv}
-                                  onChange={(e) => updateIpcLine(idx, { regular_custodian_ids_csv: e.target.value })}
-                                />
-                              </div>
+                            </div>
+
+                            <div className="form-stack">
+                              <SearchableRecordPicker
+                                label={`Custodian for line ${idx + 1}`}
+                                options={officerOptions.filter(({ id }) => !ln.regular_custodian_ids.includes(id))}
+                                value=""
+                                disabled={busy || !currentOfficers?.candidates}
+                                onSelect={(id) => {
+                                  if (id) updateIpcLine(idx, { regular_custodian_ids: [...ln.regular_custodian_ids, id] });
+                                }}
+                              />
+                              {currentOfficers?.candidates && ln.regular_custodian_ids.map((id, custodianIdx) => {
+                                const label = officerLabels.get(id) ?? `Unavailable custodian ${custodianIdx + 1}`;
+                                return (
+                                  <div className="p04-line-top" key={id}>
+                                    <span>{label}</span>
+                                    <button
+                                      type="button"
+                                      className="p02-compact-btn"
+                                      disabled={busy}
+                                      aria-label={`Remove ${label} from line ${idx + 1}`}
+                                      onClick={() => updateIpcLine(idx, {
+                                        regular_custodian_ids: ln.regular_custodian_ids.filter((custodian) => custodian !== id),
+                                      })}
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
+                                );
+                              })}
                             </div>
 
                             <div className="p02-three-col-grid">
@@ -1219,10 +1290,10 @@ export function OpeningBaselineWorkspace({
                                 <label className="form-label">Usage Restriction</label>
                                 <select
                                   className="form-control"
-                                  value={ln.restriction_state}
+                                  value={ln.restrictions.state}
                                   onChange={(e) =>
                                     updateIpcLine(idx, {
-                                      restriction_state: e.target.value as 'unrestricted' | 'bounded' | 'uninterpreted',
+                                      restrictions: { ...ln.restrictions, state: e.target.value as IpcLineInput['restrictions']['state'] },
                                     })
                                   }
                                 >
@@ -1238,14 +1309,15 @@ export function OpeningBaselineWorkspace({
                     </div>
 
                     <div className="form-group">
-                      <label className="form-label">Notes (optional)</label>
+                      <label className="form-label" htmlFor="opening-ipc-notes">Notes (optional)</label>
                       <input
+                        id="opening-ipc-notes"
                         className="form-control"
-                        value={notes}
-                        onChange={(e) => setNotes(e.target.value)}
+                        value={ipcDraft.notes}
+                        onChange={({ target: { value } }) => updateIpcDraft(() => ({ notes: value }))}
                       />
                     </div>
-                  </div>
+                  </fieldset>
                 )}
 
                 {actionEndpoint === 'saveCount' && (
@@ -1560,12 +1632,15 @@ export function OpeningBaselineWorkspace({
                   </div>
                 )}
 
+                {preparingIpc && !opBlockReason && ipcBlockReason && (!editingIpc || loadedIpc) && (
+                  <p role="status">{ipcBlockReason}</p>
+                )}
                 <div className="p03-guard-buttons">
                   <button
                     className="btn-batcave-primary"
                     type="submit"
-                    disabled={busy || opBlockReason !== null}
-                    title={opBlockReason ?? undefined}
+                    disabled={busy || submitBlockReason !== null}
+                    title={submitBlockReason ?? undefined}
                   >
                     Submit Opening Action
                   </button>
@@ -1765,7 +1840,7 @@ export function OpeningBaselineWorkspace({
                           <span className="s02-status-tag">{i.state ?? i.status ?? 'draft'}</span>
                           <span className="p03-version-pill">rev. {i.revision ?? '?'}</span>
                         </div>
-                        <button type="button" className="p02-compact-btn" onClick={() => setSelectedIpcId(i.id)}>
+                        <button type="button" className="p02-compact-btn" disabled={busy} onClick={() => selectIpc(i.id)}>
                           Select
                         </button>
                       </div>
