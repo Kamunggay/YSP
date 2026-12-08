@@ -299,9 +299,10 @@ export function ActualIssueWorkspace({
   const opBlockReason =
     boothIssueBlockReason ?? actionBlockReason(chapterAccess, ...ISSUE_REQUIRED_ACTIONS[opKind]);
 
-  const issues = rf ? workflow?.issues ?? [] : [];
+  const canReadIssues = isActionPermitted(chapterAccess, ...ISSUE_REQUIRED_ACTIONS.prepare);
+  const issues = rf && canReadIssues ? workflow?.issues ?? [] : [];
   const reservations = rf ? workflow?.reservations ?? [] : [];
-  const selectedIssue = rf && issueDetail?.rf_id === rf.id && issueDetail.id === issueId ? issueDetail : undefined;
+  const selectedIssue = canReadIssues && rf && issueDetail?.rf_id === rf.id && issueDetail.id === issueId ? issueDetail : undefined;
   const officers = rf && candidateResult?.rfId === rf.id && candidateResult.unitId === rf.requesting_unit_id
     ? candidateResult.rows : [];
   const recipientOptions = opKind === 'prepare' ? officers
@@ -365,7 +366,6 @@ export function ActualIssueWorkspace({
     let active = true;
     const current = () => active;
     const record = base + '/internal-rfs/' + rfId;
-    const canReadIssues = isActionPermitted(chapterAccess, 'issue.read');
     const canReadStock = isActionPermitted(chapterAccess, 'stock.read');
     void Promise.all([
       apiGet<Rf>(record),
@@ -416,7 +416,7 @@ export function ActualIssueWorkspace({
       setError(failure);
     });
     return () => { active = false; };
-  }, [base, chapterAccess, chapterId, rfId, refreshSignal, reload]);
+  }, [base, canReadIssues, chapterAccess, chapterId, rfId, refreshSignal, reload]);
 
   const selectedReservations = issueLines.map((line) => line.reservation_id).join(',');
   useEffect(() => {
@@ -466,7 +466,7 @@ export function ActualIssueWorkspace({
   }, [base, rfId, unitId, userId, refreshSignal, reload]);
 
   useEffect(() => {
-    if (!issueId || !rfId) return;
+    if (!canReadIssues || !issueId || !rfId) return;
     let active = true;
     void apiGet<IssueWire>(base + '/actual-issues/' + issueId).then(({ data }) => {
       if (!active) return;
@@ -483,7 +483,7 @@ export function ActualIssueWorkspace({
       setError(failure);
     });
     return () => { active = false; };
-  }, [base, chapterId, rfId, issueId, refreshSignal, reload]);
+  }, [base, canReadIssues, chapterId, rfId, issueId, refreshSignal, reload]);
 
   const snapshotSha = selectedIssue?.snapshot.sha256;
   useEffect(() => {
@@ -864,9 +864,9 @@ export function ActualIssueWorkspace({
 
                 <div className="p02-compact-btn-group">
                   {(() => {
-                    const issueReadReason = actionBlockReason(chapterAccess, 'issue.read');
-                    const issueHistoryReason = actionBlockReason(chapterAccess, 'issue.read', 'history.read');
-                    const issueMoveReason = actionBlockReason(chapterAccess, 'issue.read', 'stock.read', 'history.read');
+                    const issueReadReason = actionBlockReason(chapterAccess, ...ISSUE_REQUIRED_ACTIONS.prepare);
+                    const issueHistoryReason = actionBlockReason(chapterAccess, ...ISSUE_REQUIRED_ACTIONS.prepare, 'history.read');
+                    const issueReconciliationReason = actionBlockReason(chapterAccess, ...ISSUE_REQUIRED_ACTIONS.post);
                     return (
                       <>
                         <button
@@ -900,8 +900,8 @@ export function ActualIssueWorkspace({
                             void readIssuePart('movements');
                             setViewTab('inspect');
                           }}
-                          disabled={!issueId.trim() || issueMoveReason !== null}
-                          title={issueMoveReason ?? undefined}
+                          disabled={!issueId.trim() || issueReadReason !== null}
+                          title={issueReadReason ?? undefined}
                         >
                           Movements
                         </button>
@@ -912,8 +912,8 @@ export function ActualIssueWorkspace({
                             void readIssuePart('related');
                             setViewTab('inspect');
                           }}
-                          disabled={!issueId.trim() || issueHistoryReason !== null}
-                          title={issueHistoryReason ?? undefined}
+                          disabled={!issueId.trim() || issueReadReason !== null}
+                          title={issueReadReason ?? undefined}
                         >
                           Related
                         </button>
@@ -924,8 +924,8 @@ export function ActualIssueWorkspace({
                             void readIssuePart('reconciliation');
                             setViewTab('inspect');
                           }}
-                          disabled={!issueId.trim() || issueReadReason !== null}
-                          title={issueReadReason ?? undefined}
+                          disabled={!issueId.trim() || issueReconciliationReason !== null}
+                          title={issueReconciliationReason ?? undefined}
                         >
                           Reconciliation
                         </button>

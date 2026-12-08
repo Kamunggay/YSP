@@ -798,7 +798,7 @@ export function RequisitionWorkspace({
                       id="rf-unit"
                       label="Requesting Unit (optional for draft)"
                       options={requestingUnits.map((u) => ({
-                        id: u.id,
+                        id: u.unit_id,
                         primaryLabel: `${u.code} — ${u.name}`,
                         secondaryLabel: u.name,
                         searchText: `${u.code} ${u.name}`,
