@@ -21,7 +21,6 @@ use App\Models\StockHoldRange;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\Participants\CheckEvidenceBindingParticipant;
 use App\Services\Inventory\Participants\PrepareBoothReturnInventoryParticipant;
-use App\Services\Inventory\StockEligibilityEvaluator;
 use App\Services\Inventory\StockViewQueryService;
 use App\Services\Notifications\DomainNotificationOutboxService;
 use App\Services\Shared\BcMath;
@@ -41,7 +40,6 @@ final class BoothReturnService
         private readonly CheckEvidenceBindingParticipant $evidence,
         private readonly PrepareBoothReturnInventoryParticipant $inventory,
         private readonly StockViewQueryService $stockView,
-        private readonly StockEligibilityEvaluator $eligibility,
         private readonly DomainNotificationOutboxService $outbox,
     ) {}
 
@@ -210,12 +208,7 @@ final class BoothReturnService
                     throw BoothSupport::validationError("/lines/{$idx}/ranges", 'required', 'ranges must be a non-empty array.');
                 }
 
-                $segIntervals = array_map(fn (array $s): array => [
-                    'basis_segment_id' => $s['basis_segment_id'],
-                    'offset' => BcMath::str($s['offset']),
-                    'quantity' => BcMath::str($s['quantity']),
-                ], $this->eligibility->segments($lot));
-                $free = BcMath::subtractIntervals($segIntervals, [
+                $free = $this->stockView->freeBoothReturnIntervals($lot, [
                     ...($lotRanges[$lot->id]['consumed'] ?? []),
                     ...($lotRanges[$lot->id]['holds'] ?? []),
                     ...($lotRanges[$lot->id]['pending_returns'] ?? []),
