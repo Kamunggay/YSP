@@ -64,12 +64,12 @@ import type { Stage2EvidenceByteBinding } from '../api/stage2Types.ts';
 import type { Stage4ToSoHandoff } from '../api/stage4Types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { Stage2AuditPanels } from '../components/Stage2AuditPanels.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import type { SearchablePickerOption } from '../components/Stage2RecordPicker.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import {
   DirtyMaterialConflictBar,
   LineDemandBreakdown,
@@ -524,7 +524,7 @@ export function SalesOrdersBuyersWorkspace({
     appliedHandoffKeyRef.current = key;
     setSection('orders');
     setSoNotes(
-      `Track 1 out-of-stock / custom handoff from ${initialHandoff.boothName ?? 'Booth'}${
+      `Out-of-stock / custom sales order handoff from ${initialHandoff.boothName ?? 'Booth'}${
         initialHandoff.searchQuery ? ` (search: ${initialHandoff.searchQuery})` : ''
       }. No booth custody transferred.`,
     );
@@ -539,7 +539,7 @@ export function SalesOrdersBuyersWorkspace({
             ordered_quantity: item.quantity || '1',
             discount_percent: '0.00',
             discount_reason: '',
-            notes: 'Booth out-of-stock / custom Track 1 handoff',
+            notes: 'Booth out-of-stock / custom sales order handoff',
           };
         }),
       );
@@ -967,63 +967,69 @@ export function SalesOrdersBuyersWorkspace({
   );
 
   return (
-    <div className="workspace-stack">
-      <NavFlowHeader
-        headingId="s3-so-heading"
-        title="Sales Orders & Buyers (Track 1)"
-        subtitle="Manage chapter buyer records, submit & independently review sales orders, run split stockroom reservations, record buyer acceptances/communications, and track two-clock deadlines."
-        onBack={onBackToDashboard}
-      />
+    <main className="p03-workspace-shell">
+      <div className="p03-workspace-inner">
+        <WorkspaceHeaderCard
+          headingId="s3-so-heading"
+          title="Buyers & Sales Orders"
+          searchId="s3-so-top-search"
+          searchValue={section === 'buyers' ? buyerSearch : soSearch}
+          onSearchChange={(val) => {
+            if (section === 'buyers') {
+              setBuyerSearch(val);
+            } else {
+              setSoSearch(val);
+            }
+          }}
+          searchPlaceholder={
+            section === 'buyers'
+              ? 'Filter buyers by name, contact, or reference...'
+              : 'Filter sales orders by reference or buyer name...'
+          }
+          onRefresh={() => void loadLists()}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'orders', label: `Sales Orders (${orders.length})` },
+            { id: 'buyers', label: `Buyers (${buyers.length})` },
+          ]}
+          activeTab={section}
+          onSelectTab={setSection}
+          tabsAriaLabel="Sales workspace views"
+          onBack={onBackToDashboard}
+        />
 
-      <OperationBanner
-        error={error}
-        statusMessage={statusMessage}
-        replayed={replayed}
-        pendingActionKey={pendingActionKey}
-      />
+        <OperationBanner
+          error={error}
+          statusMessage={statusMessage}
+          replayed={replayed}
+          pendingActionKey={pendingActionKey}
+        />
 
-      <Stage3ConflictAlert
-        conflict={conflict}
-        onReloadLatest={() => {
-          setConflict(null);
-          void loadLists();
-        }}
-      />
+        <Stage3ConflictAlert
+          conflict={conflict}
+          onReloadLatest={() => {
+            setConflict(null);
+            void loadLists();
+          }}
+        />
 
-      <div className="s2-tab-strip">
-        <button
-          type="button"
-          className={`s2-tab-btn ${section === 'orders' ? 'is-active' : ''}`}
-          onClick={() => setSection('orders')}
-        >
-          Sales Orders &amp; Split Reservations ({orders.length})
-        </button>
-        <button
-          type="button"
-          className={`s2-tab-btn ${section === 'buyers' ? 'is-active' : ''}`}
-          onClick={() => setSection('buyers')}
-        >
-          Buyers Registry ({buyers.length})
-        </button>
-      </div>
-
-      {section === 'buyers' && (
-        <section className="surface-card s2-section-card">
-          <div className="s2-panel-header">
-            <div>
-              <h2 className="s2-panel-title">Buyers (Members &amp; External Counterparties)</h2>
-              <p className="s2-panel-sub">
-                Buyers do not log in; SOs and invoices snapshot the buyer’s material version.
-              </p>
+        {section === 'buyers' && (
+          <section className="p03-card surface-card form-stack">
+            <div className="p03-card-header-row">
+              <div>
+                <h2 className="p03-section-title">Customer &amp; Member Directory</h2>
+                <p className="form-card-subtitle">
+                  Maintain buyer profiles used on sales orders and invoices.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-batcave-secondary p02-compact-btn"
+                onClick={resetBuyerEditor}
+              >
+                New Buyer Form
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn-batcave-secondary p02-compact-btn"
-              onClick={resetBuyerEditor}
-            >
-              New Buyer Form
-            </button>
-          </div>
 
           <DirtyMaterialConflictBar
             dirtyBaseMaterialVersion={
@@ -1333,33 +1339,26 @@ export function SalesOrdersBuyersWorkspace({
 
       {section === 'orders' && (
         <>
-          <section className="surface-card s2-section-card">
-            <div className="s2-panel-header">
+          <section className="p03-card surface-card form-stack">
+            <div className="p03-card-header-row">
               <div>
-                <h2 className="s2-panel-title">Sales Orders Queue</h2>
-                <p className="s2-panel-sub">
-                  Pick a workflow-eligible SO or create/edit a draft before independent review.
+                <h2 className="p03-section-title">Sales Orders</h2>
+                <p className="form-card-subtitle">
+                  Open an existing sales order to review, reserve stock, or start a new draft below.
                 </p>
               </div>
               <div className="s2-btn-row">
                 <button
                   type="button"
-                  className="btn-batcave-secondary p02-compact-btn"
-                  onClick={() => void loadLists()}
-                >
-                  Refresh
-                </button>
-                <button
-                  type="button"
                   className="btn-batcave-primary p02-compact-btn"
                   onClick={resetSoEditor}
                 >
-                  New SO Draft
+                  + New Sales Order
                 </button>
               </div>
             </div>
 
-            <div className="s2-grid-3">
+            <div className="p03-two-col">
               <div className="form-group">
                 <label className="form-label" htmlFor="s3-so-status">
                   Status
@@ -1383,7 +1382,7 @@ export function SalesOrdersBuyersWorkspace({
               </div>
               <div className="form-group">
                 <label className="form-label" htmlFor="s3-so-eligible">
-                  Workflow Action Picker
+                  Next Step Filter
                 </label>
                 <select
                   id="s3-so-eligible"
@@ -1395,23 +1394,11 @@ export function SalesOrdersBuyersWorkspace({
                 >
                   <option value="all">All orders</option>
                   <option value="review">Ready for Review</option>
-                  <option value="reserve">Ready for Split Reservation</option>
-                  <option value="acceptance">Ready for Buyer Acceptance</option>
+                  <option value="reserve">Ready for Stock Reservation</option>
+                  <option value="acceptance">Ready for Buyer Confirmation</option>
                   <option value="invoice">Ready for Sales Invoice</option>
                   <option value="payment">Ready for Payment</option>
                 </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="s3-so-search">
-                  Search Orders
-                </label>
-                <input
-                  id="s3-so-search"
-                  className="form-control"
-                  value={soSearch}
-                  onChange={(e) => setSoSearch(e.target.value)}
-                  placeholder="SO ref, buyer..."
-                />
               </div>
             </div>
 
@@ -1424,7 +1411,7 @@ export function SalesOrdersBuyersWorkspace({
                     <th>Kind</th>
                     <th>Status</th>
                     <th>Net Total</th>
-                    <th>Clocks / Obligations</th>
+                    <th>Items / Obligations</th>
                     <th />
                   </tr>
                 </thead>
@@ -1441,19 +1428,19 @@ export function SalesOrdersBuyersWorkspace({
                         <td>
                           <strong>{so.so_reference ?? `Draft (${so.id.slice(0, 8)})`}</strong>
                           <div className="s2-muted-sm">
-                            v{so.version} · m{so.material_version}
+                            Rev. {so.version} · Update #{so.material_version}
                           </div>
                         </td>
                         <td>{so.buyer_snapshot.display_name}</td>
                         <td>{so.order_kind}</td>
                         <td>
-                          <span className="s2-badge is-neutral">{so.status}</span>
+                          <span className="s2-badge is-neutral">{so.status.replaceAll('_', ' ')}</span>
                         </td>
                         <td>{so.net_total_php ? `₱${so.net_total_php}` : 'Unpriced'}</td>
                         <td>
                           {so.blocks_so_closure ? (
                             <span className="s2-badge is-warning">
-                              {so.financial_resolution_obligations.length} Stage 4 Ob(s)
+                              {so.financial_resolution_obligations.length} Pending Refund / Credit
                             </span>
                           ) : (
                             <span className="s2-muted-sm">{so.lines.length} line(s)</span>
@@ -1489,7 +1476,7 @@ export function SalesOrdersBuyersWorkspace({
           </section>
 
           {/* Draft / Replace Sales Order Editor */}
-          <section className="surface-card s2-section-card">
+          <section className="p03-card surface-card form-stack">
             <DirtyMaterialConflictBar
               dirtyBaseMaterialVersion={
                 soDirtyBaseMatVer !== null && soConflictAckVer === soDirtyBaseMatVer
@@ -1734,18 +1721,18 @@ export function SalesOrdersBuyersWorkspace({
             </form>
           </section>
 
-          {/* Selected SO Workspace */}
+          {/* Selected Sales Order Workspace */}
           {selectedSo && (
-            <section className="surface-card s2-section-card">
-              <div className="s2-panel-header">
+            <section className="p03-card surface-card form-stack">
+              <div className="p03-card-header-row">
                 <div>
-                  <h2 className="s2-panel-title">
-                    {selectedSo.so_reference ?? `SO Draft (${selectedSo.id.slice(0, 8)})`} —{' '}
+                  <h2 className="p03-section-title">
+                    {selectedSo.so_reference ?? `Order Draft (${selectedSo.id.slice(0, 8)})`} —{' '}
                     {selectedSo.buyer_snapshot.display_name}
                   </h2>
-                  <p className="s2-panel-sub">
-                    Status: <strong>{selectedSo.status}</strong> · v{selectedSo.version} (m
-                    {selectedSo.material_version}) · Price Binding: {selectedSo.price_policy_status}
+                  <p className="form-card-subtitle">
+                    Status: <strong>{selectedSo.status.replaceAll('_', ' ')}</strong> · Rev. {selectedSo.version} (Update #
+                    {selectedSo.material_version}) · Pricing: {selectedSo.price_policy_status.replaceAll('_', ' ')}
                   </p>
                 </div>
                 {onNavigateTab &&
@@ -1758,7 +1745,7 @@ export function SalesOrdersBuyersWorkspace({
                           className="btn-batcave-secondary p02-compact-btn"
                           onClick={() => onNavigateTab('sales_finance_clocks', { soId: selectedSo.id })}
                         >
-                          Open SI, Payments &amp; Clocks →
+                          Open Invoices &amp; Payments →
                         </button>
                       )}
                       {canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed' && (
@@ -1769,7 +1756,7 @@ export function SalesOrdersBuyersWorkspace({
                             onNavigateTab('sales_customer_releases', { soId: selectedSo.id })
                           }
                         >
-                          Open Customer DRs →
+                          Open Customer Releases →
                         </button>
                       )}
                     </div>
@@ -1793,7 +1780,7 @@ export function SalesOrdersBuyersWorkspace({
               <div className="s2-split-grid">
                 {(selectedSo.status === 'draft' || selectedSo.status === 'returned_for_revision') && (
                   <div className="s2-panel form-stack">
-                    <h3 className="s2-panel-title">Submit SO for Independent Review</h3>
+                    <h3 className="s2-panel-title">Submit Sales Order for Review</h3>
                     <input
                       className="form-control"
                       placeholder="Submission notes (optional)"
@@ -1802,7 +1789,7 @@ export function SalesOrdersBuyersWorkspace({
                     />
                     <button
                       type="button"
-                      className="btn-batcave-primary"
+                      className="btn-batcave-primary p02-compact-btn"
                       disabled={busy || Boolean(submitSoBlock)}
                       title={submitSoBlock ?? undefined}
                       onClick={() =>
@@ -1814,22 +1801,21 @@ export function SalesOrdersBuyersWorkspace({
                               expected_material_version: selectedSo.material_version,
                               notes: toNullableTrimmed(submitNotes),
                             }),
-                          'Sales order submitted for independent review.',
+                          'Sales order submitted for review.',
                         )
                       }
                     >
-                      Submit SO
+                      Submit Sales Order
                     </button>
                   </div>
                 )}
 
                 {selectedSo.status === 'pending_review' && (
                   <div className="s2-panel form-stack">
-                    <h3 className="s2-panel-title">Independent SO Review</h3>
+                    <h3 className="s2-panel-title">Sales Order Review</h3>
                     {selectedSo.prepared_by.user_id === userId && (
                       <div className="s2-inline-alert is-warning">
-                        Maker-checker independence: you prepared this SO; another reviewer must
-                        approve or return it.
+                        Independent review required: because you prepared this sales order, another officer must approve or return it.
                       </div>
                     )}
                     <div className="s2-grid-2">
@@ -1882,7 +1868,7 @@ export function SalesOrdersBuyersWorkspace({
 
                 {selectedSo.status === 'approved' && (
                   <div className="s2-panel form-stack">
-                    <h3 className="s2-panel-title">Revise Approved SO Before Fulfillment</h3>
+                    <h3 className="s2-panel-title">Revise Approved Order Before Delivery</h3>
                     <input
                       className="form-control"
                       placeholder="Revision reason (optional)"
@@ -1891,7 +1877,7 @@ export function SalesOrdersBuyersWorkspace({
                     />
                     <button
                       type="button"
-                      className="btn-batcave-secondary"
+                      className="btn-batcave-secondary p02-compact-btn"
                       disabled={busy || Boolean(reviseSoBlock)}
                       title={reviseSoBlock ?? undefined}
                       onClick={() =>
@@ -1903,7 +1889,7 @@ export function SalesOrdersBuyersWorkspace({
                               expected_material_version: selectedSo.material_version,
                               reason: toNullableTrimmed(reviseReason),
                             }),
-                          'Sales order returned to draft for material revision.',
+                          'Sales order reopened as a draft for editing.',
                         )
                       }
                     >
@@ -1913,11 +1899,11 @@ export function SalesOrdersBuyersWorkspace({
                 )}
               </div>
 
-              {/* Split Reservation & Buyer Acceptance */}
+              {/* Stock Reservation & Buyer Acceptance */}
               {selectedSo.status === 'approved' && (
                 <div className="s2-split-grid">
                   <div className="s2-panel form-stack">
-                    <h3 className="s2-panel-title">Split Stockroom Reservation</h3>
+                    <h3 className="s2-panel-title">Reserve Stockroom Inventory</h3>
                     <select
                       className="form-control"
                       value={reserveMode}
@@ -1925,8 +1911,8 @@ export function SalesOrdersBuyersWorkspace({
                         setReserveMode(e.target.value as 'deterministic' | 'targeted')
                       }
                     >
-                      <option value="deterministic">Deterministic (Auto FEFO / FIFO)</option>
-                      <option value="targeted">Targeted Stockroom Lots</option>
+                      <option value="deterministic">Automatic (Oldest &amp; Expiring First)</option>
+                      <option value="targeted">Choose Specific Stock Batches</option>
                     </select>
                     {reserveMode === 'targeted' &&
                       selectedSo.lines.map((line) => (
@@ -2191,8 +2177,7 @@ export function SalesOrdersBuyersWorkspace({
                   <div className="s2-panel form-stack">
                     <h3 className="s2-panel-title">Cancel Sales Order or Specific Lines</h3>
                     <div className="s2-muted-sm">
-                      Leave line checkboxes unchecked to cancel all remaining live demand. Unconsumed
-                      verified credit moves into Stage 4 obligations cleanly.
+                      Leave line checkboxes unchecked to cancel all remaining items. Any unused verified payment credit is automatically queued for refund or credit resolution.
                     </div>
                     <div className="s2-check-list">
                       {selectedSo.lines
@@ -2281,12 +2266,12 @@ export function SalesOrdersBuyersWorkspace({
                 }}
                 recoveryOperations={[
                   { value: 'createSalesOrder', label: 'Create Sales Order' },
-                  { value: 'replaceSalesOrder', label: 'Replace Sales Order' },
+                  { value: 'replaceSalesOrder', label: 'Update Sales Order' },
                   { value: 'submitSalesOrder', label: 'Submit Sales Order' },
                   { value: 'reviewSalesOrder', label: 'Review Sales Order' },
                   { value: 'reserveSalesOrderStock', label: 'Reserve Sales Order Stock' },
-                  { value: 'recordSalesOrderAcceptance', label: 'Record SO Acceptance' },
-                  { value: 'recordSalesOrderCommunication', label: 'Record SO Communication' },
+                  { value: 'recordSalesOrderAcceptance', label: 'Record Buyer Acceptance' },
+                  { value: 'recordSalesOrderCommunication', label: 'Record Buyer Follow-up' },
                   { value: 'cancelSalesOrder', label: 'Cancel Sales Order' },
                 ]}
                 onLookupByActionKey={(op, key) =>
@@ -2299,6 +2284,7 @@ export function SalesOrdersBuyersWorkspace({
           )}
         </>
       )}
-    </div>
+      </div>
+    </main>
   );
 }

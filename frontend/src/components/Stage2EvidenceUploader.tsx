@@ -203,7 +203,7 @@ export function Stage2EvidenceUploader({
     const targetRecord = recordId.trim();
     const targetLabel = recordLabel;
     if (!targetRecord) {
-      setError('Save or select the parent record before binding supporting paper.');
+      setError('Save or select the record first before attaching a document.');
       return;
     }
 
@@ -285,7 +285,7 @@ export function Stage2EvidenceUploader({
       <div className="s2-evidence-grid">
         <SearchableRecordPicker<SessionEvidenceRecord>
           id={`s2-ev-picker-${purpose}-${pickerUid}`}
-          label={`Bound Evidence (${purpose.replaceAll('_', ' ')})`}
+          label={`Attached Document (${purpose.replaceAll('_', ' ')})`}
           valueId={selectedBinding?.evidence_id ?? ''}
           options={pickerOptions}
           onSelect={(opt) => {
@@ -300,8 +300,8 @@ export function Stage2EvidenceUploader({
             );
           }}
           disabled={disabled}
-          placeholder="Select uploaded or authorized ready paper..."
-          emptyMessage="Upload paper below or pick an authorized ready scan."
+          placeholder="Select an uploaded file..."
+          emptyMessage="Upload a scan below or choose an existing document."
         />
 
         <div className="form-group">
@@ -325,7 +325,7 @@ export function Stage2EvidenceUploader({
               disabled={disabled || busy || !files || files.length === 0}
               onClick={() => void handleUpload()}
             >
-              {busy ? 'Uploading...' : 'Upload & Bind'}
+              {busy ? 'Uploading...' : 'Upload & Attach'}
             </button>
           </div>
           {helperText && <div className="s2-muted-sm">{helperText}</div>}
@@ -334,13 +334,12 @@ export function Stage2EvidenceUploader({
 
       {selectedBinding && (
         <div className="s2-binding-chip">
-          <span className="s2-badge is-ready">Bound Scan</span>
+          <span className="s2-badge is-ready">Attached File</span>
           <span className="s2-mono-pill">
-            {selectedBinding.evidence_id.slice(0, 8)}… · ver {selectedBinding.version_id.slice(0, 8)}…
+            Ref {selectedBinding.evidence_id.slice(0, 8)}…
           </span>
           <span className="s2-muted-sm">
-            {selectedBinding.attachments.length} attachment(s), SHA-256:{' '}
-            {selectedBinding.attachments[0]?.sha256.slice(0, 12) ?? '—'}…
+            {selectedBinding.attachments.length} file(s) attached
           </span>
         </div>
       )}

@@ -2,19 +2,17 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { apiGet, apiMutate, ContractApiError, formatManilaTime, newActionKey } from '../api/client.ts';
 import type {
-  ConnectionState,
   MfaEnrollmentBegin,
   RecoveryDeliveryResult,
   RecoverySetInfo,
   SessionProjection,
 } from '../api/types.ts';
 import { playApplePay, playClickPen, playErrorTone } from '../theme/batcaveAudio.ts';
+import { AlertToneIcon } from './AppIcons.tsx';
 import { ColdCarbonCrystalCanvas } from './ColdCarbonCrystalCanvas.tsx';
 import { NavFlowHeader } from './NavFlowHeader.tsx';
 
 interface AuthGateProps {
-  connection: ConnectionState;
-  onRetryHealth: () => void;
   session: SessionProjection | null;
   onSessionUpdated: (next: SessionProjection | null) => void;
   soundEnabled?: boolean;
@@ -22,8 +20,6 @@ interface AuthGateProps {
 }
 
 export function AuthGate({
-  connection,
-  onRetryHealth,
   session,
   onSessionUpdated,
   soundEnabled = true,
@@ -244,14 +240,23 @@ export function AuthGate({
     <>
       {errorMsg && (
         <div className="callout-banner is-error" role="alert">
-          <span className="callout-dot dot-error" aria-hidden="true" />
-          <span>{errorMsg}</span>
+          <span className="batcave-alert-icon is-error" aria-hidden="true">
+            <AlertToneIcon tone="error" size={16} />
+          </span>
+          <div className="batcave-alert-body">
+            <strong className="batcave-alert-title">Could not sign in</strong>
+            <span>{errorMsg}</span>
+          </div>
         </div>
       )}
       {infoMsg && (
-        <div className="callout-banner" role="status">
-          <span className="callout-dot dot-success" aria-hidden="true" />
-          <span>{infoMsg}</span>
+        <div className="callout-banner is-success" role="status">
+          <span className="batcave-alert-icon is-success" aria-hidden="true">
+            <AlertToneIcon tone="success" size={16} />
+          </span>
+          <div className="batcave-alert-body">
+            <span>{infoMsg}</span>
+          </div>
         </div>
       )}
     </>
@@ -296,37 +301,6 @@ export function AuthGate({
             />
 
             <div className="form-stack">
-              <div
-                className="callout-banner"
-                style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}
-              >
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <span
-                    className={`callout-dot ${
-                      connection === 'connected' ? 'dot-success' : connection === 'unavailable' ? 'dot-error' : 'dot-warning'
-                    }`}
-                    style={{ marginTop: 0 }}
-                    aria-hidden="true"
-                  />
-                  <span role="status">
-                    {connection === 'checking'
-                      ? 'Checking server connection...'
-                      : connection === 'connected'
-                        ? 'Connected and ready to sign in.'
-                        : 'Service unavailable — please verify local services are running.'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="password-toggle-btn"
-                  style={{ position: 'static' }}
-                  disabled={connection === 'checking'}
-                  onClick={onRetryHealth}
-                >
-                  Recheck
-                </button>
-              </div>
-
               {feedbackBanners}
               {recoveryCodesPanel}
 

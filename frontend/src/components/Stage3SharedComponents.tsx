@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertToneIcon } from './AppIcons.tsx';
 import { apiMutate, formatManilaTime } from '../api/client.ts';
 import {
   classifyClockDeadline,
@@ -56,10 +57,17 @@ export function DirtyMaterialConflictBar({
   }
   return (
     <div className="s2-inline-alert is-warning s3-conflict-bar" role="alert">
-      <div>
-        <strong>Material Update Detected ({recordLabel}):</strong> Server reached material
-        version v{serverMaterialVersion} while your draft is editing v{dirtyBaseMaterialVersion}.
-        Your unsaved form inputs are preserved in session memory.
+      <div className="batcave-alert-row">
+        <span className="batcave-alert-icon is-warning" aria-hidden="true">
+          <AlertToneIcon tone="warning" size={16} />
+        </span>
+        <div className="batcave-alert-body">
+          <strong className="batcave-alert-title">Newer Update Available ({recordLabel})</strong>
+          <span>
+            This record was updated to Rev. {serverMaterialVersion} while you were editing Rev.{' '}
+            {dirtyBaseMaterialVersion}. Your unsaved edits are kept safely while you work.
+          </span>
+        </div>
       </div>
       <div className="s2-btn-row">
         <button
@@ -74,7 +82,7 @@ export function DirtyMaterialConflictBar({
           className="btn-batcave-primary p02-compact-btn"
           onClick={onReloadLatest}
         >
-          Reload Latest v{serverMaterialVersion}
+          Reload Latest (Rev. {serverMaterialVersion})
         </button>
       </div>
     </div>
@@ -93,18 +101,23 @@ export function Stage3ConflictAlert<T>({
   }
   return (
     <div className="s2-inline-alert is-danger s3-conflict-bar" role="alert">
-      <div>
-        <strong>{conflict.error.code}:</strong> {conflict.error.message}
-        {conflict.setup_blockers.length > 0 && (
-          <ul className="s2-compact-list">
-            {conflict.setup_blockers.map((b, i) => (
-              <li key={`${b.setting_key ?? 'blocker'}-${i}`}>
-                {b.setting_key && <code>{b.setting_key}: </code>}
-                {b.message ?? b.code ?? 'Chapter setup configuration required'}
-              </li>
-            ))}
-          </ul>
-        )}
+      <div className="batcave-alert-row">
+        <span className="batcave-alert-icon is-error" aria-hidden="true">
+          <AlertToneIcon tone="error" size={16} />
+        </span>
+        <div className="batcave-alert-body">
+          <strong className="batcave-alert-title">Could not save changes</strong>
+          <span>{conflict.error.message}</span>
+          {conflict.setup_blockers.length > 0 && (
+            <ul className="batcave-alert-list">
+              {conflict.setup_blockers.map((b, i) => (
+                <li key={`${b.setting_key ?? 'blocker'}-${i}`}>
+                  {b.message ?? b.code ?? 'Chapter setup configuration required'}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
       {onReloadLatest && (
         <div className="s2-btn-row">
@@ -113,7 +126,7 @@ export function Stage3ConflictAlert<T>({
             className="btn-batcave-secondary p02-compact-btn"
             onClick={() => onReloadLatest(conflict.current)}
           >
-            {conflict.current ? 'Sync Latest Projection' : 'Dismiss'}
+            {conflict.current ? 'Reload Latest' : 'Dismiss'}
           </button>
         </div>
       )}
@@ -156,15 +169,14 @@ export function TwoClocksPanel({
 
   return (
     <div className="s2-panel">
-      <h3 className="s2-panel-title">Two-Clock Deadline Tracker (RSV-01 &amp; RSV-04)</h3>
+      <h3 className="s2-panel-title">Order Deadlines</h3>
       <p className="s2-panel-sub">
-        Deadlines trigger strictly when <code>now &gt;= expires_at</code> (Manila display · UTC
-        stored). Stockroom reservations release unpaid lots on RSV-01 expiry without forfeiting
-        verified buyer credit; RSV-04 gates funded backorder deposit completion.
+        All times shown in Manila time. Unpaid stock holds release automatically on expiry without
+        forfeiting verified buyer credit; backorder funding deadlines track required deposit completion.
       </p>
       {!anyClocks ? (
         <div className="s2-muted-sm">
-          No active RSV-01 payment-hold or RSV-04 backorder-funding deadlines on this order yet.
+          No active payment-hold or backorder-funding deadlines on this order yet.
         </div>
       ) : (
         <div className="s2-table-wrap">
@@ -173,8 +185,8 @@ export function TwoClocksPanel({
               <tr>
                 <th>Line</th>
                 <th>State</th>
-                <th>RSV-01 Unpaid Hold</th>
-                <th>RSV-04 Backorder Funding</th>
+                <th>Payment Hold Deadline</th>
+                <th>Backorder Funding Deadline</th>
               </tr>
             </thead>
             <tbody>
@@ -251,12 +263,12 @@ export function ObligationsPanel({
   return (
     <div className="s2-inline-alert is-warning">
       <strong>
-        Stage 4 Financial Resolution Obligations ({obligations.length})
-        {blocksClosure ? ' · Blocks SO Closure' : ''}
+        Pending Refund &amp; Credit Obligations ({obligations.length})
+        {blocksClosure ? ' · Blocks Order Closure' : ''}
       </strong>
       <p className="s2-muted-sm">
-        Read-only in Stage 3. Cash refunds, OR reversals, and Stage 4 treasury settlements are
-        deferred while keeping exact OR/RepF/PO audit links.
+        Complete refunds, credit reapplications, or supplier follow-ups in Closeout, Adjustments &amp;
+        Refunds while preserving all receipt and purchase references.
       </p>
       <div className="s2-table-wrap">
         <table className="s2-table">
@@ -264,8 +276,8 @@ export function ObligationsPanel({
             <tr>
               <th>Kind</th>
               <th>Amount (PHP)</th>
-              <th>Linked ORs</th>
-              <th>RepF / PO</th>
+              <th>Linked Receipts</th>
+              <th>Purchase Ref</th>
               <th>Reason</th>
             </tr>
           </thead>
@@ -278,8 +290,8 @@ export function ObligationsPanel({
                 <td className="s2-mono-pill">₱{ob.amount_php}</td>
                 <td>{ob.or_ids.length > 0 ? ob.or_ids.join(', ') : '—'}</td>
                 <td>
-                  {ob.repf_id ? `RepF ${ob.repf_id.slice(0, 8)}…` : '—'}
-                  {ob.po_id ? ` · PO ${ob.po_id.slice(0, 8)}…` : ''}
+                  {ob.repf_id ? `Request ${ob.repf_id.slice(0, 8)}…` : '—'}
+                  {ob.po_id ? ` · Order ${ob.po_id.slice(0, 8)}…` : ''}
                 </td>
                 <td>{ob.reason}</td>
               </tr>
@@ -342,11 +354,11 @@ export function LineDemandBreakdown({
                   {line.shortage_quantity} short
                   {line.accepted_backorder_quantity !== '0' &&
                   line.accepted_backorder_quantity !== '0.000'
-                    ? ` · ${line.accepted_backorder_quantity} BO`
+                    ? ` · ${line.accepted_backorder_quantity} backorder`
                     : ''}
                 </td>
                 <td>
-                  {line.fulfilled_quantity} rel / {line.canceled_quantity} canc
+                  {line.fulfilled_quantity} released / {line.canceled_quantity} canceled
                 </td>
                 <td>
                   {line.approved_unit_price_php ? `₱${line.approved_unit_price_php}` : 'Unpriced'}
@@ -498,7 +510,7 @@ export function CustomerDrSignaturePad({
   async function handleExportAndBind() {
     if (disabled || busy) return;
     if (!toNullableTrimmed(releaseId)) {
-      setError('Prepare or select a Customer DR before binding a signature.');
+      setError('Prepare or select a delivery receipt before saving a signature.');
       return;
     }
     const canvas = canvasRef.current;
@@ -544,7 +556,7 @@ export function CustomerDrSignaturePad({
         canvas.toBlob((b) => resolve(b), 'image/png'),
       );
       if (!blob) {
-        throw new Error('Could not export signature PNG.');
+        throw new Error('Could not save signature image.');
       }
       const fd = new FormData();
       fd.append('purpose', purpose);
@@ -570,7 +582,7 @@ export function CustomerDrSignaturePad({
         chapterId,
         purpose,
         recordId: releaseId,
-        label: `${recordLabel} — Canvas Signature (PNG)`,
+        label: `${recordLabel} — Recipient Signature`,
         version: result.data.version ?? 1,
         uploadedAt: new Date().toISOString(),
         mediaType: 'image/png',
@@ -582,7 +594,7 @@ export function CustomerDrSignaturePad({
         strokeMetadata,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to upload canvas signature PNG.');
+      setError(err instanceof Error ? err.message : 'Unable to save recipient signature.');
     } finally {
       setBusy(false);
     }
@@ -591,7 +603,7 @@ export function CustomerDrSignaturePad({
   return (
     <div className="s3-signature-pad-wrap">
       <label className="form-label" htmlFor={canvasId}>
-        Live Recipient Signature Pad (PNG + Stroke Telemetry)
+        Recipient Signature Pad (Sign Below)
       </label>
       <canvas
         id={canvasId}
@@ -622,7 +634,7 @@ export function CustomerDrSignaturePad({
           disabled={disabled || busy || strokeCount < 1 || pointCount < 2}
           onClick={() => void handleExportAndBind()}
         >
-          {busy ? 'Uploading PNG...' : 'Capture & Upload PNG'}
+          {busy ? 'Saving Signature...' : 'Save Signature'}
         </button>
       </div>
       {error && (

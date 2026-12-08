@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AlertToneIcon } from './AppIcons.tsx';
 import { formatDutyName, formatSettingKey } from '../api/access.ts';
 import { formatManilaTime } from '../api/client.ts';
 import {
@@ -103,30 +104,35 @@ export function Stage4ConflictAlert<T>({
   }
   return (
     <div className="s2-inline-alert is-danger s3-conflict-bar" role="alert">
-      <div>
-        <strong>{conflict.error.code}:</strong> {conflict.error.message}
-        <div className="s2-muted-sm">
-          Failed attempt committed: {conflict.failed_intent_committed ? 'yes' : 'no (rolled back)'}
+      <div className="batcave-alert-row">
+        <span className="batcave-alert-icon is-error" aria-hidden="true">
+          <AlertToneIcon tone="error" size={16} />
+        </span>
+        <div className="batcave-alert-body">
+          <strong className="batcave-alert-title">{conflict.error.message}</strong>
+          <span className="s2-muted-sm">
+            {conflict.failed_intent_committed
+              ? 'Attempt was logged in the audit trail.'
+              : 'No changes were saved.'}
+          </span>
+          {conflict.setup_blockers.length > 0 && (
+            <ul className="batcave-alert-list">
+              {conflict.setup_blockers.map((b, i) => (
+                <li key={`${b.setting_key ?? 'setup'}-${i}`}>
+                  {b.setting_key && <strong>{formatSettingKey(b.setting_key)}: </strong>}
+                  {b.message ?? b.code ?? 'Required policy setup is incomplete.'}
+                </li>
+              ))}
+            </ul>
+          )}
+          {conflict.closure_blockers && conflict.closure_blockers.length > 0 && (
+            <ul className="batcave-alert-list">
+              {conflict.closure_blockers.map((b, i) => (
+                <li key={`${b.code}-${b.resource_id}-${i}`}>{b.message}</li>
+              ))}
+            </ul>
+          )}
         </div>
-        {conflict.setup_blockers.length > 0 && (
-          <ul className="s2-compact-list">
-            {conflict.setup_blockers.map((b, i) => (
-              <li key={`${b.setting_key ?? 'setup'}-${i}`}>
-                {b.setting_key && <strong>{formatSettingKey(b.setting_key)}: </strong>}
-                {b.message ?? b.code ?? 'Required policy setup is incomplete.'}
-              </li>
-            ))}
-          </ul>
-        )}
-        {conflict.closure_blockers && conflict.closure_blockers.length > 0 && (
-          <ul className="s2-compact-list">
-            {conflict.closure_blockers.map((b, i) => (
-              <li key={`${b.code}-${b.resource_id}-${i}`}>
-                <strong>{b.code}:</strong> {b.message}
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
       {onSyncLatest && (
         <div className="s2-btn-row">
@@ -135,7 +141,7 @@ export function Stage4ConflictAlert<T>({
             className="btn-batcave-secondary p02-compact-btn"
             onClick={() => onSyncLatest(conflict.current)}
           >
-            {conflict.current ? 'Load Latest Server State' : 'Dismiss'}
+            {conflict.current ? 'Reload Latest' : 'Dismiss'}
           </button>
         </div>
       )}
@@ -153,34 +159,46 @@ export function BoothClosureBlockersCard({
   if (blockers.length === 0) {
     return (
       <div className="s2-inline-alert is-ready" role="status">
-        All booth custody, manual OR, variance/damage ADJ, and financial reconciliation checks are satisfied.
+        <div className="batcave-alert-row">
+          <span className="batcave-alert-icon is-success" aria-hidden="true">
+            <AlertToneIcon tone="success" size={16} />
+          </span>
+          <div className="batcave-alert-body">
+            <span>All booth stock, paper receipt, adjustment, and cash reconciliation checks are complete.</span>
+          </div>
+        </div>
       </div>
     );
   }
   return (
     <div className="s2-inline-alert is-warning" role="region" aria-label="Booth closure blockers">
-      <strong>Booth Closure Blocked ({blockers.length})</strong>
-      <ul className="s2-compact-list">
-        {blockers.map((b, idx) => (
-          <li key={`${b.code}-${b.resource_id}-${idx}`}>
-            <span>
-              <code>{b.code}</code> — {b.message}
-            </span>
-            {onJumpToBlocker && (
-              <>
-                {' '}
-                <button
-                  type="button"
-                  className="btn-batcave-secondary p02-compact-btn"
-                  onClick={() => onJumpToBlocker(b)}
-                >
-                  Open Linked Blocker
-                </button>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+      <div className="batcave-alert-row">
+        <span className="batcave-alert-icon is-warning" aria-hidden="true">
+          <AlertToneIcon tone="warning" size={16} />
+        </span>
+        <div className="batcave-alert-body">
+          <strong className="batcave-alert-title">Booth Closure Blocked ({blockers.length})</strong>
+          <ul className="batcave-alert-list">
+            {blockers.map((b, idx) => (
+              <li key={`${b.code}-${b.resource_id}-${idx}`}>
+                <span>{b.message}</span>
+                {onJumpToBlocker && (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      onClick={() => onJumpToBlocker(b)}
+                    >
+                      Open Linked Blocker
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
     </div>
   );
 }
@@ -198,29 +216,29 @@ export function Gov06ApprovalRouteCard({
   const route = adj.approval_route;
 
   return (
-    <div className="s2-panel" role="region" aria-label="ADJ governance approval route">
+    <div className="s2-panel" role="region" aria-label="Adjustment approval route">
       <div className="p03-card-header-row">
         <div>
-          <h4 className="s2-panel-title">Approval Route &amp; Independence Matrix</h4>
+          <h4 className="s2-panel-title">Approval Route &amp; Independence Check</h4>
           <p className="s2-panel-sub">
-            Preparer: <strong>{adj.prepared_by.display_name}</strong> · Affected custodians blocked from
-            variance/damage approval ({adj.affected_custodian_user_ids.length} listed)
+            Preparer: <strong>{adj.prepared_by.display_name}</strong> · Affected custodians cannot approve
+            their own variance or damage adjustments ({adj.affected_custodian_user_ids.length} listed)
           </p>
         </div>
         <div className="p03-chip-wrap">
           {route.requires_independent_co_approver && (
-            <span className="s2-badge is-warning">Co-approver / Fallback Required</span>
+            <span className="s2-badge is-warning">Independent Co-Approver Required</span>
           )}
           <span className={`s2-badge ${route.remaining_slots.length === 0 ? 'is-ready' : 'is-warning'}`}>
-            Remaining slots: {route.remaining_slots.length}
+            Remaining approvals: {route.remaining_slots.length}
           </span>
         </div>
       </div>
 
       {independence.barredAsPreparerOrCustodian && (
         <div className="s2-inline-alert is-warning" role="alert">
-          You are recorded as the preparer or an affected custodian for this ADJ and cannot sign a
-          variance/damage approval slot (<code>403 independence_required</code>).
+          You are listed as the preparer or an affected custodian for this adjustment and cannot sign
+          this approval (an independent reviewer is required).
         </div>
       )}
 
@@ -260,7 +278,7 @@ export function Gov06ApprovalRouteCard({
                           (recorded as unknown as { actor_display_name?: string })
                             .actor_display_name ??
                           'Officer'}{' '}
-                        ({formatDutyName(recorded.duty)}) · v{recorded.material_version} ·{' '}
+                        ({formatDutyName(recorded.duty)}) · Rev. {recorded.material_version} ·{' '}
                         {formatManilaTime(recorded.approved_at)}
                         {recorded.alternate_authorization_id
                           ? ` · Alt Auth ${recorded.alternate_authorization_id.slice(0, 8)}…`
@@ -345,7 +363,7 @@ export function Stage4OperationRecoveryPanel({
   async function lookupByKey() {
     const trimmedKey = actionKey.trim();
     if (!trimmedKey) {
-      setStatusText('Enter the original action key (UUID) from the uncertain submission.');
+      setStatusText('Enter the submission reference from the interrupted request.');
       return;
     }
     setBusy(true);
@@ -369,15 +387,15 @@ export function Stage4OperationRecoveryPanel({
                 );
       setReceiptJson(found);
       if (found) {
-        setStatusText('Committed receipt found by action key. Do not submit a duplicate request.');
+        setStatusText('Completed submission found. Do not submit a duplicate request.');
         onRecovered?.(found);
       } else {
         setStatusText(
-          '404 operation_not_found — no committed receipt is visible for your current actor/key. Outcome remains unknown or uncommitted.',
+          'No completed submission was found for that reference under your account.',
         );
       }
     } catch (err) {
-      setStatusText(err instanceof Error ? err.message : 'Unable to recover operation receipt.');
+      setStatusText(err instanceof Error ? err.message : 'Unable to check submission status.');
     } finally {
       setBusy(false);
     }
@@ -386,7 +404,7 @@ export function Stage4OperationRecoveryPanel({
   async function lookupById() {
     const trimmedId = operationId.trim();
     if (!trimmedId) {
-      setStatusText('Enter the committed operation receipt UUID.');
+      setStatusText('Enter the saved receipt reference.');
       return;
     }
     setBusy(true);
@@ -402,13 +420,13 @@ export function Stage4OperationRecoveryPanel({
               : await readStage4ProcurementOperation(chapterId, trimmedId);
       setReceiptJson(found);
       if (found) {
-        setStatusText('Committed operation receipt loaded.');
+        setStatusText('Submission receipt loaded.');
         onRecovered?.(found);
       } else {
-        setStatusText('404 operation_not_found for that operation ID under your current authority.');
+        setStatusText('No submission receipt was found for that reference under your account.');
       }
     } catch (err) {
-      setStatusText(err instanceof Error ? err.message : 'Unable to load operation receipt.');
+      setStatusText(err instanceof Error ? err.message : 'Unable to load submission receipt.');
     } finally {
       setBusy(false);
     }
@@ -417,14 +435,14 @@ export function Stage4OperationRecoveryPanel({
   return (
     <details className="s2-panel">
       <summary className="s2-panel-title">
-        Uncertain Operation Receipt Lookup ({domain})
+        Submission Status Lookup
       </summary>
       <p className="s2-panel-sub">
-        Checks committed outcome for the original actor only. Lookup never retries an unsafe mutation.
+        Checks whether an interrupted submission went through for your account without resubmitting it.
       </p>
       <div className="s2-grid-2">
         <label className="form-group">
-          <span className="form-label">Operation Name</span>
+          <span className="form-label">Action</span>
           <select
             className="form-control"
             value={operationName}
@@ -453,7 +471,7 @@ export function Stage4OperationRecoveryPanel({
               disabled={busy}
               onClick={() => void lookupByKey()}
             >
-              Find by Key
+              Check Status
             </button>
           </div>
         </label>
@@ -475,7 +493,7 @@ export function Stage4OperationRecoveryPanel({
               disabled={busy}
               onClick={() => void lookupById()}
             >
-              Read Receipt
+              View Receipt
             </button>
           </div>
         </label>
@@ -530,9 +548,14 @@ export function Stage4RealtimeStatusBanner({
       data-stage4-write-held="true"
     >
       <div className="p03-card-header-row">
-        <div>
-          <strong>Realtime Notice ({realtimeStatus}) — Consequential Writes Held:</strong>{' '}
-          {holdReason}
+        <div className="batcave-alert-row">
+          <span className={`batcave-alert-icon ${realtimeStatus === 'denied' ? 'is-error' : 'is-warning'}`} aria-hidden="true">
+            <AlertToneIcon tone={realtimeStatus === 'denied' ? 'error' : 'warning'} size={16} />
+          </span>
+          <div className="batcave-alert-body">
+            <strong className="batcave-alert-title">Live Updates Reconnecting — Submissions Paused</strong>
+            <span>{holdReason}</span>
+          </div>
         </div>
         {onResync && (
           <button
@@ -540,7 +563,7 @@ export function Stage4RealtimeStatusBanner({
             className="btn-batcave-secondary p02-compact-btn"
             onClick={onResync}
           >
-            Resync HTTP State
+            Reconnect &amp; Refresh
           </button>
         )}
       </div>

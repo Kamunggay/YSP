@@ -40,10 +40,10 @@ import type {
 } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import {
   isStage4WriteHeld,
   Stage4ConflictAlert,
@@ -396,7 +396,7 @@ export function BoothPosManualWorkspace({
   async function handleSubmitLiveSale(e?: React.FormEvent, reuseActionKey?: string) {
     e?.preventDefault();
     if (writeHeld) {
-      setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+      setError(new Error(writeHoldReason ?? 'Live updates are reconnecting. Please wait before submitting.'));
       return;
     }
     if (!selectedBoothId || !cartValidation.valid) {
@@ -457,7 +457,7 @@ export function BoothPosManualWorkspace({
   async function handleSubmitManualSale(e?: React.FormEvent, reuseActionKey?: string) {
     e?.preventDefault();
     if (writeHeld) {
-      setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+      setError(new Error(writeHoldReason ?? 'Live updates are reconnecting. Please wait before submitting.'));
       return;
     }
     const parsedNum = Number.parseInt(manualNumber, 10);
@@ -683,17 +683,28 @@ export function BoothPosManualWorkspace({
   return (
     <main className="p03-workspace-shell" data-testid="booth-pos-manual-workspace">
       <div className="p03-workspace-inner">
-        <div className="p03-header-nav-row">
-          <NavFlowHeader
-            headingId="booth-pos-manual-heading"
-            title="Booth Trading POS & Manual Outage Control"
-            subtitle="S-15 / S-16 — Sell eligible booth custody with exact variant scale precision, verified cash/official GCash, Track 1 handoff for out-of-stock requests, and manual OR entry."
-            onBack={onBackToDashboard}
-          />
-          {onNavigateTab &&
+        <WorkspaceHeaderCard
+          headingId="booth-pos-manual-heading"
+          title="Booth Sales Counter & Paper Receipts"
+          searchId="booth-pos-top-search"
+          searchValue={stockQuery}
+          onSearchChange={setStockQuery}
+          searchPlaceholder="Filter eligible booth items by code or name..."
+          onRefresh={() => void loadBoothWorkspaceData()}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'pos', label: 'Live Counter' },
+            { id: 'manual_or', label: `Paper Receipt Books (${books.length})` },
+            { id: 'sales', label: `Recorded Sales (${sales.length})` },
+          ]}
+          activeTab={section}
+          onSelectTab={setSection}
+          tabsAriaLabel="Booth sales counter views"
+          extraControls={
+            onNavigateTab &&
             (canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' ||
               (selectedBoothId &&
-                canEnterWorkflowTab(chapterAccess, 'booth_closeout_adj', chapterId) === 'allowed')) && (
+                canEnterWorkflowTab(chapterAccess, 'booth_closeout_adj', chapterId) === 'allowed')) ? (
               <div className="s2-btn-row">
                 {canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' && (
                   <button
@@ -701,7 +712,7 @@ export function BoothPosManualWorkspace({
                     className="btn-batcave-secondary p02-compact-btn"
                     onClick={() => onNavigateTab('sales_buyers_orders', { soHandoff: buildTrack1HandoffPayload() })}
                   >
-                    Route Out-of-Stock / Custom to Track 1 SO →
+                    Create Customer Order →
                   </button>
                 )}
                 {selectedBoothId &&
@@ -711,12 +722,14 @@ export function BoothPosManualWorkspace({
                       className="btn-batcave-primary p02-compact-btn"
                       onClick={() => onNavigateTab('booth_closeout_adj', { boothId: selectedBoothId })}
                     >
-                      Booth Close-out →
+                      Booth Closeout →
                     </button>
                   )}
               </div>
-            )}
-        </div>
+            ) : undefined
+          }
+          onBack={onBackToDashboard}
+        />
 
         <OperationBanner
           error={error}
@@ -729,24 +742,26 @@ export function BoothPosManualWorkspace({
 
         {onNavigateTab &&
           canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' && (
-            <div className="s2-panel p03-two-col">
-            <SearchableRecordPicker
-              id="booth-pos-track1-handoff-variant"
-              label="Out-of-Stock / Custom Item for Track 1 SO Handoff (optional)"
-              options={candidates.variantOptions}
-              valueId={handoffVariantId}
-              onSelect={(opt) => setHandoffVariantId(opt?.id ?? '')}
-              placeholder="Pick variant to prefill Track 1 SO..."
-            />
-            <label className="form-group">
-              <span className="form-label">Requested Handoff Qty</span>
-              <input
-                type="text"
-                className="form-control"
-                value={handoffQty}
-                onChange={(e) => setHandoffQty(e.target.value)}
-              />
-            </label>
+            <div className="p03-card surface-card form-stack">
+              <div className="p03-two-col">
+                <SearchableRecordPicker
+                  id="booth-pos-track1-handoff-variant"
+                  label="Out-of-Stock / Pre-Order Item for Customer Sales Order (optional)"
+                  options={candidates.variantOptions}
+                  valueId={handoffVariantId}
+                  onSelect={(opt) => setHandoffVariantId(opt?.id ?? '')}
+                  placeholder="Pick an item to start a direct sales order..."
+                />
+                <label className="form-group">
+                  <span className="form-label">Requested Quantity</span>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={handoffQty}
+                    onChange={(e) => setHandoffQty(e.target.value)}
+                  />
+                </label>
+              </div>
             </div>
           )}
 
@@ -754,7 +769,7 @@ export function BoothPosManualWorkspace({
           <div className="s2-inline-alert is-warning" role="alert">
             <div className="p03-card-header-row">
               <div>
-                <strong>Uncertain Outcome ({pendingSaleAttempt.operationName}):</strong> Verify the receipt below or retry with the same idempotency key (<code>{pendingSaleAttempt.actionKey}</code>) so duplicate ORs cannot be created.
+                <strong>Submission Status Uncertain:</strong> Check the receipt lookup below or retry using the same submission reference (<code>{pendingSaleAttempt.actionKey}</code>) so duplicate receipts are never created.
               </div>
               {(pendingSaleAttempt.operationName === 'recordBoothLiveSale' ||
                 pendingSaleAttempt.operationName === 'recordBoothManualSale') && (
@@ -789,7 +804,7 @@ export function BoothPosManualWorkspace({
                     }
                   }}
                 >
-                  Retry Same Key
+                  Retry Safely
                 </button>
               )}
             </div>
@@ -823,33 +838,13 @@ export function BoothPosManualWorkspace({
                 setPendingSaleAttempt(null);
                 setCart({});
               }}
-              placeholder="Choose booth to trade or enter manual sales"
+              placeholder="Choose booth to record live or paper-receipt sales"
             />
-            <div className="p03-filter-pill-bar" role="tablist" aria-label="Booth POS and manual OR views">
-              {[
-                { id: 'pos', label: 'S-15 Live POS Cart' },
-                { id: 'manual_or', label: `S-16 Manual OR (${books.length})` },
-                { id: 'sales', label: `Committed Sales (${sales.length})` },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={section === t.id}
-                  className={`p03-filter-pill ${section === t.id ? 'is-active' : ''}`}
-                  onClick={() => setSection(t.id as typeof section)}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
           </div>
 
           {pendingSaleAttempt?.state === 'uncertain' && (
             <div className="s2-inline-alert is-warning" role="alert">
-              <strong>Uncertain Sale Outcome:</strong> Repeat submission is locked while checking
-              receipt for action key <code>{pendingSaleAttempt.actionKey}</code>. Do not submit a
-              duplicate cart until recovery confirms status.
+              <strong>Sale Status Pending Verification:</strong> Duplicate submissions are paused while verifying reference <code>{pendingSaleAttempt.actionKey}</code>. Confirm whether the receipt was recorded before starting a new sale.
             </div>
           )}
 
@@ -865,7 +860,7 @@ export function BoothPosManualWorkspace({
                   className="btn-batcave-secondary p02-compact-btn"
                   onClick={() => void handlePrintSale(pendingSaleAttempt.committedSale!.id)}
                 >
-                  Print OR HTML
+                  Print Receipt
                 </button>
               </div>
             </div>
@@ -877,26 +872,16 @@ export function BoothPosManualWorkspace({
               <div className="s2-panel form-stack">
                 <div className="p03-card-header-row">
                   <div>
-                    <h3 className="s2-panel-title">Eligible Booth Stock (BOOTH · USABLE)</h3>
+                    <h3 className="s2-panel-title">Available Booth Stock</h3>
                     <p className="s2-panel-sub">
-                      Held, damaged, quarantined, donor-restricted, and other-event lots are excluded server-side.
+                      Only usable items checked out to this booth appear here. Held, damaged, or restricted items are automatically excluded.
                     </p>
                   </div>
                 </div>
-                <label className="form-group">
-                  <span className="form-label">Filter Eligible Event Stock</span>
-                  <input
-                    type="search"
-                    className="form-control"
-                    value={stockQuery}
-                    onChange={(e) => setStockQuery(e.target.value)}
-                    placeholder="Search by SKU or product name..."
-                  />
-                </label>
 
                 {eligibleStock.length === 0 ? (
                   <div className="s2-inline-alert is-info">
-                    No eligible booth stock available for this booth.{' '}
+                    No sellable booth stock is checked out for this booth yet.{' '}
                     {onNavigateTab &&
                       canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' && (
                         <button
@@ -904,7 +889,7 @@ export function BoothPosManualWorkspace({
                           className="btn-batcave-secondary p02-compact-btn"
                           onClick={() => onNavigateTab('sales_buyers_orders', { soHandoff: buildTrack1HandoffPayload() })}
                         >
-                          Create Track 1 Sales Order Instead
+                          Create Customer Sales Order Instead
                         </button>
                       )}
                   </div>
@@ -977,12 +962,12 @@ export function BoothPosManualWorkspace({
 
                 <div className="s3-metric-strip">
                   <div className="s2-panel">
-                    <span className="form-label">Computed Sale Total</span>
+                    <span className="form-label">Sale Total</span>
                     <strong className="s2-mono-pill">₱{cartValidation.totalPhp}</strong>
                   </div>
                   <div className="s2-panel">
-                    <span className="form-label">Track 2 Scope</span>
-                    <span>Immediate OR · Zero SO/SI/DR</span>
+                    <span className="form-label">Receipt Type</span>
+                    <span>Instant Electronic Official Receipt</span>
                   </div>
                 </div>
 
@@ -990,7 +975,7 @@ export function BoothPosManualWorkspace({
 
                 <button
                   type="submit"
-                  className="btn-batcave-primary"
+                  className="btn-batcave-primary p02-compact-btn"
                   disabled={
                     busy ||
                     writeHeld ||
@@ -1002,7 +987,7 @@ export function BoothPosManualWorkspace({
                   }
                   title={actionBlockReason(chapterAccess, 'booth_sales.record') ?? writeHoldReason ?? undefined}
                 >
-                  Confirm Payment &amp; Issue Live Booth OR (₱{cartValidation.totalPhp})
+                  Confirm Payment &amp; Issue Receipt (₱{cartValidation.totalPhp})
                 </button>
               </form>
             </div>
@@ -1013,7 +998,7 @@ export function BoothPosManualWorkspace({
               <div className="p02-members-grid">
                 {/* Allocate & Reconcile Booklets */}
                 <div className="s2-panel form-stack">
-                  <h3 className="s2-panel-title">Allocate Manual OR Booklet (Outage Control)</h3>
+                  <h3 className="s2-panel-title">Assign Paper Receipt Booklet (Offline Backup)</h3>
                   <div className="p03-two-col">
                     <label className="form-group">
                       <span className="form-label">Series Prefix</span>
@@ -1069,7 +1054,7 @@ export function BoothPosManualWorkspace({
                     title={actionBlockReason(chapterAccess, 'booth_manual_or.allocate') ?? writeHoldReason ?? undefined}
                     onClick={() => {
                       if (writeHeld) {
-                        setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+                        setError(new Error(writeHoldReason ?? 'Live updates are reconnecting. Please wait before submitting.'));
                         return;
                       }
                       const key = newActionKey();
@@ -1156,7 +1141,7 @@ export function BoothPosManualWorkspace({
 
                 {/* Delayed Manual Sale + Void + Reconcile */}
                 <div className="s2-panel form-stack">
-                  <h3 className="s2-panel-title">Enter Manual Outage Sale (Items, Payment &amp; Paper OR)</h3>
+                  <h3 className="s2-panel-title">Record Paper Receipt Sale (Offline Backup)</h3>
                   <form className="form-stack" onSubmit={(e) => void handleSubmitManualSale(e)}>
                     <SearchableRecordPicker
                       id="manual-or-add-item"
@@ -1185,14 +1170,14 @@ export function BoothPosManualWorkspace({
                         <strong className="s2-mono-pill">₱{cartValidation.totalPhp}</strong>
                       </div>
                       <div className="s2-panel">
-                        <span className="form-label">Outage Rule</span>
-                        <span>Zero Electronic OR Issued</span>
+                        <span className="form-label">Receipt Rule</span>
+                        <span>Uses Paper Receipt Number (No Duplicate Electronic Receipt)</span>
                       </div>
                     </div>
                     {renderPaymentControls('booth-manual-or', false)}
                     <div className="p03-two-col">
                       <label className="form-group">
-                        <span className="form-label">Original Manual OR #</span>
+                        <span className="form-label">Paper Receipt #</span>
                         <input
                           type="number"
                           className="form-control"
@@ -1201,7 +1186,7 @@ export function BoothPosManualWorkspace({
                         />
                       </label>
                       <label className="form-group">
-                        <span className="form-label">Original Sold At (Asia/Manila)</span>
+                        <span className="form-label">Original Sale Time (Manila)</span>
                         <input
                           type="datetime-local"
                           className="form-control"
@@ -1214,7 +1199,7 @@ export function BoothPosManualWorkspace({
                       chapterId={chapterId}
                       purpose="booth_manual_or"
                       recordId={selectedBookId}
-                      recordLabel={`Manual OR #${manualNumber}`}
+                      recordLabel={`Paper Receipt #${manualNumber}`}
                       selectedBinding={manualEvidence}
                       onSelectBinding={setManualEvidence}
                       disabled={!selectedBookId || !canRecordManualSale}
@@ -1222,7 +1207,7 @@ export function BoothPosManualWorkspace({
                     />
                     <button
                       type="submit"
-                      className="btn-batcave-primary"
+                      className="btn-batcave-primary p02-compact-btn"
                       disabled={
                         busy ||
                         writeHeld ||
@@ -1237,7 +1222,7 @@ export function BoothPosManualWorkspace({
                       }
                       title={actionBlockReason(chapterAccess, 'booth_manual_or.record_sale') ?? writeHoldReason ?? undefined}
                     >
-                      Post Delayed Manual Sale (No Second Electronic OR · ₱{cartValidation.totalPhp})
+                      Save Paper Receipt Sale (₱{cartValidation.totalPhp})
                     </button>
                   </form>
 
@@ -1288,7 +1273,7 @@ export function BoothPosManualWorkspace({
                           title={actionBlockReason(chapterAccess, 'booth_manual_or.manage') ?? writeHoldReason ?? undefined}
                           onClick={() => {
                             if (writeHeld) {
-                              setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+                              setError(new Error(writeHoldReason ?? 'Live updates are reconnecting. Please wait before submitting.'));
                               return;
                             }
                             const key = newActionKey();
@@ -1365,7 +1350,7 @@ export function BoothPosManualWorkspace({
                           title={actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? writeHoldReason ?? undefined}
                           onClick={() => {
                             if (writeHeld) {
-                              setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+                              setError(new Error(writeHoldReason ?? 'Live updates are reconnecting. Please wait before submitting.'));
                               return;
                             }
                             const key = newActionKey();
@@ -1398,7 +1383,7 @@ export function BoothPosManualWorkspace({
                                   operationName: 'reconcileBoothManualOrBook',
                                   state: 'committed',
                                 });
-                                setStatusMessage('Unused manual OR tail verified.');
+                                setStatusMessage('Unused paper receipt tail verified.');
                                 return loadBoothWorkspaceData();
                               })
                               .catch((err) => {
@@ -1454,7 +1439,7 @@ export function BoothPosManualWorkspace({
                           title={actionBlockReason(chapterAccess, 'booth_manual_or.reconcile') ?? writeHoldReason ?? undefined}
                           onClick={() => {
                             if (writeHeld) {
-                              setError(new Error(writeHoldReason ?? 'Live WebSocket connection required.'));
+                              setError(new Error(writeHoldReason ?? 'Live updates are reconnecting. Please wait before submitting.'));
                               return;
                             }
                             const key = newActionKey();
@@ -1511,11 +1496,11 @@ export function BoothPosManualWorkspace({
                 <thead>
                   <tr>
                     <th>Receipt Ref</th>
-                    <th>Mode / e-OR</th>
-                    <th>Channel</th>
+                    <th>Receipt Type</th>
+                    <th>Payment</th>
                     <th>Total (PHP)</th>
-                    <th>Original Sold At</th>
-                    <th>Server Entered At</th>
+                    <th>Sold At</th>
+                    <th>Recorded At</th>
                     <th>Print</th>
                   </tr>
                 </thead>
@@ -1524,8 +1509,8 @@ export function BoothPosManualWorkspace({
                     <tr key={s.id}>
                       <td className="s2-mono-pill">{s.receipt_reference}</td>
                       <td>
-                        <span className="s2-badge is-neutral">{s.entry_mode}</span> ·{' '}
-                        {s.electronic_or_issued ? 'e-OR issued' : `Manual #${s.manual_or_number}`}
+                        <span className="s2-badge is-neutral">{s.entry_mode.replaceAll('_', ' ')}</span> ·{' '}
+                        {s.electronic_or_issued ? 'Electronic Receipt' : `Paper #${s.manual_or_number}`}
                       </td>
                       <td>
                         {s.payment.channel}
@@ -1555,7 +1540,7 @@ export function BoothPosManualWorkspace({
           {printHtmlPreview && (
             <div className="s2-panel">
               <div className="p03-card-header-row">
-                <h4 className="s2-panel-title">Receipt Printable HTML Preview</h4>
+                <h4 className="s2-panel-title">Receipt Print Preview</h4>
                 <button
                   type="button"
                   className="btn-batcave-secondary p02-compact-btn"

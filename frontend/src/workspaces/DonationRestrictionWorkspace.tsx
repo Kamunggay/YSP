@@ -37,12 +37,12 @@ import type {
 } from '../api/stage2Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import type { SearchablePickerOption } from '../components/Stage2RecordPicker.tsx';
 import { Stage2AuditPanels } from '../components/Stage2AuditPanels.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 
 interface DonationRestrictionWorkspaceProps {
@@ -163,6 +163,8 @@ export function DonationRestrictionWorkspace({
     }
   }, [chapterId, userId]);
 
+  const [viewTab, setViewTab] = useState<'records' | 'draft'>('records');
+  const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [donations, setDonations] = useState<Donation[]>([]);
   const [selectedDaId, setSelectedDaId] = useState<string>(initialDaId ?? '');
@@ -359,11 +361,19 @@ export function DonationRestrictionWorkspace({
     });
   }, [chapterId, donorName, editingDaId, lines, userId]);
 
+  const filteredDonations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return donations;
+    return donations.filter((d) =>
+      `${d.reference ?? ''} ${d.donor_name} ${d.status}`.toLowerCase().includes(q),
+    );
+  }, [donations, searchQuery]);
+
   const daOptions = useMemo<Array<SearchablePickerOption<Donation>>>(
     () =>
-      donations.map((d) => ({
+      filteredDonations.map((d) => ({
         id: d.da_id,
-        primaryLabel: `${d.reference ?? 'Draft DA'} — ${d.donor_name}`,
+        primaryLabel: `${d.reference ?? 'Draft Donation'} — ${d.donor_name}`,
         secondaryLabel: `PHP ${d.pledged_total_value_php} · ${d.lines.length} line(s)`,
         badge: d.status.replaceAll('_', ' '),
         badgeTone:
@@ -374,7 +384,7 @@ export function DonationRestrictionWorkspace({
               : 'neutral',
         meta: d,
       })),
-    [donations],
+    [filteredDonations],
   );
 
   const selectedDaLineOptions = useMemo<Array<SearchablePickerOption<string>>>(
@@ -502,143 +512,164 @@ export function DonationRestrictionWorkspace({
   }
 
   return (
-    <div className="workspace-stack">
-      <NavFlowHeader
-        headingId="da-heading"
-        title="Donation Acknowledgments & Donor Restrictions (ADR 0004)"
-        subtitle="Record in-kind sponsorships with declared/estimated PHP values, capture signed acknowledgments, and resolve donor restrictions cleanly."
-        onBack={onBackToDashboard}
-      />
+    <main className="p03-workspace-shell">
+      <div className="p03-workspace-inner">
+        <WorkspaceHeaderCard
+          headingId="da-heading"
+          title="In-Kind Donations & Donor Conditions"
+          searchId="da-top-search"
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Filter donations by reference, donor name, or status..."
+          onRefresh={() => void loadList()}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'records', label: `Donations (${filteredDonations.length})` },
+            { id: 'draft', label: editingDaId ? 'Edit Draft' : 'New Donation' },
+          ]}
+          activeTab={viewTab}
+          onSelectTab={setViewTab}
+          tabsAriaLabel="Donation workspace sections"
+          onBack={onBackToDashboard}
+        />
 
-      <div className="callout-banner" role="note">
-        <span className="callout-dot dot-info" aria-hidden="true" />
-        <div>
-          <strong>In-Kind Goods Only:</strong> No cash receipts or Official Receipts are issued in Stage 2. Uninterpreted donor restrictions remain blocked from allocation until signed resolution.
-        </div>
-      </div>
-
-      <OperationBanner
-        error={error}
-        statusMessage={statusMessage}
-        pendingActionKey={pendingActionKey}
-      />
-
-      {/* Selection & Detail */}
-      <section className="surface-card s2-section-card">
-        <div className="s2-panel-header">
+        <div className="callout-banner" role="note">
+          <span className="callout-dot dot-info" aria-hidden="true" />
           <div>
-            <h2 className="s2-panel-title">Donation Acknowledgments (DA)</h2>
-            <p className="s2-panel-sub">
-              Inspect pledged goods, mixed-restriction lines on shared SKUs, and signed acknowledgments.
-            </p>
-          </div>
-          {selectedDa &&
-            (selectedDa.status === 'acknowledged' ||
-              selectedDa.status === 'partially_received') &&
-            canEnterWorkflowTab(chapterAccess, 'receiving_discrepancies', chapterId) === 'allowed' && (
-              <button
-                type="button"
-                className="btn-batcave-primary p02-compact-btn"
-                onClick={() => onNavigateTab('receiving_discrepancies')}
-              >
-                Receive Donation Delivery →
-              </button>
-            )}
-        </div>
-
-        <div className="s2-grid-2">
-          <SearchableRecordPicker
-            id="da-record-picker"
-            label="Select Donation Acknowledgment"
-            valueId={selectedDaId}
-            options={daOptions}
-            onSelect={(opt) => handleSelectDaChange(opt?.id ?? '')}
-            placeholder="Search DA reference or donor..."
-          />
-          <div className="form-group">
-            <label className="form-label">Status Filter</label>
-            <select
-              className="form-control"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="">All statuses</option>
-              <option value="draft">Draft</option>
-              <option value="pending_acknowledgment">Pending Acknowledgment</option>
-              <option value="returned_for_revision">Returned for Revision</option>
-              <option value="acknowledged">Acknowledged</option>
-              <option value="partially_received">Partially Received</option>
-              <option value="received">Received</option>
-              <option value="closed_short">Closed Short</option>
-              <option value="declined">Declined</option>
-              <option value="canceled">Canceled</option>
-            </select>
+            <strong>In-Kind Goods Only:</strong> No cash receipts or Official Receipts are issued here. Items with unreviewed donor conditions remain held from stock allocation until a signed resolution is recorded.
           </div>
         </div>
 
-        {selectedDa && (
-          <div className="s2-detail-panel">
-            <div className="s2-meta-grid">
-              <div>
-                <span className="s2-muted-sm">DA Reference</span>
-                <div>
-                  <strong>{selectedDa.reference ?? 'Draft (Pending Sign-off)'}</strong>
-                </div>
-              </div>
-              <div>
-                <span className="s2-muted-sm">Donor</span>
-                <div>{selectedDa.donor_name}</div>
-              </div>
-              <div>
-                <span className="s2-muted-sm">Status</span>
-                <div>
-                  <span className="s2-badge">{selectedDa.status.replaceAll('_', ' ')}</span>
-                </div>
-              </div>
-              <div>
-                <span className="s2-muted-sm">Pledged Total (In-Kind)</span>
-                <div>PHP {selectedDa.pledged_total_value_php}</div>
-              </div>
-              <div>
-                <span className="s2-muted-sm">Revision</span>
-                <div>
-                  v{selectedDa.version} / m{selectedDa.material_version}
-                </div>
-              </div>
-              <div>
-                <span className="s2-muted-sm">Signed Acknowledgment</span>
-                <div>
-                  {selectedDa.acknowledgment
-                    ? formatManilaTime(selectedDa.acknowledgment.signed_at)
-                    : 'Not yet signed'}
-                </div>
-              </div>
-            </div>
+        <OperationBanner
+          error={error}
+          statusMessage={statusMessage}
+          pendingActionKey={pendingActionKey}
+        />
 
-            {skuBreakdown.length > 0 && (
-              <div className="s2-kpi-strip">
-                {skuBreakdown.map((b) => (
-                  <div key={b.variant} className="s2-kpi-chip">
-                    <strong>{b.variant}</strong>
-                    <span className="s2-badge is-ready">Unrestricted: {b.unrestricted}</span>
-                    <span className="s2-badge is-warning">Bounded: {b.bounded}</span>
-                    <span className="s2-badge is-danger">Uninterpreted: {b.uninterpreted}</span>
+        {viewTab === 'records' && (
+          <>
+            {/* Selection & Detail */}
+            <section className="p03-card surface-card form-stack">
+              <div className="p03-card-header-row">
+                <div>
+                  <h2 className="p03-section-title">In-Kind Donation Records</h2>
+                  <p className="form-card-subtitle">
+                    Review pledged goods, donor usage conditions, and signed acknowledgments.
+                  </p>
+                </div>
+                <div className="p03-chip-wrap">
+                  {selectedDa &&
+                    (selectedDa.status === 'acknowledged' ||
+                      selectedDa.status === 'partially_received') &&
+                    canEnterWorkflowTab(chapterAccess, 'receiving_discrepancies', chapterId) === 'allowed' && (
+                      <button
+                        type="button"
+                        className="btn-batcave-primary p02-compact-btn"
+                        onClick={() => onNavigateTab('receiving_discrepancies')}
+                      >
+                        Receive Donation Delivery →
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              <div className="p03-two-col">
+                <SearchableRecordPicker
+                  id="da-record-picker"
+                  label="Select Donation Record"
+                  valueId={selectedDaId}
+                  options={daOptions}
+                  onSelect={(opt) => handleSelectDaChange(opt?.id ?? '')}
+                  placeholder="Search reference or donor name..."
+                />
+                <div className="form-group">
+                  <label className="form-label">Status Filter</label>
+                  <select
+                    className="form-control"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                  >
+                    <option value="">All statuses</option>
+                    <option value="draft">Draft</option>
+                    <option value="pending_acknowledgment">Pending Acknowledgment</option>
+                    <option value="returned_for_revision">Returned for Revision</option>
+                    <option value="acknowledged">Acknowledged</option>
+                    <option value="partially_received">Partially Received</option>
+                    <option value="received">Received</option>
+                    <option value="closed_short">Closed Short</option>
+                    <option value="declined">Declined</option>
+                    <option value="canceled">Canceled</option>
+                  </select>
+                </div>
+              </div>
+
+              {!selectedDa ? (
+                <p className="p03-muted-copy">
+                  No donation records found yet. Switch to New Donation to record an in-kind pledge.
+                </p>
+              ) : (
+                <div className="s2-detail-panel">
+                  <div className="s2-meta-grid">
+                    <div>
+                      <span className="s2-muted-sm">Reference</span>
+                      <div>
+                        <strong>{selectedDa.reference ?? 'Draft (Pending Sign-off)'}</strong>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Donor</span>
+                      <div>{selectedDa.donor_name}</div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Status</span>
+                      <div>
+                        <span className="s2-badge">{selectedDa.status.replaceAll('_', ' ')}</span>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Pledged Total (In-Kind)</span>
+                      <div>PHP {selectedDa.pledged_total_value_php}</div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Revision</span>
+                      <div>
+                        Rev. {selectedDa.version} (Update #{selectedDa.material_version})
+                      </div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Signed Acknowledgment</span>
+                      <div>
+                        {selectedDa.acknowledgment
+                          ? formatManilaTime(selectedDa.acknowledgment.signed_at)
+                          : 'Not yet signed'}
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
 
-            <div className="s2-table-wrap">
-              <table className="s2-table">
-                <thead>
-                  <tr>
-                    <th>SKU</th>
-                    <th>Pledged / Recv / Open</th>
-                    <th>Valuation (PHP)</th>
-                    <th>ADR 0004 Restriction</th>
-                    <th>Condition / Basis</th>
-                  </tr>
-                </thead>
+                  {skuBreakdown.length > 0 && (
+                    <div className="s2-kpi-strip">
+                      {skuBreakdown.map((b) => (
+                        <div key={b.variant} className="s2-kpi-chip">
+                          <strong>{b.variant}</strong>
+                          <span className="s2-badge is-ready">Unrestricted: {b.unrestricted}</span>
+                          <span className="s2-badge is-warning">Scoped: {b.bounded}</span>
+                          <span className="s2-badge is-danger">Pending Review: {b.uninterpreted}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="s2-table-wrap">
+                    <table className="s2-table">
+                      <thead>
+                        <tr>
+                          <th>Item</th>
+                          <th>Pledged / Received / Open</th>
+                          <th>Valuation (PHP)</th>
+                          <th>Donor Conditions</th>
+                          <th>Condition &amp; Basis</th>
+                        </tr>
+                      </thead>
                 <tbody>
                   {selectedDa.lines.map((l) => (
                     <tr key={l.line_id}>
@@ -707,9 +738,10 @@ export function DonationRestrictionWorkspace({
                           restrictions: l.restrictions,
                         })),
                       );
+                      setViewTab('draft');
                     }}
                   >
-                    Load into Editor
+                    Edit Draft
                   </button>
                   {selectedDa.status === 'draft' && (
                     <button
@@ -725,11 +757,11 @@ export function DonationRestrictionWorkspace({
                               expected_version: selectedDa.version,
                               expected_material_version: selectedDa.material_version,
                             }),
-                          'Submitted Donation Acknowledgment for chapter review.',
+                          'Submitted donation record for chapter review.',
                         )
                       }
                     >
-                      Submit DA
+                      Submit Donation
                     </button>
                   )}
                   {selectedDa.status === 'returned_for_revision' && (
@@ -746,11 +778,11 @@ export function DonationRestrictionWorkspace({
                               expected_version: selectedDa.version,
                               expected_material_version: selectedDa.material_version,
                             }),
-                          'Moved DA back to editable Draft status.',
+                          'Moved donation record back to editable Draft status.',
                         )
                       }
                     >
-                      Revise in Draft
+                      Move to Draft
                     </button>
                   )}
                 </>
@@ -840,11 +872,11 @@ export function DonationRestrictionWorkspace({
                             expected_material_version: selectedDa.material_version,
                             reason: reasonInput.trim(),
                           }),
-                        'Canceled Donation Acknowledgment.',
+                        'Canceled donation record.',
                       )
                     }
                   >
-                    Cancel DA
+                    Cancel Donation
                   </button>
                 )}
             </div>
@@ -895,31 +927,31 @@ export function DonationRestrictionWorkspace({
                             signed_at: nowUtcInstant(),
                             confirm_paper_matches: true,
                           }),
-                        'Signed and acknowledged Donation Acknowledgment.',
+                        'Signed and acknowledged donation record.',
                       )
                     }
                   >
-                    Sign &amp; Acknowledge DA
+                    Sign &amp; Acknowledge
                   </button>
                 </div>
               </div>
             )}
 
-            {/* ADR 0004 Restriction Resolution (acknowledged post-ack states only) */}
+            {/* Donor Condition Resolution (acknowledged post-ack states only) */}
             {(selectedDa.status === 'acknowledged' ||
               selectedDa.status === 'partially_received' ||
               selectedDa.status === 'received' ||
               selectedDa.status === 'closed_short') && (
               <div className="s2-breakdown-box">
-                <h4>ADR 0004 Signed Donor Restriction Resolution</h4>
+                <h4>Signed Donor Condition Resolution</h4>
                 <div className="s2-grid-2">
                   <SearchableRecordPicker
                     id="da-res-line-picker"
-                    label="Target DA Line"
+                    label="Donated Item Line"
                     valueId={resLineId}
                     options={selectedDaLineOptions}
                     onSelect={(opt) => setResLineId(opt?.id ?? '')}
-                    placeholder="Select DA line..."
+                    placeholder="Select donated item line..."
                   />
                   <div className="form-group">
                     <label className="form-label">Resolution Action</label>
@@ -1115,38 +1147,93 @@ export function DonationRestrictionWorkspace({
                             signed_at: nowUtcInstant(),
                             confirm_paper_matches: true,
                           }),
-                        'Recorded signed ADR 0004 restriction resolution.',
+                        'Recorded signed donor condition resolution.',
                       )
                     }
                   >
-                    Commit Restriction Resolution
+                    Save Condition Resolution
                   </button>
                 </div>
               </div>
             )}
           </div>
         )}
-      </section>
+            </section>
 
-      {/* Draft DA Form */}
-      <section className="surface-card s2-section-card">
-        <div className="s2-panel-header">
-          <h3 className="s2-panel-title">
-            {editingDaId ? 'Edit Draft Donation' : 'Create In-Kind Donation Draft'}
-          </h3>
-          <button
-            type="button"
-            className="btn-batcave-secondary p02-compact-btn"
-            onClick={() => {
-              setEditingDaId(null);
-              setDonorName('');
-              setLines([emptyDaLine()]);
-              memoryDraftStore.clearDraft(userId, chapterId, formKey);
-            }}
-          >
-            New Blank Draft
-          </button>
-        </div>
+            {selectedDa && (
+              <Stage2AuditPanels
+                recordId={selectedDa.da_id}
+                title={selectedDa.reference ?? 'Draft Donation Record'}
+                recordVersion={selectedDa.version}
+                history={history.map((h, i) => ({
+                  id: `${h.version}-${i}`,
+                  version: h.version,
+                  materialVersion: h.material_version,
+                  action: h.action,
+                  fromStatus: null,
+                  toStatus: h.status,
+                  actorName: h.actor_id.slice(0, 8),
+                  occurredAt: h.committed_at,
+                  reason: h.reason,
+                }))}
+                related={related.map((r) => ({
+                  kind: r.resource_kind,
+                  id: r.resource_id,
+                  reference: r.resource_id.slice(0, 12),
+                  state: 'linked',
+                  lineRef: r.da_line_id,
+                }))}
+                onRefreshAudit={() => loadDetail(selectedDa.da_id)}
+                onLoadVersion={(v) => readDonationVersion(chapterId, selectedDa.da_id, v)}
+                onLoadPrintHtml={() => printDonation(chapterId, selectedDa.da_id)}
+                onOpenRelated={(kind) => {
+                  if (
+                    (kind === 'receiving_report' || kind === 'receiving_discrepancy') &&
+                    canEnterWorkflowTab(chapterAccess, 'receiving_discrepancies', chapterId) === 'allowed'
+                  ) {
+                    onNavigateTab('receiving_discrepancies');
+                  } else if (
+                    kind === 'stock_lot' &&
+                    canEnterWorkflowTab(chapterAccess, 'stock', chapterId) === 'allowed'
+                  ) {
+                    onNavigateTab('stock');
+                  }
+                }}
+                recoveryOperations={[
+                  { value: 'createDonation', label: 'Create Donation Draft' },
+                  { value: 'acknowledgeDonation', label: 'Sign & Acknowledge Donation' },
+                  { value: 'resolveDonationRestriction', label: 'Resolve Donor Conditions' },
+                ]}
+                onLookupByActionKey={(op, key) =>
+                  findDonationOperation(chapterId, op as DonationMutationName, key)
+                }
+                onLookupByOperationId={(opId) => readDonationOperation(chapterId, opId)}
+                recentOperationHint={lastOpHint}
+              />
+            )}
+          </>
+        )}
+
+        {/* Tab 2: Draft Donation Form */}
+        {viewTab === 'draft' && (
+          <section className="p03-card surface-card form-stack">
+            <div className="p03-card-header-row">
+              <h3 className="p03-section-title">
+                {editingDaId ? 'Edit Draft Donation' : 'Create In-Kind Donation Draft'}
+              </h3>
+              <button
+                type="button"
+                className="btn-batcave-secondary p02-compact-btn"
+                onClick={() => {
+                  setEditingDaId(null);
+                  setDonorName('');
+                  setLines([emptyDaLine()]);
+                  memoryDraftStore.clearDraft(userId, chapterId, formKey);
+                }}
+              >
+                New Blank Draft
+              </button>
+            </div>
 
         <form onSubmit={(e) => void handleSaveDraft(e)} className="s2-form-stack">
           <div className="form-group">
@@ -1262,7 +1349,7 @@ export function DonationRestrictionWorkspace({
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">ADR 0004 Restriction State</label>
+                  <label className="form-label">Donor Usage Condition</label>
                   <select
                     className="form-control"
                     value={line.restrictions.state}
@@ -1282,10 +1369,10 @@ export function DonationRestrictionWorkspace({
                       )
                     }
                   >
-                    <option value="unrestricted">Unrestricted</option>
-                    <option value="bounded">Bounded Restriction</option>
+                    <option value="unrestricted">Unrestricted (General Use)</option>
+                    <option value="bounded">Scoped to Specific Use / Event</option>
                     <option value="uninterpreted">
-                      Uninterpreted (Blocks Allocation Until Signed Resolution)
+                      Needs Review (Hold Stock Until Signed Resolution)
                     </option>
                   </select>
                 </div>
@@ -1439,71 +1526,21 @@ export function DonationRestrictionWorkspace({
               className="btn-batcave-secondary p02-compact-btn"
               onClick={() => setLines((prev) => [...prev, emptyDaLine()])}
             >
-              + Add Donation Line
+              + Add Donated Item
             </button>
             <button
               type="submit"
-              className="btn-batcave-primary"
+              className="btn-batcave-primary p02-compact-btn"
               disabled={!canDraft || busy}
               title={actionBlockReason(chapterAccess, 'da.draft') ?? undefined}
             >
-              {editingDaId ? 'Replace Draft DA' : 'Create Draft DA'}
+              {editingDaId ? 'Update Draft Donation' : 'Save Draft Donation'}
             </button>
           </div>
         </form>
       </section>
-
-      {selectedDa && (
-        <Stage2AuditPanels
-          recordId={selectedDa.da_id}
-          title={selectedDa.reference ?? 'Draft Donation Acknowledgment'}
-          recordVersion={selectedDa.version}
-          history={history.map((h, i) => ({
-            id: `${h.version}-${i}`,
-            version: h.version,
-            materialVersion: h.material_version,
-            action: h.action,
-            fromStatus: null,
-            toStatus: h.status,
-            actorName: h.actor_id.slice(0, 8),
-            occurredAt: h.committed_at,
-            reason: h.reason,
-          }))}
-          related={related.map((r) => ({
-            kind: r.resource_kind,
-            id: r.resource_id,
-            reference: r.resource_id.slice(0, 12),
-            state: 'linked',
-            lineRef: r.da_line_id,
-          }))}
-          onRefreshAudit={() => loadDetail(selectedDa.da_id)}
-          onLoadVersion={(v) => readDonationVersion(chapterId, selectedDa.da_id, v)}
-          onLoadPrintHtml={() => printDonation(chapterId, selectedDa.da_id)}
-          onOpenRelated={(kind) => {
-            if (
-              (kind === 'receiving_report' || kind === 'receiving_discrepancy') &&
-              canEnterWorkflowTab(chapterAccess, 'receiving_discrepancies', chapterId) === 'allowed'
-            ) {
-              onNavigateTab('receiving_discrepancies');
-            } else if (
-              kind === 'stock_lot' &&
-              canEnterWorkflowTab(chapterAccess, 'stock', chapterId) === 'allowed'
-            ) {
-              onNavigateTab('stock');
-            }
-          }}
-          recoveryOperations={[
-            { value: 'createDonation', label: 'Create DA Draft' },
-            { value: 'acknowledgeDonation', label: 'Acknowledge Signed DA' },
-            { value: 'resolveDonationRestriction', label: 'Resolve ADR 0004 Restriction' },
-          ]}
-          onLookupByActionKey={(op, key) =>
-            findDonationOperation(chapterId, op as DonationMutationName, key)
-          }
-          onLookupByOperationId={(opId) => readDonationOperation(chapterId, opId)}
-          recentOperationHint={lastOpHint}
-        />
-      )}
-    </div>
+        )}
+      </div>
+    </main>
   );
 }

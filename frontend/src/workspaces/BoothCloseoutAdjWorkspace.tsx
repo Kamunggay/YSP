@@ -127,8 +127,8 @@ import type {
 } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot, ChapterContext, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import { CustomerDrSignaturePad } from '../components/Stage3SharedComponents.tsx';
@@ -244,6 +244,7 @@ export function BoothCloseoutAdjWorkspace({
 
   const candidates = useStage2Candidates(chapterId, refreshSignal, chapterAccess);
   const [section, setSection] = useState<'closeout' | 'adj' | 'finance' | 'supplier'>(initialSection);
+  const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState<Stage4ConflictPayload<unknown> | null>(null);
@@ -685,7 +686,7 @@ export function BoothCloseoutAdjWorkspace({
         return '—';
       }
       const found = adjs.find((a) => a.id === adjId);
-      return found ? `${found.reference_number ?? 'ADJ Draft'} (${found.adj_kind})` : 'Linked ADJ';
+      return found ? `${found.reference_number ?? 'Draft Adjustment'} (${found.adj_kind})` : 'Linked Adjustment';
     },
     [adjs],
   );
@@ -736,7 +737,7 @@ export function BoothCloseoutAdjWorkspace({
         return '—';
       }
       const found = repfs.find((r) => r.id === repfId);
-      return found ? `${found.repf_reference ?? 'Draft RepF'} (${found.urgency})` : 'Linked RepF';
+      return found ? `${found.repf_reference ?? 'Draft Purchase Request'} (${found.urgency})` : 'Linked Purchase Request';
     },
     [repfs],
   );
@@ -947,7 +948,7 @@ export function BoothCloseoutAdjWorkspace({
       setError(
         new Error(
           writeHoldReason ??
-            'Live updates disconnected: consequential Stage 4 submissions are held until Reverb reconnects and resyncs.',
+            'Live updates are reconnecting. Please wait until data resyncs before submitting.',
         ),
       );
       return;
@@ -1046,26 +1047,67 @@ export function BoothCloseoutAdjWorkspace({
     ? pickEffectiveApprovalSlot(activeAdj.approval_route, approvalSlot)
     : approvalSlot;
 
+  const filteredAdjs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return adjs;
+    return adjs.filter((a) =>
+      `${a.reference_number ?? ''} ${a.adj_kind} ${a.status} ${a.reason} ${a.prepared_by.display_name}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [adjs, searchQuery]);
+
+  const filteredResolutions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return resolutions;
+    return resolutions.filter((r) =>
+      `${r.resolution_mode} ${r.status} ${r.amount_php} ${r.reason ?? ''}`.toLowerCase().includes(q),
+    );
+  }, [resolutions, searchQuery]);
+
+  const filteredFollowups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return followups;
+    return followups.filter((f) =>
+      `${f.kind} ${f.status} ${f.reason}`.toLowerCase().includes(q),
+    );
+  }, [followups, searchQuery]);
+
   return (
     <main className="p03-workspace-shell" data-testid="booth-closeout-adj-workspace">
       <div className="p03-workspace-inner">
-        <div className="p03-header-nav-row">
-          <NavFlowHeader
-            headingId="booth-closeout-adj-heading"
-            title="Booth Close-out, ADJ, Financial Resolutions & Supplier Follow-ups"
-            subtitle="S-17 / S-18 / S-19 — Independent closing counts, usable booth returns, float & cash/GCash reconciliation, Track 1 & 2 ADJs with GOV-06 fallback, separate refund approval vs execution, and supplier commitments."
-            onBack={onBackToDashboard}
-          />
-          {onNavigateTab && canEnterWorkflowTab(chapterAccess, 'stage4_alerts_reports', chapterId) === 'allowed' && (
-            <button
-              type="button"
-              className="btn-batcave-secondary p02-compact-btn p03-shrink-btn"
-              onClick={() => onNavigateTab('stage4_alerts_reports')}
-            >
-              Open Stage 4 Alerts &amp; Reports →
-            </button>
-          )}
-        </div>
+        <WorkspaceHeaderCard
+          headingId="booth-closeout-adj-heading"
+          title="Booth Closeout, Adjustments & Refunds"
+          searchId="booth-closeout-top-search"
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Filter adjustments, refunds, or supplier follow-ups..."
+          onRefresh={() => void loadWorkspaceData()}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'closeout', label: 'Closeout' },
+            { id: 'adj', label: `Adjustments (${filteredAdjs.length})` },
+            { id: 'finance', label: `Refunds (${filteredResolutions.length})` },
+            { id: 'supplier', label: `Suppliers (${filteredFollowups.length})` },
+          ]}
+          activeTab={section}
+          onSelectTab={setSection}
+          tabsAriaLabel="Booth closeout and adjustment views"
+          extraControls={
+            onNavigateTab &&
+            canEnterWorkflowTab(chapterAccess, 'stage4_alerts_reports', chapterId) === 'allowed' ? (
+              <button
+                type="button"
+                className="btn-batcave-secondary p02-compact-btn p03-shrink-btn"
+                onClick={() => onNavigateTab('stage4_alerts_reports')}
+              >
+                Alerts &amp; Reports →
+              </button>
+            ) : undefined
+          }
+          onBack={onBackToDashboard}
+        />
 
         <OperationBanner
           error={error}
@@ -1084,27 +1126,7 @@ export function BoothCloseoutAdjWorkspace({
           }}
         />
 
-        <div className="p03-filter-pill-bar" role="tablist" aria-label="Stage 4 closeout and ADJ sections">
-          {[
-            { id: 'closeout', label: 'S-17 Booth Close-out' },
-            { id: 'adj', label: `S-18 ADJ & Variances (${adjs.length})` },
-            { id: 'finance', label: `S-19 Financial Resolutions (${resolutions.length})` },
-            { id: 'supplier', label: `Supplier Follow-ups (${followups.length})` },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={section === t.id}
-              className={`p03-filter-pill ${section === t.id ? 'is-active' : ''}`}
-              onClick={() => setSection(t.id as typeof section)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {/* S-17 BOOTH CLOSEOUT */}
+        {/* Booth Closeout */}
         {section === 'closeout' && (
           <section className="p03-card surface-card form-stack">
             <SearchableRecordPicker
@@ -1259,7 +1281,7 @@ export function BoothCloseoutAdjWorkspace({
                               },
                               key,
                             ),
-                          'Independent closing count recorded. Any damaged/unexplained quantities routed to ADJ drafts.',
+                          'Independent closing count recorded. Any damaged or unexplained items were queued for adjustment review.',
                           (cnt) => {
                             setSelectedCountId(cnt.id);
                             setReturnLineAllocations(
@@ -1291,7 +1313,7 @@ export function BoothCloseoutAdjWorkspace({
                               <th>Damaged</th>
                               <th>Unexplained</th>
                               <th>Condition</th>
-                              <th>Linked ADJs</th>
+                              <th>Linked Adjustments</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1317,7 +1339,7 @@ export function BoothCloseoutAdjWorkspace({
                                             setSection('adj');
                                           }}
                                         >
-                                          Damage ADJ →
+                                          Damage Adjustment →
                                         </button>
                                       ) : null}
                                       {line.variance_adj_id ? (
@@ -1329,7 +1351,7 @@ export function BoothCloseoutAdjWorkspace({
                                             setSection('adj');
                                           }}
                                         >
-                                          Variance ADJ →
+                                          Variance Adjustment →
                                         </button>
                                       ) : null}
                                       {!line.damage_adj_id && !line.variance_adj_id && (
@@ -1524,12 +1546,12 @@ export function BoothCloseoutAdjWorkspace({
                               }
                               void executeStage4Op(
                                 (key) => prepareBoothReturn(chapterId, selectedBooth.id, prep.payload, key),
-                                'Usable booth return IS_AR prepared.',
+                                'Usable booth return form prepared.',
                                 (ret) => setSelectedReturnId(ret.id),
                               );
                             }}
                           >
-                            Prepare Usable Return (IS_AR)
+                            Prepare Usable Stock Return
                           </button>
                         );
                       })()}
@@ -1549,7 +1571,7 @@ export function BoothCloseoutAdjWorkspace({
                               )
                             }
                           >
-                            Print Return IS/AR
+                            Print Return Form
                           </button>
                         </div>
                         {selectedReturn.status === 'prepared' && (
@@ -1560,7 +1582,7 @@ export function BoothCloseoutAdjWorkspace({
                                 className={`p03-filter-pill ${returnAckMode === 'canvas_signature' ? 'is-active' : ''}`}
                                 onClick={() => setReturnAckMode('canvas_signature')}
                               >
-                                Canvas Signature
+                                On-Device Signature
                               </button>
                               <button
                                 type="button"
@@ -1822,7 +1844,7 @@ export function BoothCloseoutAdjWorkspace({
                           onClick={() =>
                             void executeStage4Op(
                               (key) => closeBooth(chapterId, selectedBooth.id, selectedBooth.version, key),
-                              'Booth event closed cleanly! All custody, ADJ, and financial gates passed.',
+                              'Booth event closed! All stock, adjustment, and cash checks passed.',
                               () => setClosureBlockers([]),
                             )
                           }
@@ -1844,38 +1866,38 @@ export function BoothCloseoutAdjWorkspace({
           </section>
         )}
 
-        {/* S-18 UNIFIED ADJ REGISTER */}
+        {/* Adjustments & Claims */}
         {section === 'adj' && (
           <section className="p03-card surface-card form-stack">
             <div className="p02-members-grid">
               <div className="s2-panel form-stack">
                 <div className="p03-card-header-row">
-                  <h3 className="s2-panel-title">ADJ Register ({adjs.length})</h3>
+                  <h2 className="p03-section-title">Adjustments &amp; Claims ({filteredAdjs.length})</h2>
                   <select
                     className="form-control"
                     value={adjStatusFilter}
                     onChange={(e) => setAdjStatusFilter((e.target.value || '') as AdjStatus | '')}
                   >
                     <option value="">All statuses</option>
-                    <option value="draft">draft</option>
-                    <option value="pending_inspection">pending_inspection</option>
-                    <option value="pending_recount">pending_recount</option>
-                    <option value="pending_approval">pending_approval</option>
-                    <option value="pending_second_approval">pending_second_approval</option>
-                    <option value="approved">approved</option>
-                    <option value="posted_pending_followup">posted_pending_followup</option>
-                    <option value="resolved">resolved</option>
+                    <option value="draft">Draft</option>
+                    <option value="pending_inspection">Pending Inspection</option>
+                    <option value="pending_recount">Pending Recount</option>
+                    <option value="pending_approval">Pending Approval</option>
+                    <option value="pending_second_approval">Pending Second Approval</option>
+                    <option value="approved">Approved</option>
+                    <option value="posted_pending_followup">Posted — Follow-up Open</option>
+                    <option value="resolved">Resolved</option>
                   </select>
                 </div>
 
-                {adjs.map((a) => (
+                {filteredAdjs.map((a) => (
                   <article
                     key={a.id}
                     className={`p03-history-card ${activeAdj?.id === a.id ? 'is-search-match' : ''}`}
                   >
                     <div className="p03-history-head">
                       <div className="p03-history-title-group">
-                        <strong>{a.reference_number ?? 'ADJ Draft'}</strong>
+                        <strong>{a.reference_number ?? 'Draft Adjustment'}</strong>
                         <span className="s2-badge is-neutral">{a.adj_kind}</span>
                         <span className="s2-badge is-warning">{a.status}</span>
                       </div>
@@ -1895,7 +1917,7 @@ export function BoothCloseoutAdjWorkspace({
                     </div>
                     <div className="p03-history-meta">
                       <span>Prepared by {a.prepared_by.display_name}</span>
-                      <span>v{a.version} · mat v{a.material_version}</span>
+                      <span>Rev. {a.version}</span>
                     </div>
                   </article>
                 ))}
@@ -1903,7 +1925,7 @@ export function BoothCloseoutAdjWorkspace({
                 <hr />
                 <div className="p03-card-header-row">
                   <h4 className="s2-panel-title">
-                    {editingAdjId ? 'Edit ADJ Draft Revision' : 'Create Source-Linked ADJ Draft'}
+                    {editingAdjId ? 'Edit Adjustment Draft' : 'Create New Adjustment Draft'}
                   </h4>
                   {editingAdjId && (
                     <button
@@ -1919,20 +1941,20 @@ export function BoothCloseoutAdjWorkspace({
                   )}
                 </div>
                 <label className="form-group">
-                  <span className="form-label">ADJ Kind</span>
+                  <span className="form-label">Adjustment Type</span>
                   <select
                     className="form-control"
                     value={adjKind}
                     disabled={Boolean(editingAdjId)}
                     onChange={(e) => setAdjKind(e.target.value as AdjKind)}
                   >
-                    <option value="claim_even_exchange">Claim — Even Exchange</option>
-                    <option value="claim_defective_replacement">Claim — Defective Replacement</option>
-                    <option value="claim_unequal_exchange">Claim — Unequal Exchange</option>
-                    <option value="claim_return_refund">Claim — Return &amp; Refund</option>
+                    <option value="claim_even_exchange">Customer Claim — Even Exchange</option>
+                    <option value="claim_defective_replacement">Customer Claim — Defective Replacement</option>
+                    <option value="claim_unequal_exchange">Customer Claim — Unequal Exchange</option>
+                    <option value="claim_return_refund">Customer Claim — Return &amp; Refund</option>
                     <option value="booth_count_variance">Booth Count Variance</option>
-                    <option value="booth_damage">Booth Damage</option>
-                    <option value="stockroom_count_variance">Stockroom Count Variance / Later Found IPC</option>
+                    <option value="booth_damage">Booth Stock Damage</option>
+                    <option value="stockroom_count_variance">Stockroom Count Variance / Later-Found Stock</option>
                   </select>
                 </label>
 
@@ -1940,7 +1962,7 @@ export function BoothCloseoutAdjWorkspace({
                   <>
                     <SearchableRecordPicker
                       id="adj-claim-source"
-                      label="Genuine Sale / Customer DR Source"
+                      label="Original Sale or Delivery Receipt"
                       options={claimSources.map((cs) => {
                         const key =
                           cs.source_track === 'track1'
@@ -1950,10 +1972,10 @@ export function BoothCloseoutAdjWorkspace({
                           id: key,
                           primaryLabel:
                             cs.source_track === 'track1'
-                              ? `Track 1 ${cs.receipt_reference} / ${cs.customer_dr_reference}`
-                              : `Track 2 Booth OR ${cs.receipt_reference}`,
+                              ? `Customer Sale ${cs.receipt_reference} / ${cs.customer_dr_reference}`
+                              : `Booth Receipt ${cs.receipt_reference}`,
                           secondaryLabel: `${cs.buyer_label ?? 'Walk-in'} · deadline ${formatManilaTime(cs.claim_deadline_at)}`,
-                          badge: cs.source_track,
+                          badge: cs.source_track === 'track1' ? 'Customer Sale' : 'Booth Sale',
                           badgeTone: 'ready' as const,
                           searchText: `${cs.receipt_reference} ${cs.customer_dr_reference ?? ''} ${cs.buyer_label ?? ''}`,
                           meta: cs,
@@ -1965,8 +1987,8 @@ export function BoothCloseoutAdjWorkspace({
                         setClaimLineDrafts(deriveInitialClaimLineDrafts(opt?.meta ?? null));
                         setClaimEvidence(null);
                       }}
-                      emptyMessage="No eligible Track 1 DR+OR or Track 2 booth OR claim sources available."
-                      placeholder="Select verified Track 1 DR+OR or Track 2 booth OR"
+                      emptyMessage="No eligible customer sales or booth receipts available for claims."
+                      placeholder="Select verified customer sale or booth receipt..."
                     />
                     {selectedClaimSource && (
                       <>
@@ -2113,12 +2135,12 @@ export function BoothCloseoutAdjWorkspace({
                           }}
                         >
                           <option value="routine_count">Routine Stockroom Count</option>
-                          <option value="later_found_after_opening_ipc">Later Found After Opening IPC</option>
+                          <option value="later_found_after_opening_ipc">Later Found After Opening Count</option>
                         </select>
                       </label>
                       <SearchableRecordPicker
                         id="adj-stockroom-count-record"
-                        label="Stockroom Count / IPC Record"
+                        label="Stockroom Count Record"
                         options={(() => {
                             const opts: Array<{
                               id: string;
@@ -2138,11 +2160,11 @@ export function BoothCloseoutAdjWorkspace({
                             seen.add(ipc.id);
                             opts.push({
                               id: ipc.id,
-                              primaryLabel: ipc.reference ?? `Opening IPC · rev ${ipc.revision ?? 1}`,
-                              secondaryLabel: `IPC (${ipc.state ?? ipc.status ?? 'posted'})`,
-                              badge: 'IPC',
+                              primaryLabel: ipc.reference ?? `Opening Count · Rev. ${ipc.revision ?? 1}`,
+                              secondaryLabel: `Opening Count (${ipc.state ?? ipc.status ?? 'posted'})`,
+                              badge: 'Opening Count',
                               badgeTone: 'ready',
-                              searchText: `${ipc.reference ?? ''} ipc ${ipc.state ?? ''}`,
+                              searchText: `${ipc.reference ?? ''} opening count ${ipc.state ?? ''}`,
                               meta: { kind: 'ipc', ipc },
                             });
                           }
@@ -2151,11 +2173,11 @@ export function BoothCloseoutAdjWorkspace({
                             seen.add(rm.id);
                             opts.push({
                               id: rm.id,
-                              primaryLabel: rm.reference ?? `Opening RM · rev ${rm.revision ?? 1}`,
-                              secondaryLabel: `Opening RM (${rm.state ?? rm.status ?? 'posted'})`,
-                              badge: 'Opening RM',
+                              primaryLabel: rm.reference ?? `Opening Receipt · Rev. ${rm.revision ?? 1}`,
+                              secondaryLabel: `Opening Receipt (${rm.state ?? rm.status ?? 'posted'})`,
+                              badge: 'Opening Receipt',
                               badgeTone: 'neutral',
-                              searchText: `${rm.reference ?? ''} opening rm`,
+                              searchText: `${rm.reference ?? ''} opening receipt`,
                               meta: { kind: 'rm' },
                             });
                           }
@@ -2207,27 +2229,27 @@ export function BoothCloseoutAdjWorkspace({
                             ]);
                           }
                         }}
-                        emptyMessage="No IPCs, opening RMs, or physical count records loaded."
-                        placeholder="Search stockroom count / IPC record..."
+                        emptyMessage="No opening counts, receipts, or physical count records loaded."
+                        placeholder="Search stockroom count record..."
                       />
                     </div>
                     {varianceCountKind === 'later_found_after_opening_ipc' && (
                       <SearchableRecordPicker
                         id="adj-stockroom-opening-ipc"
-                        label="Opening IPC Reference"
+                        label="Opening Inventory Count Reference"
                         options={ipcs.map((ipc) => ({
                           id: ipc.id,
-                          primaryLabel: ipc.reference ?? `Opening IPC · rev ${ipc.revision ?? 1}`,
+                          primaryLabel: ipc.reference ?? `Opening Count · Rev. ${ipc.revision ?? 1}`,
                           secondaryLabel: `${ipc.state ?? ipc.status ?? 'posted'}`,
-                          badge: 'IPC',
+                          badge: 'Opening Count',
                           badgeTone: 'ready' as const,
                           searchText: `${ipc.reference ?? ''} ${ipc.state ?? ''}`,
                           meta: ipc,
                         }))}
                         valueId={varianceOpeningIpcId}
                         onSelect={(opt) => setVarianceOpeningIpcId(opt?.id ?? '')}
-                        emptyMessage="No opening IPC records available."
-                        placeholder="Select opening IPC..."
+                        emptyMessage="No opening inventory counts available."
+                        placeholder="Select opening inventory count..."
                       />
                     )}
                   </div>
@@ -2340,7 +2362,7 @@ export function BoothCloseoutAdjWorkspace({
                 )}
 
                 <label className="form-group">
-                  <span className="form-label">ADJ Reason</span>
+                  <span className="form-label">Adjustment Reason</span>
                   <input
                     type="text"
                     className="form-control"
@@ -2440,7 +2462,7 @@ export function BoothCloseoutAdjWorkspace({
                                 { ...draftPayload, expected_version: editingAdjVersion },
                                 key,
                               ),
-                            'ADJ draft updated.',
+                            'Adjustment draft updated.',
                             (updated) => {
                               setSelectedAdjId(updated.id);
                               setEditingAdjId(null);
@@ -2450,34 +2472,34 @@ export function BoothCloseoutAdjWorkspace({
                         } else {
                           void executeStage4Op(
                             (key) => createAdj(chapterId, draftPayload, key),
-                            'Source-linked ADJ draft created.',
+                            'Adjustment draft created.',
                             (created) => setSelectedAdjId(created.id),
                           );
                         }
                       }}
                     >
-                      {editingAdjId ? 'Save ADJ Draft Revision' : 'Create ADJ Draft'}
+                      {editingAdjId ? 'Save Draft Changes' : 'Create Adjustment Draft'}
                     </button>
                   );
                 })()}
               </div>
 
-              {/* ADJ Detail + GOV-06 */}
+              {/* Adjustment Detail & Approvals */}
               <div className="s2-panel form-stack">
                 {!activeAdj ? (
-                  <p className="p03-muted-copy">Select an ADJ slip on the left to inspect, approve, post, or handle follow-ups.</p>
+                  <p className="p03-muted-copy">Select an adjustment on the left to inspect, approve, post, or handle follow-ups.</p>
                 ) : (
                   <>
                     <div className="p03-card-header-row">
                       <div>
                         <h3 className="s2-panel-title">
-                          {activeAdj.reference_number ?? 'ADJ Draft'} · {activeAdj.status}
+                          {activeAdj.reference_number ?? 'Draft Adjustment'} · {activeAdj.status}
                         </h3>
                         <p className="s2-panel-sub">
-                          Follow-ups pending: replacement={String(activeAdj.followups.replacement_pending)},
-                          quarantine={String(activeAdj.followups.quarantine_pending)},
-                          financial={String(activeAdj.followups.financial_pending)},
-                          supplier={String(activeAdj.followups.supplier_pending)}
+                          Pending follow-ups: Replacement {activeAdj.followups.replacement_pending ? 'Yes' : 'No'} ·
+                          Quarantine {activeAdj.followups.quarantine_pending ? 'Yes' : 'No'} ·
+                          Refund/Credit {activeAdj.followups.financial_pending ? 'Yes' : 'No'} ·
+                          Supplier {activeAdj.followups.supplier_pending ? 'Yes' : 'No'}
                         </p>
                       </div>
                       <button
@@ -2485,7 +2507,7 @@ export function BoothCloseoutAdjWorkspace({
                         className="btn-batcave-secondary p02-compact-btn"
                         onClick={() => void handlePrint(() => printAdj(chapterId, activeAdj.id))}
                       >
-                        Print ADJ
+                        Print Slip
                       </button>
                     </div>
 
@@ -2540,7 +2562,7 @@ export function BoothCloseoutAdjWorkspace({
                         onClick={() =>
                           void executeStage4Op(
                             (key) => submitAdj(chapterId, activeAdj.id, activeAdj.version, key),
-                            'ADJ submitted for inspection/recount & GOV-06 routing.',
+                            'Adjustment submitted for inspection/recount and independent approval.',
                           )
                         }
                       >
@@ -2554,18 +2576,18 @@ export function BoothCloseoutAdjWorkspace({
                         onClick={() =>
                           void executeStage4Op(
                             (key) => postAdj(chapterId, activeAdj.id, activeAdj.version, key),
-                            'Approved ADJ stock/variance effect posted once.',
+                            'Approved adjustment posted to inventory.',
                           )
                         }
                       >
-                        Post Approved ADJ
+                        Post Approved Adjustment
                       </button>
                     </div>
 
                     {/* Claim Inspection vs Variance Recount */}
                     {isClaimAdj(activeAdj) ? (
                       <div className="s2-panel form-stack">
-                        <h4 className="s2-panel-title">Claim Inspection (resalable + unsalable + defective == claimed)</h4>
+                        <h4 className="s2-panel-title">Claim Inspection (must add up to claimed quantity)</h4>
                         {activeAdj.lines.map((line, idx) => {
                           const d = inspDrafts[line.source_line_id] ?? {
                             source_line_id: line.source_line_id,
@@ -2633,7 +2655,7 @@ export function BoothCloseoutAdjWorkspace({
                           chapterId={chapterId}
                           purpose="adj_inspection_evidence"
                           recordId={activeAdj.id}
-                          recordLabel={`Inspection — ${activeAdj.reference_number ?? 'ADJ Draft'}`}
+                          recordLabel={`Inspection — ${activeAdj.reference_number ?? 'Draft Adjustment'}`}
                           selectedBinding={inspEvidence}
                           onSelectBinding={setInspEvidence}
                           reloadToken={evidenceSignal}
@@ -2707,7 +2729,7 @@ export function BoothCloseoutAdjWorkspace({
                           chapterId={chapterId}
                           purpose="adj_variance_count_sheet"
                           recordId={activeAdj.id}
-                          recordLabel={`Recount — ${activeAdj.reference_number ?? 'ADJ Draft'}`}
+                          recordLabel={`Recount — ${activeAdj.reference_number ?? 'Draft Adjustment'}`}
                           selectedBinding={recountEvidence}
                           onSelectBinding={setRecountEvidence}
                           reloadToken={evidenceSignal}
@@ -2820,7 +2842,7 @@ export function BoothCloseoutAdjWorkspace({
                             void executeStage4Op(
                               (key) =>
                                 returnAdjForRevision(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
-                              'ADJ returned for revision.',
+                              'Adjustment returned for revision.',
                             )
                           }
                         >
@@ -2834,7 +2856,7 @@ export function BoothCloseoutAdjWorkspace({
                           onClick={() =>
                             void executeStage4Op(
                               (key) => rejectAdj(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
-                              'ADJ rejected (ledger unchanged).',
+                              'Adjustment rejected (inventory unchanged).',
                             )
                           }
                         >
@@ -2848,7 +2870,7 @@ export function BoothCloseoutAdjWorkspace({
                           onClick={() =>
                             void executeStage4Op(
                               (key) => reviseAdj(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
-                              'ADJ reopened for revision.',
+                              'Adjustment reopened for revision.',
                             )
                           }
                         >
@@ -2862,7 +2884,7 @@ export function BoothCloseoutAdjWorkspace({
                           onClick={() =>
                             void executeStage4Op(
                               (key) => cancelAdj(chapterId, activeAdj.id, activeAdj.version, approvalReason.trim(), key),
-                              'ADJ canceled.',
+                              'Adjustment canceled.',
                             )
                           }
                         >
@@ -3033,7 +3055,7 @@ export function BoothCloseoutAdjWorkspace({
                                     className={`p03-filter-pill ${replAckMode === 'canvas_signature' ? 'is-active' : ''}`}
                                     onClick={() => setReplAckMode('canvas_signature')}
                                   >
-                                    Canvas Pad
+                                    On-Device Signature
                                   </button>
                                   <button
                                     type="button"
@@ -3047,7 +3069,7 @@ export function BoothCloseoutAdjWorkspace({
                                   <CustomerDrSignaturePad
                                     chapterId={chapterId}
                                     releaseId={activeAdj.replacement_handover.id}
-                                    recordLabel={`ADJ Replacement ${activeAdj.reference_number ?? 'Draft'}`}
+                                    recordLabel={`Replacement ${activeAdj.reference_number ?? 'Draft'}`}
                                     purpose="adj_replacement_acknowledgment"
                                     onUploaded={(r) => setReplAckBinding(r.binding)}
                                   />
@@ -3056,7 +3078,7 @@ export function BoothCloseoutAdjWorkspace({
                                     chapterId={chapterId}
                                     purpose="adj_replacement_acknowledgment"
                                     recordId={activeAdj.replacement_handover.id}
-                                    recordLabel="ADJ Replacement"
+                                    recordLabel="Replacement Handover"
                                     selectedBinding={replAckBinding}
                                     onSelectBinding={setReplAckBinding}
                                     reloadToken={evidenceSignal}
@@ -3174,9 +3196,9 @@ export function BoothCloseoutAdjWorkspace({
                               value={quarantineDisp}
                               onChange={(e) => setQuarantineDisp(e.target.value as QuarantineDispositionKind)}
                             >
-                              <option value="cleared_to_usable">cleared_to_usable</option>
-                              <option value="returned_to_supplier">returned_to_supplier</option>
-                              <option value="disposed">disposed</option>
+                              <option value="cleared_to_usable">Cleared as Usable</option>
+                              <option value="returned_to_supplier">Returned to Supplier</option>
+                              <option value="disposed">Disposed / Written Off</option>
                             </select>
                           </label>
                         </div>
@@ -3194,7 +3216,7 @@ export function BoothCloseoutAdjWorkspace({
                           chapterId={chapterId}
                           purpose="adj_quarantine_disposition"
                           recordId={activeAdj.id}
-                          recordLabel={`Quarantine Disposition — ${activeAdj.reference_number ?? 'ADJ Draft'}`}
+                          recordLabel={`Quarantine Disposition — ${activeAdj.reference_number ?? 'Draft Adjustment'}`}
                           selectedBinding={quarantineEvidence}
                           onSelectBinding={setQuarantineEvidence}
                           reloadToken={evidenceSignal}
@@ -3251,7 +3273,7 @@ export function BoothCloseoutAdjWorkspace({
                     </details>
 
                     <details className="s2-panel">
-                      <summary className="s2-panel-title">ADJ History ({adjHistory.length}) &amp; Related Records ({adjRelated.length})</summary>
+                      <summary className="s2-panel-title">Adjustment History ({adjHistory.length}) &amp; Related Records ({adjRelated.length})</summary>
                       <div className="form-stack">
                         {adjHistory.length === 0 ? (
                           <p className="p03-muted-copy">No audit transitions recorded yet.</p>
@@ -3337,12 +3359,12 @@ export function BoothCloseoutAdjWorkspace({
           </section>
         )}
 
-        {/* S-19 FINANCIAL RESOLUTIONS */}
+        {/* Refunds & Credits */}
         {section === 'finance' && (
           <section className="p03-card surface-card form-stack">
             <div className="p02-members-grid">
               <div className="s2-panel form-stack">
-                <h3 className="s2-panel-title">Open Financial Obligations ({obligations.length}) &amp; Proposals ({resolutions.length})</h3>
+                <h2 className="p03-section-title">Open Obligations ({obligations.length}) &amp; Proposals ({filteredResolutions.length})</h2>
                 {obligations.map((ob) => (
                   <article key={ob.obligation_id} className="p03-history-card">
                     <div className="p03-history-head">
@@ -3364,7 +3386,7 @@ export function BoothCloseoutAdjWorkspace({
                   </article>
                 ))}
 
-                {resolutions.map((res) => (
+                {filteredResolutions.map((res) => (
                   <article
                     key={res.id}
                     className={`p03-history-card ${selectedResolution?.id === res.id ? 'is-search-match' : ''}`}
@@ -3390,29 +3412,29 @@ export function BoothCloseoutAdjWorkspace({
                 ))}
 
                 <hr />
-                <h4 className="s2-panel-title">Propose New Financial Resolution</h4>
+                <h4 className="s2-panel-title">Propose Refund, Credit, or Collection</h4>
                 <div className="p03-two-col">
                   <label className="form-group">
-                    <span className="form-label">Source Kind</span>
+                    <span className="form-label">Source</span>
                     <select
                       className="form-control"
                       value={finSourceKind}
                       onChange={(e) => setFinSourceKind(e.target.value as FinancialResolutionSourceKind)}
                     >
-                      <option value="adj">ADJ Claim</option>
-                      <option value="financial_obligation">Stage 3 SO Financial Obligation</option>
+                      <option value="adj">Customer Claim Adjustment</option>
+                      <option value="financial_obligation">Customer Order Obligation</option>
                     </select>
                   </label>
                   <label className="form-group">
-                    <span className="form-label">Mode</span>
+                    <span className="form-label">Resolution Type</span>
                     <select
                       className="form-control"
                       value={finMode}
                       onChange={(e) => setFinMode(e.target.value as FinancialResolutionMode)}
                     >
-                      <option value="refund_disbursement">Refund Disbursement</option>
-                      <option value="credit_reapplication">Credit Reapplication to SO</option>
-                      <option value="additional_payment_collection">Unequal Exchange Extra Collection</option>
+                      <option value="refund_disbursement">Refund Payout</option>
+                      <option value="credit_reapplication">Apply Credit to Another Order</option>
+                      <option value="additional_payment_collection">Collect Unequal Exchange Balance</option>
                     </select>
                   </label>
                 </div>
@@ -3420,10 +3442,10 @@ export function BoothCloseoutAdjWorkspace({
                   {finSourceKind === 'adj' ? (
                     <SearchableRecordPicker
                       id="fin-source-adj"
-                      label="Source ADJ Claim"
+                      label="Source Claim Adjustment"
                       options={adjs.map((a) => ({
                         id: a.id,
-                        primaryLabel: `${a.reference_number ?? 'ADJ Draft'} (${a.adj_kind})`,
+                        primaryLabel: `${a.reference_number ?? 'Draft Adjustment'} (${a.adj_kind})`,
                         secondaryLabel: `${a.status} · ${a.prepared_by.display_name}`,
                         badge: a.status,
                         badgeTone: a.status === 'approved' ? ('ready' as const) : ('neutral' as const),
@@ -3432,13 +3454,13 @@ export function BoothCloseoutAdjWorkspace({
                       }))}
                       valueId={finAdjId}
                       onSelect={(opt) => setFinAdjId(opt?.id ?? '')}
-                      emptyMessage="No ADJ claims available."
-                      placeholder="Select source ADJ..."
+                      emptyMessage="No claim adjustments available."
+                      placeholder="Select source adjustment..."
                     />
                   ) : (
                     <SearchableRecordPicker
                       id="fin-source-obligation"
-                      label="Stage 3 SO Financial Obligation"
+                      label="Customer Order Obligation"
                       options={obligations.map((ob) => ({
                         id: ob.obligation_id,
                         primaryLabel: `${ob.so_reference} — ₱${ob.amount_php}`,
@@ -3456,7 +3478,7 @@ export function BoothCloseoutAdjWorkspace({
                         }
                       }}
                       emptyMessage="No open financial obligations loaded."
-                      placeholder="Select SO financial obligation..."
+                      placeholder="Select customer order obligation..."
                     />
                   )}
                   <label className="form-group">
@@ -3519,11 +3541,11 @@ export function BoothCloseoutAdjWorkspace({
                       </span>
                     </div>
                     <p className="s2-panel-sub">
-                      Finance approval (`approved_pending_execution`) is strictly distinct from actual refund execution (`executed` + RFND receipt + payment coverage adjustment).
+                      Finance approval and payout execution are separate steps: cash balances and payment records update only after payout is completed.
                     </p>
                     {selectedResolution.refund && (
                       <div className="s2-inline-alert is-ready">
-                        <strong>Executed Refund:</strong>{' '}
+                        <strong>Completed Refund:</strong>{' '}
                         <code>{selectedResolution.refund.refund_reference}</code> · ₱
                         {selectedResolution.refund.material.amount_php} via{' '}
                         {selectedResolution.refund.material.disbursement_source} (
@@ -3537,7 +3559,7 @@ export function BoothCloseoutAdjWorkspace({
                     )}
                     {selectedResolution.payment && (
                       <div className="s2-inline-alert is-ready">
-                        <strong>Additional Payment OR:</strong>{' '}
+                        <strong>Additional Payment Receipt:</strong>{' '}
                         <code>{selectedResolution.payment.official_receipt_reference}</code> (Verified Payment)
                       </div>
                     )}
@@ -3547,7 +3569,7 @@ export function BoothCloseoutAdjWorkspace({
                         className="btn-batcave-secondary p02-compact-btn"
                         onClick={() => void handlePrint(() => printFinancialResolution(chapterId, selectedResolution.id))}
                       >
-                        Print Voucher HTML
+                        Print Voucher
                       </button>
                       <button
                         type="button"
@@ -3588,7 +3610,7 @@ export function BoothCloseoutAdjWorkspace({
                     {selectedResolution.status === 'approved_pending_execution' &&
                       selectedResolution.resolution_mode === 'refund_disbursement' && (
                         <div className="s2-panel form-stack">
-                          <h4 className="s2-panel-title">Execute Approved Refund (Issues RFND + Adjusts Credit)</h4>
+                          <h4 className="s2-panel-title">Complete Approved Refund Payout</h4>
                           <div className="p03-two-col">
                             <label className="form-group">
                               <span className="form-label">Disbursement Source</span>
@@ -3687,7 +3709,7 @@ export function BoothCloseoutAdjWorkspace({
                                     },
                                     key,
                                   ),
-                                'Refund executed! RFND reference allocated and payment coverage adjusted.',
+                                'Refund completed! Voucher reference issued and payment credit adjusted.',
                               )
                             }
                           >
@@ -3704,7 +3726,7 @@ export function BoothCloseoutAdjWorkspace({
                             label="Target Active Sales Order"
                             options={salesOrders.map((so) => ({
                               id: so.id,
-                              primaryLabel: `${so.so_reference ?? 'Draft SO'} — ${so.buyer_snapshot.display_name}`,
+                              primaryLabel: `${so.so_reference ?? 'Draft Order'} — ${so.buyer_snapshot.display_name}`,
                               secondaryLabel: `${so.status} · ₱${so.net_total_php ?? '0.00'}`,
                               badge: so.status,
                               badgeTone: 'ready' as const,
@@ -3730,7 +3752,7 @@ export function BoothCloseoutAdjWorkspace({
                                     { expected_version: selectedResolution.version, target_so_id: execTargetSoId.trim() },
                                     key,
                                   ),
-                                'Verified credit reapplied to target SO.',
+                                'Verified credit applied to target sales order.',
                               )
                             }
                           >
@@ -3805,7 +3827,7 @@ export function BoothCloseoutAdjWorkspace({
                                     },
                                     key,
                                   ),
-                                'Additional payment verified and OR allocated; replacement gate cleared.',
+                                'Additional payment verified and official receipt issued; replacement ready.',
                               )
                             }
                           >
@@ -3854,7 +3876,7 @@ export function BoothCloseoutAdjWorkspace({
                                       setSection('adj');
                                     }}
                                   >
-                                    Open ADJ →
+                                    Open Adjustment →
                                   </button>
                                 )}
                                 {rel.kind === 'booth' && (
@@ -3900,13 +3922,13 @@ export function BoothCloseoutAdjWorkspace({
           </section>
         )}
 
-        {/* SUPPLIER FOLLOWUPS */}
+        {/* Supplier Follow-ups */}
         {section === 'supplier' && (
           <section className="p03-card surface-card form-stack">
             <div className="p02-members-grid">
               <div className="s2-panel form-stack">
-                <h3 className="s2-panel-title">Supplier Follow-ups ({followups.length})</h3>
-                {followups.map((f) => (
+                <h2 className="p03-section-title">Supplier Follow-ups ({filteredFollowups.length})</h2>
+                {filteredFollowups.map((f) => (
                   <article
                     key={f.id}
                     className={`p03-history-card ${selectedFollowup?.id === f.id ? 'is-search-match' : ''}`}
@@ -3932,24 +3954,24 @@ export function BoothCloseoutAdjWorkspace({
                 ))}
                 <hr />
                 <label className="form-group">
-                  <span className="form-label">Follow-up Kind</span>
+                  <span className="form-label">Follow-up Type</span>
                   <select
                     className="form-control"
                     value={supKind}
                     onChange={(e) => setSupKind(e.target.value as SupplierFollowupKind)}
                   >
-                    <option value="defective_return_claim">Defective Return Claim (ADJ + Quarantine)</option>
-                    <option value="funded_cancellation_commitment">Funded Cancellation PO/RepF Commitment</option>
+                    <option value="defective_return_claim">Defective Return Claim (Quarantined Stock)</option>
+                    <option value="funded_cancellation_commitment">Canceled Order Supplier Commitment</option>
                   </select>
                 </label>
                 {supKind === 'defective_return_claim' ? (
                   <div className="p03-two-col">
                     <SearchableRecordPicker
                       id="sup-adj-picker"
-                      label="Linked Claim ADJ"
+                      label="Linked Claim Adjustment"
                       options={adjs.map((a) => ({
                         id: a.id,
-                        primaryLabel: `${a.reference_number ?? 'ADJ Draft'} (${a.adj_kind})`,
+                        primaryLabel: `${a.reference_number ?? 'Draft Adjustment'} (${a.adj_kind})`,
                         secondaryLabel: `${a.status} · ${a.prepared_by.display_name}`,
                         badge: a.status,
                         badgeTone: 'neutral' as const,
@@ -3958,8 +3980,8 @@ export function BoothCloseoutAdjWorkspace({
                       }))}
                       valueId={supAdjId}
                       onSelect={(opt) => setSupAdjId(opt?.id ?? '')}
-                      emptyMessage="No ADJ claims available."
-                      placeholder="Select claim ADJ..."
+                      emptyMessage="No claim adjustments available."
+                      placeholder="Select claim adjustment..."
                     />
                     <SearchableRecordPicker
                       id="sup-lot-picker"
@@ -3993,7 +4015,7 @@ export function BoothCloseoutAdjWorkspace({
                   <div className="form-stack">
                     <SearchableRecordPicker
                       id="sup-obligation-picker"
-                      label="Stage 3 SO Financial Obligation"
+                      label="Customer Order Obligation"
                       options={obligations.map((ob) => ({
                         id: ob.obligation_id,
                         primaryLabel: `${ob.so_reference} — ₱${ob.amount_php}`,
@@ -4006,15 +4028,15 @@ export function BoothCloseoutAdjWorkspace({
                       valueId={supObligationId}
                       onSelect={(opt) => setSupObligationId(opt?.id ?? '')}
                       emptyMessage="No open obligations available."
-                      placeholder="Select SO financial obligation..."
+                      placeholder="Select customer order obligation..."
                     />
                     <div className="p03-two-col">
                       <SearchableRecordPicker
                         id="sup-po-picker"
-                        label="Linked Purchase Order (PO)"
+                        label="Linked Purchase Order"
                         options={purchaseOrders.map((po) => ({
                           id: po.id,
-                          primaryLabel: `${po.po_reference ?? 'Draft PO'} — ${po.supplier.supplier_name}`,
+                          primaryLabel: `${po.po_reference ?? 'Draft Order'} — ${po.supplier.supplier_name}`,
                           secondaryLabel: `${po.status} · ₱${po.total_amount_php}`,
                           badge: po.status,
                           badgeTone: 'neutral' as const,
@@ -4028,10 +4050,10 @@ export function BoothCloseoutAdjWorkspace({
                       />
                       <SearchableRecordPicker
                         id="sup-repf-picker"
-                        label="Linked RepF (optional)"
+                        label="Linked Purchase Request (optional)"
                         options={repfs.map((r) => ({
                           id: r.id,
-                          primaryLabel: `${r.repf_reference ?? 'Draft RepF'} (${r.urgency})`,
+                          primaryLabel: `${r.repf_reference ?? 'Draft Request'} (${r.urgency})`,
                           secondaryLabel: `${r.status} · est ₱${r.estimated_total_php}`,
                           badge: r.status,
                           badgeTone: 'neutral' as const,
@@ -4040,8 +4062,8 @@ export function BoothCloseoutAdjWorkspace({
                         }))}
                         valueId={supRepfId}
                         onSelect={(opt) => setSupRepfId(opt?.id ?? '')}
-                        emptyMessage="No RepF forms loaded."
-                        placeholder="Optional RepF..."
+                        emptyMessage="No purchase requests loaded."
+                        placeholder="Optional Purchase Request..."
                       />
                     </div>
                   </div>
@@ -4092,10 +4114,10 @@ export function BoothCloseoutAdjWorkspace({
                     <div className="s2-muted-sm">
                       Linked:{' '}
                       {[
-                        selectedFollowup.adj_id ? `ADJ ${describeAdj(selectedFollowup.adj_id)}` : null,
+                        selectedFollowup.adj_id ? `Adjustment ${describeAdj(selectedFollowup.adj_id)}` : null,
                         selectedFollowup.quarantine_lot_id ? `Lot ${describeLot(selectedFollowup.quarantine_lot_id)}` : null,
-                        selectedFollowup.po_id ? `PO ${describePo(selectedFollowup.po_id)}` : null,
-                        selectedFollowup.repf_id ? `RepF ${describeRepf(selectedFollowup.repf_id)}` : null,
+                        selectedFollowup.po_id ? `Purchase Order ${describePo(selectedFollowup.po_id)}` : null,
+                        selectedFollowup.repf_id ? `Purchase Request ${describeRepf(selectedFollowup.repf_id)}` : null,
                       ]
                         .filter(Boolean)
                         .join(' · ') || selectedFollowup.reason}
@@ -4121,8 +4143,8 @@ export function BoothCloseoutAdjWorkspace({
                         value={supContactStatus}
                         onChange={(e) => setSupContactStatus(e.target.value as 'supplier_contacted' | 'under_review')}
                       >
-                        <option value="supplier_contacted">supplier_contacted</option>
-                        <option value="under_review">under_review</option>
+                        <option value="supplier_contacted">Supplier Contacted</option>
+                        <option value="under_review">Under Review</option>
                       </select>
                       <input type="text" className="form-control" placeholder="Contact notes..." value={supContactNotes} onChange={(e) => setSupContactNotes(e.target.value)} />
                     </div>
@@ -4159,20 +4181,20 @@ export function BoothCloseoutAdjWorkspace({
                           value={supDisposition}
                           onChange={(e) => setSupDisposition(e.target.value as SupplierFollowupDisposition)}
                         >
-                          <option value="po_canceled">po_canceled</option>
-                          <option value="po_closed_short">po_closed_short</option>
-                          <option value="reallocated_to_chapter_stock">reallocated_to_chapter_stock</option>
-                          <option value="supplier_replacement_received">supplier_replacement_received</option>
-                          <option value="supplier_credit_received">supplier_credit_received</option>
-                          <option value="approved_write_off">approved_write_off</option>
+                          <option value="po_canceled">Purchase Order Canceled</option>
+                          <option value="po_closed_short">Purchase Order Closed Short</option>
+                          <option value="reallocated_to_chapter_stock">Reallocated to Chapter Stock</option>
+                          <option value="supplier_replacement_received">Supplier Replacement Received</option>
+                          <option value="supplier_credit_received">Supplier Credit Received</option>
+                          <option value="approved_write_off">Approved Write-Off</option>
                         </select>
                       </label>
                       <SearchableRecordPicker
                         id="sup-rm-picker"
-                        label="Replacement Receiving Memo (RM, when applicable)"
+                        label="Replacement Receiving Report (optional)"
                         options={receivingReports.map((rm) => ({
                           id: rm.id,
-                          primaryLabel: `${rm.rm_reference ?? 'Draft RM'} (${rm.source_reference})`,
+                          primaryLabel: `${rm.rm_reference ?? 'Draft Report'} (${rm.source_reference})`,
                           secondaryLabel: `${rm.status} · ₱${rm.accepted_total_value_php}`,
                           badge: rm.status,
                           badgeTone: rm.status === 'posted' ? ('ready' as const) : ('neutral' as const),
@@ -4182,7 +4204,7 @@ export function BoothCloseoutAdjWorkspace({
                         valueId={supRmId}
                         onSelect={(opt) => setSupRmId(opt?.id ?? '')}
                         emptyMessage="No receiving reports loaded."
-                        placeholder="Optional Receiving Memo..."
+                        placeholder="Optional receiving report..."
                       />
                     </div>
                     <input type="text" className="form-control" placeholder="Resolution reason" value={supResolveReason} onChange={(e) => setSupResolveReason(e.target.value)} />
@@ -4215,7 +4237,7 @@ export function BoothCloseoutAdjWorkspace({
                               },
                               key,
                             ),
-                          'Supplier follow-up resolved and linked PO/SO obligations updated.',
+                          'Supplier follow-up resolved and linked order obligations updated.',
                         )
                       }
                     >
@@ -4261,7 +4283,7 @@ export function BoothCloseoutAdjWorkspace({
         {printHtmlPreview && (
           <section className="p03-card surface-card form-stack">
             <div className="p03-card-header-row">
-              <h4 className="s2-panel-title">Printable HTML Preview</h4>
+              <h4 className="s2-panel-title">Printable Preview</h4>
               <button
                 type="button"
                 className="btn-batcave-secondary p02-compact-btn"
@@ -4271,7 +4293,7 @@ export function BoothCloseoutAdjWorkspace({
               </button>
             </div>
             <iframe
-              title="Stage 4 printable preview"
+              title="Printable preview"
               sandbox=""
               srcDoc={printHtmlPreview}
               className="s2-print-frame"

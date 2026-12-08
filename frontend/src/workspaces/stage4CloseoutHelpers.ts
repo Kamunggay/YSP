@@ -32,12 +32,12 @@ export function stage4WriteHoldReason(realtimeStatus: RealtimeStatus = 'connecte
     return null;
   }
   if (realtimeStatus === 'denied') {
-    return 'Live channel subscription denied: consequential writes are held until chapter access and Reverb subscription succeed.';
+    return 'Live updates are restricted for this chapter. Refresh access before submitting changes.';
   }
   if (realtimeStatus === 'stale_reconnect') {
-    return 'Live connection dropped (stale_reconnect): consequential writes are held until WebSocket reconnects and HTTP projections resync.';
+    return 'Live updates briefly disconnected. Submissions are paused until the connection refreshes.';
   }
-  return `Live updates ${realtimeStatus}: consequential submissions are held until Reverb WebSocket connects and resyncs.`;
+  return 'Live updates are reconnecting. Submissions are paused until the latest chapter data syncs.';
 }
 
 export function createSelectionGuardController() {

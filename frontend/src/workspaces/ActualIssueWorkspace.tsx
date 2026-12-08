@@ -378,7 +378,7 @@ export function ActualIssueWorkspace({
     ]).then(async ([{ data }, batches, stock]) => {
       if (!active) return;
       if (data.id !== rfId || !['approved', 'closed'].includes(data.status)) {
-        throw new Error('The selected RF is no longer available.');
+        throw new Error('The selected requisition is no longer available.');
       }
       const scopedStock = stock.filter((row) => row.rf_id === rfId);
       try {
@@ -472,7 +472,7 @@ export function ActualIssueWorkspace({
       if (!active) return;
       if (data.id !== issueId || data.rf_id !== rfId || data.chapter_id !== chapterId
         || data.snapshot.target.record_id !== issueId || data.snapshot.target.purpose !== 'actual_issue') {
-        throw new Error('This handover is unavailable for the selected RF.');
+        throw new Error('This handover is unavailable for the selected requisition.');
       }
       setIssueDetail(readIssue(data));
       setSignedEvidence((value) => value?.snapshotSha === data.snapshot.sha256
@@ -743,7 +743,7 @@ export function ActualIssueWorkspace({
       <div className="p03-workspace-inner">
         <header className="p03-top-header surface-card">
           <SearchableRecordPicker
-            label="Approved RF"
+            label="Approved Requisition"
             value={rfId}
             options={rfs.map((row) => ({ id: row.id, label: [row.reference, row.justification].filter(Boolean).join(' / ') }))}
             onSelect={(id) => changeSelection(id, 'rf')}
@@ -823,9 +823,9 @@ export function ActualIssueWorkspace({
             <div className="p02-callout" role="note">
               <div className="p03-card-header-row">
                 <div>
-                  <strong>Connector E — Booth Checkout Route:</strong>{' '}
+                  <strong>Event Booth Checkout:</strong>{' '}
                   This requisition is tagged for booth checkout. After stock reservation, continue in{' '}
-                  <strong>S-14 Booth Setup &amp; Checkouts</strong> rather than regular internal issue handover.
+                  <strong>Booth Setup &amp; Stock Checkouts</strong> rather than regular internal issue handover.
                 </div>
                 {onNavigateTab &&
                   canEnterWorkflowTab(chapterAccess, 'booth_setup_checkout', chapterId) === 'allowed' && (

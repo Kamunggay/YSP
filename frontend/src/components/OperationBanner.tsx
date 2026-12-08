@@ -1,4 +1,6 @@
+import { X } from 'lucide-react';
 import { ContractApiError } from '../api/client.ts';
+import { AlertToneIcon } from './AppIcons.tsx';
 
 interface OperationBannerProps {
   error: unknown;
@@ -8,34 +10,58 @@ interface OperationBannerProps {
   onDismiss?: () => void;
 }
 
-export function OperationBanner({ error, statusMessage, replayed, pendingActionKey, onDismiss }: OperationBannerProps) {
+export function OperationBanner({
+  error,
+  statusMessage,
+  replayed,
+  pendingActionKey,
+  onDismiss,
+}: OperationBannerProps) {
   return (
     <>
       {replayed && (
-        <div className="callout-banner" role="status">
-          <span className="callout-dot dot-info" aria-hidden="true" />
-          <div>
-            This request was already saved earlier, so the previous result is shown again. Refresh before making further changes.
+        <div className="callout-banner is-info" role="status">
+          <span className="batcave-alert-icon is-info" aria-hidden="true">
+            <AlertToneIcon tone="info" size={16} />
+          </span>
+          <div className="batcave-alert-body">
+            <strong className="batcave-alert-title">Already saved earlier</strong>
+            <span>
+              This request was already saved, so the previous result is shown again. Refresh before making further changes.
+            </span>
           </div>
         </div>
       )}
       {statusMessage && (
-        <div className="callout-banner" role="status">
-          <span className="callout-dot dot-success" aria-hidden="true" />
-          <div style={{ flex: 1 }}>{statusMessage}</div>
+        <div className="callout-banner is-success" role="status">
+          <span className="batcave-alert-icon is-success" aria-hidden="true">
+            <AlertToneIcon tone="success" size={16} />
+          </span>
+          <div className="batcave-alert-body">
+            <span>{statusMessage}</span>
+          </div>
           {onDismiss && (
-            <button type="button" className="p02-compact-btn" onClick={onDismiss}>
-              Dismiss
+            <button
+              type="button"
+              className="batcave-alert-dismiss"
+              aria-label="Dismiss message"
+              onClick={onDismiss}
+            >
+              <X size={14} strokeWidth={2.2} aria-hidden="true" />
             </button>
           )}
         </div>
       )}
       {pendingActionKey && (
         <div className="callout-banner is-warning" role="status">
-          <span className="callout-dot dot-warning" aria-hidden="true" />
-          <div>
-            Waiting for confirmation. Reference <span className="p03-mono-inline">{pendingActionKey}</span> is saved for this
-            session so you can check status or safely retry.
+          <span className="batcave-alert-icon is-warning" aria-hidden="true">
+            <AlertToneIcon tone="warning" size={16} />
+          </span>
+          <div className="batcave-alert-body">
+            <strong className="batcave-alert-title">Waiting for confirmation</strong>
+            <span>
+              Reference <span className="p03-mono-inline">{pendingActionKey}</span> is saved for this session so you can check status or safely retry.
+            </span>
           </div>
         </div>
       )}
@@ -46,29 +72,47 @@ export function OperationBanner({ error, statusMessage, replayed, pendingActionK
 
 function ErrorAlert({ error }: { error: unknown }) {
   if (error instanceof ContractApiError) {
+    const hasDetails =
+      Boolean(error.requestId) || (error.extra?.current !== undefined && error.extra.current !== null);
     return (
       <div className="callout-banner is-error" role="alert">
-        <span className="callout-dot dot-error" aria-hidden="true" />
-        <div style={{ flex: 1 }}>
-          <div>
-            <strong>Action could not be completed:</strong> {error.message}
-            {error.retryAfterSeconds !== undefined && ` (Please wait ${error.retryAfterSeconds}s before trying again)`}
-            {error.requestId && <span className="p03-muted-copy"> · Ref: {error.requestId}</span>}
-          </div>
+        <span className="batcave-alert-icon is-error" aria-hidden="true">
+          <AlertToneIcon tone="error" size={16} />
+        </span>
+        <div className="batcave-alert-body">
+          <strong className="batcave-alert-title">Could not complete action</strong>
+          <span>
+            {error.message}
+            {error.retryAfterSeconds !== undefined &&
+              ` Please wait ${error.retryAfterSeconds}s before trying again.`}
+          </span>
           {error.fields.length > 0 && (
-            <ul style={{ margin: '0.45rem 0 0 1.2rem' }}>
+            <ul className="batcave-alert-list">
               {error.fields.map((f, idx) => (
                 <li key={`${f.pointer}-${idx}`}>
-                  {f.pointer ? `${f.pointer.replace(/^\//, '').replace(/[/_]/g, ' ')}: ` : ''}
+                  {f.pointer ? (
+                    <strong>
+                      {f.pointer
+                        .replace(/^\//, '')
+                        .replace(/[/_]/g, ' ')
+                        .replace(/\b\w/g, (c) => c.toUpperCase())}
+                      :{' '}
+                    </strong>
+                  ) : null}
                   {f.message}
                 </li>
               ))}
             </ul>
           )}
-          {error.extra?.current !== undefined && error.extra.current !== null && (
-            <details style={{ marginTop: '0.5rem' }}>
-              <summary>View current server details</summary>
-              <pre className="json-box">{JSON.stringify(error.extra.current, null, 2)}</pre>
+          {hasDetails && (
+            <details className="batcave-alert-details">
+              <summary>Technical details</summary>
+              {error.requestId && (
+                <div className="p03-muted-copy">Reference: {error.requestId}</div>
+              )}
+              {error.extra?.current !== undefined && error.extra.current !== null && (
+                <pre className="json-box">{JSON.stringify(error.extra.current, null, 2)}</pre>
+              )}
             </details>
           )}
         </div>
@@ -77,8 +121,13 @@ function ErrorAlert({ error }: { error: unknown }) {
   }
   return (
     <div className="callout-banner is-error" role="alert">
-      <span className="callout-dot dot-error" aria-hidden="true" />
-      <div>{error instanceof Error ? error.message : String(error)}</div>
+      <span className="batcave-alert-icon is-error" aria-hidden="true">
+        <AlertToneIcon tone="error" size={16} />
+      </span>
+      <div className="batcave-alert-body">
+        <strong className="batcave-alert-title">Something went wrong</strong>
+        <span>{error instanceof Error ? error.message : String(error)}</span>
+      </div>
     </div>
   );
 }

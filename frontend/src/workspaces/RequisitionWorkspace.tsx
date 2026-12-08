@@ -247,7 +247,7 @@ export function RequisitionWorkspace({
       userId,
       chapterId,
       formKey,
-      label: selectedRf ? `RF ${selectedRf.reference ?? selectedRf.id}` : 'New Internal RF Draft',
+      label: selectedRf ? `Request ${selectedRf.reference ?? selectedRf.id}` : 'New Stock Request Draft',
       baseVersion: selectedRf?.version ?? null,
       pendingActionKey: null,
       payloadJson: JSON.stringify({ rfPurpose, boothId, requestingUnitId, eventId, neededAt, justification, lines, reason }),
@@ -763,8 +763,8 @@ export function RequisitionWorkspace({
                           }
                         }}
                       >
-                        <option value="internal_use">Internal Chapter Use (IS/AR)</option>
-                        <option value="booth_checkout">Event Booth Custody Checkout</option>
+                        <option value="internal_use">Internal Chapter Use</option>
+                        <option value="booth_checkout">Event Booth Stock Checkout</option>
                       </select>
                     </div>
                     {rfPurpose === 'booth_checkout' && (
@@ -787,7 +787,7 @@ export function RequisitionWorkspace({
                             setEventId(matched.event_id);
                           }
                         }}
-                        placeholder="Search approved RF-eligible booth"
+                        placeholder="Search approved booth"
                       />
                     )}
                   </div>
@@ -847,7 +847,7 @@ export function RequisitionWorkspace({
                       <div className="form-group">
                         <label className="form-label" htmlFor="rf-event">
                           {rfPurpose === 'booth_checkout'
-                            ? 'Chapter Event UUID (required for booth checkout)'
+                            ? 'Chapter Event Reference (required for booth checkout)'
                             : 'Event Reference (optional)'}
                         </label>
                         <input

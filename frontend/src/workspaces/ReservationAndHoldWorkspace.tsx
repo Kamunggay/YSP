@@ -710,16 +710,16 @@ export function ReservationAndHoldWorkspace({
           {opKind === 'prepare' || opKind === 'commit' ? (
             <div className="form-stack">
               <SearchableRecordPicker
-                label="Approved RF line"
+                label="Approved Request Line"
                 options={queue.map((entry) => ({
                   id: entry.rf_line_id,
-                  label: `${entry.rf_reference} ? ${entry.item_code} / ${entry.variant_code} ? ${entry.variant_label} ? ${entry.unreserved_outstanding_quantity} ${entry.unit_code} needed`,
+                  label: `${entry.rf_reference} · ${entry.item_code} / ${entry.variant_code} · ${entry.variant_label} · ${entry.unreserved_outstanding_quantity} ${entry.unit_code} needed`,
                 }))}
                 value={rfLineId}
                 disabled={queueState !== 'ready'}
                 onSelect={chooseRfLine}
               />
-              {queueState === 'loading' && !opBlockReason ? <p role="status">Loading allocation queue?</p> : null}
+              {queueState === 'loading' && !opBlockReason ? <p role="status">Loading allocation queue...</p> : null}
               {queueState === 'failed' ? <button type="button" onClick={reloadPicker}>Reload allocation queue</button> : null}
             </div>
           ) : (

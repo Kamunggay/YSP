@@ -100,9 +100,9 @@ export function PaperEvidenceWorkspace({
       for (const rf of candidates.rfs) {
         opts.push({
           id: rf.id,
-          primaryLabel: `${rf.reference ?? rf.id.slice(0, 8)} (Internal RF)`,
+          primaryLabel: `${rf.reference ?? rf.id.slice(0, 8)} (Stock Request)`,
           secondaryLabel: rf.status,
-          badge: 'RF',
+          badge: 'Request',
           meta: rf.id,
         });
       }
@@ -143,27 +143,27 @@ export function PaperEvidenceWorkspace({
       for (const r of repfs) {
         opts.push({
           id: r.id,
-          primaryLabel: `${r.repf_reference ?? r.id.slice(0, 8)} (RepF Quotation Target)`,
+          primaryLabel: `${r.repf_reference ?? r.id.slice(0, 8)} (Purchase Request)`,
           secondaryLabel: r.status,
-          badge: 'RepF',
+          badge: 'Purchase Request',
           meta: r.id,
         });
       }
       for (const p of pos) {
         opts.push({
           id: p.id,
-          primaryLabel: `${p.po_reference ?? p.id.slice(0, 8)} (PO)`,
+          primaryLabel: `${p.po_reference ?? p.id.slice(0, 8)} (Purchase Order)`,
           secondaryLabel: p.supplier.supplier_name,
-          badge: 'PO',
+          badge: 'Purchase Order',
           meta: p.id,
         });
       }
       for (const d of das) {
         opts.push({
           id: d.da_id,
-          primaryLabel: `${d.reference ?? d.da_id.slice(0, 8)} (DA — ${d.donor_name})`,
+          primaryLabel: `${d.reference ?? d.da_id.slice(0, 8)} (Donation — ${d.donor_name})`,
           secondaryLabel: d.status,
-          badge: 'DA',
+          badge: 'Donation',
           meta: d.da_id,
         });
       }
@@ -172,7 +172,7 @@ export function PaperEvidenceWorkspace({
           id: rm.id,
           primaryLabel: `${rm.rm_reference ?? rm.id.slice(0, 8)} (Receiving Report)`,
           secondaryLabel: `${rm.source_kind.toUpperCase()} ${rm.source_reference}`,
-          badge: 'RM',
+          badge: 'Receiving',
           meta: rm.id,
         });
       }
@@ -205,12 +205,12 @@ export function PaperEvidenceWorkspace({
     const badgeByPurpose: Record<string, string[]> = {
       opening_receipt: ['Lot'],
       hold_clearance: ['Lot'],
-      actual_issue: ['RF'],
-      quotation_attachment: ['RepF'],
-      po_supplier_dr: ['PO', 'RM'],
-      da_acknowledgment: ['DA'],
-      da_receipt: ['RM', 'DA'],
-      donor_restriction_resolution: ['DA'],
+      actual_issue: ['Request'],
+      quotation_attachment: ['Purchase Request'],
+      po_supplier_dr: ['Purchase Order', 'Receiving'],
+      da_acknowledgment: ['Donation'],
+      da_receipt: ['Receiving', 'Donation'],
+      donor_restriction_resolution: ['Donation'],
       receiving_discrepancy: ['Discrepancy'],
       missing_source_hold: ['Hold'],
     };
@@ -580,7 +580,7 @@ export function PaperEvidenceWorkspace({
                   ) : (
                     <>
                       <label className="form-label" htmlFor="ev-rec">
-                        Linked Record Reference (Manual UUID)
+                        Linked Record Reference (Manual Entry)
                       </label>
                       <input
                         id="ev-rec"

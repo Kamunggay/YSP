@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronRight, Home, Menu, PanelLeftOpen } from 'lucide-react';
 import {
   apiGet,
   apiMutate,
-  checkHealth,
   ContractApiError,
   setOnAccessDeniedHandler,
 } from './api/client.ts';
@@ -10,7 +10,6 @@ import type {
   ChapterAccessSnapshot,
   ChapterContext,
   ChapterMembership,
-  ConnectionState,
   SessionProjection,
   Stage1EventNotice,
   WorkspaceTab,
@@ -21,8 +20,10 @@ import { useBatCaveToast } from './components/batcaveToast.ts';
 import { OperationBanner } from './components/OperationBanner.tsx';
 import { RequirePermission } from './components/RequirePermission.tsx';
 import { S02Dashboard } from './components/S02Dashboard.tsx';
+import { WorkspaceSidebar } from './components/WorkspaceSidebar.tsx';
 import {
   getWorkflowByTab,
+  NAV_GROUP_META,
   normalizeAppPath,
   resolvePathname,
   type ResolvedRouteTarget,
@@ -58,8 +59,8 @@ import { StockWorkspace } from './workspaces/StockWorkspace.tsx';
 import { stage2EvidenceStore } from './state/stage2EvidenceStore.ts';
 
 export function App() {
-  const [connection, setConnection] = useState<ConnectionState>('checking');
-  const [healthAttempt, setHealthAttempt] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getInitialSoundsEnabled());
   const { toast, isExiting, showToast, dismissToast } = useBatCaveToast();
 
@@ -103,7 +104,6 @@ export function App() {
   );
   const activeTab: WorkspaceTab = routeTarget.kind === 'matched' ? routeTarget.route.tab : 'my_work';
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>('disconnected');
-  const [realtimeDetail, setRealtimeDetail] = useState<string | undefined>(undefined);
   const [recentNotices, setRecentNotices] = useState<Stage1EventNotice[]>([]);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [stage2DomainSignals, setStage2DomainSignals] = useState<
@@ -120,22 +120,6 @@ export function App() {
   const reverbRef = useRef<Stage1ReverbClient | null>(null);
   const contextGenRef = useRef(0);
   const lastDeniedRefreshAtRef = useRef(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void checkHealth(controller.signal).then((state) => {
-      if (!controller.signal.aborted) {
-        setConnection(state);
-      }
-    });
-    return () => controller.abort();
-  }, [healthAttempt]);
-
-  function retryHealth() {
-    playClickPen(soundEnabled);
-    setConnection('checking');
-    setHealthAttempt((a) => a + 1);
-  }
 
   const clearProtectedState = useCallback((purgeUserId?: string) => {
     contextGenRef.current += 1;
@@ -315,9 +299,8 @@ export function App() {
       return;
     }
     const client = new Stage1ReverbClient({
-      onStatus: (st, detail) => {
+      onStatus: (st) => {
         setRealtimeStatus(st);
-        setRealtimeDetail(detail);
       },
       onNotice: (notice) => {
         playOutageSwitch(soundEnabledRef.current);
@@ -534,28 +517,14 @@ export function App() {
         toast={toast}
         toastExiting={isExiting}
         onDismissToast={dismissToast}
-        >
+      >
         <main className="status-shell">
           <div className="surface-card status-card">
             <div className="eyebrow">YSP Chapter Portal</div>
             <h1>YSP Chapter Operations</h1>
-            <p role="status" className={`message connection ${connection}`}>
-              {connection === 'checking'
-                ? 'Checking server connection...'
-                : connection === 'connected'
-                  ? 'System ready and connected.'
-                  : 'Connection unavailable. Check that the local services are running, then try again.'}
+            <p role="status" className="form-card-subtitle">
+              Loading your workspace...
             </p>
-            <div className="button-group">
-              <button
-                type="button"
-                className="retry-button"
-                disabled={connection === 'checking'}
-                onClick={retryHealth}
-              >
-                Check connection
-              </button>
-            </div>
           </div>
         </main>
       </BatCaveShell>
@@ -570,10 +539,8 @@ export function App() {
         toast={toast}
         toastExiting={isExiting}
         onDismissToast={dismissToast}
-        >
+      >
         <AuthGate
-          connection={connection}
-          onRetryHealth={retryHealth}
           session={session}
           onSessionUpdated={handleSessionUpdated}
           soundEnabled={soundEnabled}
@@ -591,6 +558,25 @@ export function App() {
   const chapterDisplay = activeChapterSummary
     ? `${activeChapterSummary.reference} - ${activeChapterSummary.display_name}`
     : null;
+  const activeRouteMeta = routeTarget.kind === 'matched' ? routeTarget.route : null;
+  const activeGroupMeta = activeRouteMeta?.groupId
+    ? NAV_GROUP_META.find((g) => g.id === activeRouteMeta.groupId) ?? null
+    : null;
+
+  function handleSelectChapter(cid: string) {
+    playClickPen(soundEnabled);
+    setGlobalError(null);
+    setChapterContext(null);
+    setChapterAccess(null);
+    setStage2DeepLink({});
+    setStage3DeepLink({});
+    setStage4DeepLink({});
+    setRfHandoff(null);
+    setStage2DomainSignals({});
+    setStage3DomainSignals({});
+    setStage4DomainSignals({});
+    setSelectedChapterId(cid);
+  }
 
   return (
     <BatCaveShell
@@ -600,65 +586,155 @@ export function App() {
       toastExiting={isExiting}
       onDismissToast={dismissToast}
     >
-      {routeTarget.kind === 'matched' && routeTarget.route.tab === 'my_work' ? (
-        <S02Dashboard
-          session={session}
-          connection={connection}
-          realtimeStatus={realtimeStatus}
-          realtimeDetail={realtimeDetail ?? null}
-          memberships={memberships}
-          membershipCursor={membershipCursor}
-          selectedChapterId={selectedChapterId}
-          chapterContext={chapterContext}
-          chapterAccess={chapterAccess}
-          recentNotices={recentNotices}
-          drafts={drafts}
-          refreshSignal={refreshSignal}
-          globalError={globalError}
-          onSelectTab={handleSelectTab}
-          onSelectChapter={(cid) => {
-            playClickPen(soundEnabled);
-            setGlobalError(null);
-            setChapterContext(null);
-            setChapterAccess(null);
-            setStage2DeepLink({});
-            setStage3DeepLink({});
-            setStage4DeepLink({});
-            setRfHandoff(null);
-            setStage2DomainSignals({});
-            setStage3DomainSignals({});
-            setStage4DomainSignals({});
-            setSelectedChapterId(cid);
-          }}
-          onLoadMoreMemberships={() => void loadMemberships(membershipCursor)}
-          onRefreshAccess={() => {
-            playClickPen(soundEnabled);
-            if (selectedChapterId) {
-              void loadChapterState(selectedChapterId, contextGenRef.current);
-            }
-          }}
-          onTriggerRefresh={() => {
-            playClickPen(soundEnabled);
-            setRefreshSignal((s) => s + 1);
-          }}
-          onRetryHealth={retryHealth}
-          onSessionUpdated={handleSessionUpdated}
-          onNotify={handleNotify}
-          soundEnabled={soundEnabled}
-          onSignOut={() => void handleSignOut()}
-        />
-      ) : (
-        <>
-          <OperationBanner error={globalError} />
-          <RequirePermission
+      <div className={`app-shell-layout ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}>
+        {!sidebarCollapsed && (
+          <WorkspaceSidebar
             session={session}
+            memberships={memberships}
+            membershipCursor={membershipCursor}
             selectedChapterId={selectedChapterId}
+            chapterContext={chapterContext}
             chapterAccess={chapterAccess}
-            target={routeTarget}
-            chapterDisplay={chapterDisplay}
-            membershipCount={memberships.length}
-            onReturnToMyWork={handleBackToDashboard}
-          >
+            activeTab={activeTab}
+            mobileOpen={mobileNavOpen}
+            onCloseMobile={() => setMobileNavOpen(false)}
+            onCollapseDesktop={() => {
+              playClickPen(soundEnabled);
+              setSidebarCollapsed(true);
+            }}
+            onSelectTab={handleSelectTab}
+            onSelectChapter={handleSelectChapter}
+            onLoadMoreMemberships={() => void loadMemberships(membershipCursor)}
+            onSignOut={() => void handleSignOut()}
+          />
+        )}
+        {sidebarCollapsed && mobileNavOpen && (
+          <WorkspaceSidebar
+            session={session}
+            memberships={memberships}
+            membershipCursor={membershipCursor}
+            selectedChapterId={selectedChapterId}
+            chapterContext={chapterContext}
+            chapterAccess={chapterAccess}
+            activeTab={activeTab}
+            mobileOpen={mobileNavOpen}
+            onCloseMobile={() => setMobileNavOpen(false)}
+            onSelectTab={handleSelectTab}
+            onSelectChapter={handleSelectChapter}
+            onLoadMoreMemberships={() => void loadMemberships(membershipCursor)}
+            onSignOut={() => void handleSignOut()}
+          />
+        )}
+        <div className="app-shell-main">
+          {(sidebarCollapsed || (activeRouteMeta && activeRouteMeta.tab !== 'my_work')) && (
+            <div className="app-inline-nav-bar">
+              <button
+                type="button"
+                className="btn-batcave-secondary p02-compact-btn app-inline-menu-mobile"
+                aria-label="Open navigation menu"
+                aria-expanded={mobileNavOpen}
+                onClick={() => {
+                  playClickPen(soundEnabled);
+                  setMobileNavOpen((prev) => !prev);
+                }}
+              >
+                <Menu size={14} strokeWidth={2} aria-hidden="true" />
+                <span>Menu</span>
+              </button>
+              {sidebarCollapsed && (
+                <button
+                  type="button"
+                  className="btn-batcave-secondary p02-compact-btn app-inline-menu-desktop"
+                  aria-label="Show navigation menu"
+                  onClick={() => {
+                    playClickPen(soundEnabled);
+                    setSidebarCollapsed(false);
+                  }}
+                >
+                  <PanelLeftOpen size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>Show Menu</span>
+                </button>
+              )}
+              {activeRouteMeta && activeRouteMeta.tab !== 'my_work' && (
+                <nav className="app-inline-breadcrumb" aria-label="Current location">
+                  <button
+                    type="button"
+                    className="header-crumb-btn"
+                    onClick={handleBackToDashboard}
+                  >
+                    <Home size={13} strokeWidth={2} aria-hidden="true" />
+                    <span>My Work</span>
+                  </button>
+                  {activeGroupMeta && (
+                    <>
+                      <ChevronRight size={13} strokeWidth={2} className="header-crumb-sep" aria-hidden="true" />
+                      <span className="header-crumb-group">{activeGroupMeta.label}</span>
+                    </>
+                  )}
+                  <ChevronRight size={13} strokeWidth={2} className="header-crumb-sep" aria-hidden="true" />
+                  <span className="header-crumb-current">{activeRouteMeta.label}</span>
+                </nav>
+              )}
+            </div>
+          )}
+          {!sidebarCollapsed && (!activeRouteMeta || activeRouteMeta.tab === 'my_work') && (
+            <div className="app-inline-nav-bar is-mobile-bar-only">
+              <button
+                type="button"
+                className="btn-batcave-secondary p02-compact-btn app-inline-menu-mobile"
+                aria-label="Open navigation menu"
+                aria-expanded={mobileNavOpen}
+                onClick={() => {
+                  playClickPen(soundEnabled);
+                  setMobileNavOpen((prev) => !prev);
+                }}
+              >
+                <Menu size={14} strokeWidth={2} aria-hidden="true" />
+                <span>Menu</span>
+              </button>
+            </div>
+          )}
+          {routeTarget.kind === 'matched' && routeTarget.route.tab === 'my_work' ? (
+            <S02Dashboard
+              session={session}
+              memberships={memberships}
+              membershipCursor={membershipCursor}
+              selectedChapterId={selectedChapterId}
+              chapterContext={chapterContext}
+              chapterAccess={chapterAccess}
+              recentNotices={recentNotices}
+              drafts={drafts}
+              refreshSignal={refreshSignal}
+              globalError={globalError}
+              onSelectTab={handleSelectTab}
+              onSelectChapter={handleSelectChapter}
+              onLoadMoreMemberships={() => void loadMemberships(membershipCursor)}
+              onRefreshAccess={() => {
+                playClickPen(soundEnabled);
+                if (selectedChapterId) {
+                  void loadChapterState(selectedChapterId, contextGenRef.current);
+                }
+              }}
+              onTriggerRefresh={() => {
+                playClickPen(soundEnabled);
+                setRefreshSignal((s) => s + 1);
+              }}
+              onSessionUpdated={handleSessionUpdated}
+              onNotify={handleNotify}
+              soundEnabled={soundEnabled}
+            />
+          ) : (
+            <>
+              <OperationBanner error={globalError} />
+              <RequirePermission
+                session={session}
+                selectedChapterId={selectedChapterId}
+                chapterAccess={chapterAccess}
+                target={routeTarget}
+                chapterDisplay={chapterDisplay}
+                membershipCount={memberships.length}
+                onReturnToMyWork={handleBackToDashboard}
+              >
             {selectedChapterId ? (
             <>
               {activeTab === 'catalogue' && (
@@ -1108,9 +1184,11 @@ export function App() {
               )}
             </>
           ) : null}
-          </RequirePermission>
-        </>
-      )}
+              </RequirePermission>
+            </>
+          )}
+        </div>
+      </div>
     </BatCaveShell>
   );
 }

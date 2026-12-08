@@ -64,12 +64,12 @@ import type {
 } from '../api/stage3Types.ts';
 import type { Stage2EvidenceByteBinding } from '../api/stage2Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { Stage2AuditPanels } from '../components/Stage2AuditPanels.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import type { SearchablePickerOption } from '../components/Stage2RecordPicker.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import {
   CustomerDrSignaturePad,
   DirtyMaterialConflictBar,
@@ -103,6 +103,7 @@ export function SalesCustomerReleaseReportWorkspace({
   onBackToDashboard,
 }: SalesCustomerReleaseReportWorkspaceProps) {
   const [section, setSection] = useState<'releases' | 'finance_report'>('releases');
+  const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState<Stage3ConflictPayload<unknown> | null>(null);
@@ -595,7 +596,7 @@ export function SalesCustomerReleaseReportWorkspace({
       setLastOpHint({ operationName: 'postCustomerRelease', actionKey: res.actionKey });
       setReplayed(res.replayed);
       setStatusMessage(
-        `Customer DR ${res.data.dr_reference} posted! Stockroom balances deducted and ROP visibility refreshed.`,
+        `Customer delivery receipt ${res.data.dr_reference} posted and stockroom balances updated.`,
       );
       await loadSoReleases(selectedSo.id);
       await loadSelectedReleaseDetail(res.data.id);
@@ -630,7 +631,7 @@ export function SalesCustomerReleaseReportWorkspace({
       const report = await readFinanceReport(chapterId, filters);
       setFinanceReport(report);
       setStatusMessage(
-        `Track 1 Finance Report generated (${report.orders.length} SO reconciliation row(s)).`,
+        `Customer finance report generated (${report.orders.length} sales order row(s)).`,
       );
     } catch (err) {
       setError(err);
@@ -639,18 +640,34 @@ export function SalesCustomerReleaseReportWorkspace({
     }
   }
 
+  const filteredReleases = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return releases;
+    return releases.filter((r) =>
+      `${r.dr_reference} ${r.material.recipient_name} ${r.status}`.toLowerCase().includes(q),
+    );
+  }, [releases, searchQuery]);
+
   const soPickerOptions: Array<SearchablePickerOption<SalesOrder>> = useMemo(
     () =>
-      orders.map((o) => ({
-        id: o.id,
-        primaryLabel: `${o.so_reference ?? o.id.slice(0, 8)} — ${o.buyer_snapshot.display_name}`,
-        secondaryLabel: `${o.status} · ${o.reservations.length} reservation(s)`,
-        badge: o.status,
-        badgeTone: 'neutral',
-        searchText: `${o.so_reference ?? ''} ${o.buyer_snapshot.display_name} ${o.id}`,
-        meta: o,
-      })),
-    [orders],
+      orders
+        .filter((o) => {
+          const q = searchQuery.trim().toLowerCase();
+          if (!q) return true;
+          return `${o.so_reference ?? ''} ${o.buyer_snapshot.display_name} ${o.status}`
+            .toLowerCase()
+            .includes(q);
+        })
+        .map((o) => ({
+          id: o.id,
+          primaryLabel: `${o.so_reference ?? o.id.slice(0, 8)} — ${o.buyer_snapshot.display_name}`,
+          secondaryLabel: `${o.status.replaceAll('_', ' ')} · ${o.reservations.length} reservation(s)`,
+          badge: o.status.replaceAll('_', ' '),
+          badgeTone: 'neutral',
+          searchText: `${o.so_reference ?? ''} ${o.buyer_snapshot.display_name} ${o.id}`,
+          meta: o,
+        })),
+    [orders, searchQuery],
   );
 
   const serverEditingDr = useMemo(
@@ -659,114 +676,108 @@ export function SalesCustomerReleaseReportWorkspace({
   );
 
   return (
-    <div className="workspace-stack">
-      <NavFlowHeader
-        headingId="s3-rel-heading"
-        title="Customer DR Releases & Track 1 Finance Report"
-        subtitle="Prepare protected Customer DRs, capture dual-mode canvas signature or paper scan acknowledgments, post atomic physical release + ROP updates, and reconcile Track 1 Finance."
-        onBack={onBackToDashboard}
-      />
+    <main className="p03-workspace-shell">
+      <div className="p03-workspace-inner">
+        <WorkspaceHeaderCard
+          headingId="s3-rel-heading"
+          title="Customer Releases & Finance Report"
+          searchId="s3-rel-top-search"
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Filter sales orders or delivery receipts by reference, buyer, or recipient..."
+          onRefresh={() => void loadInitial()}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'releases', label: `Customer Releases (${filteredReleases.length})` },
+            { id: 'finance_report', label: 'Finance Report & Print' },
+          ]}
+          activeTab={section}
+          onSelectTab={setSection}
+          tabsAriaLabel="Customer releases and finance views"
+          onBack={onBackToDashboard}
+        />
 
-      <OperationBanner
-        error={error}
-        statusMessage={statusMessage}
-        replayed={replayed}
-        pendingActionKey={pendingActionKey}
-      />
+        <OperationBanner
+          error={error}
+          statusMessage={statusMessage}
+          replayed={replayed}
+          pendingActionKey={pendingActionKey}
+        />
 
-      <Stage3ConflictAlert
-        conflict={conflict}
-        onReloadLatest={() => {
-          setConflict(null);
-          void loadInitial();
-        }}
-      />
+        <Stage3ConflictAlert
+          conflict={conflict}
+          onReloadLatest={() => {
+            setConflict(null);
+            void loadInitial();
+          }}
+        />
 
-      <div className="s2-tab-strip">
-        <button
-          type="button"
-          className={`s2-tab-btn ${section === 'releases' ? 'is-active' : ''}`}
-          onClick={() => setSection('releases')}
-        >
-          Customer DRs &amp; Physical Handover ({releases.length})
-        </button>
-        <button
-          type="button"
-          className={`s2-tab-btn ${section === 'finance_report' ? 'is-active' : ''}`}
-          onClick={() => setSection('finance_report')}
-        >
-          Track 1 Finance Report &amp; Printout
-        </button>
-      </div>
-
-      {section === 'releases' && (
-        <>
-          <section className="surface-card s2-section-card">
-            <div className="s2-panel-header">
-              <div style={{ flex: 1, maxWidth: '480px' }}>
-                <SearchableRecordPicker<SalesOrder>
-                  id="s3-dr-so-picker"
-                  label="Sales Order for Customer Release"
-                  valueId={selectedSoId}
-                  options={soPickerOptions}
-                  onSelect={(opt) => {
-                    const next = opt ? opt.id : '';
-                    setSelectedSoId(next);
-                    void loadSoReleases(next);
-                  }}
-                  placeholder="Pick Sales Order..."
-                  emptyMessage="No sales orders found."
-                />
+        {section === 'releases' && (
+          <>
+            <section className="p03-card surface-card form-stack">
+              <div className="p03-card-header-row">
+                <div style={{ flex: 1, maxWidth: '480px' }}>
+                  <SearchableRecordPicker<SalesOrder>
+                    id="s3-dr-so-picker"
+                    label="Sales Order for Customer Handover"
+                    valueId={selectedSoId}
+                    options={soPickerOptions}
+                    onSelect={(opt) => {
+                      const next = opt ? opt.id : '';
+                      setSelectedSoId(next);
+                      void loadSoReleases(next);
+                    }}
+                    placeholder="Pick sales order..."
+                    emptyMessage="No sales orders found."
+                  />
+                </div>
+                {selectedSo &&
+                  onNavigateTab &&
+                  canEnterWorkflowTab(chapterAccess, 'sales_finance_clocks', chapterId) === 'allowed' && (
+                    <div className="s2-btn-row">
+                      <button
+                        type="button"
+                        className="btn-batcave-secondary p02-compact-btn"
+                        onClick={() => onNavigateTab('sales_finance_clocks', { soId: selectedSo.id })}
+                      >
+                        ← Back to Invoices &amp; Payments
+                      </button>
+                    </div>
+                  )}
               </div>
-              {selectedSo &&
-                onNavigateTab &&
-                canEnterWorkflowTab(chapterAccess, 'sales_finance_clocks', chapterId) === 'allowed' && (
-                  <div className="s2-btn-row">
-                    <button
-                      type="button"
-                      className="btn-batcave-secondary p02-compact-btn"
-                      onClick={() => onNavigateTab('sales_finance_clocks', { soId: selectedSo.id })}
-                    >
-                      ← Back to Credit &amp; ORs
-                    </button>
-                  </div>
-                )}
-            </div>
 
-            {selectedRelease?.status === 'invalidated' && (
-              <div className="s2-inline-alert is-warning">
-                <strong>Acknowledgment Invalidated:</strong> Customer DR{' '}
-                {selectedRelease.dr_reference} was materially revised to m
-                {selectedRelease.material_version}. Capture and match a fresh canvas signature or
-                signed paper scan before posting.
-              </div>
-            )}
+              {selectedRelease?.status === 'invalidated' && (
+                <div className="s2-inline-alert is-warning">
+                  <strong>Signature Invalidated:</strong> Delivery receipt{' '}
+                  {selectedRelease.dr_reference} was updated (Update #{selectedRelease.material_version}). Capture a fresh on-screen signature or signed paper scan before posting.
+                </div>
+              )}
 
-            <DirtyMaterialConflictBar
-              dirtyBaseMaterialVersion={
-                drDirtyBaseMatVer !== null && drConflictAckVer === drDirtyBaseMatVer
-                  ? null
-                  : drDirtyBaseMatVer
-              }
-              serverMaterialVersion={serverEditingDr?.material_version}
-              recordLabel={serverEditingDr?.dr_reference ?? 'Customer DR'}
-              onKeepEdits={() => setDrConflictAckVer(drDirtyBaseMatVer)}
-              onReloadLatest={() => {
-                if (serverEditingDr) {
-                  memoryDraftStore.clearDraft(userId, chapterId, drFormKey);
-                  loadDrIntoEditor(serverEditingDr);
+              <DirtyMaterialConflictBar
+                dirtyBaseMaterialVersion={
+                  drDirtyBaseMatVer !== null && drConflictAckVer === drDirtyBaseMatVer
+                    ? null
+                    : drDirtyBaseMatVer
                 }
-              }}
-            />
+                serverMaterialVersion={serverEditingDr?.material_version}
+                recordLabel={serverEditingDr?.dr_reference ?? 'Delivery Receipt'}
+                onKeepEdits={() => setDrConflictAckVer(drDirtyBaseMatVer)}
+                onReloadLatest={() => {
+                  if (serverEditingDr) {
+                    memoryDraftStore.clearDraft(userId, chapterId, drFormKey);
+                    loadDrIntoEditor(serverEditingDr);
+                  }
+                }}
+              />
 
-            <div className="s2-split-grid">
-              <form
-                className="s2-panel form-stack"
-                onSubmit={(e) => void handleSaveCustomerRelease(e)}
-              >
-                <h3 className="s2-panel-title">
-                  {editingReleaseId ? 'Revise Customer DR' : 'Prepare Customer DR'}
-                </h3>
+              <div className="s2-split-grid">
+                <form
+                  className="s2-panel form-stack"
+                  onSubmit={(e) => void handleSaveCustomerRelease(e)}
+                >
+                  <h3 className="s2-panel-title">
+                    {editingReleaseId ? 'Revise Delivery Receipt' : 'Prepare Delivery Receipt'}
+                  </h3>
                 <div className="s2-grid-2">
                   <input
                     className="form-control"
@@ -815,8 +826,7 @@ export function SalesCustomerReleaseReportWorkspace({
 
                 {protectedReservations.length === 0 ? (
                   <div className="s2-muted-sm">
-                    No paid-protected or replenishment-protected stock reservations ready on this SO
-                    yet. Verify OR &amp; allocate release coverage first.
+                    No paid or restock-reserved items are ready for handover on this order yet. Verify payment and allocate release coverage first.
                   </div>
                 ) : (
                   protectedReservations.map((r) => (
@@ -872,7 +882,7 @@ export function SalesCustomerReleaseReportWorkspace({
                   )}
                   <button
                     type="submit"
-                    className="btn-batcave-primary"
+                    className="btn-batcave-primary p02-compact-btn"
                     disabled={
                       busy ||
                       Boolean(editingReleaseId ? reviseBlock : prepareBlock) ||
@@ -880,26 +890,26 @@ export function SalesCustomerReleaseReportWorkspace({
                     }
                     title={(editingReleaseId ? reviseBlock : prepareBlock) ?? undefined}
                   >
-                    {editingReleaseId ? 'Revise Customer DR' : 'Prepare Customer DR'}
+                    {editingReleaseId ? 'Update Delivery Receipt' : 'Prepare Delivery Receipt'}
                   </button>
                 </div>
               </form>
 
               <div className="s2-panel form-stack">
-                <h3 className="s2-panel-title">Prepared / Posted Customer DRs</h3>
+                <h3 className="s2-panel-title">Prepared &amp; Posted Delivery Receipts</h3>
                 <div className="s2-table-wrap">
                   <table className="s2-table">
                     <thead>
                       <tr>
-                        <th>DR Ref</th>
+                        <th>Receipt Ref</th>
                         <th>Recipient</th>
                         <th>Value</th>
-                        <th>Status / Fence</th>
+                        <th>Status</th>
                         <th />
                       </tr>
                     </thead>
                     <tbody>
-                      {releases.map((rel) => (
+                      {filteredReleases.map((rel) => (
                         <tr
                           key={rel.id}
                           className={selectedReleaseId === rel.id ? 'is-selected' : undefined}
@@ -907,15 +917,15 @@ export function SalesCustomerReleaseReportWorkspace({
                           <td>
                             <strong>{rel.dr_reference}</strong>
                             <div className="s2-muted-sm">
-                              v{rel.version} · m{rel.material_version}
+                              Rev. {rel.version} · Update #{rel.material_version}
                             </div>
                           </td>
                           <td>{rel.material.recipient_name}</td>
                           <td>₱{rel.total_merchandise_value_php}</td>
                           <td>
-                            <span className="s2-badge is-neutral">{rel.status}</span>
+                            <span className="s2-badge is-neutral">{rel.status.replaceAll('_', ' ')}</span>
                             {rel.handover_fence !== 'none' && (
-                              <div className="s2-muted-sm">Fence: {rel.handover_fence}</div>
+                              <div className="s2-muted-sm">Handover: {rel.handover_fence.replaceAll('_', ' ')}</div>
                             )}
                           </td>
                           <td className="s2-btn-row">
@@ -951,15 +961,15 @@ export function SalesCustomerReleaseReportWorkspace({
           </section>
 
           {selectedRelease && (
-            <section className="surface-card s2-section-card">
-              <div className="s2-panel-header">
+            <section className="p03-card surface-card form-stack">
+              <div className="p03-card-header-row">
                 <div>
-                  <h2 className="s2-panel-title">
-                    {selectedRelease.dr_reference} — {selectedRelease.status}
+                  <h2 className="p03-section-title">
+                    {selectedRelease.dr_reference} — {selectedRelease.status.replaceAll('_', ' ')}
                   </h2>
-                  <p className="s2-panel-sub">
-                    Handover Fence: <strong>{selectedRelease.handover_fence}</strong> · Merchandise
-                    Value: ₱{selectedRelease.total_merchandise_value_php} · Consumed Coverage: ₱
+                  <p className="form-card-subtitle">
+                    Handover Status: <strong>{selectedRelease.handover_fence.replaceAll('_', ' ')}</strong> · Item
+                    Value: ₱{selectedRelease.total_merchandise_value_php} · Applied Payment Coverage: ₱
                     {selectedRelease.total_consumed_coverage_php}
                   </p>
                 </div>
@@ -968,7 +978,7 @@ export function SalesCustomerReleaseReportWorkspace({
               {(selectedRelease.status === 'prepared' || selectedRelease.status === 'invalidated') && (
                 <div className="s2-panel form-stack">
                   <h3 className="s2-panel-title">
-                    Dual-Mode Recipient Acknowledgment Capture &amp; Match
+                    Capture Recipient Signature or Signed Receipt Scan
                   </h3>
                   <div className="s2-tab-strip">
                     <button
@@ -981,7 +991,7 @@ export function SalesCustomerReleaseReportWorkspace({
                         setAckMediaType(null);
                       }}
                     >
-                      In-App Canvas Signature (PNG)
+                      On-Screen Signature
                     </button>
                     <button
                       type="button"
@@ -993,7 +1003,7 @@ export function SalesCustomerReleaseReportWorkspace({
                         setAckMediaType(null);
                       }}
                     >
-                      Signed Paper DR Scan (PDF/PNG/JPEG)
+                      Signed Paper Scan (PDF / Image)
                     </button>
                   </div>
 
@@ -1057,44 +1067,47 @@ export function SalesCustomerReleaseReportWorkspace({
                         checked={ackProofConfirmed}
                         onChange={(e) => setAckProofConfirmed(e.target.checked)}
                       />
-                      <span>Recipient identity &amp; signed bytes match DR m{selectedRelease.material_version}</span>
+                      <span>Recipient identity and signature match this delivery receipt (Update #{selectedRelease.material_version})</span>
                     </label>
                   </div>
 
-                  <button
-                    type="button"
-                    className="btn-batcave-primary"
-                    disabled={busy || Boolean(ackBlock) || !ackBinding}
-                    title={ackBlock ?? undefined}
-                    onClick={() => void handleMatchAcknowledgment()}
-                  >
-                    Match Acknowledgment ({ackMode})
-                  </button>
+                  <div className="s2-action-bar">
+                    <button
+                      type="button"
+                      className="btn-batcave-primary p02-compact-btn"
+                      disabled={busy || Boolean(ackBlock) || !ackBinding}
+                      title={ackBlock ?? undefined}
+                      onClick={() => void handleMatchAcknowledgment()}
+                    >
+                      Save Recipient Acknowledgment
+                    </button>
+                  </div>
                 </div>
               )}
 
               {selectedRelease.status === 'acknowledged' && (
                 <div className="s2-panel form-stack">
-                  <h3 className="s2-panel-title">Post Customer Release (Atomic Physical + Financial)</h3>
+                  <h3 className="s2-panel-title">Complete Customer Release &amp; Deduct Stock</h3>
                   <p className="s2-panel-sub">
-                    Consumes line-isolated verified release coverage, writes lot deductions, and
-                    refreshes Stage 2 ROP alert thresholds atomically.
+                    Applies verified payment coverage, deducts handed-over stock from stockroom balances, and updates low-stock alerts.
                   </p>
-                  <button
-                    type="button"
-                    className="btn-batcave-primary"
-                    disabled={busy || Boolean(postBlock)}
-                    title={postBlock ?? undefined}
-                    onClick={() => void handlePostCustomerRelease()}
-                  >
-                    Post Customer Release ({selectedRelease.dr_reference})
-                  </button>
+                  <div className="s2-action-bar">
+                    <button
+                      type="button"
+                      className="btn-batcave-primary p02-compact-btn"
+                      disabled={busy || Boolean(postBlock)}
+                      title={postBlock ?? undefined}
+                      onClick={() => void handlePostCustomerRelease()}
+                    >
+                      Post Customer Release ({selectedRelease.dr_reference})
+                    </button>
+                  </div>
                 </div>
               )}
 
               <div className="s2-split-grid">
                 <div className="s2-panel form-stack">
-                  <h3 className="s2-panel-title">Handover Fence &amp; Reconciliation</h3>
+                  <h3 className="s2-panel-title">Handover Status &amp; Reconciliation</h3>
                   {reconciliation && (
                     <div className="s2-muted-sm">
                       Current fence: <strong>{reconciliation.handover_fence}</strong>
@@ -1183,7 +1196,7 @@ export function SalesCustomerReleaseReportWorkspace({
 
                 {selectedRelease.status !== 'posted' && selectedRelease.status !== 'canceled' && (
                   <div className="s2-panel form-stack">
-                    <h3 className="s2-panel-title">Cancel Unposted Customer DR</h3>
+                    <h3 className="s2-panel-title">Cancel Unposted Delivery Receipt</h3>
                     <input
                       className="form-control"
                       placeholder="Cancellation reason *"
@@ -1192,7 +1205,7 @@ export function SalesCustomerReleaseReportWorkspace({
                     />
                     <button
                       type="button"
-                      className="btn-batcave-danger"
+                      className="btn-batcave-danger p02-compact-btn"
                       disabled={busy || Boolean(cancelBlock) || !toNullableTrimmed(cancelReason)}
                       title={cancelBlock ?? undefined}
                       onClick={() => {
@@ -1214,7 +1227,7 @@ export function SalesCustomerReleaseReportWorkspace({
                               actionKey: res.actionKey,
                             });
                             setReplayed(res.replayed);
-                            setStatusMessage(`Customer DR ${res.data.dr_reference} canceled.`);
+                            setStatusMessage(`Delivery receipt ${res.data.dr_reference} canceled.`);
                             setCancelReason('');
                             await loadSelectedReleaseDetail(res.data.id);
                             return loadSoReleases(selectedSoId);
@@ -1227,7 +1240,7 @@ export function SalesCustomerReleaseReportWorkspace({
                           .finally(() => setBusy(false));
                       }}
                     >
-                      Cancel Customer DR
+                      Cancel Delivery Receipt
                     </button>
                   </div>
                 )}
@@ -1290,16 +1303,16 @@ export function SalesCustomerReleaseReportWorkspace({
                 }))}
                 onLoadPrintHtml={() => printCustomerRelease(chapterId, selectedRelease.id)}
                 recoveryOperations={[
-                  { value: 'prepareCustomerRelease', label: 'Prepare Customer DR' },
-                  { value: 'reviseCustomerRelease', label: 'Revise Customer DR' },
+                  { value: 'prepareCustomerRelease', label: 'Prepare Delivery Receipt' },
+                  { value: 'reviseCustomerRelease', label: 'Revise Delivery Receipt' },
                   {
                     value: 'matchCustomerReleaseAcknowledgment',
-                    label: 'Match DR Acknowledgment',
+                    label: 'Save Recipient Acknowledgment',
                   },
                   { value: 'postCustomerRelease', label: 'Post Customer Release' },
                   {
                     value: 'recordCustomerReleaseReconciliation',
-                    label: 'Record DR Reconciliation',
+                    label: 'Record Handover Reconciliation',
                   },
                 ]}
                 onLookupByActionKey={(op, key) =>
@@ -1332,13 +1345,12 @@ export function SalesCustomerReleaseReportWorkspace({
       )}
 
       {section === 'finance_report' && (
-        <section className="surface-card s2-section-card">
-          <div className="s2-panel-header">
+        <section className="p03-card surface-card form-stack">
+          <div className="p03-card-header-row">
             <div>
-              <h2 className="s2-panel-title">Track 1 Finance Reconciliation Report</h2>
-              <p className="s2-panel-sub">
-                Authoritative SI → Verified OR → Allocated Credit → Posted Customer DR → Remaining
-                Balance &amp; Obligations view (booth transfer deferred to Stage 4).
+              <h2 className="p03-section-title">Customer Sales Finance Report</h2>
+              <p className="form-card-subtitle">
+                Reconciles sales invoices, verified official receipts, allocated credits, posted deliveries, and remaining balances.
               </p>
             </div>
             <div className="s2-btn-row">
@@ -1376,7 +1388,7 @@ export function SalesCustomerReleaseReportWorkspace({
                     .catch((err) => setError(err));
                 }}
               >
-                Print Sandboxed PDF View
+                Open Printable Report
               </button>
             </div>
           </div>
@@ -1384,7 +1396,7 @@ export function SalesCustomerReleaseReportWorkspace({
           <div className="s2-grid-3">
             <div className="form-group">
               <label className="form-label" htmlFor="s3-rep-from">
-                Date From (max 366d span)
+                Date From (up to 366 days)
               </label>
               <input
                 id="s3-rep-from"
@@ -1459,7 +1471,7 @@ export function SalesCustomerReleaseReportWorkspace({
             </div>
             <div className="form-group">
               <label className="form-label" htmlFor="s3-rep-so">
-                Filter SO / Status
+                Filter Sales Order &amp; Status
               </label>
               <div className="s2-grid-2">
                 <select
@@ -1468,7 +1480,7 @@ export function SalesCustomerReleaseReportWorkspace({
                   value={repSoId}
                   onChange={(e) => setRepSoId(e.target.value)}
                 >
-                  <option value="">All SOs</option>
+                  <option value="">All Sales Orders</option>
                   {orders.map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.so_reference ?? o.id.slice(0, 8)}
@@ -1494,34 +1506,33 @@ export function SalesCustomerReleaseReportWorkspace({
           {financeReport && (
             <div className="form-stack">
               <div className="s2-inline-alert is-info">
-                Report window {financeReport.date_from} to {financeReport.date_to} · Booth transfer
-                reconciliation is deferred to Stage 4 ({financeReport.orders.length} SOs).
+                Report period {financeReport.date_from} to {financeReport.date_to} · {financeReport.orders.length} sales order(s). For event booth totals, open Operational Alerts &amp; Reports.
               </div>
               <div className="s2-table-wrap">
                 <table className="s2-table">
                   <thead>
                     <tr>
-                      <th>SO Ref</th>
+                      <th>Order Ref</th>
                       <th>Invoice</th>
-                      <th>Verified ORs</th>
-                      <th>Posted DRs</th>
+                      <th>Verified Receipts</th>
+                      <th>Posted Deliveries</th>
                       <th>Remaining Due</th>
-                      <th>Stage 4 Obligations</th>
+                      <th>Pending Refunds / Credits</th>
                     </tr>
                   </thead>
                   <tbody>
                     {financeReport.orders.map((row) => (
                       <tr key={row.so_id}>
                         <td>
-                          <strong>{row.so_reference ?? row.so_id.slice(0, 8)}</strong> ({row.so_status})
+                          <strong>{row.so_reference ?? row.so_id.slice(0, 8)}</strong> ({row.so_status.replaceAll('_', ' ')})
                         </td>
                         <td>
                           {row.sales_invoice
                             ? `${row.sales_invoice.si_reference} (₱${row.sales_invoice.net_invoice_due_php})`
                             : 'None'}
                         </td>
-                        <td>{row.verified_official_receipts.length} OR(s)</td>
-                        <td>{row.posted_customer_releases.length} DR(s)</td>
+                        <td>{row.verified_official_receipts.length} receipt(s)</td>
+                        <td>{row.posted_customer_releases.length} delivery(s)</td>
                         <td>₱{row.remaining_balance_due_php}</td>
                         <td>{row.financial_resolution_obligations.length}</td>
                       </tr>
@@ -1533,6 +1544,7 @@ export function SalesCustomerReleaseReportWorkspace({
           )}
         </section>
       )}
-    </div>
+      </div>
+    </main>
   );
 }

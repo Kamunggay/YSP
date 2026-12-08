@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { actionBlockReason } from '../api/access.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { actionBlockReason, formatDutyName } from '../api/access.ts';
 import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { ContractApiError, formatManilaTime } from '../api/client.ts';
 import {
@@ -30,9 +30,9 @@ import type {
 } from '../api/stage2Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 
 interface Stage2AlertsReportsWorkspaceProps {
   chapterId: string;
@@ -80,6 +80,7 @@ export function Stage2AlertsReportsWorkspace({
   }, [chapterId]);
 
   const [subTab, setSubTab] = useState<'alerts' | 'allocation_queue' | 'reports'>('alerts');
+  const [searchQuery, setSearchQuery] = useState('');
 
   // Alerts state
   const [alertTypeFilter, setAlertTypeFilter] = useState('');
@@ -191,7 +192,7 @@ export function Stage2AlertsReportsWorkspace({
         setQueueRows((prev) => (cursor ? [...prev, ...res.data] : res.data));
         setQueueCursor(res.page?.next_cursor ?? null);
         setQueuePolicyNote(
-          `Policy v${res.allocation_policy.version} · Observed ${formatManilaTime(res.observed_at)} · Advisory ordering only (commit re-verifies Stock & Stage 1 reservation lock)`,
+          `Policy v${res.allocation_policy.version} · Updated ${formatManilaTime(res.observed_at)} · Suggested order only (stock availability is rechecked when reserving)`,
         );
       } catch (err) {
         if (!guard()) return;
@@ -208,7 +209,7 @@ export function Stage2AlertsReportsWorkspace({
           setQueueRows(fresh.data);
           setQueueCursor(fresh.page?.next_cursor ?? null);
           setQueuePolicyNote(
-            `Policy v${fresh.allocation_policy.version} · Observed ${formatManilaTime(fresh.observed_at)} · Advisory ordering only (commit re-verifies Stock & Stage 1 reservation lock)`,
+            `Policy v${fresh.allocation_policy.version} · Updated ${formatManilaTime(fresh.observed_at)} · Suggested order only (stock availability is rechecked when reserving)`,
           );
           return;
         }
@@ -440,682 +441,681 @@ export function Stage2AlertsReportsWorkspace({
   const canHandoffReserve = canEnterWorkflowTab(chapterAccess, 'reservations_holds', chapterId) === 'allowed';
   const canHandoffIssue = canEnterWorkflowTab(chapterAccess, 'actual_issues', chapterId) === 'allowed';
 
+  const filteredAlerts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return alerts;
+    return alerts.filter((a) =>
+      `${a.alert_type} ${a.record_reference ?? ''} ${a.summary} ${a.responsible_duty}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [alerts, searchQuery]);
+
+  const filteredQueueRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return queueRows;
+    return queueRows.filter((r) =>
+      `${r.rf_reference} ${r.variant_code} ${r.allocation_tier}`.toLowerCase().includes(q),
+    );
+  }, [queueRows, searchQuery]);
+
   return (
-    <div className="workspace-stack">
-      <NavFlowHeader
-        headingId="s2ar-heading"
-        title="Officer Alerts, INV-09 Allocation Queue & Stage 2 Reports"
-        subtitle="Monitor derived operational alerts, dispatch priority-ordered RF batches into Stage 1 fulfillment, and run audited reports."
-        onBack={onBackToDashboard}
-      />
+    <main className="p03-workspace-shell">
+      <div className="p03-workspace-inner">
+        <WorkspaceHeaderCard
+          headingId="s2ar-heading"
+          title="Alerts, Priority Queue & Reports"
+          searchId="s2ar-top-search"
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Filter alerts or priority queue items by reference, item, or summary..."
+          onRefresh={() => {
+            void loadAlerts(null);
+            void loadQueue(null);
+          }}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'alerts', label: `Alerts (${filteredAlerts.length})` },
+            { id: 'allocation_queue', label: `Priority Queue (${filteredQueueRows.length})` },
+            { id: 'reports', label: 'Reports & Print' },
+          ]}
+          activeTab={subTab}
+          onSelectTab={setSubTab}
+          tabsAriaLabel="Alerts and reports sections"
+          onBack={onBackToDashboard}
+        />
 
-      <OperationBanner error={error} />
+        <OperationBanner error={error} />
 
-      <div className="s2-tab-strip" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'alerts'}
-          className={`s2-tab-btn${subTab === 'alerts' ? ' is-active' : ''}`}
-          onClick={() => setSubTab('alerts')}
-        >
-          Derived Alerts ({alerts.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'allocation_queue'}
-          className={`s2-tab-btn${subTab === 'allocation_queue' ? ' is-active' : ''}`}
-          onClick={() => setSubTab('allocation_queue')}
-        >
-          INV-09 Allocation Queue ({queueRows.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'reports'}
-          className={`s2-tab-btn${subTab === 'reports' ? ' is-active' : ''}`}
-          onClick={() => setSubTab('reports')}
-        >
-          Stage 2 Reports &amp; Print
-        </button>
-      </div>
-
-      {subTab === 'alerts' && (
-        <section className="surface-card s2-section-card">
-          <div className="callout-banner" role="note">
-            <span className="callout-dot dot-info" aria-hidden="true" />
-            <div>
-              <strong>Live Derived Feed Only:</strong> Officer alerts do not store manual dismissal state — alerts automatically clear once the underlying RepF, PO, DA, Discrepancy, Hold, or ROP condition is resolved. Matched duties: {matchedDuties.join(', ') || 'Scoped access'}.
+        {subTab === 'alerts' && (
+          <section className="p03-card surface-card form-stack">
+            <div className="callout-banner" role="note">
+              <span className="callout-dot dot-info" aria-hidden="true" />
+              <div>
+                <strong>Live Action Alerts:</strong> Alerts clear automatically once the underlying purchase request, order, donation, discrepancy, hold, or low-stock item is resolved. Active roles: {matchedDuties.map(formatDutyName).join(', ') || 'Scoped access'}.
+              </div>
             </div>
-          </div>
 
-          <div className="s2-grid-3">
-            <div className="form-group">
-              <label className="form-label">Alert Category</label>
-              <select
-                className="form-control"
-                value={alertTypeFilter}
-                onChange={(e) => setAlertTypeFilter(e.target.value)}
-              >
-                <option value="">All Categories</option>
-                <option value="low_stock_rop">Low Stock (ROP Breach)</option>
-                <option value="open_rf_shortage">Open RF Shortage</option>
-                <option value="repf_pending_approval">RepF Pending Budget Review</option>
-                <option value="po_pending_approval">PO Pending Approval</option>
-                <option value="da_pending_acknowledgment">DA Pending Acknowledgment</option>
-                <option value="demand_changed">Linked Demand Canceled</option>
-                <option value="open_receiving_discrepancy">Open Receiving Discrepancy</option>
-                <option value="active_missing_source_hold">Active Missing-Source Hold</option>
-                <option value="so_pending_review">SO Pending Review</option>
-                <option value="so_backorder_cost_pending">SO Backorder Cost Pending</option>
-                <option value="so_backorder_cost_exceeded">SO Backorder Cost Exceeded</option>
-                <option value="so_payment_verification_pending">SO Payment Verification Pending</option>
-                <option value="so_reservation_expired_notify_buyer">
-                  SO Reservation Expired (Notify Buyer)
-                </option>
-                <option value="so_backorder_funding_lapsed">SO Backorder Funding Lapsed</option>
-                <option value="so_pickup_overdue">SO Pickup Overdue</option>
-                <option value="so_financial_resolution_pending">
-                  SO Financial Resolution Pending (Stage 4)
-                </option>
-              </select>
+            <div className="s2-grid-3">
+              <div className="form-group">
+                <label className="form-label">Alert Category</label>
+                <select
+                  className="form-control"
+                  value={alertTypeFilter}
+                  onChange={(e) => setAlertTypeFilter(e.target.value)}
+                >
+                  <option value="">All Categories</option>
+                  <option value="low_stock_rop">Low Stock Alert</option>
+                  <option value="open_rf_shortage">Open Stock Request Shortage</option>
+                  <option value="repf_pending_approval">Purchase Request Pending Budget Review</option>
+                  <option value="po_pending_approval">Purchase Order Pending Approval</option>
+                  <option value="da_pending_acknowledgment">Donation Pending Acknowledgment</option>
+                  <option value="demand_changed">Linked Request Canceled</option>
+                  <option value="open_receiving_discrepancy">Open Receiving Discrepancy</option>
+                  <option value="active_missing_source_hold">Active Missing-Source Stock Hold</option>
+                  <option value="so_pending_review">Sales Order Pending Review</option>
+                  <option value="so_backorder_cost_pending">Sales Order Cost Approval Pending</option>
+                  <option value="so_backorder_cost_exceeded">Sales Order Cost Exceeded</option>
+                  <option value="so_payment_verification_pending">Payment Verification Pending</option>
+                  <option value="so_reservation_expired_notify_buyer">
+                    Order Hold Expired (Notify Buyer)
+                  </option>
+                  <option value="so_backorder_funding_lapsed">Order Funding Deadline Lapsed</option>
+                  <option value="so_pickup_overdue">Customer Pickup Overdue</option>
+                  <option value="so_financial_resolution_pending">
+                    Refund / Credit Resolution Pending
+                  </option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Severity</label>
+                <select
+                  className="form-control"
+                  value={severityFilter}
+                  onChange={(e) => setSeverityFilter(e.target.value)}
+                >
+                  <option value="">All Severities</option>
+                  <option value="critical">Critical</option>
+                  <option value="warning">Warning</option>
+                  <option value="info">Info</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Assigned Role</label>
+                <select
+                  className="form-control"
+                  value={dutyFilter}
+                  onChange={(e) => setDutyFilter(e.target.value)}
+                >
+                  <option value="">All Authorized Roles</option>
+                  <option value="INVENTORY">Inventory Officer</option>
+                  <option value="PURCHASING">Purchasing Officer</option>
+                  <option value="BUDGET_APPROVER">Budget Approver</option>
+                  <option value="RECEIVING">Receiving Officer</option>
+                  <option value="DISPATCH">Dispatch Officer</option>
+                  <option value="CHAPTER_HEAD">Chapter Head</option>
+                  <option value="SALES_OFFICER">Sales Officer</option>
+                  <option value="SALES_REVIEWER">Sales Reviewer</option>
+                  <option value="FINANCE">Finance Officer</option>
+                  <option value="BOOTH_CUSTODIAN">Booth Custodian</option>
+                  <option value="INDEPENDENT_REVIEWER">Independent Reviewer</option>
+                </select>
+              </div>
             </div>
-            <div className="form-group">
-              <label className="form-label">Severity</label>
-              <select
-                className="form-control"
-                value={severityFilter}
-                onChange={(e) => setSeverityFilter(e.target.value)}
-              >
-                <option value="">All Severities</option>
-                <option value="critical">Critical</option>
-                <option value="warning">Warning</option>
-                <option value="info">Info</option>
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Responsible Duty</label>
-              <select
-                className="form-control"
-                value={dutyFilter}
-                onChange={(e) => setDutyFilter(e.target.value)}
-              >
-                <option value="">All Authorized Duties</option>
-                <option value="INVENTORY">Inventory</option>
-                <option value="PURCHASING">Purchasing</option>
-                <option value="BUDGET_APPROVER">Budget Approver</option>
-                <option value="RECEIVING">Receiving</option>
-                <option value="DISPATCH">Dispatch</option>
-                <option value="CHAPTER_HEAD">Chapter Head</option>
-                <option value="SALES_OFFICER">Sales Officer</option>
-                <option value="SALES_REVIEWER">Sales Reviewer</option>
-                <option value="FINANCE">Finance / Treasury</option>
-                <option value="BOOTH_CUSTODIAN">Booth Custodian</option>
-                <option value="INDEPENDENT_REVIEWER">Independent Reviewer</option>
-              </select>
-            </div>
-          </div>
 
-          {alerts.length === 0 ? (
-            <p className="s2-empty-hint">No derived officer alerts match the active filters.</p>
-          ) : (
-            <div className="s2-related-list">
-              {alerts.map((al) => (
-                <div key={al.alert_key} className="s2-related-row">
-                  <div>
-                    <div className="s2-related-head">
-                      <span
-                        className={`s2-badge ${
-                          al.severity === 'critical'
-                            ? 'is-danger'
-                            : al.severity === 'warning'
-                              ? 'is-warning'
-                              : 'is-ready'
-                        }`}
-                      >
-                        {al.severity}
-                      </span>
-                      <strong>{al.alert_type.replaceAll('_', ' ')}</strong>
-                      {al.record_reference && (
-                        <span className="s2-mono-pill">{al.record_reference}</span>
-                      )}
-                      <span className="s2-badge is-neutral">{al.responsible_duty}</span>
-                    </div>
-                    <div>{al.summary}</div>
-                    <div className="s2-muted-sm">Detected {formatManilaTime(al.detected_at)}</div>
-                  </div>
-                  {canEnterWorkflowTab(chapterAccess, alertTargetTab(al), chapterId) === 'allowed' && (
-                    <button
-                      type="button"
-                      className="btn-batcave-primary p02-compact-btn"
-                      onClick={() => jumpFromAlert(al)}
-                    >
-                      Open Workflow →
-                    </button>
-                  )}
-                </div>
-              ))}
-              {alertsCursor && (
-                <div className="s2-action-bar">
-                  <button
-                    type="button"
-                    className="btn-batcave-secondary p02-compact-btn"
-                    onClick={() => void loadAlerts(alertsCursor)}
-                  >
-                    Load More Alerts
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {subTab === 'allocation_queue' && (
-        <section className="surface-card s2-section-card">
-          <div className="s2-panel-header">
-            <div>
-              <h2 className="s2-panel-title">INV-09 Ordered RF Allocation Queue</h2>
-              <p className="s2-panel-sub">
-                {queuePolicyNote || 'Active commitments → approved overrides → standard priority.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn-batcave-secondary p02-compact-btn"
-              onClick={() => void loadQueue(null)}
-            >
-              Refresh Queue
-            </button>
-          </div>
-
-          <div className="s2-grid-3">
-            <SearchableRecordPicker
-              id="s2-q-var"
-              label="Variant Filter"
-              valueId={queueVariantId}
-              options={candidates.variantOptions}
-              onSelect={(opt) => setQueueVariantId(opt?.id ?? '')}
-            />
-            <SearchableRecordPicker
-              id="s2-q-rf"
-              label="Internal RF Filter"
-              valueId={queueRfId}
-              options={candidates.rfOptions}
-              onSelect={(opt) => setQueueRfId(opt?.id ?? '')}
-            />
-            <SearchableRecordPicker
-              id="s2-q-unit"
-              label="Requesting Unit Filter"
-              valueId={queueUnitId}
-              options={candidates.requestingUnitOptions}
-              onSelect={(opt) => setQueueUnitId(opt?.id ?? '')}
-            />
-          </div>
-
-          <label className="s2-check-row">
-            <input
-              type="checkbox"
-              checked={eligibleOnly}
-              onChange={(e) => setEligibleOnly(e.target.checked)}
-            />
-            Show only RFs with immediately eligible stock
-          </label>
-
-          {queueRows.length === 0 ? (
-            <p className="s2-empty-hint">No open approved RF lines in allocation queue.</p>
-          ) : (
-            <div className="s2-table-wrap">
-              <table className="s2-table">
-                <thead>
-                  <tr>
-                    <th># / Tier</th>
-                    <th>RF &amp; SKU</th>
-                    <th>Unreserved Need</th>
-                    <th>Eligible Free Stock</th>
-                    <th>Held / Ineligible / Uninterp.</th>
-                    <th>Eligible Lots</th>
-                    <th>Stage 1 Handoff</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {queueRows.map((row) => (
-                    <tr key={`${row.rf_line_id}-${row.queue_position}`}>
-                      <td>
-                        <strong>#{row.queue_position}</strong>
-                        <div className="s2-badge">{row.allocation_tier.replaceAll('_', ' ')}</div>
-                        <div className="s2-muted-sm">Rank {row.priority_rank}</div>
-                      </td>
-                      <td>
-                        <strong>{row.rf_reference}</strong>
-                        <div className="s2-muted-sm">
-                          {row.variant_code} · Due {formatManilaTime(row.needed_at)}
-                        </div>
-                      </td>
-                      <td>
-                        <strong>
-                          {row.unreserved_outstanding_quantity} {row.unit_code}
-                        </strong>
-                        <div className="s2-muted-sm">
-                          Reserved: {row.active_reserved_quantity} · Issued: {row.issued_quantity}
-                        </div>
-                      </td>
-                      <td>
+            {filteredAlerts.length === 0 ? (
+              <p className="p03-muted-copy">No open alerts match the current filters.</p>
+            ) : (
+              <div className="s2-related-list">
+                {filteredAlerts.map((al) => (
+                  <div key={al.alert_key} className="s2-related-row">
+                    <div>
+                      <div className="s2-related-head">
                         <span
                           className={`s2-badge ${
-                            Number.parseFloat(row.eligible_available_quantity) > 0
-                              ? 'is-ready'
-                              : 'is-danger'
+                            al.severity === 'critical'
+                              ? 'is-danger'
+                              : al.severity === 'warning'
+                                ? 'is-warning'
+                                : 'is-ready'
                           }`}
                         >
-                          {row.eligible_available_quantity} {row.unit_code}
+                          {al.severity}
                         </span>
-                      </td>
-                      <td>
-                        Hold: {row.active_stock_hold_quantity} · Bounded-Out:{' '}
-                        {row.ineligible_restricted_quantity} · Uninterp:{' '}
-                        {row.uninterpreted_restricted_quantity}
-                      </td>
-                      <td>
-                        {row.eligible_sources.length === 0 ? (
-                          <span className="s2-muted-sm">None eligible</span>
-                        ) : (
-                          row.eligible_sources.map((src) => (
-                            <div key={src.stock_lot_id} className="s2-muted-sm">
-                              {src.source_reference} ({src.free_quantity}, {src.restriction_state})
-                            </div>
-                          ))
+                        <strong>{al.alert_type.replaceAll('_', ' ')}</strong>
+                        {al.record_reference && (
+                          <span className="s2-mono-pill">{al.record_reference}</span>
                         )}
-                      </td>
-                      <td>
-                        <div className="s2-inline-actions">
-                          {canHandoffReserve && (
-                            <button
-                              type="button"
-                              className="btn-batcave-secondary p02-compact-btn"
-                              onClick={() =>
-                                onHandoffAllocation({
-                                  targetTab: 'reservations_holds',
-                                  rfId: row.rf_id,
-                                  rfLineId: row.rf_line_id,
-                                })
-                              }
-                            >
-                              Reserve
-                            </button>
-                          )}
-                          {canHandoffIssue && (
-                            <button
-                              type="button"
-                              className="btn-batcave-primary p02-compact-btn"
-                              onClick={() =>
-                                onHandoffAllocation({
-                                  targetTab: 'actual_issues',
-                                  rfId: row.rf_id,
-                                  rfLineId: row.rf_line_id,
-                                })
-                              }
-                            >
-                              Issue Batch
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {queueCursor && (
-                <div className="s2-action-bar">
-                  <button
-                    type="button"
-                    className="btn-batcave-secondary p02-compact-btn"
-                    onClick={() => void loadQueue(queueCursor)}
-                  >
-                    Load More Queue Entries
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {subTab === 'reports' && (
-        <section className="surface-card s2-section-card">
-          <div className="s2-panel-header">
-            <div>
-              <h2 className="s2-panel-title">Audited Stage 2 Reports (PHP &amp; Stock Boundaries)</h2>
-              <p className="s2-panel-sub">
-                Maximum 366-day window per query. Sales/Booth Cashier (RPT-05) and Finance Reconciliation (RPT-07) remain deferred until Stage 3/4.
-              </p>
-            </div>
-          </div>
-
-          <div className="s2-grid-3">
-            <div className="form-group">
-              <label className="form-label">Report Type</label>
-              <select
-                className="form-control"
-                value={reportKind}
-                onChange={(e) =>
-                  setReportKind(e.target.value as 'inventory' | 'procurement' | 'control')
-                }
-              >
-                <option value="inventory">Inventory Position &amp; Valuation Report</option>
-                <option value="procurement">Procurement Pipeline &amp; Receiving Report</option>
-                <option value="control">Donor Restriction &amp; Exception Control Report</option>
-              </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label">Period Start (YYYY-MM-DD)</label>
-              <input
-                type="date"
-                className="form-control"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Period End (YYYY-MM-DD)</label>
-              <input
-                type="date"
-                className="form-control"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="s2-grid-3">
-            <SearchableRecordPicker
-              id="s2-rpt-item"
-              label="Item Filter (optional)"
-              valueId={reportItemId}
-              options={candidates.itemOptions}
-              onSelect={(opt) => setReportItemId(opt?.id ?? '')}
-            />
-            <SearchableRecordPicker
-              id="s2-rpt-var"
-              label="Variant Filter (optional)"
-              valueId={reportVariantId}
-              options={candidates.variantOptions}
-              onSelect={(opt) => setReportVariantId(opt?.id ?? '')}
-            />
-            <SearchableRecordPicker
-              id="s2-rpt-loc"
-              label="Location Filter (optional)"
-              valueId={reportLocationId}
-              options={candidates.locationOptions}
-              onSelect={(opt) => setReportLocationId(opt?.id ?? '')}
-            />
-          </div>
-
-          <div className="s2-action-bar">
-            {reportKind === 'inventory' && (
-              <select
-                className="form-control"
-                style={{ maxWidth: 260 }}
-                value={invStatus}
-                onChange={(e) => setInvStatus(e.target.value as InventoryReportStatus)}
-              >
-                <option value="all">All Stock States</option>
-                <option value="low_stock">Low Stock Only</option>
-                <option value="with_shortage">With RF Shortage</option>
-                <option value="with_quarantine">With Quarantined / Rejected</option>
-                <option value="with_uninterpreted_restriction">
-                  With Uninterpreted Donor Stock
-                </option>
-              </select>
-            )}
-            {reportKind === 'procurement' && (
-              <select
-                className="form-control"
-                style={{ maxWidth: 260 }}
-                value={procStatus}
-                onChange={(e) => setProcStatus(e.target.value as ProcurementReportStatus)}
-              >
-                <option value="all">All Procurement States</option>
-                <option value="open_demand">Open RF Demand</option>
-                <option value="awaiting_approval">Awaiting Approval</option>
-                <option value="in_procurement">In Procurement</option>
-                <option value="partially_received">Partially Received</option>
-                <option value="with_discrepancy">With Open Discrepancy</option>
-                <option value="demand_changed">Linked Demand Canceled</option>
-              </select>
-            )}
-            {reportKind === 'control' && (
-              <select
-                className="form-control"
-                style={{ maxWidth: 260 }}
-                value={ctrlStatus}
-                onChange={(e) => setCtrlStatus(e.target.value as ControlReportStatus)}
-              >
-                <option value="all">All Control Items</option>
-                <option value="uninterpreted_restriction">Uninterpreted Restrictions</option>
-                <option value="bounded_restriction">Bounded Restrictions</option>
-                <option value="overdue_exception">Overdue Exceptions</option>
-                <option value="discrepancy_open">Open Discrepancies</option>
-                <option value="hold_open">Open Missing-Source Holds</option>
-              </select>
-            )}
-
-            <button
-              type="button"
-              className="btn-batcave-primary p02-compact-btn"
-              disabled={busy || activeReportBlockReason !== null}
-              title={activeReportBlockReason ?? undefined}
-              onClick={() => void handleRunReport(false)}
-            >
-              {busy ? 'Generating...' : 'Run JSON Report'}
-            </button>
-            <button
-              type="button"
-              className="btn-batcave-secondary p02-compact-btn"
-              disabled={busy || activeReportBlockReason !== null}
-              title={activeReportBlockReason ?? undefined}
-              onClick={() => void handleRunReport(true)}
-            >
-              Run &amp; Open Printable HTML
-            </button>
-          </div>
-
-          {inventoryReport && (
-            <div className="s2-detail-panel">
-              <div className="callout-banner" role="note">
-                <span className="callout-dot dot-info" aria-hidden="true" />
-                <div>
-                  <strong>Non-Additive Stock Views ({inventoryReport.metadata.currency_label}):</strong>{' '}
-                  Usable on-hand, Available-to-allocate, RF-reserved, Quarantined/rejected, and Inbound Open PO are distinct non-additive buckets. Total Usable Valuation: <strong>PHP {inventoryReport.totals.total_usable_valuation_php}</strong>.
-                </div>
+                        <span className="s2-badge is-neutral">{formatDutyName(al.responsible_duty)}</span>
+                      </div>
+                      <div>{al.summary}</div>
+                      <div className="s2-muted-sm">Detected {formatManilaTime(al.detected_at)}</div>
+                    </div>
+                    {canEnterWorkflowTab(chapterAccess, alertTargetTab(al), chapterId) === 'allowed' && (
+                      <button
+                        type="button"
+                        className="btn-batcave-primary p02-compact-btn"
+                        onClick={() => jumpFromAlert(al)}
+                      >
+                        Open Workflow →
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {alertsCursor && (
+                  <div className="s2-action-bar">
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      onClick={() => void loadAlerts(alertsCursor)}
+                    >
+                      Load More Alerts
+                    </button>
+                  </div>
+                )}
               </div>
+            )}
+          </section>
+        )}
+
+        {subTab === 'allocation_queue' && (
+          <section className="p03-card surface-card form-stack">
+            <div className="p03-card-header-row">
+              <div>
+                <h2 className="p03-section-title">Stock Allocation Priority Queue</h2>
+                <p className="form-card-subtitle">
+                  {queuePolicyNote || 'Active commitments → approved overrides → standard priority.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="s2-grid-3">
+              <SearchableRecordPicker
+                id="s2-q-var"
+                label="Item Filter"
+                valueId={queueVariantId}
+                options={candidates.variantOptions}
+                onSelect={(opt) => setQueueVariantId(opt?.id ?? '')}
+              />
+              <SearchableRecordPicker
+                id="s2-q-rf"
+                label="Internal Request Filter"
+                valueId={queueRfId}
+                options={candidates.rfOptions}
+                onSelect={(opt) => setQueueRfId(opt?.id ?? '')}
+              />
+              <SearchableRecordPicker
+                id="s2-q-unit"
+                label="Requesting Unit Filter"
+                valueId={queueUnitId}
+                options={candidates.requestingUnitOptions}
+                onSelect={(opt) => setQueueUnitId(opt?.id ?? '')}
+              />
+            </div>
+
+            <label className="s2-check-row">
+              <input
+                type="checkbox"
+                checked={eligibleOnly}
+                onChange={(e) => setEligibleOnly(e.target.checked)}
+              />
+              Show only requests with immediately available stock
+            </label>
+
+            {filteredQueueRows.length === 0 ? (
+              <p className="p03-muted-copy">No open approved requests are waiting in the priority queue.</p>
+            ) : (
               <div className="s2-table-wrap">
                 <table className="s2-table">
                   <thead>
                     <tr>
-                      <th>SKU &amp; Location</th>
-                      <th>Condition / Restriction</th>
-                      <th>Usable On-Hand</th>
-                      <th>Available</th>
-                      <th>Quarantined/Rej</th>
-                      <th>Inbound PO</th>
-                      <th>Valuation (PHP)</th>
+                      <th>Priority</th>
+                      <th>Request &amp; Item</th>
+                      <th>Remaining Need</th>
+                      <th>Available Stock</th>
+                      <th>Held / Restricted</th>
+                      <th>Available Batches</th>
+                      <th>Fulfillment</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {inventoryReport.data.map((row, idx) => (
-                      <tr key={`${row.variant_id}-${row.restriction_state}-${idx}`}>
+                    {filteredQueueRows.map((row) => (
+                      <tr key={`${row.rf_line_id}-${row.queue_position}`}>
                         <td>
-                          <strong>{row.variant_code}</strong> ({row.unit_code})
-                          <div className="s2-muted-sm">{row.location_name}</div>
+                          <strong>#{row.queue_position}</strong>
+                          <div className="s2-badge">{row.allocation_tier.replaceAll('_', ' ')}</div>
+                          <div className="s2-muted-sm">Rank {row.priority_rank}</div>
                         </td>
                         <td>
-                          {row.condition} ·{' '}
+                          <strong>{row.rf_reference}</strong>
+                          <div className="s2-muted-sm">
+                            {row.variant_code} · Due {formatManilaTime(row.needed_at)}
+                          </div>
+                        </td>
+                        <td>
+                          <strong>
+                            {row.unreserved_outstanding_quantity} {row.unit_code}
+                          </strong>
+                          <div className="s2-muted-sm">
+                            Reserved: {row.active_reserved_quantity} · Issued: {row.issued_quantity}
+                          </div>
+                        </td>
+                        <td>
                           <span
                             className={`s2-badge ${
-                              row.restriction_state === 'uninterpreted'
-                                ? 'is-danger'
-                                : row.restriction_state === 'bounded'
-                                  ? 'is-warning'
-                                  : 'is-ready'
+                              Number.parseFloat(row.eligible_available_quantity) > 0
+                                ? 'is-ready'
+                                : 'is-danger'
                             }`}
                           >
-                            {row.restriction_state}
+                            {row.eligible_available_quantity} {row.unit_code}
                           </span>
                         </td>
-                        <td>{row.usable_stockroom_on_hand}</td>
-                        <td>{row.available_to_allocate}</td>
-                        <td>{row.quarantined_rejected}</td>
-                        <td>{row.inbound_open_po}</td>
-                        <td>PHP {row.usable_valuation_php}</td>
+                        <td>
+                          Held: {row.active_stock_hold_quantity} · Scoped Out:{' '}
+                          {row.ineligible_restricted_quantity} · Pending Review:{' '}
+                          {row.uninterpreted_restricted_quantity}
+                        </td>
+                        <td>
+                          {row.eligible_sources.length === 0 ? (
+                            <span className="s2-muted-sm">None available</span>
+                          ) : (
+                            row.eligible_sources.map((src) => (
+                              <div key={src.stock_lot_id} className="s2-muted-sm">
+                                {src.source_reference} ({src.free_quantity}, {src.restriction_state})
+                              </div>
+                            ))
+                          )}
+                        </td>
+                        <td>
+                          <div className="s2-inline-actions">
+                            {canHandoffReserve && (
+                              <button
+                                type="button"
+                                className="btn-batcave-secondary p02-compact-btn"
+                                onClick={() =>
+                                  onHandoffAllocation({
+                                    targetTab: 'reservations_holds',
+                                    rfId: row.rf_id,
+                                    rfLineId: row.rf_line_id,
+                                  })
+                                }
+                              >
+                                Reserve
+                              </button>
+                            )}
+                            {canHandoffIssue && (
+                              <button
+                                type="button"
+                                className="btn-batcave-primary p02-compact-btn"
+                                onClick={() =>
+                                  onHandoffAllocation({
+                                    targetTab: 'actual_issues',
+                                    rfId: row.rf_id,
+                                    rfLineId: row.rf_line_id,
+                                  })
+                                }
+                              >
+                                Issue Stock
+                              </button>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+                {queueCursor && (
+                  <div className="s2-action-bar">
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      onClick={() => void loadQueue(queueCursor)}
+                    >
+                      Load More Queue Entries
+                    </button>
+                  </div>
+                )}
               </div>
-              {inventoryReport.page.next_cursor && (
-                <div className="s2-action-bar">
-                  <button
-                    type="button"
-                    className="btn-batcave-secondary p02-compact-btn"
-                    disabled={busy}
-                    onClick={() => void handleRunReport(false, inventoryReport.page.next_cursor)}
-                  >
-                    Load More Report Rows
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+            )}
+          </section>
+        )}
 
-          {procurementReport && (
-            <div className="s2-detail-panel">
-              <div className="s2-kpi-strip">
-                <span className="s2-kpi-chip">Open RF Lines: {procurementReport.totals.open_rf_lines_count}</span>
-                <span className="s2-kpi-chip">RepFs: {procurementReport.totals.repf_count}</span>
-                <span className="s2-kpi-chip">POs: {procurementReport.totals.po_count}</span>
-                <span className="s2-kpi-chip">Ordered PHP: {procurementReport.totals.total_ordered_php}</span>
-                <span className="s2-kpi-chip">Accepted PHP: {procurementReport.totals.total_accepted_value_php}</span>
+        {subTab === 'reports' && (
+          <section className="p03-card surface-card form-stack">
+            <div className="p03-card-header-row">
+              <div>
+                <h2 className="p03-section-title">Inventory, Purchasing &amp; Control Reports</h2>
+                <p className="form-card-subtitle">
+                  Run date-scoped chapter reports (up to 366 days) with on-screen summaries and printable copies.
+                </p>
               </div>
-              <div className="s2-table-wrap">
-                <table className="s2-table">
-                  <thead>
-                    <tr>
-                      <th>PO Reference</th>
-                      <th>Supplier</th>
-                      <th>Status</th>
-                      <th>Ordered / Accepted / Open</th>
-                      <th>Ordered PHP</th>
-                      <th>Open Discrepancies</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {procurementReport.purchase_order_summary.map((row) => (
-                      <tr key={row.po_line_id}>
-                        <td>{row.po_reference ?? 'Draft'}</td>
-                        <td>{row.supplier_name}</td>
-                        <td>{row.status.replaceAll('_', ' ')}</td>
-                        <td>
-                          {row.ordered_quantity} / {row.accepted_quantity} / {row.outstanding_quantity}{' '}
-                          {row.unit_code}
-                        </td>
-                        <td>PHP {row.ordered_total_php}</td>
-                        <td>{row.open_discrepancy_count}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {procurementReport.page.next_cursor && (
-                <div className="s2-action-bar">
-                  <button
-                    type="button"
-                    className="btn-batcave-secondary p02-compact-btn"
-                    disabled={busy}
-                    onClick={() => void handleRunReport(false, procurementReport.page.next_cursor)}
-                  >
-                    Load More Report Rows
-                  </button>
-                </div>
-              )}
             </div>
-          )}
 
-          {controlReport && (
-            <div className="s2-detail-panel">
-              <div className="s2-kpi-strip">
-                <span className="s2-kpi-chip">Donations: {controlReport.totals.donation_row_count}</span>
-                <span className="s2-kpi-chip">
-                  Uninterpreted: {controlReport.totals.uninterpreted_donation_count}
-                </span>
-                <span className="s2-kpi-chip">
-                  Overdue Exceptions: {controlReport.totals.overdue_exception_count}
-                </span>
-                <span className="s2-kpi-chip">
-                  Declared In-Kind PHP: {controlReport.totals.total_declared_donation_value_php}
-                </span>
-              </div>
-              <div className="s2-table-wrap">
-                <table className="s2-table">
-                  <thead>
-                    <tr>
-                      <th>Exception / Donation</th>
-                      <th>Restriction / Status</th>
-                      <th>Summary</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {controlReport.overdue_exceptions.map((ex) => (
-                      <tr key={ex.record_id}>
-                        <td>
-                          <strong>{ex.record_reference ?? ex.record_id}</strong> ({ex.responsible_duty})
-                        </td>
-                        <td>
-                          <span className="s2-badge is-warning">{ex.status}</span> ({ex.overdue_hours}h)
-                        </td>
-                        <td>{ex.summary}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {controlReport.page.next_cursor && (
-                <div className="s2-action-bar">
-                  <button
-                    type="button"
-                    className="btn-batcave-secondary p02-compact-btn"
-                    disabled={busy}
-                    onClick={() => void handleRunReport(false, controlReport.page.next_cursor)}
-                  >
-                    Load More Report Rows
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {reportPrintHtml && (
-            <div className="s2-audit-body">
-              <div className="s2-action-bar">
-                <button
-                  type="button"
-                  className="btn-batcave-primary p02-compact-btn"
-                  onClick={() => openSandboxedPrintableHtml(reportPrintHtml)}
+            <div className="s2-grid-3">
+              <div className="form-group">
+                <label className="form-label">Report Type</label>
+                <select
+                  className="form-control"
+                  value={reportKind}
+                  onChange={(e) =>
+                    setReportKind(e.target.value as 'inventory' | 'procurement' | 'control')
+                  }
                 >
-                  Open Print / Save PDF Tab
-                </button>
+                  <option value="inventory">Inventory Position &amp; Valuation</option>
+                  <option value="procurement">Purchasing &amp; Receiving Summary</option>
+                  <option value="control">Donor Conditions &amp; Exceptions</option>
+                </select>
               </div>
-              <iframe
-                sandbox=""
-                title="Stage 2 Printable Report"
-                srcDoc={reportPrintHtml}
-                className="s2-print-frame"
+              <div className="form-group">
+                <label className="form-label">Period Start</label>
+                <input
+                  type="date"
+                  className="form-control"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Period End</label>
+                <input
+                  type="date"
+                  className="form-control"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="s2-grid-3">
+              <SearchableRecordPicker
+                id="s2-rpt-item"
+                label="Item Filter (optional)"
+                valueId={reportItemId}
+                options={candidates.itemOptions}
+                onSelect={(opt) => setReportItemId(opt?.id ?? '')}
+              />
+              <SearchableRecordPicker
+                id="s2-rpt-var"
+                label="Variant Filter (optional)"
+                valueId={reportVariantId}
+                options={candidates.variantOptions}
+                onSelect={(opt) => setReportVariantId(opt?.id ?? '')}
+              />
+              <SearchableRecordPicker
+                id="s2-rpt-loc"
+                label="Location Filter (optional)"
+                valueId={reportLocationId}
+                options={candidates.locationOptions}
+                onSelect={(opt) => setReportLocationId(opt?.id ?? '')}
               />
             </div>
-          )}
-        </section>
-      )}
-    </div>
+
+            <div className="s2-action-bar">
+              {reportKind === 'inventory' && (
+                <select
+                  className="form-control"
+                  style={{ maxWidth: 260 }}
+                  value={invStatus}
+                  onChange={(e) => setInvStatus(e.target.value as InventoryReportStatus)}
+                >
+                  <option value="all">All Stock States</option>
+                  <option value="low_stock">Low Stock Only</option>
+                  <option value="with_shortage">With Request Shortage</option>
+                  <option value="with_quarantine">With Quarantined / Rejected</option>
+                  <option value="with_uninterpreted_restriction">
+                    With Unreviewed Donor Stock
+                  </option>
+                </select>
+              )}
+              {reportKind === 'procurement' && (
+                <select
+                  className="form-control"
+                  style={{ maxWidth: 260 }}
+                  value={procStatus}
+                  onChange={(e) => setProcStatus(e.target.value as ProcurementReportStatus)}
+                >
+                  <option value="all">All Purchasing States</option>
+                  <option value="open_demand">Open Stock Requests</option>
+                  <option value="awaiting_approval">Awaiting Approval</option>
+                  <option value="in_procurement">In Purchasing</option>
+                  <option value="partially_received">Partially Received</option>
+                  <option value="with_discrepancy">With Open Discrepancy</option>
+                  <option value="demand_changed">Linked Request Canceled</option>
+                </select>
+              )}
+              {reportKind === 'control' && (
+                <select
+                  className="form-control"
+                  style={{ maxWidth: 260 }}
+                  value={ctrlStatus}
+                  onChange={(e) => setCtrlStatus(e.target.value as ControlReportStatus)}
+                >
+                  <option value="all">All Control Items</option>
+                  <option value="uninterpreted_restriction">Pending Donor Conditions</option>
+                  <option value="bounded_restriction">Scoped Donor Conditions</option>
+                  <option value="overdue_exception">Overdue Exceptions</option>
+                  <option value="discrepancy_open">Open Discrepancies</option>
+                  <option value="hold_open">Open Missing-Source Holds</option>
+                </select>
+              )}
+
+              <button
+                type="button"
+                className="btn-batcave-primary p02-compact-btn"
+                disabled={busy || activeReportBlockReason !== null}
+                title={activeReportBlockReason ?? undefined}
+                onClick={() => void handleRunReport(false)}
+              >
+                {busy ? 'Generating...' : 'Run Report'}
+              </button>
+              <button
+                type="button"
+                className="btn-batcave-secondary p02-compact-btn"
+                disabled={busy || activeReportBlockReason !== null}
+                title={activeReportBlockReason ?? undefined}
+                onClick={() => void handleRunReport(true)}
+              >
+                Open Printable View
+              </button>
+            </div>
+
+            {inventoryReport && (
+              <div className="s2-detail-panel">
+                <div className="callout-banner" role="note">
+                  <span className="callout-dot dot-info" aria-hidden="true" />
+                  <div>
+                    <strong>Separate Stock Views ({inventoryReport.metadata.currency_label}):</strong>{' '}
+                    On-hand, available, reserved, quarantined, and incoming order counts show separate views and should not be summed together. Total Usable Value: <strong>PHP {inventoryReport.totals.total_usable_valuation_php}</strong>.
+                  </div>
+                </div>
+                <div className="s2-table-wrap">
+                  <table className="s2-table">
+                    <thead>
+                      <tr>
+                        <th>Item &amp; Location</th>
+                        <th>Condition / Restriction</th>
+                        <th>Usable On-Hand</th>
+                        <th>Available</th>
+                        <th>Quarantined / Rejected</th>
+                        <th>Incoming Orders</th>
+                        <th>Value (PHP)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {inventoryReport.data.map((row, idx) => (
+                        <tr key={`${row.variant_id}-${row.restriction_state}-${idx}`}>
+                          <td>
+                            <strong>{row.variant_code}</strong> ({row.unit_code})
+                            <div className="s2-muted-sm">{row.location_name}</div>
+                          </td>
+                          <td>
+                            {row.condition} ·{' '}
+                            <span
+                              className={`s2-badge ${
+                                row.restriction_state === 'uninterpreted'
+                                  ? 'is-danger'
+                                  : row.restriction_state === 'bounded'
+                                    ? 'is-warning'
+                                    : 'is-ready'
+                              }`}
+                            >
+                              {row.restriction_state}
+                            </span>
+                          </td>
+                          <td>{row.usable_stockroom_on_hand}</td>
+                          <td>{row.available_to_allocate}</td>
+                          <td>{row.quarantined_rejected}</td>
+                          <td>{row.inbound_open_po}</td>
+                          <td>PHP {row.usable_valuation_php}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {inventoryReport.page.next_cursor && (
+                  <div className="s2-action-bar">
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      disabled={busy}
+                      onClick={() => void handleRunReport(false, inventoryReport.page.next_cursor)}
+                    >
+                      Load More Report Rows
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {procurementReport && (
+              <div className="s2-detail-panel">
+                <div className="s2-kpi-strip">
+                  <span className="s2-kpi-chip">Open Request Lines: {procurementReport.totals.open_rf_lines_count}</span>
+                  <span className="s2-kpi-chip">Purchase Requests: {procurementReport.totals.repf_count}</span>
+                  <span className="s2-kpi-chip">Purchase Orders: {procurementReport.totals.po_count}</span>
+                  <span className="s2-kpi-chip">Ordered PHP: {procurementReport.totals.total_ordered_php}</span>
+                  <span className="s2-kpi-chip">Accepted PHP: {procurementReport.totals.total_accepted_value_php}</span>
+                </div>
+                <div className="s2-table-wrap">
+                  <table className="s2-table">
+                    <thead>
+                      <tr>
+                        <th>Order Reference</th>
+                        <th>Supplier</th>
+                        <th>Status</th>
+                        <th>Ordered / Accepted / Open</th>
+                        <th>Ordered PHP</th>
+                        <th>Open Discrepancies</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {procurementReport.purchase_order_summary.map((row) => (
+                        <tr key={row.po_line_id}>
+                          <td>{row.po_reference ?? 'Draft'}</td>
+                          <td>{row.supplier_name}</td>
+                          <td>{row.status.replaceAll('_', ' ')}</td>
+                          <td>
+                            {row.ordered_quantity} / {row.accepted_quantity} / {row.outstanding_quantity}{' '}
+                            {row.unit_code}
+                          </td>
+                          <td>PHP {row.ordered_total_php}</td>
+                          <td>{row.open_discrepancy_count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {procurementReport.page.next_cursor && (
+                  <div className="s2-action-bar">
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      disabled={busy}
+                      onClick={() => void handleRunReport(false, procurementReport.page.next_cursor)}
+                    >
+                      Load More Report Rows
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {controlReport && (
+              <div className="s2-detail-panel">
+                <div className="s2-kpi-strip">
+                  <span className="s2-kpi-chip">Donations: {controlReport.totals.donation_row_count}</span>
+                  <span className="s2-kpi-chip">
+                    Pending Conditions: {controlReport.totals.uninterpreted_donation_count}
+                  </span>
+                  <span className="s2-kpi-chip">
+                    Overdue Exceptions: {controlReport.totals.overdue_exception_count}
+                  </span>
+                  <span className="s2-kpi-chip">
+                    Declared In-Kind PHP: {controlReport.totals.total_declared_donation_value_php}
+                  </span>
+                </div>
+                <div className="s2-table-wrap">
+                  <table className="s2-table">
+                    <thead>
+                      <tr>
+                        <th>Exception / Donation</th>
+                        <th>Condition / Status</th>
+                        <th>Summary</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {controlReport.overdue_exceptions.map((ex) => (
+                        <tr key={ex.record_id}>
+                          <td>
+                            <strong>{ex.record_reference ?? ex.record_id}</strong> ({formatDutyName(ex.responsible_duty)})
+                          </td>
+                          <td>
+                            <span className="s2-badge is-warning">{ex.status}</span> ({ex.overdue_hours}h)
+                          </td>
+                          <td>{ex.summary}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {controlReport.page.next_cursor && (
+                  <div className="s2-action-bar">
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      disabled={busy}
+                      onClick={() => void handleRunReport(false, controlReport.page.next_cursor)}
+                    >
+                      Load More Report Rows
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {reportPrintHtml && (
+              <div className="s2-audit-body">
+                <div className="s2-action-bar">
+                  <button
+                    type="button"
+                    className="btn-batcave-primary p02-compact-btn"
+                    onClick={() => openSandboxedPrintableHtml(reportPrintHtml)}
+                  >
+                    Print / Save PDF
+                  </button>
+                </div>
+                <iframe
+                  sandbox=""
+                  title="Chapter Printable Report"
+                  srcDoc={reportPrintHtml}
+                  className="s2-print-frame"
+                />
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </main>
   );
 }
