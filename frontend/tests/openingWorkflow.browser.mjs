@@ -36,7 +36,7 @@ await page.route(origin + '/ticket02-browser', route => route.fulfill({
     const {createRoot} = (await import('/node_modules/.vite/deps/react-dom_client.js')).default;
     const {OpeningBaselineWorkspace} = await import('/src/workspaces/OpeningBaselineWorkspace.tsx');
     createRoot(document.getElementById('root')).render(createElement(OpeningBaselineWorkspace, {
-      userId: 'counter', chapterId: 'a', refreshSignal: 0, chapterAccess: ${JSON.stringify(access)}
+      userId: 'counter', chapterId: 'a', refreshSignal: 0, realtimeStatus: 'connected', notices: {}, chapterAccess: ${JSON.stringify(access)}
     }));
   </script>`,
 }));
