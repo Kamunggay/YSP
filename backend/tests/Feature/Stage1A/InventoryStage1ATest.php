@@ -545,6 +545,10 @@ class InventoryStage1ATest extends TestCase
         $key = (string) Str::uuid();
         $this->postJson("{$path}/evidence-match", ['snapshot_sha256' => hash('sha256', 'wrong paper')] + $request, ['X-Action-Key' => $key])
             ->assertConflict()->assertJsonPath('error.code', 'version_conflict');
+        $this->postJson("{$path}/evidence-match", $request, ['X-Action-Key' => $key])
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $inspectionPaper = $this->uploadPaper($rm, (string) Str::uuid(), $files)->assertCreated()->json('data');
+        $request['bytes'] = $this->byteBinding($inspectionPaper);
         $match = $this->postJson("{$path}/evidence-match", $request, ['X-Action-Key' => $key])
             ->assertOk()->assertHeader('X-Action-Replayed', 'false')->json('data.record.acknowledgment');
         $this->postJson("{$path}/evidence-match", $request, ['X-Action-Key' => $key])

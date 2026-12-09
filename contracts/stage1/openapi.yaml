@@ -4126,7 +4126,8 @@ paths:
       - S3-09–S3-23
       - T-16–T-20
       - A-16–A-19
-      description: 'Current individual full session/MFA, current chapter membership and scoped action duty on every
+      description: 'The signed count sheet uses opening_receipt with the IPC ID as its evidence target.
+        Current individual full session/MFA, current chapter membership and scoped action duty on every
         call. Follow agreement.md ticket05 for exact transitions, signature ownership, lock order and evidence. All
         results/errors no-store. Only /api/health exists in scaffold7287aa4; this operation is new. Exact same-origin
         Origin and synchronized CSRF are required. X-Action-Key is chapter+actor+operationId scoped; fingerprint contains
@@ -4462,7 +4463,8 @@ paths:
       - S3-09–S3-23
       - T-16–T-20
       - A-16–A-19
-      description: 'Current individual full session/MFA, current chapter membership and scoped action duty on every
+      description: 'The signed inspection document uses opening_receipt with this Opening RM ID and has a separate evidence lineage from the signed count sheet.
+        Current individual full session/MFA, current chapter membership and scoped action duty on every
         call. Follow agreement.md ticket05 for exact transitions, signature ownership, lock order and evidence. All
         results/errors no-store. Only /api/health exists in scaffold7287aa4; this operation is new. Exact same-origin
         Origin and synchronized CSRF are required. X-Action-Key is chapter+actor+operationId scoped; fingerprint contains

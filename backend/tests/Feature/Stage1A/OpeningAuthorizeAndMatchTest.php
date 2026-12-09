@@ -385,7 +385,7 @@ class OpeningAuthorizeAndMatchTest extends TestCase
                 'ipc_id' => $ipcId,
                 'material' => ['ipc_material_version' => 1, 'lines' => [], 'notes' => null],
             ])->assertCreated()->json('data.record.id');
-        $paper = $this->uploadPaper($this->observerId, 'opening_receipt', $rmId, (string) Str::uuid())->assertCreated()->json('data');
+        $paper = $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())->assertCreated()->json('data');
 
         $this->asOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/submit", [
@@ -482,7 +482,7 @@ class OpeningAuthorizeAndMatchTest extends TestCase
                 'ipc_id' => $custIpcId,
                 'material' => ['ipc_material_version' => 1, 'lines' => [], 'notes' => null],
             ])->assertCreated()->json('data.record.id');
-        $custPaper = $this->uploadPaper($this->observerId, 'opening_receipt', $custRmId, (string) Str::uuid())->assertCreated()->json('data');
+        $custPaper = $this->uploadPaper($this->custodianId, 'opening_receipt', $custIpcId, (string) Str::uuid())->assertCreated()->json('data');
 
         $this->saveCount($this->custodianId, $custIpcId, 1, 1, $t, $line1, '5', 'usable')->assertOk();
         $this->saveCount($this->custodianTwoId, $custIpcId, 2, 1, $t, $line1, '5', 'usable')->assertOk();
@@ -690,7 +690,7 @@ class OpeningAuthorizeAndMatchTest extends TestCase
                 'signed_ipc' => $this->byteBinding($signedPaper),
             ])->assertOk();
 
-        $signedPaperV2 = $this->replacePaper($this->observerId, $signedPaper['evidence_id'], 1, 'Rescanned signed IPC', (string) Str::uuid())
+        $signedPaperV2 = $this->replacePaper($this->custodianId, $signedPaper['evidence_id'], 1, 'Rescanned signed IPC', (string) Str::uuid())
             ->assertCreated()->json('data');
 
         $this->asOfficer($this->headId, (string) Str::uuid())
@@ -1066,7 +1066,7 @@ class OpeningAuthorizeAndMatchTest extends TestCase
                 'counted_at' => $countedAt, 'completed' => true, 'signed_at' => $countedAt, 'entries' => $entries,
             ])->assertOk();
 
-        $paper = $this->uploadPaper($this->observerId, 'opening_receipt', $rmId, (string) Str::uuid())
+        $paper = $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())
             ->assertCreated()->json('data');
 
         return [$ipcId, $rmId, $paper];

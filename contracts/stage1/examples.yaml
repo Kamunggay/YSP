@@ -9438,7 +9438,7 @@ cases:
             sha256: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
   - name: upload-paper-opening_receipt
     operationId: uploadPaperEvidence
-    before: Independent synthetic case; byte labels are placeholders, not validated files.
+    before: Signed inspection document for the Opening RM; byte labels are placeholders, not validated files.
     request:
       path:
         chapter_id: 60000000-0000-4000-8000-000000000001
@@ -9459,6 +9459,44 @@ cases:
           target:
             purpose: opening_receipt
             record_id: 71000000-0000-4000-8000-000000000001
+          version_id: 73000000-0000-4000-8000-000000000001
+          version: 1
+          supersedes_version_id: null
+          superseded_by_version_id: null
+          technical_state: ready
+          invalid_reason: null
+          uploaded_by: 10000000-0000-4000-8000-000000000001
+          uploaded_at: '2026-11-09T02:02:00.000000Z'
+          replacement_reason: null
+          attachments:
+          - attachment_id: 74000000-0000-4000-8000-000000000001
+            position: 1
+            media_type: application/pdf
+            byte_length: 1024
+            sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - name: upload-paper-opening_receipt-ipc
+    operationId: uploadPaperEvidence
+    before: Signed count sheet for its IPC; byte labels are placeholders, not validated files.
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      media_type: multipart/form-data
+      headers:
+        Content-Type: multipart/form-data; boundary=synthetic
+      body:
+        purpose: opening_receipt
+        record_id: 90000000-0000-4000-8000-000000000001
+        attachments:
+        - <PDF octets>
+    response:
+      status: '201'
+      body:
+        data:
+          evidence_id: 72000000-0000-4000-8000-000000000001
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          target:
+            purpose: opening_receipt
+            record_id: 90000000-0000-4000-8000-000000000001
           version_id: 73000000-0000-4000-8000-000000000001
           version: 1
           supersedes_version_id: null

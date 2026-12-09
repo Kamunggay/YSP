@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
-import { apiGet, apiGetText, apiMutate, buildQuery, newActionKey } from '../api/client.ts';
+import { apiGet, apiGetText, apiMutate, buildQuery, ContractApiError, newActionKey } from '../api/client.ts';
 import { readAuthorizedPages } from '../api/pagination.ts';
 import type { OfficerCandidate } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
@@ -11,7 +11,6 @@ import {
   emptyEvidenceBinding,
   toWireEvidenceBinding,
 } from '../components/structuredInputHelpers.ts';
-import { EvidenceBindingFields } from '../components/StructuredInputRows.tsx';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 import {
   EMPTY_COUNTER,
@@ -33,6 +32,9 @@ interface OpeningRecord {
   revision?: number;
   material_version?: number;
   ipc_id?: string;
+  material?: IpcDraftRecord['material'] | { ipc_material_version: number; lines: RmLineInput[] };
+  snapshot_sha256?: string | null;
+  acknowledgment?: { acknowledgment_id: string } | null;
 }
 
 interface CatOption {
@@ -96,8 +98,15 @@ const OPENING_REQUIRED_ACTIONS: Record<OpeningEndpoint, string[]> = {
   postRm: ['opening_rm.post'],
 };
 
-function nowUtcMicro(): string {
-  return new Date().toISOString().replace(/\.\d+Z$/, '.000000Z');
+const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+function nowLocal(): string {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+}
+
+function localInstant(value: string): string | null {
+  return value ? new Date(value).toISOString().replace(/\.\d+Z$/, '.000000Z') : null;
 }
 
 export function OpeningBaselineWorkspace({
@@ -119,8 +128,6 @@ export function OpeningBaselineWorkspace({
     notes?: string;
     reason?: string;
     inspectionNotes?: string;
-    snapshotSha256?: string;
-    acknowledgmentId?: string;
   } {
     const saved = memoryDraftStore.getDraft(userId, chapterId, formKey);
     if (!saved) {
@@ -135,8 +142,6 @@ export function OpeningBaselineWorkspace({
         notes?: string;
         reason?: string;
         inspectionNotes?: string;
-        snapshotSha256?: string;
-        acknowledgmentId?: string;
       };
     } catch {
       return {};
@@ -156,9 +161,6 @@ export function OpeningBaselineWorkspace({
   const [catLocations, setCatLocations] = useState<CatOption[]>([]);
 
   const [actionEndpoint, setActionEndpoint] = useState<OpeningEndpoint>(initialDraft.actionEndpoint ?? 'createIpc');
-  const [expectedRevision, setExpectedRevision] = useState('1');
-  const [materialVersion, setMaterialVersion] = useState('1');
-  const [ipcMaterialVersion, setIpcMaterialVersion] = useState('1');
   const [reason, setReason] = useState(initialDraft.reason ?? '');
 
   // IPC material fields
@@ -182,24 +184,20 @@ export function OpeningBaselineWorkspace({
   }>();
 
   // Count / Submit / Authorize
-  const [countedAt, setCountedAt] = useState(nowUtcMicro);
+  const [countedAt, setCountedAt] = useState(nowLocal);
   const [countCompleted, setCountCompleted] = useState(true);
-  const [signedAt, setSignedAt] = useState(nowUtcMicro);
+  const [signedAt, setSignedAt] = useState(nowLocal);
   const [countEntries, setCountEntries] = useState<IpcCountEntryInput[]>([
     { ipc_line_id: '', quantity: '1', condition: 'usable', notes: '' },
   ]);
   const [authDuty, setAuthDuty] = useState<'CHAPTER_HEAD' | 'FINANCE'>('CHAPTER_HEAD');
 
   // RM fields
-  const [rmLines, setRmLines] = useState<RmLineInput[]>([
-    { ipc_line_id: '', accepted_quantity: '0', damaged_quantity: '0', rejected_quantity: '0', accepted_value: '0.00', finding_reason: '' },
-  ]);
-  const [inspectedAt, setInspectedAt] = useState(nowUtcMicro);
+  const [rmDraft, setRmDraft] = useState<{ key: string; lines: RmLineInput[] }>();
+  const [inspectedAt, setInspectedAt] = useState(nowLocal);
   const [techRepId, setTechRepId] = useState('');
   const [inspectionNotes, setInspectionNotes] = useState(initialDraft.inspectionNotes ?? '');
-  const [snapshotSha256, setSnapshotSha256] = useState(initialDraft.snapshotSha256 ?? '');
-  const [acknowledgedAt, setAcknowledgedAt] = useState(nowUtcMicro);
-  const [acknowledgmentId, setAcknowledgmentId] = useState(initialDraft.acknowledgmentId ?? '');
+  const [acknowledgedAt, setAcknowledgedAt] = useState(nowLocal);
   const [evidenceBinding, setEvidenceBinding] = useState(emptyEvidenceBinding);
 
   const [exactRev, setExactRev] = useState('1');
@@ -214,6 +212,49 @@ export function OpeningBaselineWorkspace({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [replayed, setReplayed] = useState(false);
 
+  const isRmAction = ['replaceRm', 'inspectRm', 'matchRm', 'postRm'].includes(actionEndpoint);
+  const selectedRm = rms.find(({ id }) => id === selectedRmId);
+  const sourceIpc = ipcs.find(({ id }) => id === (isRmAction ? selectedRm?.ipc_id : selectedIpcId));
+  const currentRecord = isRmAction ? selectedRm : sourceIpc;
+  const expectedRevision = currentRecord?.revision;
+  const materialVersion = currentRecord?.material_version;
+  const ipcMaterialVersion = sourceIpc?.material_version;
+  const snapshotSha256 = selectedRm?.snapshot_sha256;
+  const acknowledgmentId = selectedRm?.acknowledgment?.acknowledgment_id;
+  const sourceLines = sourceIpc?.material && 'count_team' in sourceIpc.material ? sourceIpc.material.lines : [];
+  const rmDraftKey = actionEndpoint === 'replaceRm' ? selectedRmId : selectedIpcId;
+  const savedRmMaterial = actionEndpoint === 'replaceRm' ? selectedRm?.material : undefined;
+  const savedRmLines = rmDraft?.key === rmDraftKey ? rmDraft.lines :
+    savedRmMaterial && 'ipc_material_version' in savedRmMaterial ? savedRmMaterial.lines : [];
+  const rmLines = sourceLines.map(({ line_id }) => {
+    const saved = savedRmLines.find(({ ipc_line_id }) => ipc_line_id === line_id);
+    return {
+      ipc_line_id: line_id,
+      accepted_quantity: saved?.accepted_quantity ?? '0',
+      damaged_quantity: saved?.damaged_quantity ?? '0',
+      rejected_quantity: saved?.rejected_quantity ?? '0',
+      accepted_value: saved?.accepted_value ?? '0.00',
+      finding_reason: saved?.finding_reason ?? '',
+    };
+  });
+  const lineOptions = sourceLines.map((line) => {
+    const variant = catVariants.find(({ id }) => id === line.variant_id);
+    const location = catLocations.find(({ id }) => id === line.location_id);
+    return {
+      id: line.line_id,
+      label: [catItems.find(({ id }) => id === line.item_id)?.description,
+        variant?.label || variant?.code || line.historical_variant_label || 'Item',
+        location?.name || location?.code || 'Saved location', line.condition, line.provenance_reference]
+        .filter(Boolean).join(' / '),
+    };
+  });
+  const postingAttempt = useRef<{ payload: string; key: string }>(null);
+  const [reviewedRevision, setReviewedRevision] = useState<number>();
+  const [editedRevision, setEditedRevision] = useState<{ id: string; revision: number }>();
+  const changedWhileEditing = editedRevision?.id === currentRecord?.id
+    && editedRevision?.revision !== undefined && editedRevision.revision !== expectedRevision;
+  const stale = changedWhileEditing || error instanceof ContractApiError && ['version_conflict', 'snapshot_stale'].includes(error.code);
+
   const opBlockReason = actionBlockReason(chapterAccess, ...OPENING_REQUIRED_ACTIONS[actionEndpoint]);
   const editingIpc = actionEndpoint === 'replaceIpc';
   const preparingIpc = actionEndpoint === 'createIpc' || editingIpc;
@@ -222,7 +263,7 @@ export function OpeningBaselineWorkspace({
   const ipcDraft = loadedIpc?.draft ?? newIpc;
   const { cutoffAt, suspended, team, policies, ipcLines } = ipcDraft;
   const officerAccess = chapterAccess?.chapter_id === chapterId &&
-    isActionPermitted(chapterAccess, 'ipc.draft', 'candidates.read') ? chapterAccess : null;
+    isActionPermitted(chapterAccess, 'candidates.read') ? chapterAccess : null;
   const currentOfficers = officerAccess && officerResult?.access === officerAccess &&
     officerResult.refreshSignal === refreshSignal && officerResult.officerRefresh === officerRefresh
     ? officerResult : null;
@@ -247,7 +288,22 @@ export function OpeningBaselineWorkspace({
     }
     return null;
   })();
-  const submitBlockReason = opBlockReason ?? ipcBlockReason;
+  const recordBlockReason = (() => {
+    if (stale) return 'Review the current record before trying again.';
+    if (!preparingIpc && !currentRecord) return 'Select the record for this action.';
+    if (isRmAction && !sourceIpc) return 'The linked count form is unavailable.';
+    if ((actionEndpoint === 'createRm' || actionEndpoint === 'replaceRm') && !rmLines.length) {
+      return 'Add count lines to the linked count form before preparing the receipt.';
+    }
+    if (actionEndpoint === 'inspectRm' && missingOfficer(techRepId)) return 'Select a current chapter officer.';
+    if (actionEndpoint === 'matchRm' && !snapshotSha256) return 'Record the physical inspection before matching evidence.';
+    if (actionEndpoint === 'postRm' && !acknowledgmentId) return 'Match the signed inspection document before posting.';
+    if ((actionEndpoint === 'submitIpc' || actionEndpoint === 'matchRm') && !evidenceBinding.evidence_id) {
+      return 'Select the signed document to continue.';
+    }
+    return null;
+  })();
+  const submitBlockReason = opBlockReason ?? ipcBlockReason ?? recordBlockReason;
 
   useEffect(() => {
     if (!officerAccess) return;
@@ -269,8 +325,6 @@ export function OpeningBaselineWorkspace({
       .then(({ data }) => {
         if (!active) return;
         setIpcEdit({ id: data.id, revision: data.revision, draft: savedIpcInput(data.material) });
-        setExpectedRevision(String(data.revision));
-        setMaterialVersion(String(data.material_version));
       })
       .catch((error: unknown) => {
         if (active) setIpcLoadFailure({ id: selectedIpcId, error });
@@ -294,7 +348,25 @@ export function OpeningBaselineWorkspace({
   function selectIpc(id: string) {
     if (id === selectedIpcId) return;
     resetIpcEdit();
+    setEvidenceBinding(emptyEvidenceBinding());
+    setEditedRevision(undefined);
+    setReviewedRevision(undefined);
+    setError(null);
+    setCountEntries([{ ipc_line_id: '', quantity: '1', condition: 'usable', notes: '' }]);
     setSelectedIpcId(id);
+  }
+
+  function selectRm(id: string) {
+    if (id === selectedRmId) return;
+    setEvidenceBinding(emptyEvidenceBinding());
+    setEditedRevision(undefined);
+    setReviewedRevision(undefined);
+    setError(null);
+    setSelectedRmId(id);
+  }
+
+  function setRmLines(update: (lines: RmLineInput[]) => RmLineInput[]) {
+    setRmDraft({ key: rmDraftKey, lines: update(rmLines) });
   }
 
   function updateTeamMember(idx: number, patch: Partial<IpcTeamMemberInput>) {
@@ -315,7 +387,7 @@ export function OpeningBaselineWorkspace({
       chapterId,
       formKey,
       label: `Opening (${actionEndpoint})`,
-      baseVersion: Number.parseInt(expectedRevision, 10) || null,
+      baseVersion: expectedRevision ?? null,
       pendingActionKey: null,
       payloadJson: JSON.stringify({
         selectedIpcId,
@@ -325,9 +397,7 @@ export function OpeningBaselineWorkspace({
         notes: ipcDraft.notes,
         reason,
         inspectionNotes,
-        snapshotSha256,
-        acknowledgmentId,
-      }),
+          }),
     });
     setStatusMessage('Opening inventory changes saved as a temporary draft for this session.');
   }
@@ -442,7 +512,7 @@ export function OpeningBaselineWorkspace({
 
   function buildRmMaterialPayload() {
     return {
-      ipc_material_version: Number.parseInt(ipcMaterialVersion, 10) || 1,
+      ipc_material_version: ipcMaterialVersion,
       lines: rmLines.map((l) => ({
         ipc_line_id: l.ipc_line_id.trim(),
         accepted_quantity: l.accepted_quantity.trim() || null,
@@ -456,9 +526,9 @@ export function OpeningBaselineWorkspace({
   }
 
   function buildOpeningBody(): Record<string, unknown> {
-    const rev = Number.parseInt(expectedRevision, 10) || 1;
-    const matVer = Number.parseInt(materialVersion, 10) || 1;
-    const ipcMatVer = Number.parseInt(ipcMaterialVersion, 10) || 1;
+    const rev = expectedRevision;
+    const matVer = materialVersion;
+    const ipcMatVer = ipcMaterialVersion;
 
     switch (actionEndpoint) {
       case 'createIpc':
@@ -469,9 +539,9 @@ export function OpeningBaselineWorkspace({
         return {
           expected_revision: rev,
           material_version: matVer,
-          counted_at: countedAt.trim() || null,
+          counted_at: localInstant(countedAt),
           completed: countCompleted,
-          signed_at: countCompleted ? signedAt.trim() || null : null,
+          signed_at: countCompleted ? localInstant(signedAt) : null,
           entries: countEntries.map((e) => ({
             ipc_line_id: e.ipc_line_id.trim(),
             quantity: e.quantity.trim() || null,
@@ -482,7 +552,7 @@ export function OpeningBaselineWorkspace({
       case 'submitIpc':
         return { expected_revision: rev, material_version: matVer, signed_ipc: toWireEvidenceBinding(evidenceBinding) };
       case 'authorizeIpc':
-        return { expected_revision: rev, material_version: matVer, duty: authDuty, signed_at: signedAt.trim() };
+        return { expected_revision: rev, material_version: matVer, duty: authDuty, signed_at: localInstant(signedAt) };
       case 'createRm':
         return { ipc_id: selectedIpcId.trim(), material: buildRmMaterialPayload() };
       case 'replaceRm':
@@ -491,7 +561,7 @@ export function OpeningBaselineWorkspace({
         return {
           expected_revision: rev,
           ipc_material_version: ipcMatVer,
-          inspected_at: inspectedAt.trim(),
+          inspected_at: localInstant(inspectedAt),
           technical_representative_id: techRepId.trim() || null,
           inspection_notes: inspectionNotes.trim(),
         };
@@ -499,16 +569,16 @@ export function OpeningBaselineWorkspace({
         return {
           expected_revision: rev,
           material_version: matVer,
-          snapshot_sha256: snapshotSha256.trim(),
+          snapshot_sha256: snapshotSha256,
           bytes: toWireEvidenceBinding(evidenceBinding),
-          acknowledged_at: acknowledgedAt.trim(),
+          acknowledged_at: localInstant(acknowledgedAt),
         };
       case 'postRm':
         return {
           expected_revision: rev,
           material_version: matVer,
           ipc_material_version: ipcMatVer,
-          acknowledgment_id: acknowledgmentId.trim(),
+          acknowledgment_id: acknowledgmentId,
         };
     }
   }
@@ -536,9 +606,14 @@ export function OpeningBaselineWorkspace({
     };
 
     const target = targetMap[actionEndpoint];
-    const key = newActionKey();
     try {
-      const { result } = await apiMutate<Record<string, unknown>>(target.method, target.path, buildOpeningBody(), key);
+      const body = buildOpeningBody();
+      const payload = JSON.stringify([target.path, body]);
+      const key = actionEndpoint === 'postRm' && postingAttempt.current?.payload === payload
+        ? postingAttempt.current.key
+        : newActionKey();
+      if (actionEndpoint === 'postRm') postingAttempt.current = { payload, key };
+      const { result } = await apiMutate<Record<string, unknown>>(target.method, target.path, body, key);
       const { record, operationId } = unwrapMutationData<Partial<IpcDraftRecord> & Record<string, unknown>>(result.data);
       memoryDraftStore.clearDraft(userId, chapterId, formKey);
       setReplayed(result.replayed);
@@ -553,31 +628,12 @@ export function OpeningBaselineWorkspace({
       if (typeof record.id === 'string' && actionEndpoint === 'createRm') {
         setSelectedRmId(record.id);
       }
-      if (typeof record.revision === 'number') {
-        setExpectedRevision(String(record.revision));
-        if (actionEndpoint === 'replaceIpc' && record.id === selectedIpcId && record.material) {
-          setIpcEdit({ id: record.id, revision: record.revision, draft: savedIpcInput(record.material) });
-        }
+      if (actionEndpoint === 'replaceIpc' && record.id === selectedIpcId && record.material &&
+          typeof record.revision === 'number') {
+        setIpcEdit({ id: record.id, revision: record.revision, draft: savedIpcInput(record.material) });
       }
-      if (typeof record.material_version === 'number') {
-        setMaterialVersion(String(record.material_version));
-      }
-      if (typeof record.snapshot_sha256 === 'string') {
-        setSnapshotSha256(record.snapshot_sha256);
-      }
-      const ack =
-        record.acknowledgment && typeof record.acknowledgment === 'object'
-          ? (record.acknowledgment as Record<string, unknown>)
-          : null;
-      const ackId =
-        ack && typeof ack.acknowledgment_id === 'string'
-          ? ack.acknowledgment_id
-          : ack && typeof ack.id === 'string'
-            ? ack.id
-            : undefined;
-      if (ackId) {
-        setAcknowledgmentId(ackId);
-      }
+      setEditedRevision(undefined);
+      setReviewedRevision(undefined);
       const openingActionLabels: Record<OpeningEndpoint, string> = {
         createIpc: 'Opening inventory count created',
         replaceIpc: 'Opening inventory count updated',
@@ -592,6 +648,35 @@ export function OpeningBaselineWorkspace({
       };
       setStatusMessage(`${openingActionLabels[actionEndpoint]}. Reference: ${key}`);
       await loadAll();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reviewCurrentRecord() {
+    if (!currentRecord) return;
+    setBusy(true);
+    try {
+      const resource = isRmAction ? 'opening-rms' : 'ipcs';
+      const { data } = await apiGet<OpeningRecord>(`/api/v1/chapters/${chapterId}/${resource}/${currentRecord.id}`);
+      const update = (records: OpeningRecord[]) => records.map((record) => record.id === data.id ? data : record);
+      if (isRmAction) {
+        if (data.ipc_id) {
+          const { data: ipc } = await apiGet<OpeningRecord>(`/api/v1/chapters/${chapterId}/ipcs/${data.ipc_id}`);
+          setIpcs((records) => records.some(({ id }) => id === ipc.id)
+            ? records.map((record) => record.id === ipc.id ? ipc : record)
+            : [...records, ipc]);
+        }
+        setRms(update);
+      } else setIpcs(update);
+      setIpcEdit((edit) => edit?.id === data.id && typeof data.revision === 'number'
+        ? { ...edit, revision: data.revision }
+        : edit);
+      setEditedRevision(undefined);
+      setReviewedRevision(data.revision);
+      setError(null);
     } catch (err) {
       setError(err);
     } finally {
@@ -814,7 +899,7 @@ export function OpeningBaselineWorkspace({
                 id="rm-sel"
                 className="form-control"
                 value={selectedRmId}
-                onChange={(e) => setSelectedRmId(e.target.value)}
+                onChange={(e) => selectRm(e.target.value)}
               >
                 <option value="">-- Select Opening Receipt ({rms.length}) --</option>
                 {rms.map((r) => (
@@ -848,7 +933,11 @@ export function OpeningBaselineWorkspace({
                 </div>
               )}
 
-              <form onSubmit={runOpeningAction} className="form-stack">
+              <form onSubmit={runOpeningAction} className="form-stack" onChange={(event) => {
+                if (event.target instanceof HTMLElement && event.target.id === 'op-act') return;
+                const revision = currentRecord?.revision;
+                if (currentRecord && revision !== undefined) setEditedRevision((edited) => edited ?? { id: currentRecord.id, revision });
+              }}>
                 <div className="p03-two-col">
                   <div className="form-group">
                     <label className="form-label" htmlFor="op-act">
@@ -862,7 +951,14 @@ export function OpeningBaselineWorkspace({
                       onChange={(e) => {
                         resetIpcEdit();
                         setEvidenceBinding(emptyEvidenceBinding());
-                        setActionEndpoint(e.target.value as OpeningEndpoint);
+                        setEditedRevision(undefined);
+                        setReviewedRevision(undefined);
+                        setError(null);
+                        const step = e.target.value as OpeningEndpoint;
+                        if (step === 'authorizeIpc') setSignedAt(nowLocal());
+                        if (step === 'inspectRm') setInspectedAt(nowLocal());
+                        if (step === 'matchRm') setAcknowledgedAt(nowLocal());
+                        setActionEndpoint(step);
                       }}
                     >
                       <option value="createIpc">1. Start Opening Inventory Count</option>
@@ -878,66 +974,22 @@ export function OpeningBaselineWorkspace({
                     </select>
                   </div>
 
-                  {actionEndpoint !== 'createIpc' && actionEndpoint !== 'createRm' && (
-                    <div className="form-group">
-                      <label className="form-label" htmlFor="opening-revision">Current Revision</label>
-                      <input
-                        id="opening-revision"
-                        className="form-control"
-                        type="number"
-                        min={1}
-                        required
-                        readOnly={editingIpc}
-                        value={editingIpc ? loadedIpc?.revision ?? '' : expectedRevision}
-                        onChange={(e) => setExpectedRevision(e.target.value)}
-                      />
-                    </div>
-                  )}
                 </div>
 
-                {(actionEndpoint === 'saveCount' ||
-                  actionEndpoint === 'submitIpc' ||
-                  actionEndpoint === 'authorizeIpc' ||
-                  actionEndpoint === 'matchRm' ||
-                  actionEndpoint === 'postRm' ||
-                  actionEndpoint === 'createRm' ||
-                  actionEndpoint === 'replaceRm' ||
-                  actionEndpoint === 'inspectRm') && (
-                  <div className="p03-two-col">
-                    {(actionEndpoint === 'saveCount' ||
-                      actionEndpoint === 'submitIpc' ||
-                      actionEndpoint === 'authorizeIpc' ||
-                      actionEndpoint === 'matchRm' ||
-                      actionEndpoint === 'postRm') && (
-                      <div className="form-group">
-                        <label className="form-label">Content Version</label>
-                        <input
-                          className="form-control"
-                          type="number"
-                          min={1}
-                          required
-                          value={materialVersion}
-                          onChange={(e) => setMaterialVersion(e.target.value)}
-                        />
-                      </div>
-                    )}
-                    {(actionEndpoint === 'createRm' ||
-                      actionEndpoint === 'replaceRm' ||
-                      actionEndpoint === 'inspectRm' ||
-                      actionEndpoint === 'postRm') && (
-                      <div className="form-group">
-                        <label className="form-label">Count Form Content Version</label>
-                        <input
-                          className="form-control"
-                          type="number"
-                          min={1}
-                          required
-                          value={ipcMaterialVersion}
-                          onChange={(e) => setIpcMaterialVersion(e.target.value)}
-                        />
-                      </div>
-                    )}
-                  </div>
+                {stale && (
+                  <button type="button" className="p02-compact-btn" disabled={busy}
+                    onClick={() => void reviewCurrentRecord()}>Review current record</button>
+                )}
+                {recordBlockReason && <p role="status">{recordBlockReason}</p>}
+                {(reviewedRevision !== undefined || actionEndpoint === 'authorizeIpc') && sourceIpc && (
+                  <details open>
+                    <summary>{sourceIpc.reference ?? 'Opening count'} (version {sourceIpc.material_version})</summary>
+                    <ul>
+                      {lineOptions.map(({ id, label }) => (
+                        <li key={id}>{label} &middot; {sourceLines.find(({ line_id }) => line_id === id)?.counted_quantity}</li>
+                      ))}
+                    </ul>
+                  </details>
                 )}
 
                 {(actionEndpoint === 'replaceIpc' || actionEndpoint === 'replaceRm') && (
@@ -1326,16 +1378,22 @@ export function OpeningBaselineWorkspace({
                   <div className="form-stack">
                     <div className="p03-two-col">
                       <div className="form-group">
-                        <label className="form-label">Date &amp; Time Counted</label>
+                        <label className="form-label" htmlFor="opening-counted">Date &amp; Time Counted ({localTimezone})</label>
                         <input
+                          id="opening-counted"
+                          step={1}
+                          type="datetime-local"
                           className="form-control"
                           value={countedAt}
                           onChange={(e) => setCountedAt(e.target.value)}
                         />
                       </div>
                       <div className="form-group">
-                        <label className="form-label">Date &amp; Time Signed</label>
+                        <label className="form-label" htmlFor="opening-signed">Date &amp; Time Signed ({localTimezone})</label>
                         <input
+                          id="opening-signed"
+                          step={1}
+                          type="datetime-local"
                           className="form-control"
                           value={signedAt}
                           onChange={(e) => setSignedAt(e.target.value)}
@@ -1375,22 +1433,27 @@ export function OpeningBaselineWorkspace({
                         <div key={idx} className="p04-line-card">
                           <div className="p02-three-col-grid">
                             <div className="form-group">
-                              <label className="form-label">Count Line Reference</label>
-                              <input
+                              <label className="form-label">Count line</label>
+                              <select aria-label="Count line"
                                 className="form-control"
                                 required
                                 value={ce.ipc_line_id}
-                                onChange={(e) =>
-                                  setCountEntries((p) =>
-                                    p.map((x, i) => (i === idx ? { ...x, ipc_line_id: e.target.value } : x)),
-                                  )
-                                }
-                              />
+                                onChange={(e) => {
+                                  const line = sourceLines.find(({ line_id }) => line_id === e.target.value);
+                                  setCountEntries((entries) => entries.map((entry, index) => index === idx
+                                    ? { ...entry, ipc_line_id: e.target.value, condition: line?.condition ?? entry.condition }
+                                    : entry));
+                                }}
+                              >
+                                <option value="">Select a count line</option>
+                                {lineOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                              </select>
                             </div>
                             <div className="form-group">
-                              <label className="form-label">Quantity</label>
+                              <label className="form-label" htmlFor={`opening-count-quantity-${idx}`}>Quantity</label>
                               <input
                                 className="form-control"
+                                id={`opening-count-quantity-${idx}`}
                                 value={ce.quantity}
                                 onChange={(e) =>
                                   setCountEntries((p) => p.map((x, i) => (i === idx ? { ...x, quantity: e.target.value } : x)))
@@ -1429,17 +1492,11 @@ export function OpeningBaselineWorkspace({
                     {actionEndpoint === 'matchRm' && (
                       <div className="p03-two-col">
                         <div className="form-group">
-                          <label className="form-label">Signed Document Verification Tag</label>
+                          <label className="form-label" htmlFor="opening-acknowledged">Date &amp; Time Acknowledged ({localTimezone})</label>
                           <input
-                            className="form-control"
-                            required
-                            value={snapshotSha256}
-                            onChange={(e) => setSnapshotSha256(e.target.value)}
-                          />
-                        </div>
-                        <div className="form-group">
-                          <label className="form-label">Date &amp; Time Acknowledged</label>
-                          <input
+                            id="opening-acknowledged"
+                            step={1}
+                            type="datetime-local"
                             className="form-control"
                             required
                             value={acknowledgedAt}
@@ -1449,6 +1506,7 @@ export function OpeningBaselineWorkspace({
                       </div>
                     )}
                     <Stage2EvidenceUploader
+                      key={actionEndpoint === 'submitIpc' ? selectedIpcId : selectedRmId}
                       chapterId={chapterId}
                       purpose="opening_receipt"
                       recordId={actionEndpoint === 'submitIpc' ? selectedIpcId : selectedRmId}
@@ -1470,11 +1528,6 @@ export function OpeningBaselineWorkspace({
                       reloadToken={refreshSignal}
                       fetchCandidates={Boolean((actionEndpoint === 'submitIpc' ? selectedIpcId : selectedRmId).trim())}
                     />
-                    <EvidenceBindingFields
-                      label={actionEndpoint === 'submitIpc' ? 'Signed Inventory Count Document' : 'Signed Opening Receipt Document'}
-                      value={evidenceBinding}
-                      onChange={setEvidenceBinding}
-                    />
                   </>
                 )}
 
@@ -1492,8 +1545,11 @@ export function OpeningBaselineWorkspace({
                       </select>
                     </div>
                     <div className="form-group">
-                      <label className="form-label">Date &amp; Time Signed</label>
+                      <label className="form-label" htmlFor="opening-signed">Date &amp; Time Signed ({localTimezone})</label>
                       <input
+                        id="opening-signed"
+                        step={1}
+                        type="datetime-local"
                         className="form-control"
                         required
                         value={signedAt}
@@ -1505,44 +1561,12 @@ export function OpeningBaselineWorkspace({
 
                 {(actionEndpoint === 'createRm' || actionEndpoint === 'replaceRm') && (
                   <div className="form-stack">
-                    <div className="p04-line-top">
-                      <span className="form-label">
-                        Inspection Results by Line
-                      </span>
-                      <button
-                        type="button"
-                        className="p02-compact-btn"
-                        onClick={() =>
-                          setRmLines((p) => [
-                            ...p,
-                            {
-                              ipc_line_id: '',
-                              accepted_quantity: '0',
-                              damaged_quantity: '0',
-                              rejected_quantity: '0',
-                              accepted_value: '0.00',
-                              finding_reason: '',
-                            },
-                          ])
-                        }
-                      >
-                        + Add Inspection Line
-                      </button>
-                    </div>
                     <div className="p04-lines-list">
                       {rmLines.map((rl, idx) => (
                         <div key={idx} className="p04-line-card">
                           <div className="p03-two-col">
                             <div className="form-group">
-                              <label className="form-label">Count Line Reference</label>
-                              <input
-                                className="form-control"
-                                required
-                                value={rl.ipc_line_id}
-                                onChange={(e) =>
-                                  setRmLines((p) => p.map((x, i) => (i === idx ? { ...x, ipc_line_id: e.target.value } : x)))
-                                }
-                              />
+                              <strong>{lineOptions.find(({ id }) => id === rl.ipc_line_id)?.label ?? 'Count line unavailable'}</strong>
                             </div>
                             <div className="form-group">
                               <label className="form-label">Finding / Notes</label>
@@ -1616,8 +1640,11 @@ export function OpeningBaselineWorkspace({
                 {actionEndpoint === 'inspectRm' && (
                   <div className="p02-three-col-grid">
                     <div className="form-group">
-                      <label className="form-label">Date &amp; Time Inspected</label>
+                      <label className="form-label" htmlFor="opening-inspected">Date &amp; Time Inspected ({localTimezone})</label>
                       <input
+                        id="opening-inspected"
+                        step={1}
+                        type="datetime-local"
                         className="form-control"
                         required
                         value={inspectedAt}
@@ -1626,17 +1653,22 @@ export function OpeningBaselineWorkspace({
                     </div>
                     <div className="form-group">
                       <label className="form-label">Technical Representative (optional)</label>
-                      <input
+                      <select
+                        aria-label="Technical representative"
                         className="form-control"
                         value={techRepId}
                         onChange={(e) => setTechRepId(e.target.value)}
-                      />
+                      >
+                        <option value="">None</option>
+                        {officerOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                      </select>
                     </div>
                     <div className="form-group">
-                      <label className="form-label">Inspection Notes</label>
+                      <label className="form-label" htmlFor="opening-inspection-notes">Inspection Notes</label>
                       <input
                         className="form-control"
                         required
+                        id="opening-inspection-notes"
                         value={inspectionNotes}
                         onChange={(e) => setInspectionNotes(e.target.value)}
                       />
@@ -1644,16 +1676,8 @@ export function OpeningBaselineWorkspace({
                   </div>
                 )}
 
-                {actionEndpoint === 'postRm' && (
-                  <div className="form-group">
-                    <label className="form-label">Signed Acknowledgment Reference</label>
-                    <input
-                      className="form-control"
-                      required
-                      value={acknowledgmentId}
-                      onChange={(e) => setAcknowledgmentId(e.target.value)}
-                    />
-                  </div>
+                {actionEndpoint === 'postRm' && acknowledgmentId && (
+                  <p>Signed inspection document matched.</p>
                 )}
 
                 {preparingIpc && !opBlockReason && ipcBlockReason && (!editingIpc || loadedIpc) && (
@@ -1878,7 +1902,7 @@ export function OpeningBaselineWorkspace({
                           <span className="s02-status-tag">{r.state ?? r.status ?? 'draft'}</span>
                           <span className="p03-version-pill">rev. {r.revision ?? '?'}</span>
                         </div>
-                        <button type="button" className="p02-compact-btn" onClick={() => setSelectedRmId(r.id)}>
+                        <button type="button" className="p02-compact-btn" onClick={() => selectRm(r.id)}>
                           Select
                         </button>
                       </div>

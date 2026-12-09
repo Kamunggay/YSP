@@ -1606,7 +1606,7 @@ class Stage2MysqlConcurrencyTest extends TestCase
             'expected_revision' => 2, 'material_version' => 1, 'counted_at' => $countedAt, 'completed' => true, 'signed_at' => $countedAt, 'entries' => $entries,
         ])->assertOk();
 
-        $signedIpc = $this->uploadRealPaper($ctx, $ctx['receiving'], 'opening_receipt', $rm['id']);
+        $signedIpc = $this->uploadRealPaper($ctx, $ctx['inventory'], 'opening_receipt', $ipc['id']);
         $this->asBrowserOfficer($ctx['inventory']->id, (string) Str::uuid())->postJson("{$base}/ipcs/{$ipc['id']}/submit", [
             'expected_revision' => 3, 'material_version' => 1, 'signed_ipc' => $signedIpc,
         ])->assertOk();

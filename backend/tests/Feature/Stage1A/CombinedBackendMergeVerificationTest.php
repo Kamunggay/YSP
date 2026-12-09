@@ -456,7 +456,7 @@ class CombinedBackendMergeVerificationTest extends TestCase
                 'entries' => $entries,
             ])->assertStatus(200);
 
-        $signedIpc = $this->uploadPaper($this->receiverId, 'opening_receipt', $rmId, (string) Str::uuid())
+        $signedIpc = $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())
             ->assertStatus(201)
             ->json('data');
 

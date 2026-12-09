@@ -376,7 +376,12 @@ final class OpeningDraftService
                 $custodians = $this->assertCompleteIpcMaterial($chapterId, $material);
                 $now = now('UTC');
                 $this->assertIndependentAgreedCounts($chapterId, $ipc, $material, $custodians, $now);
-                $signedIpc = $this->verifyOpeningEvidenceBytes($chapterId, $payload['signed_ipc'], $ipc->id);
+                $signedIpc = $this->checkEvidenceBinding->verifyCurrentBytes(
+                    $chapterId,
+                    $payload['signed_ipc'],
+                    'opening_receipt',
+                    fn (EvidenceRecord $record): bool => $record->record_id === $ipc->id,
+                );
 
                 if ($ipc->ipc_number === null) {
                     $refRules = $policies['reference_series']->rules_json ?? [];
@@ -997,7 +1002,13 @@ final class OpeningDraftService
                     }
                 }
 
-                $this->verifyOpeningEvidenceBytes($chapterId, $payload['bytes'], $ipc->id, $rm->id, allowIpcTarget: false);
+                $this->checkEvidenceBinding->verifyCurrentBytes(
+                    $chapterId,
+                    $payload['bytes'],
+                    'opening_receipt',
+                    fn (EvidenceRecord $record): bool => $record->record_id === $rm->id
+                        && $record->id !== $ipc->signed_ipc_json['evidence_id'],
+                );
 
                 $binding = $this->checkEvidenceBinding->recordMatch(
                     $chapterId,
@@ -2451,17 +2462,18 @@ final class OpeningDraftService
     }
 
     /** @return array<string, mixed> */
-    private function verifyOpeningEvidenceBytes(string $chapterId, array $binding, string $expectedIpcId, ?string $expectedRmId = null, bool $allowIpcTarget = true): array
+    private function verifyOpeningEvidenceBytes(string $chapterId, array $binding, string $expectedIpcId, ?string $expectedRmId = null): array
     {
         return $this->checkEvidenceBinding->verifyCurrentBytes(
             $chapterId,
             $binding,
             'opening_receipt',
-            function (EvidenceRecord $record) use ($chapterId, $expectedIpcId, $expectedRmId, $allowIpcTarget): bool {
-                if ($allowIpcTarget && $record->record_id === $expectedIpcId) {
+            function (EvidenceRecord $record) use ($chapterId, $expectedIpcId, $expectedRmId): bool {
+                if ($record->record_id === $expectedIpcId) {
                     return true;
                 }
 
+                // Previously submitted count sheets may retain their exact legacy RM target.
                 $targetRm = OpeningRm::where('chapter_id', $chapterId)
                     ->whereKey($record->record_id)
                     ->sharedLock()

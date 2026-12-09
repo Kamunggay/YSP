@@ -474,8 +474,10 @@ class OpeningBaselineMysqlConcurrencyTest extends TestCase
         $paper = $this->uploadPaper($chapterId, $ctx['receiver_id'], $rmId, (string) Str::uuid())->assertCreated()->json('data');
         $bytes = ['evidence_id' => $paper['evidence_id'], 'version_id' => $paper['version_id'], 'attachments' => array_map(fn ($a) => ['attachment_id' => $a['attachment_id'], 'sha256' => $a['sha256']], $paper['attachments'])];
 
+        $countPaper = $this->uploadPaper($chapterId, $ctx['custodian_id'], $ipcId, (string) Str::uuid())->assertCreated()->json('data');
+        $countBytes = ['evidence_id' => $countPaper['evidence_id'], 'version_id' => $countPaper['version_id'], 'attachments' => array_map(fn ($a) => ['attachment_id' => $a['attachment_id'], 'sha256' => $a['sha256']], $countPaper['attachments'])];
         $this->asOfficer($ctx['custodian_id'], (string) Str::uuid())
-            ->postJson("/api/v1/chapters/{$chapterId}/ipcs/{$ipcId}/submit", ['expected_revision' => 4, 'material_version' => 2, 'signed_ipc' => $bytes])->assertOk();
+            ->postJson("/api/v1/chapters/{$chapterId}/ipcs/{$ipcId}/submit", ['expected_revision' => 4, 'material_version' => 2, 'signed_ipc' => $countBytes])->assertOk();
 
         $authAt = now('UTC')->subMinutes(3)->format('Y-m-d\TH:i:s.u\Z');
         $this->asOfficer($ctx['head_id'], (string) Str::uuid())
