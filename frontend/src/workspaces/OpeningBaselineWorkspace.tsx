@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
-import { apiGet, apiGetText, apiMutate, buildQuery, ContractApiError, newActionKey } from '../api/client.ts';
+import { actionBlockReason, formatDutyName, isActionPermitted, unwrapMutationData } from '../api/access.ts';
+import { apiGet, apiGetText, apiMutate, buildQuery, ContractApiError, formatManilaTime, newActionKey } from '../api/client.ts';
 import { readAuthorizedPages } from '../api/pagination.ts';
 import { createReadQueue } from '../api/readQueue.ts';
 import type { OfficerCandidate } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
+import { formatSetupStateLabel } from '../components/setupBlockerFormat.ts';
 import { SearchableRecordPicker } from '../components/SearchableRecordPicker.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
 import {
@@ -16,10 +17,14 @@ import { EvidenceBindingFields } from '../components/StructuredInputRows.tsx';
 import type { RealtimeStatus } from '../realtime/reverbClient.ts';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 import {
+  autoBindEffectivePolicies,
+  eligibleCountingOfficers,
   EMPTY_COUNTER,
   emptyIpcLine,
+  evaluatePinnedPolicy,
   savedIpcInput,
   toIpcMaterial,
+  type ChapterOpeningSetup,
   type IpcDraftInput,
   type IpcDraftRecord,
   type IpcLineInput,
@@ -50,6 +55,7 @@ interface CatOption {
   item_id?: string;
   unit_id?: string;
   quantity_scale?: number;
+  custodian_id?: string | null;
 }
 
 interface IpcCountEntryInput {
@@ -112,6 +118,17 @@ function nowLocal(): string {
 
 function localInstant(value: string): string | null {
   return value ? new Date(value).toISOString().replace(/\.\d+Z$/, '.000000Z') : null;
+}
+
+function utcToLocalInput(value: string): string {
+  if (!value) {
+    return '';
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value.slice(0, 19);
+  }
+  return new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 }
 
 async function readData<T>(path: string): Promise<T> {
@@ -260,6 +277,16 @@ export function OpeningBaselineWorkspace({
   if (rmSelection === undefined && selectedRmId) setSelectedRmId(selectedRmId);
 
   const officers = useOpeningRead(read, isActionPermitted(readableAccess, 'candidates.read') && (actionEndpoint === 'inspectRm' || isActionPermitted(readableAccess, 'ipc.draft')) && `${base}/candidates/officers`, version('chapter-setup'), readOfficers);
+  const openingSetupPath = canReadIpc
+    ? actionEndpoint === 'replaceIpc' && selectedIpcId
+      ? `${base}/opening-setup${buildQuery({ ipc_id: selectedIpcId })}`
+      : `${base}/opening-setup`
+    : false;
+  const openingSetupRead = useOpeningRead(read, openingSetupPath, version('chapter-setup'), readData<ChapterOpeningSetup>);
+  const rawOpeningSetup = openingSetupRead.data;
+  const openingSetup = rawOpeningSetup && !Array.isArray(rawOpeningSetup) && Array.isArray(rawOpeningSetup.prerequisites)
+    ? rawOpeningSetup
+    : null;
   const items = useOpeningRead(read, canReadCatalogue && `${base}/catalogue/items`, version('catalogue-item'), readCatalogue);
   const variants = useOpeningRead(read, canReadCatalogue && `${base}/catalogue/variants`, version('catalogue-variant'), readCatalogue);
   const units = useOpeningRead(read, canReadCatalogue && `${base}/catalogue/units`, version('catalogue-unit'), readCatalogue);
@@ -341,13 +368,38 @@ export function OpeningBaselineWorkspace({
     || (actionEndpoint === 'replaceIpc' && ipcEdit?.id === selectedIpcId && ipcDetail.ready && ipcDetail.data?.revision !== ipcEdit.revision)
     || error instanceof ContractApiError && ['version_conflict', 'snapshot_stale'].includes(error.code);
 
-  const reads = [baselineRead, ipcList, rmList, officers, items, variants, units, locations, ipcDetail, rmDetail, linkedIpc, printedLocations];
+  const reads = [baselineRead, ipcList, rmList, officers, openingSetupRead, items, variants, units, locations, ipcDetail, rmDetail, linkedIpc, printedLocations];
 
   const editingIpc = actionEndpoint === 'replaceIpc';
   const preparingIpc = actionEndpoint === 'createIpc' || editingIpc;
   const loadedIpc = editingIpc && canReadIpc && ipcEdit?.id === selectedIpcId ? ipcEdit : null;
   const ipcDraft = loadedIpc?.draft ?? newIpc;
   const { cutoffAt, suspended, team, policies, ipcLines } = ipcDraft;
+  const cutoffDirtyRef = useRef(false);
+  useEffect(() => {
+    cutoffDirtyRef.current = false;
+  }, [chapterId]);
+  useEffect(() => {
+    if (!openingSetup || actionEndpoint !== 'createIpc') {
+      return;
+    }
+    const autoPolicies = autoBindEffectivePolicies(openingSetup);
+    setNewIpc((current) => {
+      let nextPolicies = current.policies;
+      for (const candidate of autoPolicies) {
+        if (!nextPolicies.some((p) => p.setting_key === candidate.setting_key && p.policy_id.trim() !== '')) {
+          nextPolicies = [...nextPolicies, candidate];
+        }
+      }
+      const nextCutoff = !cutoffDirtyRef.current && openingSetup.approved_cutoff_at
+        ? openingSetup.approved_cutoff_at
+        : current.cutoffAt;
+      if (nextPolicies === current.policies && nextCutoff === current.cutoffAt) {
+        return current;
+      }
+      return { ...current, policies: nextPolicies, cutoffAt: nextCutoff };
+    });
+  }, [actionEndpoint, openingSetup]);
   const ipcLoadFailure = ipcDetail.error ? { id: selectedIpcId, error: ipcDetail.error } : null;
   const usesIpc = actionEndpoint !== 'createIpc' && !isRmAction;
   const evidenceRecordId = actionEndpoint === 'submitIpc' ? selectedIpcId :
@@ -370,17 +422,42 @@ export function OpeningBaselineWorkspace({
     label: officer.display_name + ' / ' + officer.public_id,
   })) ?? [];
   const officerLabels = new Map(officerOptions.map(({ id, label }) => [id, label]));
+  const eligibleCounters = eligibleCountingOfficers(openingSetup, policies);
+  const counterOptions = openingSetup
+    ? eligibleCounters.map((officer) => ({
+        id: officer.user_id,
+        label: `${officer.display_name} (${officer.duties.map(formatDutyName).join(', ')}) / ${officer.public_id}`,
+      }))
+    : officerOptions;
+  const counterLabels = new Map(counterOptions.map(({ id, label }) => [id, label]));
   const missingOfficer = (id: string) => Boolean(officers.data && id && !officerLabels.has(id));
+  const ineligibleCounter = (id: string) => Boolean(id && ((openingSetup && !counterLabels.has(id)) || missingOfficer(id)));
+  const policyEvaluations = openingSetup
+    ? openingSetup.prerequisites.map((prereq) => ({
+        prereq,
+        evaluation: evaluatePinnedPolicy(policies, prereq),
+      }))
+    : [];
+  const missingLocationCustodian = (line: IpcLineInput) => {
+    if (!line.location_id) return false;
+    const loc = catLocations.find((l) => l.id === line.location_id);
+    return Boolean(loc?.custodian_id && !line.regular_custodian_ids.includes(loc.custodian_id));
+  };
   const ipcBlockReason = (() => {
     if (!preparingIpc) return null;
     if (editingIpc && !loadedIpc) return 'Load the selected count form before saving.';
     if (!officers.data) return 'Chapter officer choices are unavailable.';
-    if (team.some((member) => missingOfficer(member.user_id)) ||
-      ipcLines.some((line) => line.regular_custodian_ids.some(missingOfficer))) {
-      return 'Replace or remove unavailable officers before saving.';
+    if (policyEvaluations.some(({ evaluation }) => evaluation.status === 'pinned_invalid')) {
+      return 'Review and replace or remove invalid pinned policy bindings before saving.';
     }
-    if (ipcLines.some((line) => line.regular_custodian_ids.length === 0)) {
-      return 'Select at least one custodian for each count line.';
+    if (team.some((member) => ineligibleCounter(member.user_id))) {
+      return 'Replace or remove ineligible count team members before saving.';
+    }
+    if (ipcLines.some((line) => line.regular_custodian_ids.some(missingOfficer))) {
+      return 'Replace or remove unavailable custodians before saving.';
+    }
+    if (ipcLines.some(missingLocationCustodian)) {
+      return 'Each line at a custodial location must include its approved location custodian.';
     }
     return null;
   })();
@@ -458,12 +535,6 @@ export function OpeningBaselineWorkspace({
     }));
   }
 
-  function updatePolicy(idx: number, patch: Partial<IpcPolicyBindingInput>) {
-    updateIpcDraft((draft) => ({
-      policies: draft.policies.map((policy, i) => i === idx ? { ...policy, ...patch } : policy),
-    }));
-  }
-
   function parkDraftInMemory() {
     memoryDraftStore.saveDraft({
       userId,
@@ -485,9 +556,19 @@ export function OpeningBaselineWorkspace({
     setStatusMessage('Opening inventory changes saved as a temporary draft for this session.');
   }
 
+  function bindOrReplacePolicy(settingKey: IpcPolicyBindingInput['setting_key'], binding: IpcPolicyBindingInput | null) {
+    updateIpcDraft((draft) => {
+      const remaining = draft.policies.filter((p) => p.setting_key !== settingKey);
+      return {
+        policies: binding ? [...remaining, binding] : remaining,
+      };
+    });
+  }
+
   function updateIpcLine(idx: number, patch: Partial<IpcLineInput>) {
-    updateIpcDraft((draft) => ({
-      ipcLines: draft.ipcLines.map((row, i) => {
+    updateIpcDraft((draft) => {
+      let autoCustodianId: string | null = null;
+      const nextLines = draft.ipcLines.map((row, i) => {
         if (i !== idx) {
           return row;
         }
@@ -512,15 +593,32 @@ export function OpeningBaselineWorkspace({
             }
           }
         }
-        if (patch.location_id) {
+        if (patch.location_id !== undefined) {
+          const prevLoc = catLocations.find((l) => l.id === row.location_id);
           const loc = catLocations.find((l) => l.id === patch.location_id);
           if (loc) {
             next.location_material_version = String(loc.material_version);
+            const prevCustodian = prevLoc?.custodian_id ?? null;
+            if (loc.custodian_id) {
+              autoCustodianId = loc.custodian_id;
+              const retained = row.regular_custodian_ids.filter(
+                (id) => id !== loc.custodian_id && id !== prevCustodian,
+              );
+              next.regular_custodian_ids = [loc.custodian_id, ...retained];
+            } else if (prevCustodian) {
+              next.regular_custodian_ids = row.regular_custodian_ids.filter((id) => id !== prevCustodian);
+            }
           }
         }
         return next;
-      }),
-    }));
+      });
+      const nextTeam = autoCustodianId
+        ? draft.team.map((member) =>
+            member.user_id === autoCustodianId ? { ...member, regular_custodian: true } : member,
+          )
+        : draft.team;
+      return { ipcLines: nextLines, team: nextTeam };
+    });
   }
 
   function buildRmMaterialPayload() {
@@ -543,11 +641,18 @@ export function OpeningBaselineWorkspace({
     const matVer = materialVersion;
     const ipcMatVer = ipcMaterialVersion;
 
+    const preparedIpcMaterial = () => {
+      const nonEmptyLines = ipcDraft.ipcLines.filter(
+        (l) => l.item_id || l.variant_id || l.location_id || l.counted_quantity || l.unit_value || l.valuation_basis,
+      );
+      return toIpcMaterial({ ...ipcDraft, ipcLines: nonEmptyLines });
+    };
+
     switch (actionEndpoint) {
       case 'createIpc':
-        return { material: toIpcMaterial(ipcDraft) };
+        return { material: preparedIpcMaterial() };
       case 'replaceIpc':
-        return { expected_revision: loadedIpc?.revision, reason: reason.trim() || null, material: toIpcMaterial(ipcDraft) };
+        return { expected_revision: loadedIpc?.revision, reason: reason.trim() || null, material: preparedIpcMaterial() };
       case 'saveCount':
         return {
           expected_revision: rev,
@@ -1068,14 +1173,131 @@ export function OpeningBaselineWorkspace({
 
                 {preparingIpc && (!editingIpc || loadedIpc) && (
                   <fieldset className="form-stack" disabled={busy} style={{ border: 0, margin: 0, minWidth: 0, padding: 0 }}>
+                    {openingSetup && (
+                      <div className="s2-panel form-stack" aria-label="Chapter opening setup prerequisites">
+                        <div className="p04-line-top">
+                          <div>
+                            <strong>Opening Count Setup &amp; Prerequisites</strong>
+                            <div className="s2-muted-sm">
+                              {openingSetup.approved_cutoff_at
+                                ? `Approved cutoff: ${formatManilaTime(openingSetup.approved_cutoff_at)} (${localTimezone})`
+                                : 'No approved count cutoff configured yet. Incomplete drafts can still be saved.'}
+                            </div>
+                          </div>
+                          {openingSetup.ready_to_submit ? (
+                            <span className="s2-badge is-ready">Ready to Submit</span>
+                          ) : (
+                            <span className="s2-badge is-warning">Setup Incomplete (Draft Allowed)</span>
+                          )}
+                        </div>
+                        <div className="p04-lines-list">
+                          {policyEvaluations.map(({ prereq, evaluation }) => (
+                            <div key={prereq.setting_key} className="p04-line-card">
+                              <div className="p04-line-top">
+                                <div>
+                                  <strong>{prereq.label}</strong>{' '}
+                                  <span className="s2-muted-sm">
+                                    · Approving duty: {formatDutyName(prereq.approval_owner)}
+                                  </span>
+                                  <div className="s2-muted-sm">
+                                    {evaluation.status === 'bound_effective' && prereq.effective
+                                      ? `Bound v${prereq.effective.version} · ${prereq.effective.summary}`
+                                      : evaluation.status === 'pinned_invalid'
+                                        ? `${evaluation.invalidReason}. Review and replace before saving.`
+                                        : evaluation.status === 'unbound_effective' && prereq.effective
+                                          ? `Approved v${prereq.effective.version} available · ${prereq.effective.summary}`
+                                          : `${formatSetupStateLabel(prereq.state)} — ask ${formatDutyName(prereq.approval_owner)} to record or approve before submission.`}
+                                  </div>
+                                </div>
+                                <div className="p03-chip-wrap">
+                                  <span
+                                    className={`s2-badge ${
+                                      evaluation.status === 'bound_effective'
+                                        ? 'is-ready'
+                                        : evaluation.status === 'pinned_invalid'
+                                          ? 'is-danger'
+                                          : 'is-warning'
+                                    }`}
+                                  >
+                                    {evaluation.status === 'bound_effective'
+                                      ? `Active v${evaluation.pinned?.version}`
+                                      : evaluation.status === 'pinned_invalid'
+                                        ? 'Invalid Pinned Rule'
+                                        : evaluation.status === 'unbound_effective'
+                                          ? 'Not Bound'
+                                          : formatSetupStateLabel(prereq.state)}
+                                  </span>
+                                  {evaluation.status === 'pinned_invalid' && evaluation.replacement && (
+                                    <button
+                                      type="button"
+                                      className="p02-compact-btn"
+                                      onClick={() => {
+                                        const rep = evaluation.replacement!;
+                                        bindOrReplacePolicy(prereq.setting_key, {
+                                          setting_key: prereq.setting_key,
+                                          policy_id: rep.policy_id,
+                                          version: String(rep.version),
+                                        });
+                                        if (prereq.setting_key === 'ipc_authorization' && rep.details?.cutoff_at) {
+                                          cutoffDirtyRef.current = false;
+                                          updateIpcDraft(() => ({ cutoffAt: rep.details.cutoff_at ?? '' }));
+                                        }
+                                      }}
+                                    >
+                                      Replace with Approved v{evaluation.replacement.version}
+                                    </button>
+                                  )}
+                                  {evaluation.status === 'pinned_invalid' && (
+                                    <button
+                                      type="button"
+                                      className="p02-compact-btn is-subtle-danger"
+                                      onClick={() => bindOrReplacePolicy(prereq.setting_key, null)}
+                                    >
+                                      Clear Invalid Binding
+                                    </button>
+                                  )}
+                                  {evaluation.status === 'unbound_effective' && prereq.effective && (
+                                    <button
+                                      type="button"
+                                      className="p02-compact-btn"
+                                      onClick={() => {
+                                        const eff = prereq.effective!;
+                                        bindOrReplacePolicy(prereq.setting_key, {
+                                          setting_key: prereq.setting_key,
+                                          policy_id: eff.policy_id,
+                                          version: String(eff.version),
+                                        });
+                                        if (prereq.setting_key === 'ipc_authorization' && eff.details?.cutoff_at) {
+                                          cutoffDirtyRef.current = false;
+                                          updateIpcDraft(() => ({ cutoffAt: eff.details.cutoff_at ?? '' }));
+                                        }
+                                      }}
+                                    >
+                                      Bind Approved v{prereq.effective.version}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="form-group">
-                      <label className="form-label" htmlFor="opening-cutoff">Count Cutoff Date &amp; Time (optional)</label>
+                      <label className="form-label" htmlFor="opening-cutoff">
+                        Count Cutoff Date &amp; Time ({localTimezone})
+                      </label>
                       <input
                         id="opening-cutoff"
+                        type="datetime-local"
+                        step={1}
                         className="form-control"
-                        value={cutoffAt}
-                        placeholder="2026-11-26T00:00:00.000000Z"
-                        onChange={({ target: { value } }) => updateIpcDraft(() => ({ cutoffAt: value }))}
+                        value={utcToLocalInput(cutoffAt)}
+                        onChange={({ target: { value } }) => {
+                          cutoffDirtyRef.current = true;
+                          updateIpcDraft(() => ({ cutoffAt: localInstant(value) ?? '' }));
+                        }}
                       />
                     </div>
                     <label className={`p03-checkbox-row ${suspended ? 'is-checked' : ''}`}>
@@ -1093,9 +1315,16 @@ export function OpeningBaselineWorkspace({
 
                     <div className="form-stack">
                       <div className="p04-line-top">
-                        <span className="form-label">
-                          Count Team
-                        </span>
+                        <div>
+                          <span className="form-label">
+                            Count Team (Eligible Opening Counters)
+                          </span>
+                          <div className="s2-muted-sm">
+                            {openingSetup?.prerequisites.find((p) => p.setting_key === 'ipc_authorization')?.effective
+                              ? 'Filtered to officers with counting authority named in the active Count Authorization Rule.'
+                              : 'Showing officers with opening count authority. Final team approval awaits Count Authorization Rule.'}
+                          </div>
+                        </div>
                         <button
                           type="button"
                           className="p02-compact-btn"
@@ -1105,99 +1334,87 @@ export function OpeningBaselineWorkspace({
                         </button>
                       </div>
                       <div className="p04-lines-list">
-                        {team.map((t, idx) => (
-                          <div key={idx} className="p04-line-card">
-                            <div className="p03-two-col">
-                              <div className="form-stack">
-                                {missingOfficer(t.user_id) && (
-                                  <div className="form-stack">
-                                    <p role="status">Counter {idx + 1} is unavailable. Choose a replacement or remove this counter.</p>
-                                    <button type="button" className="p02-compact-btn" onClick={() => updateTeamMember(idx, EMPTY_COUNTER)}>
-                                      Remove counter {idx + 1}
-                                    </button>
-                                  </div>
-                                )}
-                                <SearchableRecordPicker
-                                  label={`Counter ${idx + 1}`}
-                                  options={officerOptions.filter(({ id }) =>
-                                    id === t.user_id || !team.some((member) => member.user_id === id))}
-                                  value={officerLabels.has(t.user_id) ? t.user_id : ''}
-                                  disabled={busy || !officers.data}
-                                  onSelect={(userId) => updateTeamMember(idx, userId ? { user_id: userId } : EMPTY_COUNTER)}
-                                />
-                              </div>
-                              <label className={`p03-checkbox-row ${t.regular_custodian ? 'is-checked' : ''}`}>
-                                <input
-                                  type="checkbox"
-                                  className="p03-sr-checkbox"
-                                  checked={t.regular_custodian}
-                                  disabled={!t.user_id || busy}
-                                  onChange={(e) => updateTeamMember(idx, { regular_custodian: e.target.checked })}
-                                />
-                                <span
-                                  className={`p03-check-indicator ${t.regular_custodian ? 'is-checked' : ''}`}
-                                  aria-hidden="true"
-                                >
-                                  ✓
-                                </span>
-                                <span className="p03-checkbox-main">Regular Stock Custodian</span>
-                              </label>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="form-stack">
-                      <div className="p04-line-top">
-                        <span className="form-label">
-                          Pinned Policies (optional in draft)
-                        </span>
-                        <button
-                          type="button"
-                          className="p02-compact-btn"
-                          onClick={() =>
-                            updateIpcDraft((draft) => ({
-                              policies: [...draft.policies, { setting_key: 'ipc_authorization', policy_id: '', version: '1' }],
-                            }))
-                          }
-                        >
-                          + Policy Binding
-                        </button>
-                      </div>
-                      {policies.length > 0 && (
-                        <div className="p04-lines-list">
-                          {policies.map((p, idx) => (
+                        {team.map((t, idx) => {
+                          const isInvalidCounter = ineligibleCounter(t.user_id);
+                          return (
                             <div key={idx} className="p04-line-card">
-                              <div className="p02-three-col-grid">
-                                <select
-                                  className="form-control"
-                                  value={p.setting_key}
-                                  onChange={(e) => updatePolicy(idx, { setting_key: e.target.value })}
-                                >
-                                  <option value="ipc_authorization">Count Authorization Rule</option>
-                                  <option value="reference_series">Reference Numbering Rule</option>
-                                  <option value="valuation_rounding">Valuation Rounding Rule</option>
-                                  <option value="quantity_scale">Quantity Decimal Precision Rule</option>
-                                </select>
-                                <input
-                                  className="form-control"
-                                  placeholder="Policy Reference"
-                                  value={p.policy_id}
-                                  onChange={(e) => updatePolicy(idx, { policy_id: e.target.value })}
-                                />
-                                <input
-                                  className="form-control"
-                                  type="number"
-                                  min={1}
-                                  value={p.version}
-                                  onChange={(e) => updatePolicy(idx, { version: e.target.value })}
-                                />
+                              <div className="p03-two-col">
+                                <div className="form-stack">
+                                  {isInvalidCounter && (
+                                    <div className="s2-inline-alert is-warning" role="status">
+                                      <span>
+                                        Counter {idx + 1} ({officerLabels.get(t.user_id) ?? 'unavailable officer'}) is not authorized for this opening count. Choose an eligible replacement or remove.
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="p02-compact-btn"
+                                        onClick={() =>
+                                          updateIpcDraft((draft) => ({
+                                            team: draft.team.length > 1
+                                              ? draft.team.filter((_, i) => i !== idx)
+                                              : [EMPTY_COUNTER],
+                                          }))
+                                        }
+                                      >
+                                        Remove counter {idx + 1}
+                                      </button>
+                                    </div>
+                                  )}
+                                  <SearchableRecordPicker
+                                    label={`Counter ${idx + 1}`}
+                                    options={counterOptions.filter(({ id }) =>
+                                      id === t.user_id || !team.some((member) => member.user_id === id))}
+                                    value={counterLabels.has(t.user_id) ? t.user_id : ''}
+                                    disabled={busy || (!officers.data && !openingSetup)}
+                                    onSelect={(userId) => {
+                                      const isCustodianOnLine = Boolean(
+                                        userId && ipcLines.some((ln) => ln.regular_custodian_ids.includes(userId)),
+                                      );
+                                      updateTeamMember(
+                                        idx,
+                                        userId
+                                          ? { user_id: userId, regular_custodian: isCustodianOnLine }
+                                          : EMPTY_COUNTER,
+                                      );
+                                    }}
+                                  />
+                                </div>
+                                <div className="form-stack">
+                                  <label className={`p03-checkbox-row ${t.regular_custodian ? 'is-checked' : ''}`}>
+                                    <input
+                                      type="checkbox"
+                                      className="p03-sr-checkbox"
+                                      checked={t.regular_custodian}
+                                      disabled={!t.user_id || busy}
+                                      onChange={(e) => updateTeamMember(idx, { regular_custodian: e.target.checked })}
+                                    />
+                                    <span
+                                      className={`p03-check-indicator ${t.regular_custodian ? 'is-checked' : ''}`}
+                                      aria-hidden="true"
+                                    >
+                                      ✓
+                                    </span>
+                                    <span className="p03-checkbox-main">Regular Stock Custodian</span>
+                                  </label>
+                                  {team.length > 1 && !isInvalidCounter && (
+                                    <button
+                                      type="button"
+                                      className="p02-compact-btn is-subtle-danger"
+                                      onClick={() =>
+                                        updateIpcDraft((draft) => ({
+                                          team: draft.team.filter((_, i) => i !== idx),
+                                        }))
+                                      }
+                                    >
+                                      Remove Counter {idx + 1}
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             </div>
-                          ))}
-                        </div>
-                      )}
+                          );
+                        })}
+                      </div>
                     </div>
 
                     <div className="form-stack">
@@ -1217,195 +1434,228 @@ export function OpeningBaselineWorkspace({
                         </button>
                       </div>
                       <div className="p04-lines-list">
-                        {ipcLines.map((ln, idx) => (
-                          <div key={idx} className="p04-line-card">
-                            <div className="p02-three-col-grid">
-                              <div className="form-group">
-                                <label className="form-label">Item Variant</label>
-                                {catVariants.length > 0 ? (
-                                  <select
-                                    className="form-control"
-                                    value={ln.variant_id}
-                                    onChange={(e) => updateIpcLine(idx, { variant_id: e.target.value })}
-                                  >
-                                    <option value="">-- Select Variant --</option>
-                                    {catVariants.map((v) => (
-                                      <option key={v.id} value={v.id}>
-                                        {v.code} — {v.label} (v{v.material_version})
-                                      </option>
-                                    ))}
-                                  </select>
-                                ) : (
-                                  <input
-                                    className="form-control"
-                                    value={ln.variant_id}
-                                    onChange={(e) => updateIpcLine(idx, { variant_id: e.target.value })}
-                                  />
-                                )}
+                        {ipcLines.map((ln, idx) => {
+                          const selectedLoc = catLocations.find((l) => l.id === ln.location_id);
+                          const requiredLocCustodianId = selectedLoc?.custodian_id ?? null;
+                          return (
+                            <div key={ln.line_id || idx} className="p04-line-card">
+                              <div className="p04-line-top">
+                                <span className="p03-version-pill">Count Line #{idx + 1}</span>
+                                <button
+                                  type="button"
+                                  className="p02-compact-btn is-subtle-danger"
+                                  onClick={() =>
+                                    updateIpcDraft((draft) => ({
+                                      ipcLines: draft.ipcLines.filter((_, i) => i !== idx),
+                                    }))
+                                  }
+                                >
+                                  Remove Line #{idx + 1}
+                                </button>
                               </div>
-                              <div className="form-group">
-                                <label className="form-label">Item</label>
-                                {catItems.length > 0 ? (
-                                  <select
-                                    className="form-control"
-                                    value={ln.item_id}
-                                    onChange={(e) => updateIpcLine(idx, { item_id: e.target.value })}
-                                  >
-                                    <option value="">-- Select Item --</option>
-                                    {catItems.map((it) => (
-                                      <option key={it.id} value={it.id}>
-                                        {it.code} — {it.description}
-                                      </option>
-                                    ))}
-                                  </select>
-                                ) : (
-                                  <input
-                                    className="form-control"
-                                    value={ln.item_id}
-                                    onChange={(e) => updateIpcLine(idx, { item_id: e.target.value })}
-                                  />
-                                )}
+                              <div className="p02-three-col-grid">
+                                <div className="form-group">
+                                  <label className="form-label">Item Variant</label>
+                                  {catVariants.length > 0 ? (
+                                    <select
+                                      className="form-control"
+                                      value={ln.variant_id}
+                                      onChange={(e) => updateIpcLine(idx, { variant_id: e.target.value })}
+                                    >
+                                      <option value="">-- Select Variant --</option>
+                                      {catVariants.map((v) => (
+                                        <option key={v.id} value={v.id}>
+                                          {v.code} — {v.label} (v{v.material_version})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <input
+                                      className="form-control"
+                                      value={ln.variant_id}
+                                      onChange={(e) => updateIpcLine(idx, { variant_id: e.target.value })}
+                                    />
+                                  )}
+                                </div>
+                                <div className="form-group">
+                                  <label className="form-label">Item</label>
+                                  {catItems.length > 0 ? (
+                                    <select
+                                      className="form-control"
+                                      value={ln.item_id}
+                                      onChange={(e) => updateIpcLine(idx, { item_id: e.target.value })}
+                                    >
+                                      <option value="">-- Select Item --</option>
+                                      {catItems.map((it) => (
+                                        <option key={it.id} value={it.id}>
+                                          {it.code} — {it.description}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <input
+                                      className="form-control"
+                                      value={ln.item_id}
+                                      onChange={(e) => updateIpcLine(idx, { item_id: e.target.value })}
+                                    />
+                                  )}
+                                </div>
+                                <div className="form-group">
+                                  <label className="form-label">Location</label>
+                                  {catLocations.length > 0 ? (
+                                    <select
+                                      className="form-control"
+                                      value={ln.location_id}
+                                      onChange={(e) => updateIpcLine(idx, { location_id: e.target.value })}
+                                    >
+                                      <option value="">-- Select Location --</option>
+                                      {catLocations.map((loc) => (
+                                        <option key={loc.id} value={loc.id}>
+                                          {loc.code} — {loc.name} (v{loc.material_version})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <input
+                                      className="form-control"
+                                      value={ln.location_id}
+                                      onChange={(e) => updateIpcLine(idx, { location_id: e.target.value })}
+                                    />
+                                  )}
+                                </div>
                               </div>
-                              <div className="form-group">
-                                <label className="form-label">Location</label>
-                                {catLocations.length > 0 ? (
-                                  <select
-                                    className="form-control"
-                                    value={ln.location_id}
-                                    onChange={(e) => updateIpcLine(idx, { location_id: e.target.value })}
-                                  >
-                                    <option value="">-- Select Location --</option>
-                                    {catLocations.map((loc) => (
-                                      <option key={loc.id} value={loc.id}>
-                                        {loc.code} — {loc.name} (v{loc.material_version})
-                                      </option>
-                                    ))}
-                                  </select>
-                                ) : (
-                                  <input
-                                    className="form-control"
-                                    value={ln.location_id}
-                                    onChange={(e) => updateIpcLine(idx, { location_id: e.target.value })}
-                                  />
-                                )}
-                              </div>
-                            </div>
 
-                            <div className="p02-three-col-grid">
-                              <div className="form-group">
-                                <label className="form-label">Count Line Reference</label>
-                                <input
-                                  className="form-control"
-                                  required
-                                  value={ln.line_id}
-                                  onChange={(e) => updateIpcLine(idx, { line_id: e.target.value })}
-                                />
-                              </div>
                               <div className="form-group">
                                 <label className="form-label">Recorded Item Description</label>
                                 <input
                                   className="form-control"
-                                  required
+                                  placeholder="Optional description or label on paper sheet"
                                   value={ln.historical_variant_label}
                                   onChange={(e) => updateIpcLine(idx, { historical_variant_label: e.target.value })}
                                 />
                               </div>
-                            </div>
 
-                            <div className="form-stack">
-                              <SearchableRecordPicker
-                                label={`Custodian for line ${idx + 1}`}
-                                options={officerOptions.filter(({ id }) => !ln.regular_custodian_ids.includes(id))}
-                                value=""
-                                disabled={busy || !officers.data}
-                                onSelect={(id) => {
-                                  if (id) updateIpcLine(idx, { regular_custodian_ids: [...ln.regular_custodian_ids, id] });
-                                }}
-                              />
-                              {officers.data && ln.regular_custodian_ids.map((id, custodianIdx) => {
-                                const label = officerLabels.get(id) ?? `Unavailable custodian ${custodianIdx + 1}`;
-                                return (
-                                  <div className="p04-line-top" key={id}>
-                                    <span>{label}</span>
+                              <div className="form-stack">
+                                {requiredLocCustodianId && !ln.regular_custodian_ids.includes(requiredLocCustodianId) && (
+                                  <div className="s2-inline-alert is-warning" role="status">
+                                    <span>
+                                      Location custodian {officerLabels.get(requiredLocCustodianId) ?? 'officer'} is required for {selectedLoc?.name}.
+                                    </span>
                                     <button
                                       type="button"
                                       className="p02-compact-btn"
-                                      disabled={busy}
-                                      aria-label={`Remove ${label} from line ${idx + 1}`}
-                                      onClick={() => updateIpcLine(idx, {
-                                        regular_custodian_ids: ln.regular_custodian_ids.filter((custodian) => custodian !== id),
-                                      })}
+                                      onClick={() =>
+                                        updateIpcLine(idx, {
+                                          regular_custodian_ids: [requiredLocCustodianId, ...ln.regular_custodian_ids],
+                                        })
+                                      }
                                     >
-                                      Remove
+                                      Restore Location Custodian
                                     </button>
                                   </div>
-                                );
-                              })}
-                            </div>
+                                )}
+                                <SearchableRecordPicker
+                                  label={`Custodian for line ${idx + 1}`}
+                                  options={officerOptions.filter(({ id }) => !ln.regular_custodian_ids.includes(id))}
+                                  value=""
+                                  disabled={busy || !officers.data}
+                                  onSelect={(id) => {
+                                    if (id) updateIpcLine(idx, { regular_custodian_ids: [...ln.regular_custodian_ids, id] });
+                                  }}
+                                />
+                                {officers.data && ln.regular_custodian_ids.map((id, custodianIdx) => {
+                                  const isUnavailable = missingOfficer(id);
+                                  const label = officerLabels.get(id) ?? `Unavailable custodian ${custodianIdx + 1}`;
+                                  const isLocCustodian = id === requiredLocCustodianId;
+                                  return (
+                                    <div className="p04-line-top" key={id}>
+                                      <span>
+                                        {label}
+                                        {isLocCustodian ? ' (Approved Location Custodian)' : ''}
+                                        {isUnavailable ? ' — unavailable in chapter, remove before saving' : ''}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="p02-compact-btn"
+                                        disabled={busy || isLocCustodian}
+                                        title={isLocCustodian ? 'Approved custodian for the selected location' : undefined}
+                                        aria-label={`Remove ${label} from line ${idx + 1}`}
+                                        onClick={() => updateIpcLine(idx, {
+                                          regular_custodian_ids: ln.regular_custodian_ids.filter((custodian) => custodian !== id),
+                                        })}
+                                      >
+                                        {isLocCustodian ? 'Location Custodian' : 'Remove'}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
 
-                            <div className="p02-three-col-grid">
-                              <div className="form-group">
-                                <label className="form-label">Item Condition</label>
-                                <select
-                                  className="form-control"
-                                  value={ln.condition}
-                                  onChange={(e) =>
-                                    updateIpcLine(idx, { condition: e.target.value as 'usable' | 'damaged' | 'rejected' })
-                                  }
-                                >
-                                  <option value="usable">Usable</option>
-                                  <option value="damaged">Damaged</option>
-                                  <option value="rejected">Rejected</option>
-                                </select>
+                              <div className="p02-three-col-grid">
+                                <div className="form-group">
+                                  <label className="form-label">Item Condition</label>
+                                  <select
+                                    className="form-control"
+                                    value={ln.condition}
+                                    onChange={(e) =>
+                                      updateIpcLine(idx, { condition: e.target.value as 'usable' | 'damaged' | 'rejected' })
+                                    }
+                                  >
+                                    <option value="usable">Usable</option>
+                                    <option value="damaged">Damaged</option>
+                                    <option value="rejected">Rejected</option>
+                                  </select>
+                                </div>
+                                <div className="form-group">
+                                  <label className="form-label">Counted Quantity</label>
+                                  <input
+                                    className="form-control"
+                                    value={ln.counted_quantity}
+                                    placeholder="Optional in incomplete draft"
+                                    onChange={(e) => updateIpcLine(idx, { counted_quantity: e.target.value })}
+                                  />
+                                </div>
+                                <div className="form-group">
+                                  <label className="form-label">Unit Value (PHP)</label>
+                                  <input
+                                    className="form-control"
+                                    value={ln.unit_value}
+                                    placeholder="25.00"
+                                    onChange={(e) => updateIpcLine(idx, { unit_value: e.target.value })}
+                                  />
+                                </div>
                               </div>
-                              <div className="form-group">
-                                <label className="form-label">Counted Quantity</label>
-                                <input
-                                  className="form-control"
-                                  value={ln.counted_quantity}
-                                  placeholder="e.g. 15"
-                                  onChange={(e) => updateIpcLine(idx, { counted_quantity: e.target.value })}
-                                />
-                              </div>
-                              <div className="form-group">
-                                <label className="form-label">Unit Value (PHP)</label>
-                                <input
-                                  className="form-control"
-                                  value={ln.unit_value}
-                                  placeholder="25.00"
-                                  onChange={(e) => updateIpcLine(idx, { unit_value: e.target.value })}
-                                />
-                              </div>
-                            </div>
 
-                            <div className="p03-two-col">
-                              <div className="form-group">
-                                <label className="form-label">Valuation Basis</label>
-                                <input
-                                  className="form-control"
-                                  value={ln.valuation_basis}
-                                  onChange={(e) => updateIpcLine(idx, { valuation_basis: e.target.value })}
-                                />
-                              </div>
-                              <div className="form-group">
-                                <label className="form-label">Usage Restriction</label>
-                                <select
-                                  className="form-control"
-                                  value={ln.restrictions.state}
-                                  onChange={(e) =>
-                                    updateIpcLine(idx, {
-                                      restrictions: { ...ln.restrictions, state: e.target.value as IpcLineInput['restrictions']['state'] },
-                                    })
-                                  }
-                                >
-                                  <option value="unrestricted">Unrestricted</option>
-                                  <option value="bounded">Restricted</option>
-                                  <option value="uninterpreted">Pending Review</option>
-                                </select>
+                              <div className="p03-two-col">
+                                <div className="form-group">
+                                  <label className="form-label">Valuation Basis</label>
+                                  <input
+                                    className="form-control"
+                                    placeholder="Optional in incomplete draft"
+                                    value={ln.valuation_basis}
+                                    onChange={(e) => updateIpcLine(idx, { valuation_basis: e.target.value })}
+                                  />
+                                </div>
+                                <div className="form-group">
+                                  <label className="form-label">Usage Restriction</label>
+                                  <select
+                                    className="form-control"
+                                    value={ln.restrictions.state}
+                                    onChange={(e) =>
+                                      updateIpcLine(idx, {
+                                        restrictions: { ...ln.restrictions, state: e.target.value as IpcLineInput['restrictions']['state'] },
+                                      })
+                                    }
+                                  >
+                                    <option value="unrestricted">Unrestricted</option>
+                                    <option value="bounded">Restricted</option>
+                                    <option value="uninterpreted">Pending Review</option>
+                                  </select>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
 

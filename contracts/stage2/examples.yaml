@@ -3868,6 +3868,23 @@ cases:
           next_cursor: null
           snapshot_version: 20
 
+  - name: stage2-02-repf-list-filter-so-shortage
+    operationId: listRepfs
+    before: Purchasing officer filters chapter RepFs by additive Stage 3 trigger_kind=so_shortage.
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+      query:
+        trigger_kind: so_shortage
+        limit: 25
+    response:
+      status: '200'
+      body:
+        data: []
+        page:
+          next_cursor: null
+          snapshot_version: 20
+
   - name: stage2-02-repf-history
     operationId: listRepfHistory
     before: Immutable audit history shows draft creation, submit reference allocation, approval, and linked_demand_canceled event.
@@ -4436,7 +4453,7 @@ cases:
   - name: stage2-02-repf-so-shortage-rejected
     operationId: createRepf
     request_valid: false
-    before: Stage 2 strictly rejects so_shortage RepF triggers so unpaid Sales Orders cannot bypass Stage 3 OR funding (PRC-01).
+    before: Unattributed or chapter-funded so_shortage RepF lines fail request validation so unpaid Sales Orders cannot bypass Stage 3 OR funding (PRC-01, ADD-AC-11).
     request:
       headers:
         X-Action-Key: 40000000-0000-4000-8000-000000000220
@@ -4465,9 +4482,9 @@ cases:
           code: invalid_input
           message: Correct the indicated RepF fields.
           fields:
-            - pointer: /lines/0/trigger_kind
+            - pointer: /lines/0/so_id
               code: invalid_format
-              message: Stage 2 RepF lines accept only rf_shortage or rop_replenishment triggers.
+              message: so_shortage lines require buyer_or_deposit funding with so_id, so_line_id, and funding_designation_ids.
 
   - name: stage2-02-repf-hold-missing-reason-invalid
     operationId: reviewRepfBudget

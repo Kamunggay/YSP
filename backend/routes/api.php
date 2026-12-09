@@ -306,6 +306,7 @@ Route::prefix('v1/chapters/{chapter_id}')->middleware('browser.authority', 'stag
     Route::get('/opening-actions/by-key', [OpeningInventoryController::class, 'findOpeningActionByKey'])->middleware('stage-one.action:opening.result.read');
     Route::get('/opening-actions/{operation_id}', [OpeningInventoryController::class, 'readOpeningAction'])->middleware('stage-one.action:opening.result.read');
     Route::get('/opening-baseline', [OpeningInventoryController::class, 'readChapterOpeningBaseline'])->middleware('stage-one.action:stock.read');
+    Route::get('/opening-setup', [OpeningInventoryController::class, 'readChapterOpeningSetup'])->middleware('stage-one.action:ipc.read');
 
     // IPC
     Route::get('/ipcs', [OpeningInventoryController::class, 'listIpcs'])->middleware('stage-one.action:ipc.read');

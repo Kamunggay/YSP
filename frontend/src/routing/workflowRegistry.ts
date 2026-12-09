@@ -265,7 +265,7 @@ export const WORKFLOW_REGISTRY: readonly WorkflowRouteConfig[] = [
     step: 4,
     keywords: 'operational alerts booths finance control report reconciliation print',
     groupId: 'stage4_booths',
-    entryActions: ['alerts.read', 'reports.booths.read', 'reports.finance.read', 'reports.control.read'],
+    entryActions: ['reports.booths.read', 'reports.finance.read'],
   },
 ];
 

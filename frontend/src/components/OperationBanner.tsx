@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { ContractApiError } from '../api/client.ts';
 import { AlertToneIcon } from './AppIcons.tsx';
+import { extractSetupBlockers, formatSetupBlockerLine } from './setupBlockerFormat.ts';
 
 interface OperationBannerProps {
   error: unknown;
@@ -72,6 +73,7 @@ export function OperationBanner({
 
 function ErrorAlert({ error }: { error: unknown }) {
   if (error instanceof ContractApiError) {
+    const blockers = extractSetupBlockers(error);
     const hasDetails =
       Boolean(error.requestId) || (error.extra?.current !== undefined && error.extra.current !== null);
     return (
@@ -86,6 +88,19 @@ function ErrorAlert({ error }: { error: unknown }) {
             {error.retryAfterSeconds !== undefined &&
               ` Please wait ${error.retryAfterSeconds}s before trying again.`}
           </span>
+          {blockers.length > 0 && (
+            <ul className="batcave-alert-list" aria-label="Chapter setup blockers">
+              {blockers.map((blocker, idx) => {
+                const formatted = formatSetupBlockerLine(blocker);
+                return (
+                  <li key={`${blocker.setting_key ?? 'blocker'}-${idx}`}>
+                    <strong>{formatted.title}: </strong>
+                    {formatted.detail}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {error.fields.length > 0 && (
             <ul className="batcave-alert-list">
               {error.fields.map((f, idx) => (

@@ -7,7 +7,7 @@ const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_C
 const page = await browser.newPage({ timezoneId: 'Asia/Manila' });
 page.setDefaultTimeout(15_000);
 const origin = process.env.OPENING_BROWSER_URL ?? 'http://127.0.0.1:5173';
-const actions = ['ipc.read','ipc.count','ipc.draft','ipc.authorize','opening_rm.read','opening_rm.prepare','opening_rm.post','evidence.read','candidates.read'];
+const actions = ['ipc.read','ipc.count','ipc.draft','ipc.authorize','opening_rm.read','opening_rm.prepare','opening_rm.post','evidence.read','candidates.read','catalogue.read'];
 const access = { chapter_id: 'a', actions: actions.map(action => ({ action, state: 'allowed' })) };
 const lines = ['usable','damaged','rejected'].map((condition, index) => ({
   line_id: 'line-' + index, variant_id: 'variant', item_id: 'item', location_id: 'location',
@@ -59,10 +59,82 @@ await page.route('**/api/v1/**', async route => {
       }
       const responses = {
         ipcs: [ipc, unrelatedIpc], 'ipcs/ipc': ipc, 'opening-rms': [rm], 'opening-rms/rm': rm,
-        'catalogue/items': [{ id: 'item', description: 'Rehearsal Kit' }],
-        'catalogue/variants': [{ id: 'variant', label: 'Standard' }],
-        'catalogue/locations': [{ id: 'location', name: 'Stockroom A' }],
-        'candidates/officers': [{ user_id: 'technical', display_name: 'Technical Officer', public_id: 'T01' }],
+        'opening-setup': {
+          chapter_id: 'a',
+          checked_at: '2026-12-09T00:00:00.000000Z',
+          ready_to_submit: true,
+          approved_cutoff_at: '2026-12-08T00:00:00.000000Z',
+          prerequisites: [
+            {
+              setting_key: 'ipc_authorization',
+              label: 'Count Authorization Rule',
+              state: 'effective',
+              approval_owner: 'CHAPTER_HEAD',
+              effective: {
+                policy_id: 'pol-auth',
+                setting_key: 'ipc_authorization',
+                version: 1,
+                state: 'effective',
+                approval_owner: 'CHAPTER_HEAD',
+                subject_id: null,
+                effective_from: '2026-12-01T00:00:00.000000Z',
+                effective_until: null,
+                summary: 'Cutoff 2026-12-08 · team authorized',
+                details: { cutoff_at: '2026-12-08T00:00:00.000000Z', count_team_ids: ['counter'] },
+              },
+              candidates: [],
+            },
+            {
+              setting_key: 'reference_series',
+              label: 'Reference Numbering Rule',
+              state: 'effective',
+              approval_owner: 'CHAPTER_HEAD',
+              effective: {
+                policy_id: 'pol-ref',
+                setting_key: 'reference_series',
+                version: 1,
+                state: 'effective',
+                approval_owner: 'CHAPTER_HEAD',
+                subject_id: null,
+                effective_from: '2026-12-01T00:00:00.000000Z',
+                effective_until: null,
+                summary: 'IPC- / RM-',
+                details: { ipc_prefix: 'IPC', rm_prefix: 'RM' },
+              },
+              candidates: [],
+            },
+            {
+              setting_key: 'valuation_rounding',
+              label: 'Valuation Rounding Rule',
+              state: 'effective',
+              approval_owner: 'FINANCE',
+              effective: {
+                policy_id: 'pol-val',
+                setting_key: 'valuation_rounding',
+                version: 1,
+                state: 'effective',
+                approval_owner: 'FINANCE',
+                subject_id: null,
+                effective_from: '2026-12-01T00:00:00.000000Z',
+                effective_until: null,
+                summary: 'PHP · half_up',
+                details: { currency: 'PHP', unit_value_scale: 2, rounding_mode: 'half_up' },
+              },
+              candidates: [],
+            },
+          ],
+          counting_officers: [
+            { user_id: 'counter', display_name: 'Counter Officer', public_id: 'counter@example.test', duties: ['INVENTORY'], authorized_by_policy: true },
+          ],
+        },
+        'catalogue/items': [{ id: 'item', code: 'RKIT', description: 'Rehearsal Kit', material_version: 1 }],
+        'catalogue/variants': [{ id: 'variant', code: 'RKIT-S', item_id: 'item', unit_id: 'unit', quantity_scale: 0, label: 'Standard', material_version: 1 }],
+        'catalogue/units': [{ id: 'unit', code: 'PCS', name: 'Pieces', quantity_scale: 0, material_version: 1 }],
+        'catalogue/locations': [{ id: 'location', code: 'STK-A', name: 'Stockroom A', custodian_id: 'counter', material_version: 1 }],
+        'candidates/officers': [
+          { user_id: 'counter', display_name: 'Counter Officer', public_id: 'C01', duties: ['INVENTORY'] },
+          { user_id: 'technical', display_name: 'Technical Officer', public_id: 'T01', duties: ['RECEIVING'] },
+        ],
       };
       return send(responses[path] ?? []);
     }
@@ -76,6 +148,12 @@ await page.route('**/api/v1/**', async route => {
     }
     const body = request.postDataJSON();
     switch (path) {
+      case 'ipcs':
+        assert.equal(body.material.lines.length, 1);
+        assert.equal(body.material.lines[0].location_id, 'location');
+        assert.deepEqual(body.material.lines[0].regular_custodian_ids, ['counter']);
+        assert.equal(body.material.policies.length, 3);
+        return mutation({ ...ipc });
       case 'ipcs/ipc/my-count':
         if (forceStale) {
           forceStale = false;
@@ -149,9 +227,24 @@ try {
     await page.getByRole('button', { name: 'Upload & Attach' }).click();
   };
 
+  await waitForText('Opening Count Setup & Prerequisites');
+  await waitForText('Ready to Submit');
+  await step.selectOption('createIpc');
+  assert.equal(await page.getByLabel('Count Line Reference').count(), 0);
+  const firstLine = page.locator('.p04-line-card').filter({ hasText: 'Count Line #1' }).first();
+  await firstLine.locator('select').nth(0).selectOption('variant');
+  await firstLine.locator('select').nth(1).selectOption('item');
+  await firstLine.locator('select').nth(2).selectOption('location');
+  await firstLine.getByPlaceholder('Optional in incomplete draft').first().fill('12');
+  await firstLine.getByPlaceholder('25.00').fill('25.00');
+  await firstLine.getByPlaceholder('Optional in incomplete draft').nth(1).fill('Synthetic acquisition cost');
+  await page.getByRole('button', { name: '+ Add Count Line' }).click();
+  await submit.click();
+  await waitForText('Opening inventory count created');
+
   await step.selectOption('saveCount');
   await page.getByLabel(/Date & Time Counted.*Asia\/Manila/).fill('2026-12-09T10:09');
-  await page.getByLabel('Count line', { exact: true }).first().selectOption({ label: 'Rehearsal Kit / Stockroom A / usable' });
+  await page.getByLabel('Count line', { exact: true }).first().selectOption({ label: 'Rehearsal Kit / Standard / Stockroom A / usable' });
   await page.getByLabel('Quantity', { exact: true }).first().fill('12');
   for (const [index, quantity] of [[1, '2'], [2, '1']]) {
     await page.getByRole('button', { name: '+ Entry' }).click();

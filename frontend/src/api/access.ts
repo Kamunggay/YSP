@@ -201,6 +201,12 @@ export function formatDutyName(duty: string): string {
 
 export function formatSettingKey(key: string): string {
   return key
+    .replace(/\bipc_authorization\b/g, 'Count Authorization Rule')
+    .replace(/\breference_series\b/g, 'Reference Numbering Rule')
+    .replace(/\bvaluation_rounding\b/g, 'Valuation Rounding Rule')
+    .replace(/\brf_approval_route\b/g, 'Requisition Approval Route')
+    .replace(/\ballocation_priority\b/g, 'Allocation Priority Rule')
+    .replace(/\bquantity_scale\b/g, 'Quantity Decimal Precision Rule')
     .replace(/\bpurchasing_quotation_policy\b/g, 'quotation tier policy')
     .replace(/\bda_authorization\b/g, 'donation authorization policy')
     .replace(/\bso_sales_policy\b/g, 'sales order discount and terms policy')

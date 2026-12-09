@@ -16,6 +16,7 @@ import type {
 import type { ChapterAccessSnapshot } from '../api/types.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
+import { isRequisitionDraftReadOnly } from '../routing/tabAccess.ts';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 
 interface RfLineRow {
@@ -64,7 +65,9 @@ export function RequisitionWorkspace({
   const [viewTab, setViewTab] = useState<'workspace' | 'history'>('workspace');
   const [searchText, setSearchText] = useState('');
   const formKey = 'internal_rf_editor';
-  const draftReason = actionBlockReason(chapterAccess, 'rf.draft');
+  const draftState = isRequisitionDraftReadOnly(chapterAccess, chapterId);
+  const draftReason = draftState.reason ?? actionBlockReason(chapterAccess, 'rf.draft');
+  const isDraftReadOnly = draftState.readOnly;
   const submitReason = actionBlockReason(chapterAccess, 'rf.submit');
   const approveReason = actionBlockReason(chapterAccess, 'rf.approve');
 
@@ -107,6 +110,7 @@ export function RequisitionWorkspace({
   const [rfs, setRfs] = useState<InternalRfRecord[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selectedRf, setSelectedRf] = useState<InternalRfRecord | null>(null);
+  const canEnterDecisionReason = !isDraftReadOnly || (selectedRf !== null && approveReason === null);
   const [activeSubTab, setActiveSubTab] = useState<'summary' | 'history' | 'related'>('summary');
   const [subData, setSubData] = useState<unknown>(null);
 
@@ -244,6 +248,9 @@ export function RequisitionWorkspace({
   }
 
   function saveMemoryBuffer() {
+    if (isDraftReadOnly) {
+      return;
+    }
     memoryDraftStore.saveDraft({
       userId,
       chapterId,
@@ -735,7 +742,7 @@ export function RequisitionWorkspace({
                   <h2 className="p03-section-title">
                     {selectedRf ? `Requisition: ${selectedRf.reference ?? 'Draft'}` : 'New Requisition'}
                   </h2>
-                  {selectedRf && (
+                  {selectedRf && !isDraftReadOnly && (
                     <button
                       type="button"
                       className="p02-compact-btn"
@@ -746,6 +753,15 @@ export function RequisitionWorkspace({
                   )}
                 </div>
 
+                {isDraftReadOnly && (
+                  <div className="s2-inline-alert" role="status">
+                    <strong>Read-only requisition view:</strong> {draftReason ?? 'Drafting requisitions requires an active Requesting Officer role.'}
+                    {approveReason === null
+                      ? ' You can select an existing requisition to inspect details, enter a decision reason, and Approve or Return it.'
+                      : ''}
+                  </div>
+                )}
+
                 <div className="form-stack">
                   <div className="p03-two-col">
                     <div className="form-group">
@@ -755,6 +771,7 @@ export function RequisitionWorkspace({
                       <select
                         id="rf-purpose"
                         className="form-control"
+                        disabled={isDraftReadOnly}
                         value={rfPurpose}
                         onChange={(e) => {
                           const next = e.target.value as 'internal_use' | 'booth_checkout';
@@ -772,6 +789,7 @@ export function RequisitionWorkspace({
                       <SearchableRecordPicker
                         id="rf-target-booth"
                         label="Target Booth (required for booth checkout)"
+                        disabled={isDraftReadOnly}
                         options={boothCandidates.map((b) => ({
                           id: b.id,
                           primaryLabel: `${b.name} (${b.reference ?? 'Draft'})`,
@@ -797,6 +815,7 @@ export function RequisitionWorkspace({
                     <SearchableRecordPicker
                       id="rf-unit"
                       label="Requesting Unit (optional for draft)"
+                      disabled={isDraftReadOnly}
                       options={requestingUnits.map((u) => ({
                         id: u.unit_id,
                         primaryLabel: `${u.code} — ${u.name}`,
@@ -816,6 +835,7 @@ export function RequisitionWorkspace({
                       <input
                         id="rf-unit"
                         className="form-control"
+                        disabled={isDraftReadOnly}
                         value={requestingUnitId}
                         onChange={(e) => setRequestingUnitId(e.target.value)}
                       />
@@ -831,6 +851,7 @@ export function RequisitionWorkspace({
                             ? 'Chapter Event (required for booth checkout)'
                             : 'Chapter Event (optional)'
                         }
+                        disabled={isDraftReadOnly}
                         options={events.map((ev) => ({
                           id: ev.event_id,
                           primaryLabel: `${ev.code} — ${ev.name}`,
@@ -854,6 +875,7 @@ export function RequisitionWorkspace({
                         <input
                           id="rf-event"
                           className="form-control"
+                          disabled={isDraftReadOnly}
                           required={rfPurpose === 'booth_checkout'}
                           value={eventId}
                           onChange={(e) => setEventId(e.target.value)}
@@ -867,6 +889,7 @@ export function RequisitionWorkspace({
                       <input
                         id="rf-needed"
                         className="form-control"
+                        disabled={isDraftReadOnly}
                         value={neededAt}
                         onChange={(e) => setNeededAt(e.target.value)}
                         placeholder="2026-12-01T08:00:00.000000Z"
@@ -881,6 +904,7 @@ export function RequisitionWorkspace({
                     <input
                       id="rf-just"
                       className="form-control"
+                      disabled={isDraftReadOnly}
                       value={justification}
                       onChange={(e) => setJustification(e.target.value)}
                     />
@@ -889,13 +913,15 @@ export function RequisitionWorkspace({
                   <div className="form-stack">
                     <div className="p04-line-top">
                       <span className="form-label">Requested Items &amp; Quantities</span>
-                      <button
-                        type="button"
-                        className="p02-compact-btn"
-                        onClick={() => setLines((prev) => [...prev, emptyRfLine()])}
-                      >
-                        + Add Line
-                      </button>
+                      {!isDraftReadOnly && (
+                        <button
+                          type="button"
+                          className="p02-compact-btn"
+                          onClick={() => setLines((prev) => [...prev, emptyRfLine()])}
+                        >
+                          + Add Line
+                        </button>
+                      )}
                     </div>
 
                     <div className="p04-lines-list">
@@ -905,7 +931,7 @@ export function RequisitionWorkspace({
                             <span className="p03-version-pill">
                               Line #{idx + 1}{line.line_id ? ' (saved)' : ' (new)'}
                             </span>
-                            {lines.length > 1 && (
+                            {lines.length > 1 && !isDraftReadOnly && (
                               <button
                                 type="button"
                                 className="p02-compact-btn is-subtle-danger"
@@ -922,6 +948,7 @@ export function RequisitionWorkspace({
                               {variants.length > 0 ? (
                                 <select
                                   className="form-control"
+                                  disabled={isDraftReadOnly}
                                   value={line.variant_id ?? ''}
                                   onChange={(e) => updateLine(idx, { variant_id: e.target.value || null })}
                                 >
@@ -935,6 +962,7 @@ export function RequisitionWorkspace({
                               ) : (
                                 <input
                                   className="form-control"
+                                  disabled={isDraftReadOnly}
                                   value={line.variant_id ?? ''}
                                   placeholder="Item Variant Reference"
                                   onChange={(e) => updateLine(idx, { variant_id: e.target.value || null })}
@@ -947,6 +975,7 @@ export function RequisitionWorkspace({
                               {units.length > 0 ? (
                                 <select
                                   className="form-control"
+                                  disabled={isDraftReadOnly}
                                   value={line.unit_id ?? ''}
                                   onChange={(e) => updateLine(idx, { unit_id: e.target.value || null })}
                                 >
@@ -960,6 +989,7 @@ export function RequisitionWorkspace({
                               ) : (
                                 <input
                                   className="form-control"
+                                  disabled={isDraftReadOnly}
                                   value={line.unit_id ?? ''}
                                   placeholder="Unit Reference"
                                   onChange={(e) => updateLine(idx, { unit_id: e.target.value || null })}
@@ -972,6 +1002,7 @@ export function RequisitionWorkspace({
                             <label className="form-label">Requested Quantity</label>
                             <input
                               className="form-control"
+                              disabled={isDraftReadOnly}
                               value={line.requested_quantity ?? ''}
                               placeholder="e.g. 5"
                               onChange={(e) => updateLine(idx, { requested_quantity: e.target.value || null })}
@@ -989,6 +1020,7 @@ export function RequisitionWorkspace({
                     <input
                       id="rf-reason"
                       className="form-control"
+                      disabled={!canEnterDecisionReason}
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}
                     />
@@ -1005,13 +1037,15 @@ export function RequisitionWorkspace({
                       >
                         Create Draft
                       </button>
-                      <button
-                        type="button"
-                        className="btn-batcave-secondary"
-                        onClick={saveMemoryBuffer}
-                      >
-                        Save Temporary Draft
-                      </button>
+                      {!isDraftReadOnly && (
+                        <button
+                          type="button"
+                          className="btn-batcave-secondary"
+                          onClick={saveMemoryBuffer}
+                        >
+                          Save Temporary Draft
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="form-stack">
@@ -1081,13 +1115,15 @@ export function RequisitionWorkspace({
                         >
                           Create Draft
                         </button>
-                        <button
-                          type="button"
-                          className="btn-batcave-secondary"
-                          onClick={saveMemoryBuffer}
-                        >
-                          Save Temporary Draft
-                        </button>
+                        {!isDraftReadOnly && (
+                          <button
+                            type="button"
+                            className="btn-batcave-secondary"
+                            onClick={saveMemoryBuffer}
+                          >
+                            Save Temporary Draft
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}

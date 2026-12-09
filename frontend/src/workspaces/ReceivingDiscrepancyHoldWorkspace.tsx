@@ -248,19 +248,36 @@ export function ReceivingDiscrepancyHoldWorkspace({
     });
   }, []);
 
-  const handleSelectDiscChange = useCallback((nextDiscId: string) => {
-    setSelectedDiscId((cur) => {
-      if (cur === nextDiscId) return cur;
-      setSupplierContact('');
-      setNotifyNotes('');
-      setExpectedResDate('');
-      setReviewNotes('');
-      setReplacementRmId('');
-      setResolutionReason('');
-      setDiscEvidence(null);
-      return nextDiscId;
-    });
-  }, []);
+  const handleSelectDiscChange = useCallback(
+    (nextDiscId: string, sourceList: ReceivingDiscrepancy[] = discrepancies) => {
+      const target = sourceList.find((d) => d.id === nextDiscId);
+      setSelectedDiscId((cur) => {
+        if (cur === nextDiscId) return cur;
+        setSupplierContact('');
+        setNotifyNotes('');
+        setExpectedResDate('');
+        setReviewNotes('');
+        setReplacementRmId('');
+        setResolutionReason('');
+        setDiscEvidence(null);
+        return nextDiscId;
+      });
+      if (target) {
+        const rejectedOnly =
+          (Number.parseFloat(target.rejected_quantity) > 0 &&
+            Number.parseFloat(target.damaged_quantity) <= 0) ||
+          (!target.quarantined_lot_id && Boolean(target.rejected_lot_id));
+        if (rejectedOnly) {
+          setResolutionKind('returned_to_supplier');
+          setLotDisposition('returned_to_supplier_physically');
+        } else {
+          setResolutionKind('supplier_replacement_received');
+          setLotDisposition('returned_to_supplier_physically');
+        }
+      }
+    },
+    [discrepancies],
+  );
 
   const handleSelectHoldChange = useCallback((nextHoldId: string) => {
     setSelectedHoldId((cur) => {
@@ -1174,11 +1191,32 @@ export function ReceivingDiscrepancyHoldWorkspace({
                   </div>
                 )}
 
-                {rmDiscrepancies.length > 0 && (
-                  <div className="s2-inline-alert is-warning">
-                    This report created {rmDiscrepancies.length} receiving discrepancy record(s). Switch to the <strong>Discrepancies</strong> tab to track supplier notice and resolution.
-                  </div>
-                )}
+                {rmDiscrepancies.length > 0 && (() => {
+                  const openRmDiscs = rmDiscrepancies.filter((d) => d.status !== 'resolved');
+                  const targetDisc = openRmDiscs[0] ?? rmDiscrepancies[0];
+                  return (
+                    <div className="s2-inline-alert is-warning">
+                      <div className="p03-card-header-row">
+                        <span>
+                          <strong>Discrepancy Follow-Up Required:</strong> This report created{' '}
+                          {rmDiscrepancies.length} discrepancy record(s) ({openRmDiscs.length} open).
+                        </span>
+                        {targetDisc && (
+                          <button
+                            type="button"
+                            className="btn-batcave-primary p02-compact-btn"
+                            onClick={() => {
+                              handleSelectDiscChange(targetDisc.id, rmDiscrepancies);
+                              setSubTab('discrepancies');
+                            }}
+                          >
+                            Open Discrepancy Resolution →
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </section>

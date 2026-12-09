@@ -419,6 +419,7 @@ All suffixes below use `/api/v1/chapters/{chapter_id}`. Canonical bodies, succes
 | listOpeningRmHistory, readOpeningRmRevision, readOpeningRmRelated, printOpeningRm | GET `/opening-rms/{rm_id}/history`, `/versions/{revision}`, `/related`, `/print` | opening_rm.read; additionally history.read except print; no movement | DOC-03/05/09/10; F-06/F-11 |
 | listOpeningRmMovements, listOpeningRmFindings | GET `/opening-rms/{rm_id}/movements`, `/findings` | stock.read AND history.read; accepted immutable movements/separate findings; empty before post | INV-07/08/13/14, RCV-03/06/09 |
 | readChapterOpeningBaseline | GET `/opening-baseline` | stock.read; data:null before commit, original locked outcome afterward | INV-08, RCV-10, DOC-11 |
+| readChapterOpeningSetup | GET `/opening-setup` | ipc.read; returns effective/ineffective opening policy prerequisites, approving duties, approved cutoff, and eligible `ipc.count` officers | GOV-04, GOV-08, SEC-03 |
 | findOpeningActionByKey, readOpeningAction | GET `/opening-actions/by-key` (X-Action-Key header/operation query), `/opening-actions/{operation_id}` | opening.result.read AND current target visibility/originating action; current actor only | DOC-11, SEC-03, RCV-10 |
 | prepareOpeningInventory (internal) | no HTTP route | Efren stages exact approved receipt/movement/findings/projections in Leader's transaction; ready is not committed | INV-07/08/13/14, RCV-03/09/10, MIG-04 functional |
 

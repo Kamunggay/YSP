@@ -298,8 +298,14 @@ def validate_handoff(root, handoff, document, examples, events, operations, shar
                     f"Forbidden Stage 3+/RPT-07 binary media type leaked on {operation['operationId']}: {media_types}",
                 )
     require(
-        document["components"]["schemas"]["RepfTriggerKind"]["enum"] == ["rf_shortage", "rop_replenishment"],
-        "RepfTriggerKind leaked Stage 3 so_shortage or unexpected trigger",
+        document["components"]["schemas"]["RepfTriggerKind"]["enum"]
+        == ["rf_shortage", "rop_replenishment", "so_shortage"],
+        "RepfTriggerKind must match canonical RF, ROP, and additive Stage 3 SO shortage triggers",
+    )
+    require(
+        document["components"]["parameters"]["ReplenishmentTriggerFilter"]["schema"]["enum"]
+        == ["all", "rf_shortage", "rop_breach", "uncovered_only"],
+        "ReplenishmentTriggerFilter leaked non-chapter trigger value",
     )
     require(
         document["components"]["schemas"]["ReceivingSourceKind"]["enum"] == ["po", "da"],

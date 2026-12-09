@@ -5345,7 +5345,7 @@ components:
       in: query
       name: trigger_kind
       required: false
-      description: Optional Stage 2 RepF trigger filter (rf_shortage or rop_replenishment only; so_shortage returns 400 invalid_selector).
+      description: Optional RepF trigger filter (rf_shortage or rop_replenishment for chapter-funded lines, or additive Stage 3 funded so_shortage; /replenishment/needs remains RF/ROP-only).
       schema:
         $ref: '#/components/schemas/RepfTriggerKind'
     RepfRfFilter:
@@ -15413,7 +15413,7 @@ components:
         trigger_kinds:
           type: array
           minItems: 1
-          maxItems: 2
+          maxItems: 3
           uniqueItems: true
           items:
             $ref: '#/components/schemas/RepfTriggerKind'
@@ -16469,8 +16469,8 @@ components:
                         const: csrf_mismatch
     InvalidInput:
       description: >-
-        Well-formed JSON fails the operation request schema (including unsupported
-        so_shortage trigger_kind, non-positive quantity, or missing mandatory reason).
+        Well-formed JSON fails the operation request schema (including unattributed
+        so_shortage triggers, non-positive quantity, or missing mandatory reason).
         Field pointers are RFC 6901 relative to the request body. No key is consumed.
       headers:
         Cache-Control:

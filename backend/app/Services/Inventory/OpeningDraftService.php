@@ -1266,6 +1266,191 @@ final class OpeningDraftService
         return response()->json(['data' => is_array($guard->outcome_json) ? $guard->outcome_json : $this->reconstructLegacyBaselineOutcome($guard)]);
     }
 
+    public function readChapterOpeningSetup(Request $request, string $chapterId): JsonResponse
+    {
+        $authority = $this->authority($request);
+        $selectors = OpeningDraftInput::selectors($request, ['ipc_id']);
+        $ipcId = isset($selectors['ipc_id'])
+            ? OpeningDraftInput::requireUuid($selectors['ipc_id'], 'ipc_id')
+            : null;
+        if ($ipcId !== null) {
+            $this->findIpc($chapterId, $ipcId, lock: false);
+        }
+
+        $now = now();
+        $labels = [
+            'ipc_authorization' => 'Count Authorization Rule',
+            'reference_series' => 'Reference Numbering Rule',
+            'valuation_rounding' => 'Valuation Rounding Rule',
+        ];
+        $allPolicies = $authority->chapter->policyRecords()
+            ->whereIn('policy_code', array_keys(self::POLICY_RULES))
+            ->orderByDesc('policy_version')
+            ->orderBy('id')
+            ->sharedLock()
+            ->get();
+
+        $prerequisites = [];
+        $readyToSubmit = true;
+        $effectiveTeamIds = null;
+        $approvedCutoffAt = null;
+
+        foreach (self::POLICY_RULES as $key => [$owner, $schema]) {
+            $candidates = [];
+            $states = collect();
+            $effectiveCandidate = null;
+
+            foreach ($allPolicies->where('policy_code', $key) as $policy) {
+                $evidence = $policy->setupEvidence();
+                $state = ChapterAuthority::policyState(
+                    $policy,
+                    $owner,
+                    $schema,
+                    $key === 'ipc_authorization' ? $ipcId : null,
+                    $now,
+                    $evidence,
+                );
+                if ($state === null) {
+                    continue;
+                }
+
+                $states->push($state);
+                $formatted = $this->formatOpeningPolicyCandidate(
+                    $key,
+                    $owner,
+                    $policy,
+                    $state,
+                    $evidence['subject_id'] ?? null,
+                );
+                $candidates[] = $formatted;
+                if ($state === 'effective' && $effectiveCandidate === null) {
+                    $effectiveCandidate = $formatted;
+                }
+            }
+
+            $blocker = ChapterAuthority::blockerForStates($key, $owner, $states);
+            $overallState = $effectiveCandidate !== null ? 'effective' : ($blocker['state'] ?? 'missing');
+            if ($overallState !== 'effective') {
+                $readyToSubmit = false;
+            }
+            if ($key === 'ipc_authorization' && $effectiveCandidate !== null) {
+                $approvedCutoffAt = $effectiveCandidate['details']['cutoff_at'] ?? null;
+                $effectiveTeamIds = $effectiveCandidate['details']['count_team_ids'] ?? null;
+            }
+
+            $prerequisites[] = [
+                'setting_key' => $key,
+                'label' => $labels[$key],
+                'state' => $overallState,
+                'approval_owner' => $owner,
+                'effective' => $effectiveCandidate,
+                'candidates' => $candidates,
+            ];
+        }
+
+        $memberships = ChapterMembership::query()
+            ->where('chapter_memberships.chapter_id', $chapterId)
+            ->current()
+            ->join('users', 'users.id', '=', 'chapter_memberships.user_id')
+            ->whereIn('users.status', ['active', 'enabled'])
+            ->orderBy('chapter_memberships.user_id')
+            ->sharedLock()
+            ->get(['chapter_memberships.*', 'users.name as user_name', 'users.public_id as user_public_id']);
+
+        $countingOfficers = [];
+        foreach ($memberships as $membership) {
+            $memberAuth = ChapterAuthority::fromMembership($membership, $authority->chapter);
+            if (! $memberAuth->allows('ipc.count')) {
+                continue;
+            }
+            $uid = (string) $membership->user_id;
+            $countingOfficers[] = [
+                'user_id' => $uid,
+                'public_id' => (string) $membership->getAttribute('user_public_id'),
+                'display_name' => (string) $membership->getAttribute('user_name'),
+                'duties' => array_values(array_intersect(['INVENTORY', 'INDEPENDENT_REVIEWER'], $memberAuth->duties())),
+                'authorized_by_policy' => is_array($effectiveTeamIds) ? in_array($uid, $effectiveTeamIds, true) : false,
+            ];
+        }
+
+        usort(
+            $countingOfficers,
+            fn (array $a, array $b) => [mb_strtolower($a['display_name']), mb_strtolower($a['public_id']), $a['user_id']]
+                <=> [mb_strtolower($b['display_name']), mb_strtolower($b['public_id']), $b['user_id']],
+        );
+
+        return response()->json([
+            'data' => [
+                'chapter_id' => $chapterId,
+                'checked_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
+                'ready_to_submit' => $readyToSubmit,
+                'approved_cutoff_at' => $approvedCutoffAt,
+                'prerequisites' => $prerequisites,
+                'counting_officers' => $countingOfficers,
+            ],
+        ], 200, ['Cache-Control' => 'no-store']);
+    }
+
+    /** @return array<string, mixed> */
+    private function formatOpeningPolicyCandidate(
+        string $key,
+        string $owner,
+        PolicyRecord $policy,
+        string $state,
+        ?string $subjectId,
+    ): array {
+        $rules = (array) ($policy->rules_json ?? []);
+        if ($key === 'ipc_authorization') {
+            $teamIds = array_values(array_filter(
+                (array) ($rules['count_team_ids'] ?? []),
+                fn ($id) => is_string($id) && $id !== '',
+            ));
+            $cutoff = is_string($rules['cutoff_at'] ?? null) ? $rules['cutoff_at'] : null;
+            $summary = ($cutoff ? "Cutoff {$cutoff}" : 'Count authorization')
+                .' · '.count($teamIds).' authorized '.(count($teamIds) === 1 ? 'counter' : 'counters');
+            $details = [
+                'cutoff_at' => $cutoff,
+                'count_team_ids' => $teamIds,
+                'suspension_record_reference' => is_string($rules['suspension_record_reference'] ?? null)
+                    ? $rules['suspension_record_reference']
+                    : null,
+            ];
+        } elseif ($key === 'reference_series') {
+            $ipcPrefix = (string) ($rules['ipc_prefix'] ?? '');
+            $rmPrefix = (string) ($rules['rm_prefix'] ?? '');
+            $minDigits = (int) ($rules['minimum_digits'] ?? 6);
+            $summary = "{$ipcPrefix} / {$rmPrefix} ({$minDigits}-digit sequence)";
+            $details = [
+                'ipc_prefix' => $ipcPrefix,
+                'rm_prefix' => $rmPrefix,
+                'minimum_digits' => $minDigits,
+            ];
+        } else {
+            $currency = (string) ($rules['currency'] ?? 'PHP');
+            $scale = (int) ($rules['unit_value_scale'] ?? 2);
+            $mode = (string) ($rules['rounding_mode'] ?? 'half_up');
+            $summary = "{$currency} · {$scale} decimals ({$mode})";
+            $details = [
+                'currency' => $currency,
+                'unit_value_scale' => $scale,
+                'rounding_mode' => $mode,
+            ];
+        }
+
+        return [
+            'policy_id' => (string) ($policy->aggregate_id ?? $policy->id),
+            'setting_key' => $key,
+            'version' => (int) $policy->policy_version,
+            'state' => $state,
+            'approval_owner' => $owner,
+            'subject_id' => $subjectId,
+            'effective_from' => $policy->effective_from?->copy()->utc()->format('Y-m-d\TH:i:s.u\Z'),
+            'effective_until' => $policy->effective_until?->copy()->utc()->format('Y-m-d\TH:i:s.u\Z'),
+            'summary' => $summary,
+            'details' => $details,
+        ];
+    }
+
     public function listOpeningRmMovements(Request $request, string $chapterId, string $rmId): JsonResponse
     {
         OpeningDraftInput::requireUuid($rmId, 'rm_id');
@@ -1612,8 +1797,9 @@ final class OpeningDraftService
             if (isset($teamSeen[$uid])) {
                 throw new ContractException(409, 'invalid_source', 'Duplicate count_team member.');
             }
-            if (! $this->isChapterMember($chapterId, $uid)) {
-                throw new ContractException(409, 'invalid_source', 'Count team member is not an active chapter member.');
+            $counterAuth = $this->activeChapterAuthority($chapterId, $uid);
+            if (! $counterAuth || ! $counterAuth->allows('ipc.count')) {
+                throw new ContractException(409, 'invalid_source', 'Count team member is not an active chapter officer with opening count authority.');
             }
             $teamSeen[$uid] = true;
             // Recorded custody always governs; callers cannot clear regular_custodian for a recorded custodian.

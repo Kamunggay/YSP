@@ -4810,6 +4810,63 @@ paths:
           $ref: '#/components/responses/Unavailable'
       x-additional-actions:
       - history.read
+  /api/v1/chapters/{chapter_id}/opening-setup:
+    get:
+      operationId: readChapterOpeningSetup
+      tags:
+      - Opening stock
+      summary: readChapterOpeningSetup
+      x-existence: new
+      x-required-action: ipc.read
+      x-owner: Leader
+      x-ui-consumer: Glenn
+      x-reviewers:
+      - Efren
+      - affected catalogue/access/evidence owners
+      x-requirements:
+      - GOV-01
+      - GOV-02
+      - GOV-04
+      - GOV-05
+      - GOV-08
+      - GOV-09
+      - SEC-01
+      - SEC-02
+      - SEC-03
+      x-source-nodes:
+      - S3-09–S3-23
+      - T-16–T-20
+      description: 'Read chapter-approved opening policies (ipc_authorization, reference_series,
+        valuation_rounding), setup prerequisite states/approving duties, approved cutoff, and
+        authorized counting officers holding effective ipc.count authority. Safe GET accepts no
+        body or X-Action-Key; rejects unknown/repeated selectors with 400 invalid_selector.'
+      security:
+      - browserSession: []
+      parameters:
+      - $ref: '#/components/parameters/ChapterId'
+      - $ref: '#/components/parameters/OpeningSetupIpcFilter'
+      responses:
+        '200':
+          description: Current authorized opening setup summary and eligible counting officers.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChapterOpeningSetupResult'
+        '400':
+          $ref: '#/components/responses/InvalidSelector'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/OpeningDenied'
+        '404':
+          $ref: '#/components/responses/OpeningNotFound'
+        '429':
+          $ref: '#/components/responses/Throttled'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /api/v1/chapters/{chapter_id}/opening-baseline:
     get:
       operationId: readChapterOpeningBaseline
@@ -8307,6 +8364,13 @@ components:
       in: query
       required: false
       description: Optional visible IPC filter for opening RM list; uniform 404 for inaccessible source.
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    OpeningSetupIpcFilter:
+      name: ipc_id
+      in: query
+      required: false
+      description: Optional visible IPC UUID selector for evaluating IPC-scoped ipc_authorization candidates.
       schema:
         $ref: '#/components/schemas/Uuid'
     RfId:
@@ -14519,6 +14583,205 @@ components:
           anyOf:
           - $ref: '#/components/schemas/OpeningPostingOutcome'
           - type: 'null'
+    ChapterOpeningSetupResult:
+      type: object
+      additionalProperties: false
+      required:
+      - data
+      properties:
+        data:
+          $ref: '#/components/schemas/ChapterOpeningSetup'
+    ChapterOpeningSetup:
+      type: object
+      additionalProperties: false
+      required:
+      - chapter_id
+      - checked_at
+      - ready_to_submit
+      - approved_cutoff_at
+      - prerequisites
+      - counting_officers
+      properties:
+        chapter_id:
+          $ref: '#/components/schemas/Uuid'
+        checked_at:
+          $ref: '#/components/schemas/UtcInstant'
+        ready_to_submit:
+          type: boolean
+        approved_cutoff_at:
+          anyOf:
+          - $ref: '#/components/schemas/UtcInstant'
+          - type: 'null'
+        prerequisites:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpeningPolicyPrerequisite'
+        counting_officers:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpeningCountingOfficer'
+    OpeningPolicyPrerequisite:
+      type: object
+      additionalProperties: false
+      required:
+      - setting_key
+      - label
+      - state
+      - approval_owner
+      - effective
+      - candidates
+      properties:
+        setting_key:
+          type: string
+          enum:
+          - ipc_authorization
+          - reference_series
+          - valuation_rounding
+        label:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          enum:
+          - effective
+          - not_effective
+          - expired
+          - unapproved
+          - missing
+        approval_owner:
+          type: string
+          enum:
+          - CHAPTER_HEAD
+          - FINANCE
+        effective:
+          anyOf:
+          - $ref: '#/components/schemas/OpeningPolicyCandidate'
+          - type: 'null'
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpeningPolicyCandidate'
+    OpeningPolicyCandidate:
+      type: object
+      additionalProperties: false
+      required:
+      - policy_id
+      - setting_key
+      - version
+      - state
+      - approval_owner
+      - subject_id
+      - effective_from
+      - effective_until
+      - summary
+      - details
+      properties:
+        policy_id:
+          $ref: '#/components/schemas/Uuid'
+        setting_key:
+          type: string
+          enum:
+          - ipc_authorization
+          - reference_series
+          - valuation_rounding
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        state:
+          type: string
+          enum:
+          - effective
+          - not_effective
+          - expired
+          - unapproved
+        approval_owner:
+          type: string
+          enum:
+          - CHAPTER_HEAD
+          - FINANCE
+        subject_id:
+          anyOf:
+          - $ref: '#/components/schemas/Uuid'
+          - type: 'null'
+        effective_from:
+          anyOf:
+          - $ref: '#/components/schemas/UtcInstant'
+          - type: 'null'
+        effective_until:
+          anyOf:
+          - $ref: '#/components/schemas/UtcInstant'
+          - type: 'null'
+        summary:
+          type: string
+          minLength: 1
+        details:
+          oneOf:
+          - type: object
+            additionalProperties: false
+            required: [cutoff_at, count_team_ids, suspension_record_reference]
+            properties:
+              cutoff_at:
+                anyOf:
+                - $ref: '#/components/schemas/UtcInstant'
+                - type: 'null'
+              count_team_ids:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Uuid'
+              suspension_record_reference:
+                anyOf:
+                - type: string
+                - type: 'null'
+          - type: object
+            additionalProperties: false
+            required: [ipc_prefix, rm_prefix, minimum_digits]
+            properties:
+              ipc_prefix:
+                type: string
+              rm_prefix:
+                type: string
+              minimum_digits:
+                type: integer
+                minimum: 1
+          - type: object
+            additionalProperties: false
+            required: [currency, unit_value_scale, rounding_mode]
+            properties:
+              currency:
+                type: string
+              unit_value_scale:
+                type: integer
+                minimum: 0
+              rounding_mode:
+                type: string
+    OpeningCountingOfficer:
+      type: object
+      additionalProperties: false
+      required:
+      - user_id
+      - public_id
+      - display_name
+      - duties
+      - authorized_by_policy
+      properties:
+        user_id:
+          $ref: '#/components/schemas/Uuid'
+        public_id:
+          type: string
+          minLength: 1
+        display_name:
+          type: string
+          minLength: 1
+        duties:
+          type: array
+          items:
+            type: string
+            enum:
+            - INVENTORY
+            - INDEPENDENT_REVIEWER
+        authorized_by_policy:
+          type: boolean
     PrepareOpeningInventoryInput:
       type: object
       additionalProperties: false

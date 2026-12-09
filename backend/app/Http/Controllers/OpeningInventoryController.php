@@ -108,6 +108,11 @@ class OpeningInventoryController extends Controller
         return $this->drafts->readChapterOpeningBaseline($request, $chapterId);
     }
 
+    public function readChapterOpeningSetup(Request $request, string $chapterId): JsonResponse
+    {
+        return $this->drafts->readChapterOpeningSetup($request, $chapterId);
+    }
+
     public function listOpeningRmMovements(Request $request, string $chapterId, string $rmId): JsonResponse
     {
         return $this->drafts->listOpeningRmMovements($request, $chapterId, $rmId);

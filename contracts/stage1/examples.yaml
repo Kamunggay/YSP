@@ -19037,6 +19037,134 @@ cases:
       status: '200'
       body:
         data: null
+  - name: opening-setup-resolved
+    operationId: readChapterOpeningSetup
+    before: Chapter opening setup has three effective policies and two authorized counting officers.
+    request:
+      path:
+        chapter_id: 60000000-0000-4000-8000-000000000001
+    response:
+      status: '200'
+      body:
+        data:
+          chapter_id: 60000000-0000-4000-8000-000000000001
+          checked_at: '2026-11-08T02:02:00.000000Z'
+          ready_to_submit: true
+          approved_cutoff_at: '2026-11-08T00:00:00.000000Z'
+          prerequisites:
+          - setting_key: ipc_authorization
+            label: Count Authorization Rule
+            state: effective
+            approval_owner: CHAPTER_HEAD
+            effective:
+              policy_id: 20000000-0000-4000-8000-000000000001
+              setting_key: ipc_authorization
+              version: 1
+              state: effective
+              approval_owner: CHAPTER_HEAD
+              subject_id: null
+              effective_from: '2026-11-07T00:00:00.000000Z'
+              effective_until: null
+              summary: 'Cutoff 2026-11-08T00:00:00.000000Z · 2 authorized counters'
+              details:
+                cutoff_at: '2026-11-08T00:00:00.000000Z'
+                count_team_ids:
+                - 10000000-0000-4000-8000-000000000001
+                - 10000000-0000-4000-8000-000000000002
+                suspension_record_reference: SUSP-001
+            candidates:
+            - policy_id: 20000000-0000-4000-8000-000000000001
+              setting_key: ipc_authorization
+              version: 1
+              state: effective
+              approval_owner: CHAPTER_HEAD
+              subject_id: null
+              effective_from: '2026-11-07T00:00:00.000000Z'
+              effective_until: null
+              summary: 'Cutoff 2026-11-08T00:00:00.000000Z · 2 authorized counters'
+              details:
+                cutoff_at: '2026-11-08T00:00:00.000000Z'
+                count_team_ids:
+                - 10000000-0000-4000-8000-000000000001
+                - 10000000-0000-4000-8000-000000000002
+                suspension_record_reference: SUSP-001
+          - setting_key: reference_series
+            label: Reference Numbering Rule
+            state: effective
+            approval_owner: CHAPTER_HEAD
+            effective:
+              policy_id: 20000000-0000-4000-8000-000000000002
+              setting_key: reference_series
+              version: 1
+              state: effective
+              approval_owner: CHAPTER_HEAD
+              subject_id: null
+              effective_from: '2026-11-07T00:00:00.000000Z'
+              effective_until: null
+              summary: 'CEB-IPC / CEB-RM (6-digit sequence)'
+              details:
+                ipc_prefix: CEB-IPC
+                rm_prefix: CEB-RM
+                minimum_digits: 6
+            candidates:
+            - policy_id: 20000000-0000-4000-8000-000000000002
+              setting_key: reference_series
+              version: 1
+              state: effective
+              approval_owner: CHAPTER_HEAD
+              subject_id: null
+              effective_from: '2026-11-07T00:00:00.000000Z'
+              effective_until: null
+              summary: 'CEB-IPC / CEB-RM (6-digit sequence)'
+              details:
+                ipc_prefix: CEB-IPC
+                rm_prefix: CEB-RM
+                minimum_digits: 6
+          - setting_key: valuation_rounding
+            label: Valuation Rounding Rule
+            state: effective
+            approval_owner: FINANCE
+            effective:
+              policy_id: 20000000-0000-4000-8000-000000000003
+              setting_key: valuation_rounding
+              version: 1
+              state: effective
+              approval_owner: FINANCE
+              subject_id: null
+              effective_from: '2026-11-07T00:00:00.000000Z'
+              effective_until: null
+              summary: 'PHP · 2 decimals (half_up)'
+              details:
+                currency: PHP
+                unit_value_scale: 2
+                rounding_mode: half_up
+            candidates:
+            - policy_id: 20000000-0000-4000-8000-000000000003
+              setting_key: valuation_rounding
+              version: 1
+              state: effective
+              approval_owner: FINANCE
+              subject_id: null
+              effective_from: '2026-11-07T00:00:00.000000Z'
+              effective_until: null
+              summary: 'PHP · 2 decimals (half_up)'
+              details:
+                currency: PHP
+                unit_value_scale: 2
+                rounding_mode: half_up
+          counting_officers:
+          - user_id: 10000000-0000-4000-8000-000000000001
+            public_id: inv-01
+            display_name: Inventory Officer
+            duties:
+            - INVENTORY
+            authorized_by_policy: true
+          - user_id: 10000000-0000-4000-8000-000000000002
+            public_id: rev-01
+            display_name: Independent Reviewer
+            duties:
+            - INDEPENDENT_REVIEWER
+            authorized_by_policy: true
   - name: opening-recover-by-operation
     operationId: readOpeningAction
     before: Lost HTTP response after commit; current B retains receiving.post and record access. No second physical

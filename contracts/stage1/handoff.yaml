@@ -446,6 +446,9 @@ profiles:
       readChapterOpeningBaseline:
         method: GET
         path: /api/v1/chapters/{chapter_id}/opening-baseline
+      readChapterOpeningSetup:
+        method: GET
+        path: /api/v1/chapters/{chapter_id}/opening-setup
       findOpeningActionByKey:
         method: GET
         path: /api/v1/chapters/{chapter_id}/opening-actions/by-key
