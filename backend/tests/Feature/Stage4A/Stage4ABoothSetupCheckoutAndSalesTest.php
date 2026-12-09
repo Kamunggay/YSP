@@ -48,9 +48,7 @@ use Tests\TestCase;
 
 final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
 {
-    use AuthenticatesBrowserOfficer;
-    use RefreshDatabase;
-    use UploadsStage4Evidence;
+    use AuthenticatesBrowserOfficer, RefreshDatabase, UploadsStage4Evidence;
 
     private string $chapterId;
 
@@ -706,6 +704,12 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'duplicate_payment_reference');
 
+        $boothStock = InventoryLot::where('location_id', $this->boothLocationId)->where('custody', 'BOOTH');
+        $boothSales = BoothSale::where('booth_id', $booth['id']);
+        $stockBeforeDuplicate = $boothStock->sum('quantity_on_hand');
+        $salesCountBeforeDuplicate = $boothSales->count();
+        $salesTotalBeforeDuplicate = $boothSales->sum('total_php');
+
         // Reject duplicate slip 101 and out-of-range slip 106
         $extraEv = $this->uploadAndPickPngEvidence($this->chapterId, $this->cashierId, 'booth_manual_or', $bookId, withInk: true);
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
@@ -726,6 +730,11 @@ final class Stage4ABoothSetupCheckoutAndSalesTest extends TestCase
             ])
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'duplicate_manual_or_reference');
+        $this->assertEquals(65, $stockBeforeDuplicate);
+        $this->assertSame($stockBeforeDuplicate, $boothStock->sum('quantity_on_hand'));
+        $this->assertSame($salesCountBeforeDuplicate, $boothSales->count());
+        $this->assertSame($salesTotalBeforeDuplicate, $boothSales->sum('total_php'));
+
         $this->asBrowserOfficer($this->cashierId, (string) Str::uuid())
             ->postJson("{$base}/booths/{$booth['id']}/manual-sales", [
                 'lines' => [['variant_id' => $this->variantId, 'quantity' => '1']],

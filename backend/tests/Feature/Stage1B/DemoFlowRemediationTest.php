@@ -81,7 +81,7 @@ class DemoFlowRemediationTest extends TestCase
 
     public function test_incomplete_opening_seed_exposes_prereq_blockers_and_blocks_ipc_submit(): void
     {
-        $this->artisan('ysp:seed-rehearsal', ['--incomplete-opening' => true])->assertExitCode(0);
+        app(DemoRehearsalSeeder::class)->populate(incompleteOpening: true);
 
         $res = $this->asOfficer(DemoRehearsalSeeder::LEADER_ID)
             ->get('/api/v1/chapters/'.DemoRehearsalSeeder::CHAPTER_A_ID.'/opening-setup');
@@ -142,7 +142,7 @@ class DemoFlowRemediationTest extends TestCase
 
     public function test_complete_opening_setup_filters_counting_officers_and_enforces_ipc_count_permission(): void
     {
-        $this->artisan('ysp:seed-rehearsal')->assertExitCode(0);
+        app(DemoRehearsalSeeder::class)->populate();
 
         $setupRes = $this->asOfficer(DemoRehearsalSeeder::LEADER_ID)
             ->get('/api/v1/chapters/'.DemoRehearsalSeeder::CHAPTER_A_ID.'/opening-setup');

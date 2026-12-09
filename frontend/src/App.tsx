@@ -495,6 +495,7 @@ export function App() {
         return;
       }
       lastDeniedRefreshAtRef.current = now;
+      authorityVersion.current += 1;
       void loadMembershipsRef.current().catch((memberErr: unknown) => setGlobalError(memberErr));
       const currentChapterId = selectedChapterIdRef.current;
       if (currentChapterId) {

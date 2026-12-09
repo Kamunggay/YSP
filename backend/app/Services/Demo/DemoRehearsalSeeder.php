@@ -78,11 +78,23 @@ class DemoRehearsalSeeder
             throw new RuntimeException('DemoRehearsalSeeder cannot run in the production environment.');
         }
 
+        if (DB::getDriverName() !== 'mysql' || DB::getDatabaseName() !== 'ysp_rehearsal') {
+            throw new RuntimeException('Rehearsal requires the dedicated ysp_rehearsal MySQL database.');
+        }
+
+        return Schema::withoutForeignKeyConstraints(fn (): array => DB::transaction(function () use ($incompleteOpening): array {
+            $this->resetDatabaseTables();
+
+            return $this->populate($incompleteOpening);
+        }));
+    }
+
+    /** @return array<string, mixed> */
+    public function populate(bool $incompleteOpening = false): array
+    {
         $now = now('UTC');
         $effectiveFrom = $now->copy()->subDays(7);
         $validFrom = $now->copy()->subDays(7);
-
-        $this->resetDatabaseTables();
 
         Chapter::create([
             'id' => self::CHAPTER_A_ID,
@@ -787,33 +799,17 @@ class DemoRehearsalSeeder
 
     private function resetDatabaseTables(): void
     {
-        $driver = DB::getDriverName();
-        $skip = ['migrations', 'sqlite_sequence', 'cache', 'cache_locks'];
+        $skip = ['migrations', 'cache', 'cache_locks'];
+        $tables = array_map(
+            static fn (object $row): string => (string) array_values((array) $row)[0],
+            DB::select('SHOW TABLES'),
+        );
 
-        Schema::disableForeignKeyConstraints();
-        try {
-            if ($driver === 'mysql') {
-                $tables = array_map(
-                    static fn (object $row): string => (string) array_values((array) $row)[0],
-                    DB::select('SHOW TABLES'),
-                );
-            } elseif ($driver === 'sqlite') {
-                $tables = array_map(
-                    static fn (object $row): string => (string) $row->name,
-                    DB::select("SELECT name FROM sqlite_master WHERE type='table'"),
-                );
-            } else {
-                $tables = [];
+        foreach ($tables as $table) {
+            if (in_array($table, $skip, true)) {
+                continue;
             }
-
-            foreach ($tables as $table) {
-                if (in_array($table, $skip, true)) {
-                    continue;
-                }
-                DB::table($table)->delete();
-            }
-        } finally {
-            Schema::enableForeignKeyConstraints();
+            DB::table($table)->delete();
         }
     }
 }

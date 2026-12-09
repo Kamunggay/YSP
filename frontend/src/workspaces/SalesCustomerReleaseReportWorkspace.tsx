@@ -148,7 +148,7 @@ export function SalesCustomerReleaseReportWorkspace({
   const [prepNotes, setPrepNotes] = useState('');
   const [reviseReason, setReviseReason] = useState('');
   const [lineSelectionQtys, setLineSelectionQtys] = useState<Record<string, string>>({});
-  const [handoverConfirmed, setHandoverConfirmed] = useState(false);
+  const [confirmedHandover, setConfirmedHandover] = useState<string | null>(null);
   const [drDirtyBaseMatVer, setDrDirtyBaseMatVer] = useState<number | null>(null);
   const [drConflictAckVer, setDrConflictAckVer] = useState<number | null>(null);
 
@@ -226,6 +226,9 @@ export function SalesCustomerReleaseReportWorkspace({
     return selectedSo.reservations.filter(isProtectedSoReservation);
   }, [selectedSo]);
 
+  const handoverSelection = JSON.stringify([selectedSoId, protectedReservations, lineSelectionQtys]);
+  const handoverConfirmed = confirmedHandover === handoverSelection;
+
   const soLinesById = useMemo(
     () => new Map((selectedSo?.lines ?? []).map((l) => [l.id, l])),
     [selectedSo],
@@ -262,7 +265,7 @@ export function SalesCustomerReleaseReportWorkspace({
     setEditingReleaseId(null);
     setRecipientName('');
     setLineSelectionQtys({});
-    setHandoverConfirmed(false);
+    setConfirmedHandover(null);
   }, [chapterId]);
 
   const loadSelectedReleaseDetail = useCallback(
@@ -315,7 +318,7 @@ export function SalesCustomerReleaseReportWorkspace({
         if (switchedSo) {
           lastAutoRecipientSoIdRef.current = so.id;
           setRecipientName(so.buyer_snapshot.display_name);
-          setHandoverConfirmed(false);
+          setConfirmedHandover(null);
         }
         setLineSelectionQtys((prev) =>
           syncReservationSelectionQtys(prev, so.reservations, switchedSo || Object.keys(prev).length === 0),
@@ -447,6 +450,7 @@ export function SalesCustomerReleaseReportWorkspace({
   }
 
   function loadDrIntoEditor(rel: CustomerRelease) {
+    setConfirmedHandover(null);
     setEditingReleaseId(rel.id);
     setRecipientName(rel.material.recipient_name);
     setRecipientRel(rel.material.recipient_relationship);
@@ -538,7 +542,7 @@ export function SalesCustomerReleaseReportWorkspace({
       setDrDirtyBaseMatVer(null);
       setAckBinding(null);
       setAckStrokeMeta(null);
-      setHandoverConfirmed(false);
+      setConfirmedHandover(null);
       setSelectedReleaseId(res.data.id);
       await loadSoReleases(selectedSo.id);
     } catch (err) {
@@ -865,18 +869,12 @@ export function SalesCustomerReleaseReportWorkspace({
                       ? candidates.describeVariant(line.variant_id)
                       : candidates.describeVariant(r.variant_id);
                     const unitLabel = candidates.describeUnit(r.unit_id);
-                    const firstInterval = r.intervals[0];
-                    const matchedLot = firstInterval
-                      ? candidates.lots.find((lot) => lot.id === firstInterval.lot_id)
-                      : undefined;
-                    const locationLabel = matchedLot
-                      ? candidates.describeLocation(matchedLot.location_id)
-                      : null;
-                    const lotLabel = matchedLot
-                      ? `${matchedLot.source_reference ? `${matchedLot.source_reference}` : `Batch ${matchedLot.id.slice(-6)}`}${locationLabel ? ` @ ${locationLabel}` : ''}`
-                      : firstInterval
-                        ? `Stock Batch ${firstInterval.lot_id.slice(-6)}`
-                        : 'Allocated Stock Batch';
+                    const lotIds = [...new Set(r.intervals.map((interval) => interval.lot_id))];
+                    const lotLabel = lotIds.map((lotId) => {
+                      const lot = candidates.lots.find((candidate) => candidate.id === lotId);
+                      const reference = lot?.source_reference || `Stock Batch ${lotId.slice(-6)}`;
+                      return lot ? `${reference} @ ${candidates.describeLocation(lot.location_id)}` : reference;
+                    }).join(', ') || 'Allocated Stock Batch';
                     const lineFin = selectedSoFinancialSummary?.lines.find((fl) => fl.so_line_id === r.so_line_id);
                     const paidCoverageLabel = lineFin
                       ? `Paid / Verified coverage: PHP ${lineFin.release_coverage_available_php}`
@@ -898,12 +896,13 @@ export function SalesCustomerReleaseReportWorkspace({
                           className="form-control"
                           aria-label={`Release quantity for ${itemLabel} (${lotLabel})`}
                           value={lineSelectionQtys[r.reservation_id] ?? remainingQty}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            setConfirmedHandover(null);
                             setLineSelectionQtys((prev) => ({
                               ...prev,
                               [r.reservation_id]: e.target.value,
-                            }))
-                          }
+                            }));
+                          }}
                         />
                       </div>
                     );
@@ -916,7 +915,7 @@ export function SalesCustomerReleaseReportWorkspace({
                       id="s3-rel-handover-confirmed"
                       type="checkbox"
                       checked={handoverConfirmed}
-                      onChange={(e) => setHandoverConfirmed(e.target.checked)}
+                      onChange={(e) => setConfirmedHandover(e.target.checked ? handoverSelection : null)}
                     />
                     <span>I confirm the handover item quantities and batch selections match the physical kits prepared.</span>
                   </label>
