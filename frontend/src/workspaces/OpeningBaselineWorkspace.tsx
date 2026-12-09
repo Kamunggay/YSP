@@ -330,7 +330,7 @@ export function OpeningBaselineWorkspace({
     };
   });
   const lineLabels = new Map(lineOptions.map(({ id, label }) => [id, label]));
-  const postingAttempt = useRef<{ payload: string; key: string }>(null);
+  const postingAttempt = useRef<{ path: string; body: Record<string, unknown>; key: string }>(null);
   const [reviewedRecord, setReviewedRecord] = useState<OpeningRecord>();
   const [editedRevision, setEditedRevision] = useState<{ id: string; revision: number }>();
   const changedWhileEditing = editedRevision?.id === currentRecord?.id
@@ -620,13 +620,13 @@ export function OpeningBaselineWorkspace({
 
     const target = targetMap[actionEndpoint];
     try {
-      const body = buildOpeningBody();
-      const payload = JSON.stringify([target.path, body]);
-      const key = actionEndpoint === 'postRm' && postingAttempt.current?.payload === payload
-        ? postingAttempt.current.key
-        : newActionKey();
-      if (actionEndpoint === 'postRm') postingAttempt.current = { payload, key };
+      const posting = actionEndpoint === 'postRm';
+      const pending = posting && postingAttempt.current?.path === target.path ? postingAttempt.current : null;
+      const body = pending?.body ?? buildOpeningBody();
+      const key = pending?.key ?? newActionKey();
+      if (posting) postingAttempt.current = { path: target.path, body, key };
       const { result } = await apiMutate<Record<string, unknown>>(target.method, target.path, body, key);
+      if (posting) postingAttempt.current = null;
       const { record, operationId } = unwrapMutationData<Partial<IpcDraftRecord> & Record<string, unknown>>(result.data);
       memoryDraftStore.clearDraft(userId, chapterId, formKey);
       setReplayed(result.replayed);
@@ -663,6 +663,9 @@ export function OpeningBaselineWorkspace({
       setStatusMessage(`${openingActionLabels[actionEndpoint]}. Reference: ${key}`);
       setManualRefresh((attempt) => attempt + 1);
     } catch (err) {
+      if (actionEndpoint === 'postRm' && err instanceof ContractApiError && err.status < 500) {
+        postingAttempt.current = null;
+      }
       setError(err);
     } finally {
       setBusy(false);

@@ -21,6 +21,7 @@ const authorization = [];
 const uploads = [];
 let forceStale = true;
 let acceptedKey;
+let acceptedBody;
 let attempts = 0;
 let failure;
 page.on('pageerror', error => { failure = error; });
@@ -32,12 +33,17 @@ await page.route(origin + '/ticket02-browser', route => route.fulfill({
     window.$RefreshReg$ = () => {};
     window.$RefreshSig$ = () => (type) => type;
     window.__vite_plugin_react_preamble_installed__ = true;
-    const {createElement} = (await import('/node_modules/.vite/deps/react.js')).default;
+    const {createElement, useState} = (await import('/node_modules/.vite/deps/react.js')).default;
     const {createRoot} = (await import('/node_modules/.vite/deps/react-dom_client.js')).default;
     const {OpeningBaselineWorkspace} = await import('/src/workspaces/OpeningBaselineWorkspace.tsx');
-    createRoot(document.getElementById('root')).render(createElement(OpeningBaselineWorkspace, {
-      userId: 'counter', chapterId: 'a', refreshSignal: 0, realtimeStatus: 'connected', notices: {}, chapterAccess: ${JSON.stringify(access)}
-    }));
+    function Fixture() {
+      const [notices, setNotices] = useState({});
+      window.notifyOpeningRmChanged = () => setNotices({ 'stage1.opening-rm.changed.v1': 1 });
+      return createElement(OpeningBaselineWorkspace, {
+        userId: 'counter', chapterId: 'a', refreshSignal: 0, realtimeStatus: 'connected', notices, chapterAccess: ${JSON.stringify(access)}
+      });
+    }
+    createRoot(document.getElementById('root')).render(createElement(Fixture));
   </script>`,
 }));
 await page.route('**/api/v1/**', async route => {
@@ -113,9 +119,13 @@ await page.route('**/api/v1/**', async route => {
         attempts++;
         if (attempts === 1) {
           acceptedKey = key;
+          acceptedBody = body;
+          rm.revision++;
+          rm.state = 'posted';
           return route.abort();
         }
         assert.equal(key, acceptedKey);
+        assert.deepEqual(body, acceptedBody);
         rm.state = 'posted';
         return mutation(rm, { 'X-Action-Replayed': 'true' });
       default:
@@ -180,6 +190,8 @@ try {
   await step.selectOption('postRm');
   await submit.click();
   await waitForText('Failed to fetch');
+  await page.evaluate(() => window.notifyOpeningRmChanged());
+  await page.getByRole('option', { name: /RM-01.*posted/ }).waitFor({ state: 'attached' });
   await submit.click();
   await waitForText('Opening stock balances posted');
   assert.deepEqual(counts.map(entry => [entry.condition, entry.quantity]), [['usable','12'],['damaged','2'],['rejected','1']]);
