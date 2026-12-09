@@ -376,7 +376,12 @@ final class OpeningDraftService
                 $custodians = $this->assertCompleteIpcMaterial($chapterId, $material);
                 $now = now('UTC');
                 $this->assertIndependentAgreedCounts($chapterId, $ipc, $material, $custodians, $now);
-                $signedIpc = $this->verifyOpeningEvidenceBytes($chapterId, $payload['signed_ipc'], $ipc->id);
+                $signedIpc = $this->checkEvidenceBinding->verifyCurrentBytes(
+                    $chapterId,
+                    $payload['signed_ipc'],
+                    'opening_receipt',
+                    fn (EvidenceRecord $record): bool => $record->record_id === $ipc->id,
+                );
 
                 if ($ipc->ipc_number === null) {
                     $refRules = $policies['reference_series']->rules_json ?? [];
@@ -580,13 +585,18 @@ final class OpeningDraftService
         $state = e($data['state']);
         $preparedBy = e($data['prepared_by']);
         $cutoff = e($data['material']['cutoff_at'] ?? 'UNSET');
+        $locations = CatalogueLocation::where('chapter_id', $chapterId)
+            ->whereIn('id', array_column($data['material']['lines'], 'location_id'))
+            ->pluck('name', 'id');
         $linesHtml = '';
         foreach ($data['material']['lines'] as $line) {
             $label = e($line['historical_variant_label']);
+            $locationId = e($line['location_id']);
+            $location = e($locations[$line['location_id']] ?? 'Location unavailable');
             $cond = e($line['condition']);
             $qty = e($line['counted_quantity'] ?? 'UNCOUNTED');
             $val = e($line['unit_value'] ?? 'UNVALUED');
-            $linesHtml .= "<tr><td>{$label}</td><td>{$cond}</td><td>{$qty}</td><td>{$val}</td></tr>";
+            $linesHtml .= "<tr><td>{$label}</td><td data-location-id=\"{$locationId}\">{$location}</td><td>{$cond}</td><td>{$qty}</td><td>{$val}</td></tr>";
         }
         $teamHtml = '';
         foreach ($data['material']['count_team'] as $member) {
@@ -612,7 +622,7 @@ final class OpeningDraftService
             ."<p>Reference: {$ref} | State: {$state} | Prepared By: {$preparedBy} | Revision: {$data['revision']} | Material Version: {$data['material_version']}</p>"
             ."<p>Cutoff: {$cutoff}</p>"
             ."<h2>Count Team</h2><ul>{$teamHtml}</ul>"
-            ."<h2>Lines</h2><table><thead><tr><th>Item</th><th>Condition</th><th>Quantity</th><th>Unit Value (PHP)</th></tr></thead><tbody>{$linesHtml}</tbody></table>"
+            ."<h2>Lines</h2><table><thead><tr><th>Item</th><th>Location</th><th>Condition</th><th>Quantity</th><th>Unit Value (PHP)</th></tr></thead><tbody>{$linesHtml}</tbody></table>"
             ."<h2>Counters</h2><ul>{$countsHtml}</ul>"
             ."<h2>Authorizations</h2><ul>{$authHtml}</ul>"
             .'<p>Printing does not post physical stock.</p></body></html>';
@@ -931,9 +941,9 @@ final class OpeningDraftService
                 $existingBinding = $rm->evidence_binding_id
                     ? EvidenceBinding::where('chapter_id', $chapterId)->whereKey($rm->evidence_binding_id)->sharedLock()->first()
                     : null;
-                $effectiveState = $state === 'matched' && $existingBinding && $existingBinding->status !== 'active'
-                    ? 'inspected'
-                    : $state;
+                $usesCountPaper = $existingBinding && $existingBinding->evidence_id === ($ipc->signed_ipc_json['evidence_id'] ?? null);
+                $effectiveState = $state === 'matched' && $existingBinding
+                    && ($existingBinding->status !== 'active' || $usesCountPaper) ? 'inspected' : $state;
                 if ($effectiveState !== 'inspected') {
                     throw new ContractException(409, 'invalid_transition', 'Opening RM must be inspected and awaiting evidence matching.');
                 }
@@ -997,7 +1007,17 @@ final class OpeningDraftService
                     }
                 }
 
-                $this->verifyOpeningEvidenceBytes($chapterId, $payload['bytes'], $ipc->id, $rm->id, allowIpcTarget: false);
+                $this->checkEvidenceBinding->verifyCurrentBytes(
+                    $chapterId,
+                    $payload['bytes'],
+                    'opening_receipt',
+                    fn (EvidenceRecord $record): bool => $record->record_id === $rm->id
+                        && $record->id !== $ipc->signed_ipc_json['evidence_id'],
+                );
+
+                if ($usesCountPaper) {
+                    $this->checkEvidenceBinding->invalidateActiveForTarget($chapterId, 'opening_receipt', $rm->id);
+                }
 
                 $binding = $this->checkEvidenceBinding->recordMatch(
                     $chapterId,
@@ -1082,6 +1102,10 @@ final class OpeningDraftService
                 }
                 if ($binding->status !== 'active' || $payload['acknowledgment_id'] !== $binding->id) {
                     throw new ContractException(409, 'evidence_mismatch', 'Match the current signed paper before posting.');
+                }
+
+                if ($binding->evidence_id === ($ipc->signed_ipc_json['evidence_id'] ?? null)) {
+                    throw new ContractException(409, 'evidence_mismatch', 'Match a separate signed inspection document before posting.');
                 }
 
                 $snapshotData = $rm->snapshot_data;
@@ -1240,6 +1264,191 @@ final class OpeningDraftService
         }
 
         return response()->json(['data' => is_array($guard->outcome_json) ? $guard->outcome_json : $this->reconstructLegacyBaselineOutcome($guard)]);
+    }
+
+    public function readChapterOpeningSetup(Request $request, string $chapterId): JsonResponse
+    {
+        $authority = $this->authority($request);
+        $selectors = OpeningDraftInput::selectors($request, ['ipc_id']);
+        $ipcId = isset($selectors['ipc_id'])
+            ? OpeningDraftInput::requireUuid($selectors['ipc_id'], 'ipc_id')
+            : null;
+        if ($ipcId !== null) {
+            $this->findIpc($chapterId, $ipcId, lock: false);
+        }
+
+        $now = now();
+        $labels = [
+            'ipc_authorization' => 'Count Authorization Rule',
+            'reference_series' => 'Reference Numbering Rule',
+            'valuation_rounding' => 'Valuation Rounding Rule',
+        ];
+        $allPolicies = $authority->chapter->policyRecords()
+            ->whereIn('policy_code', array_keys(self::POLICY_RULES))
+            ->orderByDesc('policy_version')
+            ->orderBy('id')
+            ->sharedLock()
+            ->get();
+
+        $prerequisites = [];
+        $readyToSubmit = true;
+        $effectiveTeamIds = null;
+        $approvedCutoffAt = null;
+
+        foreach (self::POLICY_RULES as $key => [$owner, $schema]) {
+            $candidates = [];
+            $states = collect();
+            $effectiveCandidate = null;
+
+            foreach ($allPolicies->where('policy_code', $key) as $policy) {
+                $evidence = $policy->setupEvidence();
+                $state = ChapterAuthority::policyState(
+                    $policy,
+                    $owner,
+                    $schema,
+                    $key === 'ipc_authorization' ? $ipcId : null,
+                    $now,
+                    $evidence,
+                );
+                if ($state === null) {
+                    continue;
+                }
+
+                $states->push($state);
+                $formatted = $this->formatOpeningPolicyCandidate(
+                    $key,
+                    $owner,
+                    $policy,
+                    $state,
+                    $evidence['subject_id'] ?? null,
+                );
+                $candidates[] = $formatted;
+                if ($state === 'effective' && $effectiveCandidate === null) {
+                    $effectiveCandidate = $formatted;
+                }
+            }
+
+            $blocker = ChapterAuthority::blockerForStates($key, $owner, $states);
+            $overallState = $effectiveCandidate !== null ? 'effective' : ($blocker['state'] ?? 'missing');
+            if ($overallState !== 'effective') {
+                $readyToSubmit = false;
+            }
+            if ($key === 'ipc_authorization' && $effectiveCandidate !== null) {
+                $approvedCutoffAt = $effectiveCandidate['details']['cutoff_at'] ?? null;
+                $effectiveTeamIds = $effectiveCandidate['details']['count_team_ids'] ?? null;
+            }
+
+            $prerequisites[] = [
+                'setting_key' => $key,
+                'label' => $labels[$key],
+                'state' => $overallState,
+                'approval_owner' => $owner,
+                'effective' => $effectiveCandidate,
+                'candidates' => $candidates,
+            ];
+        }
+
+        $memberships = ChapterMembership::query()
+            ->where('chapter_memberships.chapter_id', $chapterId)
+            ->current()
+            ->join('users', 'users.id', '=', 'chapter_memberships.user_id')
+            ->whereIn('users.status', ['active', 'enabled'])
+            ->orderBy('chapter_memberships.user_id')
+            ->sharedLock()
+            ->get(['chapter_memberships.*', 'users.name as user_name', 'users.public_id as user_public_id']);
+
+        $countingOfficers = [];
+        foreach ($memberships as $membership) {
+            $memberAuth = ChapterAuthority::fromMembership($membership, $authority->chapter);
+            if (! $memberAuth->allows('ipc.count')) {
+                continue;
+            }
+            $uid = (string) $membership->user_id;
+            $countingOfficers[] = [
+                'user_id' => $uid,
+                'public_id' => (string) $membership->getAttribute('user_public_id'),
+                'display_name' => (string) $membership->getAttribute('user_name'),
+                'duties' => array_values(array_intersect(['INVENTORY', 'INDEPENDENT_REVIEWER'], $memberAuth->duties())),
+                'authorized_by_policy' => is_array($effectiveTeamIds) ? in_array($uid, $effectiveTeamIds, true) : false,
+            ];
+        }
+
+        usort(
+            $countingOfficers,
+            fn (array $a, array $b) => [mb_strtolower($a['display_name']), mb_strtolower($a['public_id']), $a['user_id']]
+                <=> [mb_strtolower($b['display_name']), mb_strtolower($b['public_id']), $b['user_id']],
+        );
+
+        return response()->json([
+            'data' => [
+                'chapter_id' => $chapterId,
+                'checked_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
+                'ready_to_submit' => $readyToSubmit,
+                'approved_cutoff_at' => $approvedCutoffAt,
+                'prerequisites' => $prerequisites,
+                'counting_officers' => $countingOfficers,
+            ],
+        ], 200, ['Cache-Control' => 'no-store']);
+    }
+
+    /** @return array<string, mixed> */
+    private function formatOpeningPolicyCandidate(
+        string $key,
+        string $owner,
+        PolicyRecord $policy,
+        string $state,
+        ?string $subjectId,
+    ): array {
+        $rules = (array) ($policy->rules_json ?? []);
+        if ($key === 'ipc_authorization') {
+            $teamIds = array_values(array_filter(
+                (array) ($rules['count_team_ids'] ?? []),
+                fn ($id) => is_string($id) && $id !== '',
+            ));
+            $cutoff = is_string($rules['cutoff_at'] ?? null) ? $rules['cutoff_at'] : null;
+            $summary = ($cutoff ? "Cutoff {$cutoff}" : 'Count authorization')
+                .' · '.count($teamIds).' authorized '.(count($teamIds) === 1 ? 'counter' : 'counters');
+            $details = [
+                'cutoff_at' => $cutoff,
+                'count_team_ids' => $teamIds,
+                'suspension_record_reference' => is_string($rules['suspension_record_reference'] ?? null)
+                    ? $rules['suspension_record_reference']
+                    : null,
+            ];
+        } elseif ($key === 'reference_series') {
+            $ipcPrefix = (string) ($rules['ipc_prefix'] ?? '');
+            $rmPrefix = (string) ($rules['rm_prefix'] ?? '');
+            $minDigits = (int) ($rules['minimum_digits'] ?? 6);
+            $summary = "{$ipcPrefix} / {$rmPrefix} ({$minDigits}-digit sequence)";
+            $details = [
+                'ipc_prefix' => $ipcPrefix,
+                'rm_prefix' => $rmPrefix,
+                'minimum_digits' => $minDigits,
+            ];
+        } else {
+            $currency = (string) ($rules['currency'] ?? 'PHP');
+            $scale = (int) ($rules['unit_value_scale'] ?? 2);
+            $mode = (string) ($rules['rounding_mode'] ?? 'half_up');
+            $summary = "{$currency} · {$scale} decimals ({$mode})";
+            $details = [
+                'currency' => $currency,
+                'unit_value_scale' => $scale,
+                'rounding_mode' => $mode,
+            ];
+        }
+
+        return [
+            'policy_id' => (string) ($policy->aggregate_id ?? $policy->id),
+            'setting_key' => $key,
+            'version' => (int) $policy->policy_version,
+            'state' => $state,
+            'approval_owner' => $owner,
+            'subject_id' => $subjectId,
+            'effective_from' => $policy->effective_from?->copy()->utc()->format('Y-m-d\TH:i:s.u\Z'),
+            'effective_until' => $policy->effective_until?->copy()->utc()->format('Y-m-d\TH:i:s.u\Z'),
+            'summary' => $summary,
+            'details' => $details,
+        ];
     }
 
     public function listOpeningRmMovements(Request $request, string $chapterId, string $rmId): JsonResponse
@@ -1588,8 +1797,9 @@ final class OpeningDraftService
             if (isset($teamSeen[$uid])) {
                 throw new ContractException(409, 'invalid_source', 'Duplicate count_team member.');
             }
-            if (! $this->isChapterMember($chapterId, $uid)) {
-                throw new ContractException(409, 'invalid_source', 'Count team member is not an active chapter member.');
+            $counterAuth = $this->activeChapterAuthority($chapterId, $uid);
+            if (! $counterAuth || ! $counterAuth->allows('ipc.count')) {
+                throw new ContractException(409, 'invalid_source', 'Count team member is not an active chapter officer with opening count authority.');
             }
             $teamSeen[$uid] = true;
             // Recorded custody always governs; callers cannot clear regular_custodian for a recorded custodian.
@@ -1879,7 +2089,8 @@ final class OpeningDraftService
         $binding = $rm->evidence_binding_id
             ? EvidenceBinding::where('chapter_id', $rm->chapter_id)->whereKey($rm->evidence_binding_id)->sharedLock()->first()
             : null;
-        $superseded = $binding?->match_projection && $binding->status !== 'active';
+        $superseded = $binding?->match_projection && ($binding->status !== 'active'
+            || (self::rmState($rm) === 'matched' && $binding->evidence_id === ($rm->snapshot_data['signed_ipc']['evidence_id'] ?? null)));
 
         return [
             'id' => $rm->id,
@@ -2451,17 +2662,18 @@ final class OpeningDraftService
     }
 
     /** @return array<string, mixed> */
-    private function verifyOpeningEvidenceBytes(string $chapterId, array $binding, string $expectedIpcId, ?string $expectedRmId = null, bool $allowIpcTarget = true): array
+    private function verifyOpeningEvidenceBytes(string $chapterId, array $binding, string $expectedIpcId, ?string $expectedRmId = null): array
     {
         return $this->checkEvidenceBinding->verifyCurrentBytes(
             $chapterId,
             $binding,
             'opening_receipt',
-            function (EvidenceRecord $record) use ($chapterId, $expectedIpcId, $expectedRmId, $allowIpcTarget): bool {
-                if ($allowIpcTarget && $record->record_id === $expectedIpcId) {
+            function (EvidenceRecord $record) use ($chapterId, $expectedIpcId, $expectedRmId): bool {
+                if ($record->record_id === $expectedIpcId) {
                     return true;
                 }
 
+                // Previously submitted count sheets may retain their exact legacy RM target.
                 $targetRm = OpeningRm::where('chapter_id', $chapterId)
                     ->whereKey($record->record_id)
                     ->sharedLock()

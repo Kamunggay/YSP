@@ -25,6 +25,7 @@ interface Stage2EvidenceUploaderProps {
   accept?: string;
   reloadToken?: number;
   fetchCandidates?: boolean;
+  onCandidatesReconciled?: () => void;
 }
 
 interface EvidenceUploadApiResult {
@@ -54,6 +55,7 @@ export function Stage2EvidenceUploader({
   accept,
   reloadToken = 0,
   fetchCandidates = true,
+  onCandidatesReconciled,
 }: Stage2EvidenceUploaderProps) {
   const fileInputId = useId();
   const pickerUid = useId();
@@ -129,6 +131,7 @@ export function Stage2EvidenceUploader({
             },
           }));
         setServerCandidates(mapped);
+        onCandidatesReconciled?.();
       })
       .catch((failure: unknown) => {
         if (!isStillCurrent()) {
@@ -143,11 +146,12 @@ export function Stage2EvidenceUploader({
             failure.status === 422)
         ) {
           setServerCandidates([]);
+          onCandidatesReconciled?.();
           return;
         }
         setServerCandidates([]);
       });
-  }, [chapterId, fetchCandidates, purpose, recordId, recordLabel, reloadToken]);
+  }, [chapterId, fetchCandidates, onCandidatesReconciled, purpose, recordId, recordLabel, reloadToken]);
 
   useEffect(() => {
     return stage2EvidenceStore.subscribe(() => {

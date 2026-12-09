@@ -89,6 +89,9 @@ export function ChapterAuthorityBar({
               onChange={(e) => onSelectChapter(e.target.value)}
             >
               {memberships.length === 0 && <option value="">No chapters assigned</option>}
+              {memberships.length > 0 && !selectedChapterId && (
+                <option value="">-- Select active chapter --</option>
+              )}
               {memberships.map((m) => (
                 <option key={m.chapter.id} value={m.chapter.id}>
                   {m.chapter.reference} — {m.chapter.display_name}

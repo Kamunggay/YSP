@@ -4,6 +4,11 @@ import {
   isActionPermitted,
 } from '../api/access.ts';
 import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
+import {
+  filterPermittedTabs,
+  isBuyersDirectoryReadOnly,
+  resolveActivePermittedTab,
+} from '../routing/tabAccess.ts';
 import { formatManilaTime } from '../api/client.ts';
 import {
   localDateTimeToUtcInstant,
@@ -195,6 +200,28 @@ export function SalesOrdersBuyersWorkspace({
   const candidates = useStage2Candidates(chapterId, refreshSignal, chapterAccess);
 
   const [section, setSection] = useState<'orders' | 'buyers'>('orders');
+
+  const permittedSections = useMemo(
+    () =>
+      filterPermittedTabs(
+        [
+          { id: 'orders' as const, label: 'Sales Orders', requiredActions: ['sales_orders.read'] },
+          { id: 'buyers' as const, label: 'Buyers', requiredActions: ['buyers.read'] },
+        ],
+        chapterAccess,
+        chapterId,
+      ),
+    [chapterAccess, chapterId],
+  );
+
+  useEffect(() => {
+    const resolved = resolveActivePermittedTab(section, permittedSections);
+    if (resolved && resolved !== section) {
+      setSection(resolved);
+    }
+  }, [permittedSections, section]);
+
+  const buyersReadOnly = isBuyersDirectoryReadOnly(chapterAccess, chapterId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState<Stage3ConflictPayload<unknown> | null>(null);
@@ -988,10 +1015,14 @@ export function SalesOrdersBuyersWorkspace({
           }
           onRefresh={() => void loadLists()}
           refreshDisabled={busy}
-          tabs={[
-            { id: 'orders', label: `Sales Orders (${orders.length})` },
-            { id: 'buyers', label: `Buyers (${buyers.length})` },
-          ]}
+          tabs={filterPermittedTabs<'orders' | 'buyers'>(
+            [
+              { id: 'orders', label: `Sales Orders (${orders.length})`, requiredActions: ['sales_orders.read'] },
+              { id: 'buyers', label: `Buyers (${buyers.length})`, requiredActions: ['buyers.read'] },
+            ],
+            chapterAccess,
+            chapterId,
+          )}
           activeTab={section}
           onSelectTab={setSection}
           tabsAriaLabel="Sales workspace views"
@@ -1022,14 +1053,23 @@ export function SalesOrdersBuyersWorkspace({
                   Maintain buyer profiles used on sales orders and invoices.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn-batcave-secondary p02-compact-btn"
-                onClick={resetBuyerEditor}
-              >
-                New Buyer Form
-              </button>
+              {!buyersReadOnly.readOnly && (
+                <button
+                  type="button"
+                  className="btn-batcave-secondary p02-compact-btn"
+                  onClick={resetBuyerEditor}
+                >
+                  New Buyer Form
+                </button>
+              )}
             </div>
+
+            {buyersReadOnly.readOnly && (
+              <div className="s2-inline-alert" role="status">
+                <strong>Read-only buyer directory:</strong>{' '}
+                {buyersReadOnly.reason ?? 'Creating or editing buyer profiles is restricted to Sales Officers.'}
+              </div>
+            )}
 
           <DirtyMaterialConflictBar
             dirtyBaseMaterialVersion={
@@ -1135,13 +1175,17 @@ export function SalesOrdersBuyersWorkspace({
                           v{b.version} (m{b.material_version})
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            className="btn-batcave-secondary p02-compact-btn"
-                            onClick={() => loadBuyerIntoEditor(b)}
-                          >
-                            Edit
-                          </button>
+                          {updateBuyerBlock === null ? (
+                            <button
+                              type="button"
+                              className="btn-batcave-secondary p02-compact-btn"
+                              onClick={() => loadBuyerIntoEditor(b)}
+                            >
+                              Edit
+                            </button>
+                          ) : (
+                            <span className="s2-muted-sm">View only</span>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -1150,7 +1194,8 @@ export function SalesOrdersBuyersWorkspace({
               </table>
             </div>
 
-            <form className="s2-panel form-stack" onSubmit={(e) => void handleSaveBuyer(e)}>
+            {!buyersReadOnly.readOnly && (
+              <form className="s2-panel form-stack" onSubmit={(e) => void handleSaveBuyer(e)}>
               <h3 className="s2-panel-title">
                 {editingBuyerId ? 'Edit Buyer' : 'Register New Buyer'}
               </h3>
@@ -1333,6 +1378,7 @@ export function SalesOrdersBuyersWorkspace({
                 {editingBuyerId ? 'Update Buyer' : 'Save New Buyer'}
               </button>
             </form>
+            )}
           </div>
         </section>
       )}

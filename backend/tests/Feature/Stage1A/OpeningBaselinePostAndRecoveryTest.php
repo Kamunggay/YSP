@@ -14,6 +14,7 @@ use App\Models\ChapterMembership;
 use App\Models\ChapterOpeningGuard;
 use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
+use App\Models\EvidenceRecord;
 use App\Models\InventoryLot;
 use App\Models\InventoryMovement;
 use App\Models\InventoryPosting;
@@ -527,7 +528,7 @@ class OpeningBaselinePostAndRecoveryTest extends TestCase
             ->putJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/my-count", [
                 'expected_revision' => 3, 'material_version' => 2, 'counted_at' => $countedAt, 'completed' => true, 'signed_at' => $countedAt, 'entries' => $entries,
             ])->assertOk();
-        $paper = $this->uploadPaper($this->receiverId, 'opening_receipt', $rmId, (string) Str::uuid())->assertCreated()->json('data');
+        $paper = $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())->assertCreated()->json('data');
         $this->asOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/submit", [
                 'expected_revision' => 4, 'material_version' => 2, 'signed_ipc' => $this->byteBinding($paper),
@@ -572,7 +573,7 @@ class OpeningBaselinePostAndRecoveryTest extends TestCase
             ->assertJsonPath('data.baseline_locked', true);
     }
 
-    public function test_complete_zero_accepted_baseline_locks_once_with_no_accepted_movements(): void
+    public function test_active_legacy_ipc_evidence_can_post_a_zero_accepted_baseline(): void
     {
         $policies = $this->seedEffectivePolicies();
         $lineDamaged = (string) Str::uuid();
@@ -584,7 +585,7 @@ class OpeningBaselinePostAndRecoveryTest extends TestCase
         ], [
             ['ipc_line_id' => $lineDamaged, 'accepted_quantity' => '0', 'damaged_quantity' => '3', 'rejected_quantity' => '0', 'accepted_value' => '0.00', 'finding_reason' => 'All units damaged'],
             ['ipc_line_id' => $lineZero, 'accepted_quantity' => '0', 'damaged_quantity' => '0', 'rejected_quantity' => '0', 'accepted_value' => '0.00', 'finding_reason' => null],
-        ]);
+        ], legacyCountPaper: true);
 
         $res = $this->asOfficer($this->receiverId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/opening-rms/{$candidate['rm_id']}/post", [
@@ -688,7 +689,7 @@ class OpeningBaselinePostAndRecoveryTest extends TestCase
     }
 
     /** @return array{ipc_id: string, rm_id: string, rm_revision: int, acknowledgment_id: string} */
-    private function prepareMatchedCandidate(array $policies, array $ipcLines, array $rmLines): array
+    private function prepareMatchedCandidate(array $policies, array $ipcLines, array $rmLines, bool $legacyCountPaper = false): array
     {
         $ipcId = $this->asOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs", [
@@ -737,13 +738,18 @@ class OpeningBaselinePostAndRecoveryTest extends TestCase
                 'counted_at' => $countedAt, 'completed' => true, 'signed_at' => $countedAt, 'entries' => $entries,
             ])->assertOk();
 
-        $signedIpc = $this->uploadPaper($this->receiverId, 'opening_receipt', $rmId, (string) Str::uuid())->assertCreated()->json('data');
+        $signedIpc = $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())->assertCreated()->json('data');
         $signedIpcBytes = $this->byteBinding($signedIpc);
 
         $this->asOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/submit", [
                 'expected_revision' => 4, 'material_version' => 2, 'signed_ipc' => $signedIpcBytes,
             ])->assertOk();
+
+        if ($legacyCountPaper) {
+            // Reproduce a submitted IPC created under the previous evidence target rule.
+            EvidenceRecord::whereKey($signedIpc['evidence_id'])->update(['record_id' => $rmId]);
+        }
 
         $authSignedAt = now('UTC')->subMinutes(3)->format('Y-m-d\TH:i:s.u\Z');
         $this->asOfficer($this->headId, (string) Str::uuid())

@@ -3,7 +3,8 @@ import {
   actionBlockReason,
   isActionPermitted,
 } from '../api/access.ts';
-import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
+import { filterPermittedTabs, resolveActivePermittedTab } from '../routing/tabAccess.ts';
+import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { formatManilaTime } from '../api/client.ts';
 import {
   currentManilaIsoDate,
@@ -35,6 +36,7 @@ import {
   readCustomerReleaseReconciliation,
   readFinanceReport,
   readSalesOrder,
+  readSalesOrderFinancialSummary,
   recordCustomerReleaseReconciliation,
   remainingReservationQuantity,
   reviseCustomerRelease,
@@ -61,6 +63,7 @@ import type {
   PaymentAccountCandidate,
   PaymentAccountChannelFilter,
   SalesOrder,
+  SalesOrderFinancialSummary,
   SalesOrderStatus,
   SoStockReservation,
   Stage3ConflictPayload,
@@ -105,6 +108,7 @@ export function SalesCustomerReleaseReportWorkspace({
   onNavigateTab,
   onBackToDashboard,
 }: SalesCustomerReleaseReportWorkspaceProps) {
+  const candidates = useStage2Candidates(chapterId, refreshSignal, chapterAccess);
   const [section, setSection] = useState<'releases' | 'finance_report'>('releases');
   const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -123,6 +127,8 @@ export function SalesCustomerReleaseReportWorkspace({
   const [orders, setOrders] = useState<SalesOrder[]>([]);
   const [selectedSoId, setSelectedSoId] = useState<string>(initialSoId ?? '');
   const [selectedSo, setSelectedSo] = useState<SalesOrder | null>(null);
+  const [selectedSoFinancialSummary, setSelectedSoFinancialSummary] =
+    useState<SalesOrderFinancialSummary | null>(null);
   const [releases, setReleases] = useState<CustomerRelease[]>([]);
   const [selectedReleaseId, setSelectedReleaseId] = useState<string>(initialReleaseId ?? '');
   const [selectedRelease, setSelectedRelease] = useState<CustomerRelease | null>(null);
@@ -142,6 +148,7 @@ export function SalesCustomerReleaseReportWorkspace({
   const [prepNotes, setPrepNotes] = useState('');
   const [reviseReason, setReviseReason] = useState('');
   const [lineSelectionQtys, setLineSelectionQtys] = useState<Record<string, string>>({});
+  const [confirmedHandover, setConfirmedHandover] = useState<string | null>(null);
   const [drDirtyBaseMatVer, setDrDirtyBaseMatVer] = useState<number | null>(null);
   const [drConflictAckVer, setDrConflictAckVer] = useState<number | null>(null);
 
@@ -187,6 +194,26 @@ export function SalesCustomerReleaseReportWorkspace({
   const canReadBuyers = isActionPermitted(chapterAccess, 'buyers.read');
   const canReadPaymentAccounts = isActionPermitted(chapterAccess, 'payment_accounts.read');
 
+  const permittedSections = useMemo(
+    () =>
+      filterPermittedTabs(
+        [
+          { id: 'releases' as const, label: 'Customer Releases', requiredActions: ['customer_releases.read'] },
+          { id: 'finance_report' as const, label: 'Finance Report & Print', requiredActions: ['reports.finance.read'] },
+        ],
+        chapterAccess,
+        chapterId,
+      ),
+    [chapterAccess, chapterId],
+  );
+
+  useEffect(() => {
+    const resolved = resolveActivePermittedTab(section, permittedSections);
+    if (resolved && resolved !== section) {
+      setSection(resolved);
+    }
+  }, [permittedSections, section]);
+
   const prepareBlock = actionBlockReason(chapterAccess, 'customer_releases.prepare');
   const reviseBlock = actionBlockReason(chapterAccess, 'customer_releases.prepare');
   const cancelBlock = actionBlockReason(chapterAccess, 'customer_releases.prepare');
@@ -198,6 +225,9 @@ export function SalesCustomerReleaseReportWorkspace({
     if (!selectedSo) return [];
     return selectedSo.reservations.filter(isProtectedSoReservation);
   }, [selectedSo]);
+
+  const handoverSelection = JSON.stringify([selectedSoId, protectedReservations, lineSelectionQtys]);
+  const handoverConfirmed = confirmedHandover === handoverSelection;
 
   const soLinesById = useMemo(
     () => new Map((selectedSo?.lines ?? []).map((l) => [l.id, l])),
@@ -223,6 +253,7 @@ export function SalesCustomerReleaseReportWorkspace({
     setPaymentAccounts([]);
     setSelectedSoId('');
     setSelectedSo(null);
+    setSelectedSoFinancialSummary(null);
     setReleases([]);
     setSelectedReleaseId('');
     setSelectedRelease(null);
@@ -234,6 +265,7 @@ export function SalesCustomerReleaseReportWorkspace({
     setEditingReleaseId(null);
     setRecipientName('');
     setLineSelectionQtys({});
+    setConfirmedHandover(null);
   }, [chapterId]);
 
   const loadSelectedReleaseDetail = useCallback(
@@ -266,14 +298,18 @@ export function SalesCustomerReleaseReportWorkspace({
     async (soId: string) => {
       if (!chapterId || !soId) {
         setSelectedSo(null);
+        setSelectedSoFinancialSummary(null);
         setReleases([]);
         setSelectedReleaseId('');
         await loadSelectedReleaseDetail('');
         return;
       }
-      const [soRes, listRes] = await Promise.allSettled([
+      const [soRes, listRes, finRes] = await Promise.allSettled([
         canReadOrders ? readSalesOrder(chapterId, soId) : Promise.reject(new Error('skipped')),
         canReadReleases ? listAllCustomerReleases(chapterId, soId) : Promise.resolve([]),
+        canReadOrders
+          ? readSalesOrderFinancialSummary(chapterId, soId)
+          : Promise.reject(new Error('skipped')),
       ]);
       if (soRes.status === 'fulfilled') {
         const so = soRes.value;
@@ -282,10 +318,16 @@ export function SalesCustomerReleaseReportWorkspace({
         if (switchedSo) {
           lastAutoRecipientSoIdRef.current = so.id;
           setRecipientName(so.buyer_snapshot.display_name);
+          setConfirmedHandover(null);
         }
         setLineSelectionQtys((prev) =>
           syncReservationSelectionQtys(prev, so.reservations, switchedSo || Object.keys(prev).length === 0),
         );
+      }
+      if (finRes.status === 'fulfilled') {
+        setSelectedSoFinancialSummary(finRes.value);
+      } else {
+        setSelectedSoFinancialSummary(null);
       }
       if (listRes.status === 'fulfilled') {
         setReleases(listRes.value);
@@ -408,6 +450,7 @@ export function SalesCustomerReleaseReportWorkspace({
   }
 
   function loadDrIntoEditor(rel: CustomerRelease) {
+    setConfirmedHandover(null);
     setEditingReleaseId(rel.id);
     setRecipientName(rel.material.recipient_name);
     setRecipientRel(rel.material.recipient_relationship);
@@ -442,6 +485,10 @@ export function SalesCustomerReleaseReportWorkspace({
     }
     if (lineInputs.length === 0) {
       setError(new Error('Select at least one paid/replenishment-protected reservation lot to release.'));
+      return;
+    }
+    if (!handoverConfirmed) {
+      setError(new Error('Confirm the handover quantities and lot selection before preparing the delivery receipt.'));
       return;
     }
 
@@ -495,6 +542,7 @@ export function SalesCustomerReleaseReportWorkspace({
       setDrDirtyBaseMatVer(null);
       setAckBinding(null);
       setAckStrokeMeta(null);
+      setConfirmedHandover(null);
       setSelectedReleaseId(res.data.id);
       await loadSoReleases(selectedSo.id);
     } catch (err) {
@@ -668,10 +716,14 @@ export function SalesCustomerReleaseReportWorkspace({
           searchPlaceholder="Filter sales orders or delivery receipts by reference, buyer, or recipient..."
           onRefresh={() => void loadInitial()}
           refreshDisabled={busy}
-          tabs={[
-            { id: 'releases', label: `Customer Releases (${filteredReleases.length})` },
-            { id: 'finance_report', label: 'Finance Report & Print' },
-          ]}
+          tabs={filterPermittedTabs<'releases' | 'finance_report'>(
+            [
+              { id: 'releases', label: `Customer Releases (${filteredReleases.length})`, requiredActions: ['customer_releases.read'] },
+              { id: 'finance_report', label: 'Finance Report & Print', requiredActions: ['reports.finance.read'] },
+            ],
+            chapterAccess,
+            chapterId,
+          )}
           activeTab={section}
           onSelectTab={setSection}
           tabsAriaLabel="Customer releases and finance views"
@@ -714,7 +766,7 @@ export function SalesCustomerReleaseReportWorkspace({
                 </div>
                 {selectedSo &&
                   onNavigateTab &&
-                  canEnterWorkflowTab(chapterAccess, 'sales_finance_clocks', chapterId) === 'allowed' && (
+                  isActionPermitted(chapterAccess, 'payments.read') && (
                     <div className="s2-btn-row">
                       <button
                         type="button"
@@ -807,35 +859,66 @@ export function SalesCustomerReleaseReportWorkspace({
 
                 {protectedReservations.length === 0 ? (
                   <div className="s2-muted-sm">
-                    No paid or restock-reserved items are ready for handover on this order yet. Verify payment and allocate release coverage first.
+                    No kits available to prepare — verify payment and allocate release coverage first.
                   </div>
                 ) : (
                   protectedReservations.map((r) => {
                     const line = soLinesById.get(r.so_line_id);
                     const remainingQty = remainingReservationQuantity(r);
+                    const itemLabel = line
+                      ? candidates.describeVariant(line.variant_id)
+                      : candidates.describeVariant(r.variant_id);
+                    const unitLabel = candidates.describeUnit(r.unit_id);
+                    const lotIds = [...new Set(r.intervals.map((interval) => interval.lot_id))];
+                    const lotLabel = lotIds.map((lotId) => {
+                      const lot = candidates.lots.find((candidate) => candidate.id === lotId);
+                      const reference = lot?.source_reference || `Stock Batch ${lotId.slice(-6)}`;
+                      return lot ? `${reference} @ ${candidates.describeLocation(lot.location_id)}` : reference;
+                    }).join(', ') || 'Allocated Stock Batch';
+                    const lineFin = selectedSoFinancialSummary?.lines.find((fl) => fl.so_line_id === r.so_line_id);
+                    const paidCoverageLabel = lineFin
+                      ? `Paid / Verified coverage: PHP ${lineFin.release_coverage_available_php}`
+                      : r.status === 'backorder_replenished_protected'
+                        ? 'Paid / Restock-protected'
+                        : 'Paid / Verified coverage';
                     return (
                       <div key={r.reservation_id} className="s2-grid-2">
                         <div>
                           <strong>
                             {line ? `Line #${line.line_number} · ` : ''}
-                            {r.status}
-                          </strong>{' '}
-                          · max {remainingQty} ({r.intervals.length} interval(s))
+                            {itemLabel}
+                          </strong>
+                          <div className="s2-muted-sm">
+                            {lotLabel} · {paidCoverageLabel} · Remaining: {remainingQty} {unitLabel}
+                          </div>
                         </div>
                         <input
                           className="form-control"
-                          aria-label={`Release quantity for ${r.reservation_id}`}
+                          aria-label={`Release quantity for ${itemLabel} (${lotLabel})`}
                           value={lineSelectionQtys[r.reservation_id] ?? remainingQty}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            setConfirmedHandover(null);
                             setLineSelectionQtys((prev) => ({
                               ...prev,
                               [r.reservation_id]: e.target.value,
-                            }))
-                          }
+                            }));
+                          }}
                         />
                       </div>
                     );
                   })
+                )}
+
+                {protectedReservations.length > 0 && (
+                  <label className="s2-check-item">
+                    <input
+                      id="s3-rel-handover-confirmed"
+                      type="checkbox"
+                      checked={handoverConfirmed}
+                      onChange={(e) => setConfirmedHandover(e.target.checked ? handoverSelection : null)}
+                    />
+                    <span>I confirm the handover item quantities and batch selections match the physical kits prepared.</span>
+                  </label>
                 )}
 
                 {editingReleaseId && (
@@ -874,7 +957,8 @@ export function SalesCustomerReleaseReportWorkspace({
                     disabled={
                       busy ||
                       Boolean(editingReleaseId ? reviseBlock : prepareBlock) ||
-                      protectedReservations.length === 0
+                      protectedReservations.length === 0 ||
+                      !handoverConfirmed
                     }
                     title={(editingReleaseId ? reviseBlock : prepareBlock) ?? undefined}
                   >

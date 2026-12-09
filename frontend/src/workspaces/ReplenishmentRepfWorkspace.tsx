@@ -154,6 +154,7 @@ export function ReplenishmentRepfWorkspace({
   const [expandedNeedId, setExpandedNeedId] = useState<string | null>(null);
 
   const [repfStatusFilter, setRepfStatusFilter] = useState<string>('');
+  const [repfTriggerFilter, setRepfTriggerFilter] = useState<'' | RepfTriggerKind>('');
   const [repfs, setRepfs] = useState<Repf[]>([]);
   const [selectedRepfId, setSelectedRepfId] = useState<string>(initialRepfId ?? '');
   const [selectedRepf, setSelectedRepf] = useState<Repf | null>(null);
@@ -225,6 +226,7 @@ export function ReplenishmentRepfWorkspace({
                 listRepfs(targetChapter, {
                   ...q,
                   status: (repfStatusFilter || undefined) as RepfStatus | undefined,
+                  trigger_kind: repfTriggerFilter || undefined,
                   q: searchQuery.trim() || undefined,
                 }),
               { shouldContinue: guard },
@@ -265,6 +267,7 @@ export function ReplenishmentRepfWorkspace({
       chapterId,
       initialRepfId,
       repfStatusFilter,
+      repfTriggerFilter,
       searchQuery,
       triggerFilter,
       variantFilter,
@@ -864,7 +867,7 @@ export function ReplenishmentRepfWorkspace({
                 </div>
               </div>
 
-              <div className="p03-two-col">
+              <div className="s2-grid-3">
                 <SearchableRecordPicker
                   id="repf-record-picker"
                   label="Select Purchase Request"
@@ -893,6 +896,22 @@ export function ReplenishmentRepfWorkspace({
                     <option value="ordered">Fully Ordered</option>
                     <option value="rejected">Rejected</option>
                     <option value="canceled">Canceled</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="repf-trigger-filter">
+                    Request Trigger Filter
+                  </label>
+                  <select
+                    id="repf-trigger-filter"
+                    className="form-control"
+                    value={repfTriggerFilter}
+                    onChange={(e) => setRepfTriggerFilter((e.target.value || '') as '' | RepfTriggerKind)}
+                  >
+                    <option value="">All request triggers</option>
+                    <option value="rf_shortage">Approved Internal Request Shortage (Chapter Funds)</option>
+                    <option value="rop_replenishment">Low-Stock Restock / ROP (Chapter Funds)</option>
+                    <option value="so_shortage">Funded Customer Order Shortage (Customer Deposit)</option>
                   </select>
                 </div>
               </div>

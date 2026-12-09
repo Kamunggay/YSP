@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { actionBlockReason, formatDutyName, isActionPermitted } from '../api/access.ts';
 import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
+import { filterPermittedTabs, resolveActivePermittedTab } from '../routing/tabAccess.ts';
 import { formatManilaTime } from '../api/client.ts';
 import { currentManilaIsoDate, openSandboxedPrintableHtml } from '../api/stage2Client.ts';
 import type {
@@ -83,6 +84,28 @@ export function Stage4AlertsReportsWorkspace({
   const canReadPaymentAccounts = isActionPermitted(chapterAccess, 'payment_accounts.read');
 
   const [subTab, setSubTab] = useState<'alerts' | 'booths' | 'finance' | 'control'>('alerts');
+
+  const permittedSubTabs = useMemo(
+    () =>
+      filterPermittedTabs(
+        [
+          { id: 'alerts' as const, label: 'Alerts', requiredActions: ['alerts.read'] },
+          { id: 'booths' as const, label: 'Booths Report', requiredActions: ['reports.booths.read'] },
+          { id: 'finance' as const, label: 'Finance Report', requiredActions: ['reports.finance.read'] },
+          { id: 'control' as const, label: 'Control Report', requiredActions: ['reports.control.read'] },
+        ],
+        chapterAccess,
+        chapterId,
+      ),
+    [chapterAccess, chapterId],
+  );
+
+  useEffect(() => {
+    const resolved = resolveActivePermittedTab(subTab, permittedSubTabs);
+    if (resolved && resolved !== subTab) {
+      setSubTab(resolved);
+    }
+  }, [permittedSubTabs, subTab]);
   const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -507,12 +530,16 @@ export function Stage4AlertsReportsWorkspace({
             void refreshMountedReports();
           }}
           refreshDisabled={busy}
-          tabs={[
-            { id: 'alerts', label: `Alerts (${filteredAlerts.length})` },
-            { id: 'booths', label: 'Booths Report' },
-            { id: 'finance', label: 'Finance Report' },
-            { id: 'control', label: 'Control Report' },
-          ]}
+          tabs={filterPermittedTabs<'alerts' | 'booths' | 'finance' | 'control'>(
+            [
+              { id: 'alerts', label: `Alerts (${filteredAlerts.length})`, requiredActions: ['alerts.read'] },
+              { id: 'booths', label: 'Booths Report', requiredActions: ['reports.booths.read'] },
+              { id: 'finance', label: 'Finance Report', requiredActions: ['reports.finance.read'] },
+              { id: 'control', label: 'Control Report', requiredActions: ['reports.control.read'] },
+            ],
+            chapterAccess,
+            chapterId,
+          )}
           activeTab={subTab}
           onSelectTab={setSubTab}
           tabsAriaLabel="Alerts and reports views"

@@ -229,6 +229,7 @@ def check_repf_invariants(repf, label):
     any_override = False
     any_demand_canceled = False
     seen_rf_lines = set()
+    seen_so_lines = set()
     seen_rop_variants = set()
     per_trigger_totals = {}
     per_variant_totals = {}
@@ -250,6 +251,10 @@ def check_repf_invariants(repf, label):
             if line["rf_line_id"] in seen_rf_lines:
                 raise ValueError(f"{line_label}: duplicate rf_line_id within RepF")
             seen_rf_lines.add(line["rf_line_id"])
+        elif line["trigger_kind"] == "so_shortage":
+            if line.get("so_line_id") in seen_so_lines:
+                raise ValueError(f"{line_label}: duplicate so_line_id within RepF")
+            seen_so_lines.add(line.get("so_line_id"))
         else:
             if line["variant_id"] in seen_rop_variants:
                 raise ValueError(f"{line_label}: duplicate rop_replenishment variant within RepF")
@@ -261,18 +266,21 @@ def check_repf_invariants(repf, label):
 
         bd = line["net_need_breakdown"]
         check_net_need_core(bd, "variant_proposed_uncovered_quantity", line_label)
-        expected_trigger_uncovered = (
-            Decimal(bd["uncovered_rf_shortage_quantity"])
-            if line["trigger_kind"] == "rf_shortage"
-            else Decimal(bd["uncovered_rop_replenishment_quantity"])
-        )
-        if Decimal(bd["uncovered_need"]) != expected_trigger_uncovered:
-            raise ValueError(f"{line_label}: breakdown uncovered_need does not match trigger_kind")
+        if line["trigger_kind"] == "so_shortage":
+            expected_trigger_uncovered = Decimal(bd["uncovered_need"])
+        else:
+            expected_trigger_uncovered = (
+                Decimal(bd["uncovered_rf_shortage_quantity"])
+                if line["trigger_kind"] == "rf_shortage"
+                else Decimal(bd["uncovered_rop_replenishment_quantity"])
+            )
+            if Decimal(bd["uncovered_need"]) != expected_trigger_uncovered:
+                raise ValueError(f"{line_label}: breakdown uncovered_need does not match trigger_kind")
         if bd["exceeds_uncovered_need"] != (req > expected_trigger_uncovered):
             raise ValueError(f"{line_label}: breakdown exceeds_uncovered_need flag mismatch")
 
         key = (line["variant_id"], line["trigger_kind"])
-        if line["additional_purchase_reason"] is None:
+        if line["trigger_kind"] != "so_shortage" and line["additional_purchase_reason"] is None:
             per_trigger_totals[key] = (
                 per_trigger_totals.get(key, (Decimal("0"), expected_trigger_uncovered))[0] + req,
                 expected_trigger_uncovered,

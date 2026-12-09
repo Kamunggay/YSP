@@ -15,6 +15,7 @@ definitions:
     - listMyChapterMemberships
     - readChapterContext
     - readChapterAccess
+    - readChapterOpeningSetup
   stage1.chapter-setup.changed.v1:
     schema: '#/$defs/chapter-setup'
     subject_schema: ChapterAccessResult
@@ -28,6 +29,7 @@ definitions:
     refresh_operations:
     - readChapterContext
     - readChapterAccess
+    - readChapterOpeningSetup
     - listCatalogueItems
     - readCatalogueItem
     - listCatalogueVariants
@@ -571,6 +573,9 @@ operation_disposition:
     events: []
     reason: Read/print/authorization has no domain change.
   readChapterOpeningBaseline:
+    events: []
+    reason: Read/print/authorization has no domain change.
+  readChapterOpeningSetup:
     events: []
     reason: Read/print/authorization has no domain change.
   findOpeningActionByKey:

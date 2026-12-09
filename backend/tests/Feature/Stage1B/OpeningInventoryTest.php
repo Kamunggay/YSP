@@ -245,7 +245,7 @@ class OpeningInventoryTest extends TestCase
 
         $ipcId = $ipcResponse->json('data.record.id');
 
-        // Prepare draft Opening RM so signed_ipc paper evidence can bind to an existing opening_receipt target
+        // Prepare the draft Opening RM for the later inspection.
         $rmResponse = $this->asBrowserOfficer($this->counter2Id, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/opening-rms", [
                 'ipc_id' => $ipcId,
@@ -286,7 +286,7 @@ class OpeningInventoryTest extends TestCase
             $this->chapterId,
             $this->counter2Id,
             'opening_receipt',
-            $rmId,
+            $ipcId,
             'Signed IPC Count Sheet',
         );
 

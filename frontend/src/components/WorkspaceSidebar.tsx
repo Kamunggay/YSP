@@ -174,6 +174,9 @@ export function WorkspaceSidebar({
                 value={selectedChapterId ?? ''}
                 onChange={(e) => onSelectChapter(e.target.value)}
               >
+                {!selectedChapterId && memberships.length > 0 && (
+                  <option value="">Select chapter...</option>
+                )}
                 {memberships.map((m) => (
                   <option key={m.chapter.id} value={m.chapter.id}>
                     {m.chapter.reference} · {m.chapter.display_name}

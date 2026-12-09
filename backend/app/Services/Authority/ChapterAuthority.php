@@ -555,7 +555,7 @@ final class ChapterAuthority
         return self::blockerForStates($key, $owner, $states);
     }
 
-    private static function blockerForStates(string $key, string $owner, Collection $states): ?array
+    public static function blockerForStates(string $key, string $owner, Collection $states): ?array
     {
         foreach (['effective', 'not_effective', 'expired', 'unapproved'] as $state) {
             if ($states->containsStrict($state)) {

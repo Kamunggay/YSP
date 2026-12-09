@@ -123,7 +123,10 @@ export type ActionState = 'allowed' | 'context_required' | 'setup_blocked' | 'du
 
 export interface SettingBlocker {
   setting_key?: string;
+  state?: string;
+  approval_owner?: string;
   owner_duty?: string;
+  subject_id?: string | null;
   code?: string;
   message?: string;
   schema_reference?: string;

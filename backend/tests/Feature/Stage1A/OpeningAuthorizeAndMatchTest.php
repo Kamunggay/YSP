@@ -385,7 +385,7 @@ class OpeningAuthorizeAndMatchTest extends TestCase
                 'ipc_id' => $ipcId,
                 'material' => ['ipc_material_version' => 1, 'lines' => [], 'notes' => null],
             ])->assertCreated()->json('data.record.id');
-        $paper = $this->uploadPaper($this->observerId, 'opening_receipt', $rmId, (string) Str::uuid())->assertCreated()->json('data');
+        $paper = $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())->assertCreated()->json('data');
 
         $this->asOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/submit", [
@@ -482,7 +482,7 @@ class OpeningAuthorizeAndMatchTest extends TestCase
                 'ipc_id' => $custIpcId,
                 'material' => ['ipc_material_version' => 1, 'lines' => [], 'notes' => null],
             ])->assertCreated()->json('data.record.id');
-        $custPaper = $this->uploadPaper($this->observerId, 'opening_receipt', $custRmId, (string) Str::uuid())->assertCreated()->json('data');
+        $custPaper = $this->uploadPaper($this->custodianId, 'opening_receipt', $custIpcId, (string) Str::uuid())->assertCreated()->json('data');
 
         $this->saveCount($this->custodianId, $custIpcId, 1, 1, $t, $line1, '5', 'usable')->assertOk();
         $this->saveCount($this->custodianTwoId, $custIpcId, 2, 1, $t, $line1, '5', 'usable')->assertOk();
@@ -682,24 +682,18 @@ class OpeningAuthorizeAndMatchTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'evidence_mismatch');
 
-        // 2. Submit with signedPaper, then supersede signedPaper -> authorizeIpc rejected with 409 evidence_mismatch
-        $this->asOfficer($this->custodianId, (string) Str::uuid())
+        $signedPaperV2 = $this->replacePaper($this->custodianId, $signedPaper['evidence_id'], 1, 'Rescanned signed IPC', (string) Str::uuid())
+            ->assertCreated()->json('data');
+        $submit = fn (array $paper) => $this->asOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/submit", [
                 'expected_revision' => 4,
                 'material_version' => 2,
-                'signed_ipc' => $this->byteBinding($signedPaper),
-            ])->assertOk();
-
-        $signedPaperV2 = $this->replacePaper($this->observerId, $signedPaper['evidence_id'], 1, 'Rescanned signed IPC', (string) Str::uuid())
-            ->assertCreated()->json('data');
-
-        $this->asOfficer($this->headId, (string) Str::uuid())
-            ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/authorizations", [
-                'expected_revision' => 5, 'material_version' => 2, 'duty' => 'CHAPTER_HEAD',
-                'signed_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
-            ])
-            ->assertStatus(409)
-            ->assertJsonPath('error.code', 'evidence_mismatch');
+                'signed_ipc' => $this->byteBinding($paper),
+            ]);
+        $submit($signedPaper)->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $submit($signedPaperV2)->assertOk();
+        $this->replacePaper($this->custodianId, $signedPaper['evidence_id'], 2, 'Locked submitted IPC', (string) Str::uuid())
+            ->assertConflict()->assertJsonPath('error.code', 'target_locked');
 
         // Revise IPC, recount, submit with current signedPaperV2, authorize, inspect RM
         $material = $this->completeMaterial($policies, [$this->makeLine($line1, 'usable', '8', [$this->custodianId])]);
@@ -1066,7 +1060,7 @@ class OpeningAuthorizeAndMatchTest extends TestCase
                 'counted_at' => $countedAt, 'completed' => true, 'signed_at' => $countedAt, 'entries' => $entries,
             ])->assertOk();
 
-        $paper = $this->uploadPaper($this->observerId, 'opening_receipt', $rmId, (string) Str::uuid())
+        $paper = $this->uploadPaper($this->custodianId, 'opening_receipt', $ipcId, (string) Str::uuid())
             ->assertCreated()->json('data');
 
         return [$ipcId, $rmId, $paper];

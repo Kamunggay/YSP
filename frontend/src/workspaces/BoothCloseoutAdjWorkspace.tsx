@@ -7,6 +7,7 @@ import {
   isActionPermittedWithContext,
 } from '../api/access.ts';
 import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
+import { filterPermittedTabs, resolveActivePermittedTab } from '../routing/tabAccess.ts';
 import { formatManilaTime, newActionKey } from '../api/client.ts';
 import {
   listAllStage2Pages,
@@ -262,6 +263,31 @@ export function BoothCloseoutAdjWorkspace({
   const [remittances, setRemittances] = useState<BoothRemittance[]>([]);
   const [remittanceSummary, setRemittanceSummary] = useState<BoothCashReconciliationSummary | null>(null);
   const [closureBlockers, setClosureBlockers] = useState<BoothClosureBlocker[]>([]);
+  const [closeoutReviewSignedBoothIds, setCloseoutReviewSignedBoothIds] = useState<
+    Record<string, boolean>
+  >({});
+
+  const permittedSections = useMemo(
+    () =>
+      filterPermittedTabs(
+        [
+          { id: 'closeout' as const, label: 'Closeout', requiredActions: ['booths.read'] },
+          { id: 'adj' as const, label: 'Adjustments', requiredActions: ['adjs.read'] },
+          { id: 'finance' as const, label: 'Refunds', requiredActions: ['financial_resolutions.read'] },
+          { id: 'supplier' as const, label: 'Suppliers', requiredActions: ['supplier_followups.read'] },
+        ],
+        chapterAccess,
+        chapterId,
+      ),
+    [chapterAccess, chapterId],
+  );
+
+  useEffect(() => {
+    const resolved = resolveActivePermittedTab(section, permittedSections);
+    if (resolved && resolved !== section) {
+      setSection(resolved);
+    }
+  }, [permittedSections, section]);
 
   const [countAtLocal, setCountAtLocal] = useState(() => utcInstantToLocalDateTimeInput(nowUtcInstant()));
   const [countVariantId, setCountVariantId] = useState('');
@@ -423,6 +449,131 @@ export function BoothCloseoutAdjWorkspace({
   );
 
   const loadGenRef = useRef(0);
+  const boothLoadGenRef = useRef(0);
+  const selectedBoothIdRef = useRef(selectedBoothId);
+  selectedBoothIdRef.current = selectedBoothId;
+  const boothsRef = useRef(booths);
+  boothsRef.current = booths;
+  const stockLotsRef = useRef(stockLots);
+  stockLotsRef.current = stockLots;
+
+  const loadSelectedBoothDetail = useCallback(
+    async (
+      activeBoothId: string,
+      lotRowsOverride?: Stage4StockLotSummary[],
+      boothRowsOverride?: Booth[],
+    ) => {
+      const bGen = ++boothLoadGenRef.current;
+      if (!chapterId || !activeBoothId || !isActionPermitted(chapterAccess, 'booths.read')) {
+        if (boothLoadGenRef.current === bGen) {
+          setSelectedBooth(null);
+          setCounts([]);
+          setBoothCheckouts([]);
+          setReturnsList([]);
+          setRemittances([]);
+          setRemittanceSummary(null);
+          setReturnEligibility({});
+          setReturnLots([]);
+          setReturnStockBoothId('');
+          setReturnStockLoading(false);
+        }
+        return;
+      }
+
+      setReturnStockLoading(true);
+      try {
+        const [bDetail, cList, rList, remList, coList] = await Promise.all([
+          readBooth(chapterId, activeBoothId).catch(() => null),
+          isActionPermitted(chapterAccess, 'booth_counts.read')
+            ? listBoothCounts(chapterId, activeBoothId).then((r) => r.data).catch(() => [])
+            : Promise.resolve([]),
+          isActionPermitted(chapterAccess, 'booth_returns.read')
+            ? listAllStage4Pages((cursor) => listBoothReturns(chapterId, activeBoothId, cursor))
+                .then((r) => r.items)
+                .catch(() => [])
+            : Promise.resolve([]),
+          isActionPermitted(chapterAccess, 'booth_remittances.read')
+            ? listBoothRemittances(chapterId, activeBoothId).catch(() => null)
+            : Promise.resolve(null),
+          isActionPermitted(chapterAccess, 'booth_checkouts.read')
+            ? listBoothCheckouts(chapterId, activeBoothId).then((r) => r.data).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        if (boothLoadGenRef.current !== bGen) {
+          return;
+        }
+        const fallbackBooth =
+          (boothRowsOverride ?? boothsRef.current).find((b) => b.id === activeBoothId) ?? null;
+        const resolvedBooth = bDetail ?? fallbackBooth;
+        setSelectedBooth((prev) =>
+          bDetail ?? (prev?.id === activeBoothId ? prev : fallbackBooth),
+        );
+        setCounts(cList);
+        setBoothCheckouts(coList);
+        setSelectedCountId((id) =>
+          cList.some((count) => count.id === id) ? id : (cList[0]?.id ?? ''),
+        );
+        setReturnsList(rList);
+        setSelectedReturnId((id) =>
+          rList.some((ret) => ret.id === id) ? id : (rList[0]?.id ?? ''),
+        );
+        if (remList) {
+          setRemittances(remList.data);
+          setRemittanceSummary(remList.reconciliation);
+        } else {
+          setRemittances([]);
+          setRemittanceSummary(null);
+        }
+        const lotRows = lotRowsOverride ?? stockLotsRef.current;
+        const countedVariants = new Set(
+          cList
+            .flatMap((count) => count.lines)
+            .filter((line) => Number(line.usable_quantity) > 0)
+            .map((line) => line.variant_id),
+        );
+        const boothLots =
+          resolvedBooth &&
+          countedVariants.size > 0 &&
+          isActionPermitted(chapterAccess, 'booth_returns.prepare')
+            ? lotRows.filter(
+                (lot) =>
+                  lot.location_id === resolvedBooth.setup.location_id &&
+                  lot.custody === 'booth' &&
+                  lot.condition === 'usable' &&
+                  Number(lot.quantity) > 0 &&
+                  countedVariants.has(lot.variant_id),
+              )
+            : [];
+        const eligibilityResults = await Promise.all(
+          boothLots.map((lot) =>
+            readStage4StockLotEligibility(chapterId, lot.id, {
+              intended_use: 'booth_custody',
+            }).catch(() => null),
+          ),
+        );
+        if (boothLoadGenRef.current === bGen) {
+          const validEligibility = eligibilityResults.filter(
+            (e): e is Stage4StockLotEligibility => e !== null,
+          );
+          setReturnEligibility(
+            Object.fromEntries(validEligibility.map((el) => [el.stock_lot_id, el])),
+          );
+          setReturnLots(boothLots);
+          setReturnStockBoothId(activeBoothId);
+        }
+      } catch (err) {
+        if (boothLoadGenRef.current === bGen) {
+          setReturnStockBoothId('');
+          setError(err);
+        }
+      } finally {
+        if (boothLoadGenRef.current === bGen) {
+          setReturnStockLoading(false);
+        }
+      }
+    },
+    [chapterAccess, chapterId],
+  );
 
   const loadWorkspaceData = useCallback(async () => {
     if (!chapterId) {
@@ -507,6 +658,7 @@ export function BoothCloseoutAdjWorkspace({
         return;
       }
       setBooths(boothRows);
+      boothsRef.current = boothRows;
       setAdjs(adjRows);
       setResolutions(finRows);
       setObligations(obRows);
@@ -515,6 +667,7 @@ export function BoothCloseoutAdjWorkspace({
       setClaimSources(csRows);
       setOfficers(officerRows);
       setStockLots(lotRows);
+      stockLotsRef.current = lotRows;
       setIpcs(ipcRows);
       setOpeningRms(openingRmRows);
       setControlReport(ctrlReport);
@@ -523,68 +676,16 @@ export function BoothCloseoutAdjWorkspace({
       setRepfs(repfRows);
       setReceivingReports(rmRows);
 
-      const activeBoothId = selectedBoothId || boothRows[0]?.id || '';
-      if (!selectedBoothId && activeBoothId) {
+      const activeBoothId = selectedBoothIdRef.current || boothRows[0]?.id || '';
+      if (!selectedBoothIdRef.current && activeBoothId) {
+        selectedBoothIdRef.current = activeBoothId;
         setSelectedBoothId(activeBoothId);
       }
-      if (activeBoothId && isActionPermitted(chapterAccess, 'booths.read')) {
-        const [bDetail, cList, rList, remList, coList] = await Promise.all([
-          readBooth(chapterId, activeBoothId).catch(() => null),
-          isActionPermitted(chapterAccess, 'booth_counts.read')
-            ? listBoothCounts(chapterId, activeBoothId).then((r) => r.data).catch(() => [])
-            : Promise.resolve([]),
-          isActionPermitted(chapterAccess, 'booth_returns.read')
-            ? listAllStage4Pages((cursor) => listBoothReturns(chapterId, activeBoothId, cursor)).then((r) => r.items).catch(() => [])
-            : Promise.resolve([]),
-          isActionPermitted(chapterAccess, 'booth_remittances.read')
-            ? listBoothRemittances(chapterId, activeBoothId).catch(() => null)
-            : Promise.resolve(null),
-          isActionPermitted(chapterAccess, 'booth_checkouts.read')
-            ? listBoothCheckouts(chapterId, activeBoothId).then((r) => r.data).catch(() => [])
-            : Promise.resolve([]),
-        ]);
-        if (loadGenRef.current !== gen) {
-          return;
-        }
-        setSelectedBooth(bDetail);
-        setCounts(cList);
-        setBoothCheckouts(coList);
-        setSelectedCountId((id) => cList.some((count) => count.id === id) ? id : (cList[0]?.id ?? ''));
-        setReturnsList(rList);
-        setSelectedReturnId((id) => rList.some((ret) => ret.id === id) ? id : (rList[0]?.id ?? ''));
-        if (remList) {
-          setRemittances(remList.data);
-          setRemittanceSummary(remList.reconciliation);
-        } else {
-          setRemittances([]);
-          setRemittanceSummary(null);
-        }
-        const countedVariants = new Set(cList.flatMap((count) => count.lines)
-          .filter((line) => Number(line.usable_quantity) > 0).map((line) => line.variant_id));
-        const boothLots = bDetail && countedVariants.size > 0 && isActionPermitted(chapterAccess, 'booth_returns.prepare')
-          ? lotRows.filter((lot) =>
-              lot.location_id === bDetail.setup.location_id && lot.custody === 'booth' && lot.condition === 'usable' &&
-              Number(lot.quantity) > 0 && countedVariants.has(lot.variant_id),
-            )
-          : [];
-        const eligibleLots = await Promise.all(boothLots.map((lot) =>
-          readStage4StockLotEligibility(chapterId, lot.id, {
-            intended_use: 'booth_custody',
-          }),
-        ));
-        if (loadGenRef.current === gen) {
-          setReturnEligibility(Object.fromEntries(eligibleLots.map((eligibility) => [eligibility.stock_lot_id, eligibility])));
-          setReturnLots(boothLots);
-          setReturnStockBoothId(activeBoothId);
-        }
-      }
+      await loadSelectedBoothDetail(activeBoothId, lotRows, boothRows);
     } catch (err) {
       if (loadGenRef.current === gen) {
         setReturnStockBoothId('');
         setError(err);
-      }
-    } finally {
-      if (loadGenRef.current === gen) {
         setReturnStockLoading(false);
       }
     }
@@ -592,7 +693,7 @@ export function BoothCloseoutAdjWorkspace({
     adjStatusFilter,
     chapterAccess,
     chapterId,
-    selectedBoothId,
+    loadSelectedBoothDetail,
   ]);
 
   useEffect(() => {
@@ -771,6 +872,10 @@ export function BoothCloseoutAdjWorkspace({
       setVarianceBoothCounts([]);
       return;
     }
+    if (targetBoothId === selectedBoothId) {
+      setVarianceBoothCounts(counts);
+      return;
+    }
     let active = true;
     void listBoothCounts(chapterId, targetBoothId)
       .then((res) => {
@@ -786,7 +891,7 @@ export function BoothCloseoutAdjWorkspace({
     return () => {
       active = false;
     };
-  }, [chapterAccess, chapterId, refreshSignal, domainSignal, selectedBoothId, varianceBoothId]);
+  }, [chapterAccess, chapterId, refreshSignal, domainSignal, selectedBoothId, varianceBoothId, counts]);
 
   const activeAdjId = activeAdj?.id ?? '';
   const activeAdjMatVersion = activeAdj?.material_version ?? 0;
@@ -1058,12 +1163,16 @@ export function BoothCloseoutAdjWorkspace({
           searchPlaceholder="Filter adjustments, refunds, or supplier follow-ups..."
           onRefresh={() => void loadWorkspaceData()}
           refreshDisabled={busy}
-          tabs={[
-            { id: 'closeout', label: 'Closeout' },
-            { id: 'adj', label: `Adjustments (${filteredAdjs.length})` },
-            { id: 'finance', label: `Refunds (${filteredResolutions.length})` },
-            { id: 'supplier', label: `Suppliers (${filteredFollowups.length})` },
-          ]}
+          tabs={filterPermittedTabs<'closeout' | 'adj' | 'finance' | 'supplier'>(
+            [
+              { id: 'closeout', label: 'Closeout', requiredActions: ['booths.read'] },
+              { id: 'adj', label: `Adjustments (${filteredAdjs.length})`, requiredActions: ['adjs.read'] },
+              { id: 'finance', label: `Refunds (${filteredResolutions.length})`, requiredActions: ['financial_resolutions.read'] },
+              { id: 'supplier', label: `Suppliers (${filteredFollowups.length})`, requiredActions: ['supplier_followups.read'] },
+            ],
+            chapterAccess,
+            chapterId,
+          )}
           activeTab={section}
           onSelectTab={setSection}
           tabsAriaLabel="Booth closeout and adjustment views"
@@ -1115,22 +1224,32 @@ export function BoothCloseoutAdjWorkspace({
               valueId={selectedBoothId}
               onSelect={(opt) => {
                 const nextId = opt?.id ?? '';
+                selectedBoothIdRef.current = nextId;
                 setSelectedBoothId(nextId);
                 setVarianceBoothId((prev) => prev || nextId);
-                setSelectedBooth(null);
-                setCounts([]);
-                setReturnsList([]);
-                setRemittances([]);
-                setRemittanceSummary(null);
                 setSelectedCountId('');
                 setSelectedReturnId('');
-                setReturnLots([]);
                 setReturnQuantities({});
                 setReturnCancelReason('');
                 setCountEvidence(null);
                 setReturnAckBinding(null);
                 setRemitEvidence(null);
                 setClosureBlockers([]);
+                if (!nextId) {
+                  boothLoadGenRef.current += 1;
+                  setSelectedBooth(null);
+                  setCounts([]);
+                  setReturnsList([]);
+                  setRemittances([]);
+                  setRemittanceSummary(null);
+                  setReturnLots([]);
+                  setReturnEligibility({});
+                  setReturnStockBoothId('');
+                  setReturnStockLoading(false);
+                } else {
+                  setSelectedBooth(opt?.meta ?? null);
+                  void loadSelectedBoothDetail(nextId);
+                }
               }}
               placeholder="Choose booth to count, return, reconcile & close"
             />
@@ -1372,28 +1491,58 @@ export function BoothCloseoutAdjWorkspace({
 
                       {returnLineAllocations.length === 0 ? (
                         <p className="p03-muted-copy">
-                          {returnStockLoading ? 'Loading returnable stock ranges?' : 'No returnable stock ranges available for this closing count.'}
+                          {returnStockLoading ? 'Loading returnable stock ranges...' : 'No returnable stock ranges available for this closing count.'}
                         </p>
                       ) : (
-                        returnLineAllocations.map((alloc) => (
-                          <label key={alloc.id} className="s2-panel form-group">
-                            <strong>{candidates.describeVariant(alloc.variantId)}</strong>
-                            <span className="form-label">
-                              Lot {alloc.lotId.slice(-8)} ? Offset {alloc.offsetQuantity} ? {alloc.availableQuantity} returnable
-                            </span>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              className="form-control"
-                              value={alloc.quantity}
-                              onChange={(event) => {
-                                const quantity = event.target.value;
-                                setReturnQuantities((prev) => ({ ...prev, [alloc.id]: quantity }));
-                              }}
-                            />
-                          </label>
-                        ))
+                        returnLineAllocations.map((alloc) => {
+                          const detailLot = lotDetailsById[alloc.lotId] ?? returnLots.find((l) => l.id === alloc.lotId);
+                          const locationLabel = detailLot?.location_id
+                            ? candidates.describeLocation(detailLot.location_id)
+                            : null;
+                          const sourceRef = detailLot?.source_reference ?? detailLot?.source?.reference;
+                          const lotDisplayLabel = sourceRef
+                            ? `${sourceRef}${locationLabel ? ` (${locationLabel})` : ''}`
+                            : `${describeLot(alloc.lotId)}${locationLabel ? ` (${locationLabel})` : ''}`;
+                          return (
+                            <label key={alloc.id} className="s2-panel form-group">
+                              <strong>{candidates.describeVariant(alloc.variantId)}</strong>
+                              <span className="form-label">
+                                {lotDisplayLabel} · Checked out {alloc.offsetQuantity} · {alloc.availableQuantity} returnable
+                              </span>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                className="form-control"
+                                value={alloc.quantity}
+                                onChange={(event) => {
+                                  const quantity = event.target.value;
+                                  setReturnQuantities((prev) => ({ ...prev, [alloc.id]: quantity }));
+                                }}
+                              />
+                            </label>
+                          );
+                        })
                       )}
+
+                      {returnLineAllocations.length > 0 && (() => {
+                        const selectedTotal = returnLineAllocations.reduce(
+                          (sum, alloc) => sum + (Number.parseFloat(alloc.quantity) || 0),
+                          0,
+                        );
+                        const countedUsableTotal = (selectedCloseoutCount?.lines ?? []).reduce(
+                          (sum, line) => sum + (Number.parseFloat(line.usable_quantity) || 0),
+                          0,
+                        );
+                        const matchesCount = Math.abs(selectedTotal - countedUsableTotal) < 0.0001;
+                        return (
+                          <div className={`s2-inline-alert ${matchesCount ? '' : 'is-warning'}`}>
+                            <strong>Selected Return Total:</strong> {selectedTotal} unit(s)
+                            {selectedCloseoutCount
+                              ? ` · Closing Count Usable: ${countedUsableTotal} unit(s)`
+                              : ''}
+                          </div>
+                        );
+                      })()}
 
                       {(() => {
                         const prep = buildPrepareBoothReturnPayload({
@@ -1679,6 +1828,44 @@ export function BoothCloseoutAdjWorkspace({
                     </button>
 
                     <hr />
+                    {(() => {
+                      const hasCount = counts.length > 0;
+                      const returnPosted =
+                        returnsList.some((r) => r.status === 'posted') ||
+                        (hasCount &&
+                          !returnStockLoading &&
+                          returnLineAllocations.length === 0 &&
+                          !closureBlockers.some((b) => b.code === 'remaining_custody'));
+                      const cashDue = Number.parseFloat(liveRecon.sales_cash_still_due_php) || 0;
+                      const floatDue = Number.parseFloat(liveRecon.float_still_due_php) || 0;
+                      const gcashDiff = Math.abs(Number.parseFloat(liveRecon.gcash_difference_php) || 0);
+                      const remittanceSatisfied =
+                        remittances.length > 0 || (cashDue <= 0.009 && floatDue <= 0.009 && gcashDiff <= 0.009);
+                      const reviewSigned =
+                        selectedBooth.status === 'closed' ||
+                        (Boolean(closeoutReviewSignedBoothIds[selectedBooth.id]) &&
+                          !closureBlockers.some((b) => b.code === 'independent_review_missing'));
+
+                      return (
+                        <div className="s2-panel form-stack" aria-label="Closure prerequisites checklist">
+                          <h4 className="s2-panel-title">Closure Prerequisites Checklist</h4>
+                          <ul className="batcave-alert-list">
+                            <li>
+                              <strong>{hasCount ? 'Ready' : 'Pending'}:</strong> Closing Stock Count recorded ({counts.length})
+                            </li>
+                            <li>
+                              <strong>{returnPosted ? 'Ready' : 'Pending'}:</strong> Unsold Stock Return posted to stockroom
+                            </li>
+                            <li>
+                              <strong>{remittanceSatisfied ? 'Ready' : 'Pending'}:</strong> Sales Remittance verified ({remittances.length} recorded)
+                            </li>
+                            <li>
+                              <strong>{reviewSigned ? 'Ready' : 'Pending'}:</strong> Independent Closeout Review signed
+                            </li>
+                          </ul>
+                        </div>
+                      );
+                    })()}
                     <div ref={closeoutReviewPanelRef} className="form-stack">
                       <label className="form-group">
                         <span className="form-label">Independent Actual Counted Cash (PHP)</span>
@@ -1708,6 +1895,15 @@ export function BoothCloseoutAdjWorkspace({
                                   key,
                                 ),
                               'Independent closeout review signed.',
+                              () => {
+                                setCloseoutReviewSignedBoothIds((prev) => ({
+                                  ...prev,
+                                  [selectedBooth.id]: true,
+                                }));
+                                setClosureBlockers((prev) =>
+                                  prev.filter((b) => b.code !== 'independent_review_missing'),
+                                );
+                              },
                             )
                           }
                         >
