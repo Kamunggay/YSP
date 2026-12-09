@@ -547,6 +547,21 @@ class InventoryStage1ATest extends TestCase
             ->assertConflict()->assertJsonPath('error.code', 'version_conflict');
         $this->postJson("{$path}/evidence-match", $request, ['X-Action-Key' => $key])
             ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $legacyMatch = app(CheckEvidenceBindingParticipant::class)->recordMatch(
+            $this->chapterId, $this->userId, $rm->fresh()->evidenceSnapshot(), $bytes,
+            null, '', $request['acknowledged_at'], [],
+        );
+        $rm->update(['status' => 'EVIDENCE_MATCHED', 'evidence_binding_id' => $legacyMatch->id]);
+        $this->get($path, ['Accept' => 'application/json'])->assertOk()
+            ->assertJsonPath('data.state', 'inspected')
+            ->assertJsonPath('data.acknowledgment', null);
+        $this->postJson("{$path}/post", [
+            'expected_revision' => 1, 'material_version' => 1, 'ipc_material_version' => 1,
+            'acknowledgment_id' => $legacyMatch->id,
+        ], ['X-Action-Key' => (string) Str::uuid()])
+            ->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $this->assertDatabaseCount('inventory_movements', 0);
+
         $inspectionPaper = $this->uploadPaper($rm, (string) Str::uuid(), $files)->assertCreated()->json('data');
         $request['bytes'] = $this->byteBinding($inspectionPaper);
         $match = $this->postJson("{$path}/evidence-match", $request, ['X-Action-Key' => $key])

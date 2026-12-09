@@ -32,7 +32,7 @@ interface OpeningRecord {
   revision?: number;
   material_version?: number;
   ipc_id?: string;
-  material?: IpcDraftRecord['material'] | { ipc_material_version: number; lines: RmLineInput[] };
+  material?: IpcDraftRecord['material'] | { ipc_material_version: number; lines: RmLineInput[]; notes?: string | null };
   snapshot_sha256?: string | null;
   acknowledgment?: { acknowledgment_id: string } | null;
 }
@@ -193,7 +193,7 @@ export function OpeningBaselineWorkspace({
   const [authDuty, setAuthDuty] = useState<'CHAPTER_HEAD' | 'FINANCE'>('CHAPTER_HEAD');
 
   // RM fields
-  const [rmDraft, setRmDraft] = useState<{ key: string; lines: RmLineInput[] }>();
+  const [rmDraft, setRmDraft] = useState<{ key: string; revision?: number; sourceVersion?: number; lines: RmLineInput[] }>();
   const [inspectedAt, setInspectedAt] = useState(nowLocal);
   const [techRepId, setTechRepId] = useState('');
   const [inspectionNotes, setInspectionNotes] = useState(initialDraft.inspectionNotes ?? '');
@@ -214,7 +214,21 @@ export function OpeningBaselineWorkspace({
 
   const isRmAction = ['replaceRm', 'inspectRm', 'matchRm', 'postRm'].includes(actionEndpoint);
   const selectedRm = rms.find(({ id }) => id === selectedRmId);
-  const sourceIpc = ipcs.find(({ id }) => id === (isRmAction ? selectedRm?.ipc_id : selectedIpcId));
+  const sourceIpcId = isRmAction ? selectedRm?.ipc_id : selectedIpcId;
+  const listedIpc = ipcs.find(({ id }) => id === sourceIpcId);
+  const [linkedIpc, setLinkedIpc] = useState<{ access: ChapterAccessSnapshot; refresh: number; record: OpeningRecord }>();
+  const canReadIpc = chapterAccess?.chapter_id === chapterId && isActionPermitted(chapterAccess, 'ipc.read');
+  const sourceIpc = canReadIpc ? listedIpc ?? (linkedIpc?.access === chapterAccess && linkedIpc?.refresh === refreshSignal
+    && linkedIpc.record.id === sourceIpcId ? linkedIpc.record : undefined) : undefined;
+  const missingLinkedIpcId = isRmAction && !listedIpc && !sourceIpc ? sourceIpcId : undefined;
+  useEffect(() => {
+    if (!canReadIpc || !chapterAccess || !missingLinkedIpcId) return;
+    let current = true;
+    void apiGet<OpeningRecord>(`/api/v1/chapters/${chapterId}/ipcs/${missingLinkedIpcId}`)
+      .then(({ data }) => { if (current) setLinkedIpc({ access: chapterAccess, refresh: refreshSignal, record: data }); })
+      .catch(() => { /* The workflow remains disabled while the linked IPC is unavailable. */ });
+    return () => { current = false; };
+  }, [canReadIpc, chapterAccess, chapterId, missingLinkedIpcId, refreshSignal]);
   const currentRecord = isRmAction ? selectedRm : sourceIpc;
   const expectedRevision = currentRecord?.revision;
   const materialVersion = currentRecord?.material_version;
@@ -224,10 +238,12 @@ export function OpeningBaselineWorkspace({
   const sourceLines = sourceIpc?.material && 'count_team' in sourceIpc.material ? sourceIpc.material.lines : [];
   const rmDraftKey = actionEndpoint === 'replaceRm' ? selectedRmId : selectedIpcId;
   const savedRmMaterial = actionEndpoint === 'replaceRm' ? selectedRm?.material : undefined;
-  const savedRmLines = rmDraft?.key === rmDraftKey ? rmDraft.lines :
-    savedRmMaterial && 'ipc_material_version' in savedRmMaterial ? savedRmMaterial.lines : [];
-  const rmLines = sourceLines.map(({ line_id }) => {
-    const saved = savedRmLines.find(({ ipc_line_id }) => ipc_line_id === line_id);
+  const savedReceipt = savedRmMaterial && 'ipc_material_version' in savedRmMaterial ? savedRmMaterial : undefined;
+  const currentRmDraft = rmDraft?.key === rmDraftKey ? rmDraft : undefined;
+  const savedRmLines = currentRmDraft?.lines ?? savedReceipt?.lines ?? [];
+  const savedRmByLine = new Map(savedRmLines.map((line) => [line.ipc_line_id, line]));
+  const rmLines = actionEndpoint === 'createRm' || actionEndpoint === 'replaceRm' ? sourceLines.map(({ line_id }) => {
+    const saved = savedRmByLine.get(line_id);
     return {
       ipc_line_id: line_id,
       accepted_quantity: saved?.accepted_quantity ?? '0',
@@ -236,29 +252,52 @@ export function OpeningBaselineWorkspace({
       accepted_value: saved?.accepted_value ?? '0.00',
       finding_reason: saved?.finding_reason ?? '',
     };
-  });
+  }) : [];
+  const catalogueItems = new Map(catItems.map((item) => [item.id, item]));
+  const catalogueVariants = new Map(catVariants.map((variant) => [variant.id, variant]));
+  const catalogueLocations = new Map(catLocations.map((location) => [location.id, location]));
+  const printedLocationSource = canReadIpc && sourceIpc && !isActionPermitted(chapterAccess, 'catalogue.read')
+    ? sourceIpc.id : undefined;
+  const [printedLocations, setPrintedLocations] = useState<{ chapterId: string; ipcId: string; names: Map<string, string> }>();
+  useEffect(() => {
+    if (!printedLocationSource) return;
+    let current = true;
+    void apiGetText(`/api/v1/chapters/${chapterId}/ipcs/${printedLocationSource}/print`).then((html) => {
+      if (!current) return;
+      const document = new DOMParser().parseFromString(html, 'text/html');
+      const names = new Map(Array.from(document.querySelectorAll<HTMLTableCellElement>('td[data-location-id]'),
+        (cell) => [cell.dataset.locationId ?? '', cell.textContent?.trim() ?? '']));
+      setPrintedLocations({ chapterId, ipcId: printedLocationSource, names });
+    }).catch(() => { /* The saved item and condition remain available. */ });
+    return () => { current = false; };
+  }, [chapterId, printedLocationSource, refreshSignal, sourceIpc?.material_version]);
+  const printedLocationNames = printedLocations?.chapterId === chapterId && printedLocations.ipcId === printedLocationSource
+    ? printedLocations.names : undefined;
   const lineOptions = sourceLines.map((line) => {
-    const variant = catVariants.find(({ id }) => id === line.variant_id);
-    const location = catLocations.find(({ id }) => id === line.location_id);
+    const variant = catalogueVariants.get(line.variant_id);
+    const location = catalogueLocations.get(line.location_id);
     return {
       id: line.line_id,
-      label: [catItems.find(({ id }) => id === line.item_id)?.description,
+      quantity: line.counted_quantity,
+      label: [catalogueItems.get(line.item_id)?.description,
         variant?.label || variant?.code || line.historical_variant_label || 'Item',
-        location?.name || location?.code || 'Saved location', line.condition, line.provenance_reference]
+        location?.name || location?.code || printedLocationNames?.get(line.location_id) || 'Saved location', line.condition, line.provenance_reference]
         .filter(Boolean).join(' / '),
     };
   });
+  const lineLabels = new Map(lineOptions.map(({ id, label }) => [id, label]));
   const postingAttempt = useRef<{ payload: string; key: string }>(null);
-  const [reviewedRevision, setReviewedRevision] = useState<number>();
+  const [reviewedRecord, setReviewedRecord] = useState<OpeningRecord>();
   const [editedRevision, setEditedRevision] = useState<{ id: string; revision: number }>();
   const changedWhileEditing = editedRevision?.id === currentRecord?.id
     && editedRevision?.revision !== undefined && editedRevision.revision !== expectedRevision;
-  const stale = changedWhileEditing || error instanceof ContractApiError && ['version_conflict', 'snapshot_stale'].includes(error.code);
+  const receiptChangedWhileEditing = actionEndpoint === 'replaceRm' && currentRmDraft
+    && (currentRmDraft.revision !== expectedRevision || currentRmDraft.sourceVersion !== ipcMaterialVersion);
+  const stale = changedWhileEditing || receiptChangedWhileEditing || error instanceof ContractApiError && ['version_conflict', 'snapshot_stale'].includes(error.code);
 
   const opBlockReason = actionBlockReason(chapterAccess, ...OPENING_REQUIRED_ACTIONS[actionEndpoint]);
   const editingIpc = actionEndpoint === 'replaceIpc';
   const preparingIpc = actionEndpoint === 'createIpc' || editingIpc;
-  const canReadIpc = chapterAccess?.chapter_id === chapterId && isActionPermitted(chapterAccess, 'ipc.read');
   const loadedIpc = editingIpc && canReadIpc && ipcEdit?.id === selectedIpcId ? ipcEdit : null;
   const ipcDraft = loadedIpc?.draft ?? newIpc;
   const { cutoffAt, suspended, team, policies, ipcLines } = ipcDraft;
@@ -289,6 +328,7 @@ export function OpeningBaselineWorkspace({
     return null;
   })();
   const recordBlockReason = (() => {
+    if (reviewedRecord && (editingIpc || actionEndpoint === 'replaceRm')) return 'Load the current material before making a replacement.';
     if (stale) return 'Review the current record before trying again.';
     if (!preparingIpc && !currentRecord) return 'Select the record for this action.';
     if (isRmAction && !sourceIpc) return 'The linked count form is unavailable.';
@@ -348,25 +388,34 @@ export function OpeningBaselineWorkspace({
   function selectIpc(id: string) {
     if (id === selectedIpcId) return;
     resetIpcEdit();
-    setEvidenceBinding(emptyEvidenceBinding());
-    setEditedRevision(undefined);
-    setReviewedRevision(undefined);
-    setError(null);
+    if (!isRmAction) {
+      setEvidenceBinding(emptyEvidenceBinding());
+      setEditedRevision(undefined);
+      setReviewedRecord(undefined);
+      setError(null);
+    }
     setCountEntries([{ ipc_line_id: '', quantity: '1', condition: 'usable', notes: '' }]);
     setSelectedIpcId(id);
   }
 
   function selectRm(id: string) {
     if (id === selectedRmId) return;
-    setEvidenceBinding(emptyEvidenceBinding());
-    setEditedRevision(undefined);
-    setReviewedRevision(undefined);
-    setError(null);
+    if (isRmAction) {
+      setEvidenceBinding(emptyEvidenceBinding());
+      setEditedRevision(undefined);
+      setReviewedRecord(undefined);
+      setError(null);
+    }
     setSelectedRmId(id);
   }
 
-  function setRmLines(update: (lines: RmLineInput[]) => RmLineInput[]) {
-    setRmDraft({ key: rmDraftKey, lines: update(rmLines) });
+  function updateRmLines(update: (lines: RmLineInput[]) => RmLineInput[]) {
+    setRmDraft({
+      key: rmDraftKey,
+      revision: currentRmDraft ? currentRmDraft.revision : expectedRevision,
+      sourceVersion: currentRmDraft ? currentRmDraft.sourceVersion : ipcMaterialVersion,
+      lines: update(rmLines),
+    });
   }
 
   function updateTeamMember(idx: number, patch: Partial<IpcTeamMemberInput>) {
@@ -397,7 +446,7 @@ export function OpeningBaselineWorkspace({
         notes: ipcDraft.notes,
         reason,
         inspectionNotes,
-          }),
+      }),
     });
     setStatusMessage('Opening inventory changes saved as a temporary draft for this session.');
   }
@@ -521,7 +570,7 @@ export function OpeningBaselineWorkspace({
         accepted_value: l.accepted_value.trim() || null,
         finding_reason: l.finding_reason.trim() || null,
       })),
-      notes: newIpc.notes.trim() || null,
+      notes: savedReceipt?.notes ?? null,
     };
   }
 
@@ -633,7 +682,8 @@ export function OpeningBaselineWorkspace({
         setIpcEdit({ id: record.id, revision: record.revision, draft: savedIpcInput(record.material) });
       }
       setEditedRevision(undefined);
-      setReviewedRevision(undefined);
+      setReviewedRecord(undefined);
+      if (actionEndpoint === 'createRm' || actionEndpoint === 'replaceRm') setRmDraft(undefined);
       const openingActionLabels: Record<OpeningEndpoint, string> = {
         createIpc: 'Opening inventory count created',
         replaceIpc: 'Opening inventory count updated',
@@ -671,11 +721,8 @@ export function OpeningBaselineWorkspace({
         }
         setRms(update);
       } else setIpcs(update);
-      setIpcEdit((edit) => edit?.id === data.id && typeof data.revision === 'number'
-        ? { ...edit, revision: data.revision }
-        : edit);
       setEditedRevision(undefined);
-      setReviewedRevision(data.revision);
+      setReviewedRecord(data);
       setError(null);
     } catch (err) {
       setError(err);
@@ -952,7 +999,7 @@ export function OpeningBaselineWorkspace({
                         resetIpcEdit();
                         setEvidenceBinding(emptyEvidenceBinding());
                         setEditedRevision(undefined);
-                        setReviewedRevision(undefined);
+                        setReviewedRecord(undefined);
                         setError(null);
                         const step = e.target.value as OpeningEndpoint;
                         if (step === 'authorizeIpc') setSignedAt(nowLocal());
@@ -976,20 +1023,47 @@ export function OpeningBaselineWorkspace({
 
                 </div>
 
-                {stale && (
+                {stale && !reviewedRecord && (
                   <button type="button" className="p02-compact-btn" disabled={busy}
                     onClick={() => void reviewCurrentRecord()}>Review current record</button>
                 )}
                 {recordBlockReason && <p role="status">{recordBlockReason}</p>}
-                {(reviewedRevision !== undefined || actionEndpoint === 'authorizeIpc') && sourceIpc && (
+                {(reviewedRecord || actionEndpoint === 'authorizeIpc') && sourceIpc && !isRmAction && (
                   <details open>
                     <summary>{sourceIpc.reference ?? 'Opening count'} (version {sourceIpc.material_version})</summary>
                     <ul>
-                      {lineOptions.map(({ id, label }) => (
-                        <li key={id}>{label} &middot; {sourceLines.find(({ line_id }) => line_id === id)?.counted_quantity}</li>
+                      {lineOptions.map(({ id, label, quantity }) => (
+                        <li key={id}>{label} &middot; {quantity}</li>
                       ))}
                     </ul>
                   </details>
+                )}
+
+                {reviewedRecord && isRmAction && (
+                  <details open>
+                    <summary>{reviewedRecord.reference ?? 'Opening receipt'} (version {reviewedRecord.material_version})</summary>
+                    <p>State: {reviewedRecord.state}</p>
+                    {reviewedRecord.material && 'ipc_material_version' in reviewedRecord.material && (
+                      <ul>
+                        {reviewedRecord.material.lines.map((line) => (
+                          <li key={line.ipc_line_id}>
+                            {lineLabels.get(line.ipc_line_id)} &middot; {line.accepted_quantity} accepted, {line.damaged_quantity} damaged, {line.rejected_quantity} rejected
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+                )}
+                {reviewedRecord && (editingIpc || actionEndpoint === 'replaceRm') && (
+                  <button type="button" className="p02-compact-btn" onClick={() => {
+                    const { id, material, revision } = reviewedRecord;
+                    if (editingIpc && material && 'count_team' in material && revision !== undefined) {
+                      setIpcEdit({ id, revision, draft: savedIpcInput(material) });
+                    } else {
+                      setRmDraft(undefined);
+                    }
+                    setReviewedRecord(undefined);
+                  }}>Load current material and discard this record's edits</button>
                 )}
 
                 {(actionEndpoint === 'replaceIpc' || actionEndpoint === 'replaceRm') && (
@@ -1566,7 +1640,7 @@ export function OpeningBaselineWorkspace({
                         <div key={idx} className="p04-line-card">
                           <div className="p03-two-col">
                             <div className="form-group">
-                              <strong>{lineOptions.find(({ id }) => id === rl.ipc_line_id)?.label ?? 'Count line unavailable'}</strong>
+                              <strong>{lineLabels.get(rl.ipc_line_id) ?? 'Count line unavailable'}</strong>
                             </div>
                             <div className="form-group">
                               <label className="form-label">Finding / Notes</label>
@@ -1574,7 +1648,7 @@ export function OpeningBaselineWorkspace({
                                 className="form-control"
                                 value={rl.finding_reason}
                                 onChange={(e) =>
-                                  setRmLines((p) =>
+                                  updateRmLines((p) =>
                                     p.map((x, i) => (i === idx ? { ...x, finding_reason: e.target.value } : x)),
                                   )
                                 }
@@ -1588,7 +1662,7 @@ export function OpeningBaselineWorkspace({
                                 className="form-control"
                                 value={rl.accepted_quantity}
                                 onChange={(e) =>
-                                  setRmLines((p) =>
+                                  updateRmLines((p) =>
                                     p.map((x, i) => (i === idx ? { ...x, accepted_quantity: e.target.value } : x)),
                                   )
                                 }
@@ -1600,7 +1674,7 @@ export function OpeningBaselineWorkspace({
                                 className="form-control"
                                 value={rl.damaged_quantity}
                                 onChange={(e) =>
-                                  setRmLines((p) =>
+                                  updateRmLines((p) =>
                                     p.map((x, i) => (i === idx ? { ...x, damaged_quantity: e.target.value } : x)),
                                   )
                                 }
@@ -1612,7 +1686,7 @@ export function OpeningBaselineWorkspace({
                                 className="form-control"
                                 value={rl.rejected_quantity}
                                 onChange={(e) =>
-                                  setRmLines((p) =>
+                                  updateRmLines((p) =>
                                     p.map((x, i) => (i === idx ? { ...x, rejected_quantity: e.target.value } : x)),
                                   )
                                 }
@@ -1625,7 +1699,7 @@ export function OpeningBaselineWorkspace({
                               className="form-control"
                               value={rl.accepted_value}
                               onChange={(e) =>
-                                setRmLines((p) =>
+                                updateRmLines((p) =>
                                   p.map((x, i) => (i === idx ? { ...x, accepted_value: e.target.value } : x)),
                                 )
                               }

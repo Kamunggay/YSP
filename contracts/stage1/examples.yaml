@@ -9492,12 +9492,12 @@ cases:
       status: '201'
       body:
         data:
-          evidence_id: 72000000-0000-4000-8000-000000000001
+          evidence_id: 72000000-0000-4000-8000-000000000010
           chapter_id: 60000000-0000-4000-8000-000000000001
           target:
             purpose: opening_receipt
             record_id: 90000000-0000-4000-8000-000000000001
-          version_id: 73000000-0000-4000-8000-000000000001
+          version_id: 73000000-0000-4000-8000-000000000010
           version: 1
           supersedes_version_id: null
           superseded_by_version_id: null
@@ -9507,7 +9507,7 @@ cases:
           uploaded_at: '2026-11-09T02:02:00.000000Z'
           replacement_reason: null
           attachments:
-          - attachment_id: 74000000-0000-4000-8000-000000000001
+          - attachment_id: 74000000-0000-4000-8000-000000000010
             position: 1
             media_type: application/pdf
             byte_length: 1024

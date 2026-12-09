@@ -585,13 +585,18 @@ final class OpeningDraftService
         $state = e($data['state']);
         $preparedBy = e($data['prepared_by']);
         $cutoff = e($data['material']['cutoff_at'] ?? 'UNSET');
+        $locations = CatalogueLocation::where('chapter_id', $chapterId)
+            ->whereIn('id', array_column($data['material']['lines'], 'location_id'))
+            ->pluck('name', 'id');
         $linesHtml = '';
         foreach ($data['material']['lines'] as $line) {
             $label = e($line['historical_variant_label']);
+            $locationId = e($line['location_id']);
+            $location = e($locations[$line['location_id']] ?? 'Location unavailable');
             $cond = e($line['condition']);
             $qty = e($line['counted_quantity'] ?? 'UNCOUNTED');
             $val = e($line['unit_value'] ?? 'UNVALUED');
-            $linesHtml .= "<tr><td>{$label}</td><td>{$cond}</td><td>{$qty}</td><td>{$val}</td></tr>";
+            $linesHtml .= "<tr><td>{$label}</td><td data-location-id=\"{$locationId}\">{$location}</td><td>{$cond}</td><td>{$qty}</td><td>{$val}</td></tr>";
         }
         $teamHtml = '';
         foreach ($data['material']['count_team'] as $member) {
@@ -617,7 +622,7 @@ final class OpeningDraftService
             ."<p>Reference: {$ref} | State: {$state} | Prepared By: {$preparedBy} | Revision: {$data['revision']} | Material Version: {$data['material_version']}</p>"
             ."<p>Cutoff: {$cutoff}</p>"
             ."<h2>Count Team</h2><ul>{$teamHtml}</ul>"
-            ."<h2>Lines</h2><table><thead><tr><th>Item</th><th>Condition</th><th>Quantity</th><th>Unit Value (PHP)</th></tr></thead><tbody>{$linesHtml}</tbody></table>"
+            ."<h2>Lines</h2><table><thead><tr><th>Item</th><th>Location</th><th>Condition</th><th>Quantity</th><th>Unit Value (PHP)</th></tr></thead><tbody>{$linesHtml}</tbody></table>"
             ."<h2>Counters</h2><ul>{$countsHtml}</ul>"
             ."<h2>Authorizations</h2><ul>{$authHtml}</ul>"
             .'<p>Printing does not post physical stock.</p></body></html>';
@@ -936,9 +941,9 @@ final class OpeningDraftService
                 $existingBinding = $rm->evidence_binding_id
                     ? EvidenceBinding::where('chapter_id', $chapterId)->whereKey($rm->evidence_binding_id)->sharedLock()->first()
                     : null;
-                $effectiveState = $state === 'matched' && $existingBinding && $existingBinding->status !== 'active'
-                    ? 'inspected'
-                    : $state;
+                $usesCountPaper = $existingBinding && $existingBinding->evidence_id === ($ipc->signed_ipc_json['evidence_id'] ?? null);
+                $effectiveState = $state === 'matched' && $existingBinding
+                    && ($existingBinding->status !== 'active' || $usesCountPaper) ? 'inspected' : $state;
                 if ($effectiveState !== 'inspected') {
                     throw new ContractException(409, 'invalid_transition', 'Opening RM must be inspected and awaiting evidence matching.');
                 }
@@ -1009,6 +1014,10 @@ final class OpeningDraftService
                     fn (EvidenceRecord $record): bool => $record->record_id === $rm->id
                         && $record->id !== $ipc->signed_ipc_json['evidence_id'],
                 );
+
+                if ($usesCountPaper) {
+                    $this->checkEvidenceBinding->invalidateActiveForTarget($chapterId, 'opening_receipt', $rm->id);
+                }
 
                 $binding = $this->checkEvidenceBinding->recordMatch(
                     $chapterId,
@@ -1093,6 +1102,10 @@ final class OpeningDraftService
                 }
                 if ($binding->status !== 'active' || $payload['acknowledgment_id'] !== $binding->id) {
                     throw new ContractException(409, 'evidence_mismatch', 'Match the current signed paper before posting.');
+                }
+
+                if ($binding->evidence_id === ($ipc->signed_ipc_json['evidence_id'] ?? null)) {
+                    throw new ContractException(409, 'evidence_mismatch', 'Match a separate signed inspection document before posting.');
                 }
 
                 $snapshotData = $rm->snapshot_data;
@@ -1890,7 +1903,8 @@ final class OpeningDraftService
         $binding = $rm->evidence_binding_id
             ? EvidenceBinding::where('chapter_id', $rm->chapter_id)->whereKey($rm->evidence_binding_id)->sharedLock()->first()
             : null;
-        $superseded = $binding?->match_projection && $binding->status !== 'active';
+        $superseded = $binding?->match_projection && ($binding->status !== 'active'
+            || (self::rmState($rm) === 'matched' && $binding->evidence_id === ($rm->snapshot_data['signed_ipc']['evidence_id'] ?? null)));
 
         return [
             'id' => $rm->id,

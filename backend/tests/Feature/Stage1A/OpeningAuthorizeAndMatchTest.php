@@ -682,24 +682,18 @@ class OpeningAuthorizeAndMatchTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'evidence_mismatch');
 
-        // 2. Submit with signedPaper, then supersede signedPaper -> authorizeIpc rejected with 409 evidence_mismatch
-        $this->asOfficer($this->custodianId, (string) Str::uuid())
+        $signedPaperV2 = $this->replacePaper($this->custodianId, $signedPaper['evidence_id'], 1, 'Rescanned signed IPC', (string) Str::uuid())
+            ->assertCreated()->json('data');
+        $submit = fn (array $paper) => $this->asOfficer($this->custodianId, (string) Str::uuid())
             ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/submit", [
                 'expected_revision' => 4,
                 'material_version' => 2,
-                'signed_ipc' => $this->byteBinding($signedPaper),
-            ])->assertOk();
-
-        $signedPaperV2 = $this->replacePaper($this->custodianId, $signedPaper['evidence_id'], 1, 'Rescanned signed IPC', (string) Str::uuid())
-            ->assertCreated()->json('data');
-
-        $this->asOfficer($this->headId, (string) Str::uuid())
-            ->postJson("/api/v1/chapters/{$this->chapterId}/ipcs/{$ipcId}/authorizations", [
-                'expected_revision' => 5, 'material_version' => 2, 'duty' => 'CHAPTER_HEAD',
-                'signed_at' => now('UTC')->format('Y-m-d\TH:i:s.u\Z'),
-            ])
-            ->assertStatus(409)
-            ->assertJsonPath('error.code', 'evidence_mismatch');
+                'signed_ipc' => $this->byteBinding($paper),
+            ]);
+        $submit($signedPaper)->assertConflict()->assertJsonPath('error.code', 'evidence_mismatch');
+        $submit($signedPaperV2)->assertOk();
+        $this->replacePaper($this->custodianId, $signedPaper['evidence_id'], 2, 'Locked submitted IPC', (string) Str::uuid())
+            ->assertConflict()->assertJsonPath('error.code', 'target_locked');
 
         // Revise IPC, recount, submit with current signedPaperV2, authorize, inspect RM
         $material = $this->completeMaterial($policies, [$this->makeLine($line1, 'usable', '8', [$this->custodianId])]);

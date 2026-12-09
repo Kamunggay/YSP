@@ -605,6 +605,7 @@ class OpeningDraftAndCountTest extends TestCase
         $this->assertStringContainsString($this->custodianId, $ipcHtml);
         $this->assertStringContainsString($this->observerId, $ipcHtml);
         $this->assertStringContainsString($nowStr, $ipcHtml);
+        $this->assertStringContainsString("data-location-id=\"{$this->locationId}\">Main Stockroom</td>", $ipcHtml);
 
         // Remove observer from count_team on IPC
         $ipcModel = OpeningCount::findOrFail($ipcId);
