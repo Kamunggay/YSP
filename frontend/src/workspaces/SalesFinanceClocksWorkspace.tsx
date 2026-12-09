@@ -63,12 +63,12 @@ import type {
 } from '../api/stage3Types.ts';
 import type { Stage2EvidenceByteBinding } from '../api/stage2Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { Stage2AuditPanels } from '../components/Stage2AuditPanels.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import type { SearchablePickerOption } from '../components/Stage2RecordPicker.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import {
   ObligationsPanel,
   Stage3ConflictAlert,
@@ -102,6 +102,8 @@ export function SalesFinanceClocksWorkspace({
 }: SalesFinanceClocksWorkspaceProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [viewTab, setViewTab] = useState<'payments' | 'invoices' | 'cost_review'>('payments');
+  const [searchQuery, setSearchQuery] = useState('');
   const [conflict, setConflict] = useState<Stage3ConflictPayload<unknown> | null>(null);
   const [duplicateRefError, setDuplicateRefError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -442,16 +444,24 @@ export function SalesFinanceClocksWorkspace({
 
   const soPickerOptions: Array<SearchablePickerOption<SalesOrder>> = useMemo(
     () =>
-      orders.map((o) => ({
-        id: o.id,
-        primaryLabel: `${o.so_reference ?? o.id.slice(0, 8)} — ${o.buyer_snapshot.display_name}`,
-        secondaryLabel: `${o.status} · ${o.net_total_php ? `₱${o.net_total_php}` : 'Unpriced'} · ${o.lines.length} line(s)`,
-        badge: o.status,
-        badgeTone: o.status === 'approved' ? 'ready' : 'neutral',
-        searchText: `${o.so_reference ?? ''} ${o.buyer_snapshot.display_name} ${o.id}`,
-        meta: o,
-      })),
-    [orders],
+      orders
+        .filter((o) => {
+          const q = searchQuery.trim().toLowerCase();
+          if (!q) return true;
+          return `${o.so_reference ?? ''} ${o.buyer_snapshot.display_name} ${o.status}`
+            .toLowerCase()
+            .includes(q);
+        })
+        .map((o) => ({
+          id: o.id,
+          primaryLabel: `${o.so_reference ?? o.id.slice(0, 8)} — ${o.buyer_snapshot.display_name}`,
+          secondaryLabel: `${o.status.replaceAll('_', ' ')} · ${o.net_total_php ? `₱${o.net_total_php}` : 'Unpriced'} · ${o.lines.length} line(s)`,
+          badge: o.status.replaceAll('_', ' '),
+          badgeTone: o.status === 'approved' ? 'ready' : 'neutral',
+          searchText: `${o.so_reference ?? ''} ${o.buyer_snapshot.display_name} ${o.id}`,
+          meta: o,
+        })),
+    [orders, searchQuery],
   );
 
   const accountOptions: Array<SearchablePickerOption<PaymentAccountCandidate>> = useMemo(
@@ -492,7 +502,7 @@ export function SalesFinanceClocksWorkspace({
       setPendingActionKey(res.actionKey);
       setLastOpHint({ operationName: 'issueSalesInvoice', actionKey: res.actionKey });
       setReplayed(res.replayed);
-      setStatusMessage(`Immutable Sales Invoice ${res.data.si_reference} issued.`);
+      setStatusMessage(`Sales Invoice ${res.data.si_reference} issued.`);
       setIssueSiNotes('');
       setSelectedSiId(res.data.id);
       await loadSoContext(selectedSo.id);
@@ -761,8 +771,8 @@ export function SalesFinanceClocksWorkspace({
       setReplayed(res.replayed);
       setStatusMessage(
         res.data.cost_exceeds_agreed_selling_amount
-          ? 'Cost exceeds agreed selling amount — escalated for Chapter Head resolution before deposits.'
-          : 'Backorder cost gate passed. Deposits and RSV-04 deadline are now open.',
+          ? 'Estimated cost exceeds the agreed selling price — escalated for Chapter Head review before taking deposits.'
+          : 'Estimated cost approved. Buyer deposits and funding deadlines are now open.',
       );
       setCostNotes('');
       await loadSoContext(selectedSo.id);
@@ -844,187 +854,201 @@ export function SalesFinanceClocksWorkspace({
           'sales_invoices.manage',
           'sales_orders.approve_backorder_cost',
         ],
-        'Required Stage 3 finance setup policies are missing or not effective for this chapter.',
+        'Required sales finance policies are missing or not active for this chapter.',
       ),
     [chapterAccess],
   );
 
   return (
-    <div className="workspace-stack">
-      <NavFlowHeader
-        headingId="s3-fin-heading"
-        title="Sales Invoices, Verified Payments/OR & Backorder Two Clocks"
-        subtitle="Issue immutable Sales Invoices, verify Cash/GCash Official Receipts, allocate line credits without double-charging, and govern the backorder cost gate & RSV-01/RSV-04 clocks."
-        onBack={onBackToDashboard}
-      />
+    <main className="p03-workspace-shell">
+      <div className="p03-workspace-inner">
+        <WorkspaceHeaderCard
+          headingId="s3-fin-heading"
+          title="Invoices, Payments & Deadlines"
+          searchId="s3-fin-top-search"
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Filter sales orders by reference, buyer name, or status..."
+          onRefresh={() => void loadAll()}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'payments', label: `Payments & Receipts (${payments.length})` },
+            { id: 'invoices', label: `Sales Invoices (${invoices.length})` },
+            { id: 'cost_review', label: 'Backorder Cost Review' },
+          ]}
+          activeTab={viewTab}
+          onSelectTab={setViewTab}
+          tabsAriaLabel="Sales finance sections"
+          onBack={onBackToDashboard}
+        />
 
-      <OperationBanner
-        error={error}
-        statusMessage={statusMessage}
-        replayed={replayed}
-        pendingActionKey={pendingActionKey}
-      />
+        <OperationBanner
+          error={error}
+          statusMessage={statusMessage}
+          replayed={replayed}
+          pendingActionKey={pendingActionKey}
+        />
 
-      <Stage3ConflictAlert
-        conflict={conflict ?? accessSetupConflict}
-        onReloadLatest={() => {
-          setConflict(null);
-          void loadAll();
-        }}
-      />
+        <Stage3ConflictAlert
+          conflict={conflict ?? accessSetupConflict}
+          onReloadLatest={() => {
+            setConflict(null);
+            void loadAll();
+          }}
+        />
 
-      <section className="surface-card s2-section-card">
-        <div className="s2-panel-header">
-          <div className="s2-grid-2" style={{ flex: 1 }}>
-            <SearchableRecordPicker<SalesOrder>
-              id="s3-fin-so-picker"
-              label="Active Sales Order Context"
-              valueId={selectedSoId}
-              options={soPickerOptions}
-              onSelect={(opt) => {
-                const nextId = opt ? opt.id : '';
-                setSelectedSoId(nextId);
-                void loadSoContext(nextId);
-              }}
-              placeholder="Pick Sales Order..."
-              emptyMessage="No sales orders available in this chapter."
-            />
-          </div>
-          {selectedSo &&
-            onNavigateTab &&
-            (canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' ||
-              canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed') && (
-              <div className="s2-btn-row">
-                {canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' && (
-                  <button
-                    type="button"
-                    className="btn-batcave-secondary p02-compact-btn"
-                    onClick={() => onNavigateTab('sales_buyers_orders', { soId: selectedSo.id })}
-                  >
-                    ← SO Detail &amp; Comms
-                  </button>
-                )}
-                {canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed' && (
-                  <button
-                    type="button"
-                    className="btn-batcave-secondary p02-compact-btn"
-                    onClick={() => onNavigateTab('sales_customer_releases', { soId: selectedSo.id })}
-                  >
-                    Customer DR Release →
-                  </button>
-                )}
-              </div>
-            )}
-        </div>
-
-        {financialSummary && (
-          <div className="s3-metric-strip">
-            <div className="s2-stat-chip">
-              <span>Net Invoice Due</span>
-              <strong>₱{financialSummary.net_invoice_due_php}</strong>
-            </div>
-            <div className="s2-stat-chip">
-              <span>Pending Unverified</span>
-              <strong>₱{financialSummary.pending_unverified_amount_php}</strong>
-            </div>
-            <div className="s2-stat-chip">
-              <span>Verified OR Received</span>
-              <strong>₱{financialSummary.total_verified_received_php}</strong>
-            </div>
-            <div className="s2-stat-chip">
-              <span>Unallocated Credit</span>
-              <strong>₱{financialSummary.total_unallocated_credit_php}</strong>
-            </div>
-            <div className="s2-stat-chip">
-              <span>Release Coverage Ready</span>
-              <strong>₱{financialSummary.total_release_coverage_available_php}</strong>
-            </div>
-            <div className="s2-stat-chip">
-              <span>Remaining Due</span>
-              <strong>₱{financialSummary.remaining_balance_due_php}</strong>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {selectedSo && (
-        <>
-          <ObligationsPanel
-            obligations={selectedSo.financial_resolution_obligations}
-            blocksClosure={selectedSo.blocks_so_closure}
-          />
-          <TwoClocksPanel order={selectedSo} />
-        </>
-      )}
-
-      {/* Sales Invoices & Immutable Adjustments */}
-      {selectedSo && (
-        <section className="surface-card s2-section-card">
-          <div className="s2-panel-header">
-            <div>
-              <h2 className="s2-panel-title">Immutable Sales Invoice (SI) &amp; Adjustments</h2>
-              <p className="s2-panel-sub">
-                SI states billing demand only — never payment verification or release authority.
-              </p>
-            </div>
-            <div className="s2-btn-row">
-              <input
-                className="form-control"
-                style={{ minWidth: '220px' }}
-                placeholder="SI notes (optional)"
-                value={issueSiNotes}
-                onChange={(e) => setIssueSiNotes(e.target.value)}
+        <section className="p03-card surface-card form-stack">
+          <div className="p03-card-header-row">
+            <div style={{ flex: 1, maxWidth: '520px' }}>
+              <SearchableRecordPicker<SalesOrder>
+                id="s3-fin-so-picker"
+                label="Active Sales Order"
+                valueId={selectedSoId}
+                options={soPickerOptions}
+                onSelect={(opt) => {
+                  const nextId = opt ? opt.id : '';
+                  setSelectedSoId(nextId);
+                  void loadSoContext(nextId);
+                }}
+                placeholder="Pick sales order..."
+                emptyMessage="No sales orders available in this chapter."
               />
-              <button
-                type="button"
-                className="btn-batcave-primary p02-compact-btn"
-                disabled={busy || Boolean(issueSiBlock) || invoices.length > 0}
-                title={issueSiBlock ?? undefined}
-                onClick={() => void handleIssueSi()}
-              >
-                Issue Sales Invoice
-              </button>
             </div>
+            {selectedSo &&
+              onNavigateTab &&
+              (canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' ||
+                canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed') && (
+                <div className="s2-btn-row">
+                  {canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', chapterId) === 'allowed' && (
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      onClick={() => onNavigateTab('sales_buyers_orders', { soId: selectedSo.id })}
+                    >
+                      ← Order Details
+                    </button>
+                  )}
+                  {canEnterWorkflowTab(chapterAccess, 'sales_customer_releases', chapterId) === 'allowed' && (
+                    <button
+                      type="button"
+                      className="btn-batcave-secondary p02-compact-btn"
+                      onClick={() => onNavigateTab('sales_customer_releases', { soId: selectedSo.id })}
+                    >
+                      Customer Releases →
+                    </button>
+                  )}
+                </div>
+              )}
           </div>
 
-          {selectedSi ? (
-            <div className="s2-split-grid">
-              <div className="s2-panel">
-                <h3 className="s2-panel-title">
-                  {selectedSi.si_reference} ({selectedSi.status})
-                </h3>
-                <p className="s2-panel-sub">
-                  Original: ₱{selectedSi.original_invoice_total_php} · Adjustments: ₱
-                  {selectedSi.adjustments_total_php} · Net Due: ₱{selectedSi.net_invoice_due_php}
-                </p>
-                <div className="s2-table-wrap">
-                  <table className="s2-table">
-                    <thead>
-                      <tr>
-                        <th>Line</th>
-                        <th>Avail / BO</th>
-                        <th>Effective Price</th>
-                        <th>Line Net</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selectedSi.lines.map((l) => (
-                        <tr key={l.id}>
-                          <td>Line {l.line_number}</td>
-                          <td>
-                            {l.available_quantity} avail · {l.backordered_quantity} BO
-                          </td>
-                          <td>₱{l.effective_unit_price_php}</td>
-                          <td>₱{l.line_net_php}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+          {financialSummary && (
+            <div className="s3-metric-strip">
+              <div className="s2-stat-chip">
+                <span>Net Invoice Due</span>
+                <strong>₱{financialSummary.net_invoice_due_php}</strong>
               </div>
+              <div className="s2-stat-chip">
+                <span>Pending Verification</span>
+                <strong>₱{financialSummary.pending_unverified_amount_php}</strong>
+              </div>
+              <div className="s2-stat-chip">
+                <span>Verified Receipts</span>
+                <strong>₱{financialSummary.total_verified_received_php}</strong>
+              </div>
+              <div className="s2-stat-chip">
+                <span>Unallocated Credit</span>
+                <strong>₱{financialSummary.total_unallocated_credit_php}</strong>
+              </div>
+              <div className="s2-stat-chip">
+                <span>Ready for Release</span>
+                <strong>₱{financialSummary.total_release_coverage_available_php}</strong>
+              </div>
+              <div className="s2-stat-chip">
+                <span>Remaining Due</span>
+                <strong>₱{financialSummary.remaining_balance_due_php}</strong>
+              </div>
+            </div>
+          )}
+        </section>
 
-              <div className="s2-panel form-stack">
-                <h3 className="s2-panel-title">Record Immutable SI Adjustment</h3>
+        {selectedSo && (
+          <>
+            <ObligationsPanel
+              obligations={selectedSo.financial_resolution_obligations}
+              blocksClosure={selectedSo.blocks_so_closure}
+            />
+            <TwoClocksPanel order={selectedSo} />
+          </>
+        )}
+
+        {/* Tab: Sales Invoices & Adjustments */}
+        {selectedSo && viewTab === 'invoices' && (
+          <section className="p03-card surface-card form-stack">
+            <div className="p03-card-header-row">
+              <div>
+                <h2 className="p03-section-title">Sales Invoice &amp; Billing Adjustments</h2>
+                <p className="form-card-subtitle">
+                  Invoices record the amount due — payments and release approvals are verified separately.
+                </p>
+              </div>
+              <div className="s2-btn-row">
+                <input
+                  className="form-control"
+                  style={{ minWidth: '220px' }}
+                  placeholder="Invoice notes (optional)"
+                  value={issueSiNotes}
+                  onChange={(e) => setIssueSiNotes(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn-batcave-primary p02-compact-btn"
+                  disabled={busy || Boolean(issueSiBlock) || invoices.length > 0}
+                  title={issueSiBlock ?? undefined}
+                  onClick={() => void handleIssueSi()}
+                >
+                  Issue Sales Invoice
+                </button>
+              </div>
+            </div>
+
+            {selectedSi ? (
+              <div className="s2-split-grid">
+                <div className="s2-panel">
+                  <h3 className="s2-panel-title">
+                    {selectedSi.si_reference} ({selectedSi.status.replaceAll('_', ' ')})
+                  </h3>
+                  <p className="s2-panel-sub">
+                    Original: ₱{selectedSi.original_invoice_total_php} · Adjustments: ₱
+                    {selectedSi.adjustments_total_php} · Net Due: ₱{selectedSi.net_invoice_due_php}
+                  </p>
+                  <div className="s2-table-wrap">
+                    <table className="s2-table">
+                      <thead>
+                        <tr>
+                          <th>Line</th>
+                          <th>Available / Backorder</th>
+                          <th>Unit Price</th>
+                          <th>Line Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedSi.lines.map((l) => (
+                          <tr key={l.id}>
+                            <td>Line {l.line_number}</td>
+                            <td>
+                              {l.available_quantity} ready · {l.backordered_quantity} backordered
+                            </td>
+                            <td>₱{l.effective_unit_price_php}</td>
+                            <td>₱{l.line_net_php}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="s2-panel form-stack">
+                  <h3 className="s2-panel-title">Record Invoice Adjustment</h3>
                 <div className="s2-grid-2">
                   <select
                     className="form-control"
@@ -1076,17 +1100,17 @@ export function SalesFinanceClocksWorkspace({
                 ))}
                 <button
                   type="button"
-                  className="btn-batcave-primary"
+                  className="btn-batcave-primary p02-compact-btn"
                   disabled={busy || Boolean(adjSiBlock)}
                   title={adjSiBlock ?? undefined}
                   onClick={() => void handleRecordSiAdjustment()}
                 >
-                  Commit SI Adjustment
+                  Save Invoice Adjustment
                 </button>
               </div>
             </div>
           ) : (
-            <div className="s2-muted-sm">No Sales Invoice issued for this SO yet.</div>
+            <div className="s2-muted-sm">No Sales Invoice has been issued for this order yet.</div>
           )}
 
           {selectedSi && (
@@ -1116,7 +1140,7 @@ export function SalesFinanceClocksWorkspace({
               onLoadPrintHtml={() => printSalesInvoice(chapterId, selectedSi.id)}
               recoveryOperations={[
                 { value: 'issueSalesInvoice', label: 'Issue Sales Invoice' },
-                { value: 'recordSalesInvoiceAdjustment', label: 'Record SI Adjustment' },
+                { value: 'recordSalesInvoiceAdjustment', label: 'Record Invoice Adjustment' },
               ]}
               onLookupByActionKey={(op, key) =>
                 findFinanceOperationByKey(chapterId, op as FinanceOperationName, key)
@@ -1128,16 +1152,16 @@ export function SalesFinanceClocksWorkspace({
         </section>
       )}
 
-      {/* Payments, Proof & OR Verification */}
-      {selectedSo && (
-        <section className="surface-card s2-section-card">
-          <h2 className="s2-panel-title">Payments, Proof &amp; Official Receipt Verification</h2>
+      {/* Tab: Payments, Proof & Official Receipt Verification */}
+      {selectedSo && viewTab === 'payments' && (
+        <section className="p03-card surface-card form-stack">
+          <h2 className="p03-section-title">Payments, Proof &amp; Official Receipt Verification</h2>
 
           {duplicateRefError && (
             <div className="s2-inline-alert is-danger" role="alert">
               <strong>Duplicate Payment Reference:</strong> {duplicateRefError} Your entered amount,
-              account, proof binding, and notes have been kept intact — correct the Payment Account
-              or Channel Transaction Reference and retry.
+              account, proof scan, and notes are kept intact — correct the Payment Account
+              or Transaction Reference and try again.
             </div>
           )}
 
@@ -1161,7 +1185,7 @@ export function SalesFinanceClocksWorkspace({
                     setDuplicateRefError(null);
                   }}
                   placeholder="Pick cash treasury or GCash account..."
-                  emptyMessage="No active payment accounts configured in Stage 1 Setup."
+                  emptyMessage="No active payment accounts configured in Chapter Setup."
                 />
               </div>
               <div className="s2-grid-2">
@@ -1242,12 +1266,12 @@ export function SalesFinanceClocksWorkspace({
             </form>
 
             <div className="s2-panel form-stack">
-              <h3 className="s2-panel-title">Payments on This SO ({payments.length})</h3>
+              <h3 className="s2-panel-title">Payments on This Order ({payments.length})</h3>
               <div className="s2-table-wrap">
                 <table className="s2-table">
                   <thead>
                     <tr>
-                      <th>Channel / OR</th>
+                      <th>Channel / Receipt</th>
                       <th>Amount</th>
                       <th>Status</th>
                       <th>Unallocated</th>
@@ -1360,11 +1384,11 @@ export function SalesFinanceClocksWorkspace({
                   <div className="s2-btn-row">
                     <button
                       type="submit"
-                      className="btn-batcave-primary"
+                      className="btn-batcave-primary p02-compact-btn"
                       disabled={busy || Boolean(verifyPayBlock)}
                       title={verifyPayBlock ?? undefined}
                     >
-                      Verify &amp; Issue OR
+                      Verify &amp; Issue Official Receipt
                     </button>
                   </div>
                   <div className="s2-grid-2">
@@ -1403,7 +1427,7 @@ export function SalesFinanceClocksWorkspace({
               {selectedPayment && selectedPayment.status === 'verified' && (
                 <div className="form-stack">
                   <h4 className="s2-panel-title">
-                    Allocate Verified OR Credit ({selectedPayment.or_reference}) — Unallocated ₱
+                    Allocate Verified Receipt Credit ({selectedPayment.or_reference}) — Unallocated ₱
                     {selectedPayment.unallocated_credit_php}
                   </h4>
                   {allocRows.map((row, idx) => (
@@ -1453,7 +1477,7 @@ export function SalesFinanceClocksWorkspace({
                   ))}
                   {splitSummary && (
                     <div className="s2-muted-sm">
-                      Planned split: ₱{splitSummary.plannedTotalPhp} · Remainder on OR: ₱
+                      Planned split: ₱{splitSummary.plannedTotalPhp} · Remaining on receipt: ₱
                       {splitSummary.remainingUnallocatedPhp}
                       {splitSummary.error ? ` (${splitSummary.error})` : ''}
                     </div>
@@ -1478,12 +1502,12 @@ export function SalesFinanceClocksWorkspace({
                     </button>
                     <button
                       type="button"
-                      className="btn-batcave-primary"
+                      className="btn-batcave-primary p02-compact-btn"
                       disabled={busy || Boolean(allocPayBlock) || !splitSummary?.valid}
                       title={allocPayBlock ?? undefined}
                       onClick={() => void handleAllocateCredit()}
                     >
-                      Commit Credit Allocation
+                      Save Credit Allocation
                     </button>
                   </div>
                 </div>
@@ -1518,11 +1542,11 @@ export function SalesFinanceClocksWorkspace({
               onLoadPrintHtml={() => printPayment(chapterId, selectedPayment.id)}
               recoveryOperations={[
                 { value: 'recordPaymentSubmission', label: 'Record Payment Submission' },
-                { value: 'verifyPaymentAndIssueOr', label: 'Verify Payment & Issue OR' },
+                { value: 'verifyPaymentAndIssueOr', label: 'Verify Payment & Issue Receipt' },
                 { value: 'rejectPaymentSubmission', label: 'Reject Payment Submission' },
                 { value: 'allocatePaymentCredit', label: 'Allocate Payment Credit' },
                 { value: 'approveBackorderProcurementCost', label: 'Approve Backorder Cost' },
-                { value: 'resolveBackorderCostExceedance', label: 'Resolve Cost Exceedance' },
+                { value: 'resolveBackorderCostExceedance', label: 'Resolve Cost Overrun' },
               ]}
               onLookupByActionKey={(op, key) =>
                 findFinanceOperationByKey(chapterId, op as FinanceOperationName, key)
@@ -1534,17 +1558,16 @@ export function SalesFinanceClocksWorkspace({
         </section>
       )}
 
-      {/* Backorder Cost Gate & Exceedance */}
-      {selectedSo && (
-        <section className="surface-card s2-section-card">
-          <h2 className="s2-panel-title">Backorder Cost Gate &amp; Exceedance Governance</h2>
-          <p className="s2-panel-sub">
-            Approve estimated procurement cost for backorder lines (blocks deposit requests if cost
-            exceeds agreed selling price until Chapter Head resolves).
+      {/* Tab: Backorder Cost Review */}
+      {selectedSo && viewTab === 'cost_review' && (
+        <section className="p03-card surface-card form-stack">
+          <h2 className="p03-section-title">Backorder Cost Approval &amp; Overrun Review</h2>
+          <p className="form-card-subtitle">
+            Approve estimated purchasing costs for backordered items. If cost exceeds the agreed selling price, Chapter Head approval is required before taking deposits.
           </p>
           <div className="s2-split-grid">
             <div className="s2-panel form-stack">
-              <h3 className="s2-panel-title">Approve Backorder Procurement Cost</h3>
+              <h3 className="s2-panel-title">Approve Estimated Purchasing Cost</h3>
               <select
                 className="form-control"
                 value={costLineId}
@@ -1553,7 +1576,7 @@ export function SalesFinanceClocksWorkspace({
                 <option value="">Select backorder line...</option>
                 {selectedSo.lines.map((l) => (
                   <option key={l.id} value={l.id}>
-                    L{l.line_number} ({l.demand_state}) — Net ₱{l.line_net_php ?? '—'}
+                    L{l.line_number} ({l.demand_state.replaceAll('_', ' ')}) — Net ₱{l.line_net_php ?? '—'}
                   </option>
                 ))}
               </select>
@@ -1579,17 +1602,17 @@ export function SalesFinanceClocksWorkspace({
               />
               <button
                 type="button"
-                className="btn-batcave-primary"
+                className="btn-batcave-primary p02-compact-btn"
                 disabled={busy || Boolean(costApproveBlock) || !costLineId}
                 title={costApproveBlock ?? undefined}
                 onClick={() => void handleApproveBackorderCost()}
               >
-                Evaluate &amp; Approve Backorder Cost
+                Approve Estimated Cost
               </button>
             </div>
 
             <div className="s2-panel form-stack">
-              <h3 className="s2-panel-title">Resolve Cost Exceedance (Chapter Head)</h3>
+              <h3 className="s2-panel-title">Resolve Cost Overrun (Chapter Head)</h3>
               <select
                 className="form-control"
                 value={excLineId}
@@ -1598,7 +1621,7 @@ export function SalesFinanceClocksWorkspace({
                 <option value="">Select cost-review line...</option>
                 {selectedSo.lines.map((l) => (
                   <option key={l.id} value={l.id}>
-                    L{l.line_number} ({l.demand_state})
+                    L{l.line_number} ({l.demand_state.replaceAll('_', ' ')})
                   </option>
                 ))}
               </select>
@@ -1610,7 +1633,7 @@ export function SalesFinanceClocksWorkspace({
                 }
               >
                 <option value="revise_terms_require_fresh_buyer_acceptance">
-                  Revise Terms &amp; Require Fresh Buyer Acceptance
+                  Revise Price &amp; Request Fresh Buyer Confirmation
                 </option>
                 <option value="cancel_backorder_line">Cancel Backorder Line</option>
               </select>
@@ -1624,23 +1647,24 @@ export function SalesFinanceClocksWorkspace({
               )}
               <input
                 className="form-control"
-                placeholder="Executive resolution reason *"
+                placeholder="Decision reason *"
                 value={excReason}
                 onChange={(e) => setExcReason(e.target.value)}
               />
               <button
                 type="button"
-                className="btn-batcave-primary"
+                className="btn-batcave-primary p02-compact-btn"
                 disabled={busy || Boolean(costExceedBlock) || !excLineId}
                 title={costExceedBlock ?? undefined}
                 onClick={() => void handleResolveCostExceedance()}
               >
-                Commit Exceedance Decision
+                Save Overrun Decision
               </button>
             </div>
           </div>
         </section>
       )}
-    </div>
+      </div>
+    </main>
   );
 }

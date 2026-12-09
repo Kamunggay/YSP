@@ -484,6 +484,42 @@ html.dark #app-header {
   gap: 1rem;
 }
 
+.header-crumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: none;
+  background: transparent;
+  color: rgb(var(--g600));
+  font: inherit;
+  font-weight: 500;
+  padding: 0.14rem 0.4rem;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.header-crumb-btn:hover {
+  color: rgb(var(--ink));
+  background: rgb(var(--ink) / 0.08);
+}
+
+.header-crumb-sep {
+  color: rgb(var(--g400));
+  flex-shrink: 0;
+}
+
+.header-crumb-group {
+  color: rgb(var(--g500));
+}
+
+.header-crumb-current {
+  color: rgb(var(--ink));
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .brand-group {
   display: flex;
   align-items: center;
@@ -817,6 +853,45 @@ html.dark .toast-item {
 .toast-dot-info {
   background-color: #6366f1;
   box-shadow: 0 0 8px rgba(99, 102, 241, 0.6);
+}
+
+.toast-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.toast-icon-success {
+  color: #16a34a;
+}
+
+.toast-icon-warning {
+  color: #d97706;
+}
+
+.toast-icon-error {
+  color: #dc2626;
+}
+
+.toast-icon-info {
+  color: #4f46e5;
+}
+
+html.dark .toast-icon-success {
+  color: #4ade80;
+}
+
+html.dark .toast-icon-warning {
+  color: #fbbf24;
+}
+
+html.dark .toast-icon-error {
+  color: #f87171;
+}
+
+html.dark .toast-icon-info {
+  color: #818cf8;
 }
 
 .toast-message {
@@ -1642,19 +1717,29 @@ html.dark .p03-axis-key {
   width: 18px;
   height: 18px;
   border-radius: 5px;
-  border: 1px solid var(--glass-border-hover);
-  background-color: transparent;
+  border: 1.5px solid rgb(var(--ink) / 0.32);
+  background-color: var(--glass-field-bg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: rgb(var(--bg));
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  color: transparent;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
 }
 
-.p03-checkbox-row.is-checked .p03-check-indicator {
+.p03-checkbox-row.is-checked .p03-check-indicator,
+.p03-check-indicator.is-checked {
   background-color: rgb(var(--ink));
   border-color: rgb(var(--ink));
+  color: rgb(var(--bg));
+}
+
+.p03-checkbox-row:has(input:disabled) {
+  opacity: 0.52;
+  cursor: not-allowed;
 }
 
 .p03-action-pair {
@@ -2401,6 +2486,9 @@ html.dark .p04-authorized-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: auto;
+  flex-shrink: 0;
+  margin-top: 0;
   height: 29px;
   min-height: 29px;
   padding: 0 0.78rem;
@@ -3465,21 +3553,14 @@ html.dark .s02-empty-caption {
   border-radius: 12px;
   background-color: var(--glass-field-bg);
   border: 1px solid var(--glass-field-border);
-  border-left: 3px solid rgba(15, 23, 42, 0.22);
-}
-
-html.dark .s02-queue-card {
-  border-left-color: rgba(255, 255, 255, 0.22);
 }
 
 .s02-queue-card.is-uncertain {
-  border-left-color: #dc2626;
-  border-color: rgba(220, 38, 38, 0.36);
+  border-color: rgba(220, 38, 38, 0.32);
 }
 
 .s02-queue-card.is-overdue {
-  border-left-color: #d97706;
-  border-color: rgba(245, 158, 11, 0.42);
+  border-color: rgba(245, 158, 11, 0.36);
 }
 
 .s02-queue-card-top {

@@ -476,11 +476,11 @@ class Stage3ALegacyMigrationAndScopeTest extends TestCase
         }
     }
 
-    public function test_finance_registers_sales_policy_and_leaves_so_series_and_acceptance_evidence_to_leader3(): void
+    public function test_sales_setup_and_buyer_acceptance_evidence_are_registered(): void
     {
         $this->assertSame(['SoSalesPolicyValue'], SetupPolicy::SCHEMAS['so_sales_policy']);
-        $this->assertNotContains('SoReferenceSeriesPolicyValue', SetupPolicy::SCHEMAS['reference_series']);
-        $this->assertArrayNotHasKey('SO', ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS);
+        $this->assertContains('SoReferenceSeriesPolicyValue', SetupPolicy::SCHEMAS['reference_series']);
+        $this->assertSame('SoReferenceSeriesPolicyValue', ReferenceSequenceService::NUMBERED_SERIES_SCHEMAS['SO']);
         $this->assertTrue(PaperEvidenceTarget::supports('so_buyer_acceptance_evidence'));
 
         $chapterId = (string) Str::uuid();

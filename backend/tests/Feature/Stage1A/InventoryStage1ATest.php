@@ -743,6 +743,60 @@ class InventoryStage1ATest extends TestCase
         return $pdf."xref\n0 4\n0000000000 65535 f \n".implode('', $offsets)."trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{$xref}\n%%EOF\n";
     }
 
+    public function test_catalogue_lists_filter_by_state_and_literal_prefix_before_pagination(): void
+    {
+        $otherChapter = (string) Str::uuid();
+        $client = $this->asOfficer($this->userId);
+
+        foreach ([
+            'items' => [CatalogueItem::class, 'description', ['unit_id' => (string) Str::uuid()]],
+            'variants' => [CatalogueVariant::class, 'label', ['item_id' => (string) Str::uuid(), 'unit_id' => (string) Str::uuid()]],
+            'units' => [CatalogueUnit::class, 'name', ['quantity_kind' => 'piece']],
+            'locations' => [CatalogueLocation::class, 'name', []],
+        ] as $resource => [$model, $displayField, $fields]) {
+            $ids = [];
+            foreach ([
+                ['active', 'Match active', $this->chapterId],
+                ['retired', 'Match retired', $this->chapterId],
+                ['retired', 'MATCH% literal', $this->chapterId],
+                ['retired', 'Outside match', $this->chapterId],
+                ['retired', 'Match other chapter', $otherChapter],
+            ] as $index => [$state, $label, $chapterId]) {
+                $ids[] = $model::create($fields + [
+                    'chapter_id' => $chapterId,
+                    'code' => 'ROW-'.$index,
+                    $displayField => $label,
+                    'state' => $state,
+                    'created_at' => now()->addSeconds($index),
+                ])->id;
+            }
+
+            $path = "/api/v1/chapters/{$this->chapterId}/catalogue/{$resource}";
+            $client->get($path)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[0]);
+            $client->get($path.'?state=active')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[0]);
+            $client->get($path.'?state=retired')->assertOk()->assertJsonCount(3, 'data');
+            $client->get($path.'?state=all')->assertOk()->assertJsonCount(4, 'data');
+            $client->get($path.'?state=all&q=unmatched-probe')->assertOk()->assertJsonPath('data', []);
+            $client->get($path.'?state=all&q=match%25')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[2]);
+            $client->get($path.'?state=all&q=row-3')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[3]);
+            $client->get($path.'?state=retired&state=all')->assertStatus(400)->assertJsonPath('error.code', 'invalid_selector');
+
+            $filteredPath = $path.'?state=retired&q=%20mAtCh%20&limit=1';
+            $first = $client->get($filteredPath)
+                ->assertOk()->assertHeader('Cache-Control', 'no-store')
+                ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[1])
+                ->assertJsonStructure(['page' => ['next_cursor', 'snapshot_version']]);
+            $cursor = $first->json('page.next_cursor');
+            $this->assertIsString($cursor);
+            $client->get($filteredPath.'&cursor='.rawurlencode($cursor))
+                ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[2])
+                ->assertJsonPath('page.next_cursor', null)
+                ->assertJsonPath('page.snapshot_version', $first->json('page.snapshot_version'));
+            $client->get($path.'?state=all&q=match&limit=1&cursor='.rawurlencode($cursor))
+                ->assertStatus(400)->assertJsonPath('error.code', 'invalid_selector');
+        }
+    }
+
     public function test_catalogue_crud_version_increments_and_history_capture(): void
     {
         // 1. Create Unit

@@ -366,6 +366,41 @@ trait CustomerReleaseFixtures
         return ['so' => $so, 'line' => $line, 'reservation' => $res];
     }
 
+    protected function seedSecondLineReservation(string $soId, string $soLineId, string $qty, string $offset): SoStockReservation
+    {
+        $res = SoStockReservation::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'so_id' => $soId,
+            'so_line_id' => $soLineId,
+            'variant_id' => $this->variantId,
+            'unit_id' => $this->unitId,
+            'quantity_scale' => 0,
+            'status' => 'reserved_paid_protected',
+            'quantity_reserved' => $qty,
+            'quantity_consumed' => '0',
+            'quantity_released' => '0',
+            'quantity_active' => $qty,
+            'version' => 1,
+        ]);
+        SoReservationLotInterval::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'so_reservation_id' => $res->id,
+            'so_id' => $soId,
+            'so_line_id' => $soLineId,
+            'lot_id' => $this->lotId,
+            'basis_segment_id' => $this->basisSegmentId,
+            'offset_quantity' => $offset,
+            'quantity' => $qty,
+            'consumed_quantity' => '0',
+            'released_quantity' => '0',
+            'status' => 'active',
+        ]);
+
+        return $res;
+    }
+
     protected function seedVerifiedAllocation(string $soId, string $soLineId, string $amountPhp): PaymentCreditAllocation
     {
         $pay = Payment::create([

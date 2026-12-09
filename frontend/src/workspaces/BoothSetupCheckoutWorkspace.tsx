@@ -56,8 +56,8 @@ import type {
 } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import {
@@ -474,7 +474,7 @@ export function BoothSetupCheckoutWorkspace({
         prices,
       }),
     });
-    setStatusMessage('Booth setup edits buffered in session memory only (no storage persistence).');
+    setStatusMessage('Temporary draft saved for this session.');
   }
 
   function handleClearFormToNew() {
@@ -496,7 +496,7 @@ export function BoothSetupCheckoutWorkspace({
     after?: (data: T) => Promise<void> | void,
   ) {
     if (writeHeld) {
-      setError(new Error(writeHoldReason ?? 'Live Reverb connection required before submitting changes.'));
+      setError(new Error(writeHoldReason ?? 'Live updates are reconnecting. Please wait before submitting changes.'));
       return;
     }
     setBusy(true);
@@ -593,8 +593,8 @@ export function BoothSetupCheckoutWorkspace({
     if (missingLots) {
       setStatusMessage(
         isActionPermitted(chapterAccess, 'stock.read')
-          ? 'Stock lot versions are unavailable for one or more reserved lots. Reload before preparing checkout.'
-          : 'Cannot verify stock lot material/stock versions: missing `stock.read` permission.',
+          ? 'Stock lot details are unavailable for one or more reserved lots. Refresh before preparing checkout.'
+          : 'You do not have permission to view stock lots required for checkout.',
       );
       return;
     }
@@ -604,7 +604,7 @@ export function BoothSetupCheckoutWorkspace({
     );
     if (missingSegment) {
       setStatusMessage(
-        'Selected RF reservation is missing exact stock segment IDs (`basis_segment_id`). Refresh reservations before preparing checkout.',
+        'Selected stock request reservation is missing lot segment details. Refresh reservations before preparing checkout.',
       );
       return;
     }
@@ -628,7 +628,7 @@ export function BoothSetupCheckoutWorkspace({
     }));
 
     if (lineSelections.length === 0) {
-      setStatusMessage('Selected RF has no active reserved stock allocations yet. Reserve stock first.');
+      setStatusMessage('Selected stock request has no active reserved stock yet. Reserve stock first.');
       return;
     }
 
@@ -646,7 +646,7 @@ export function BoothSetupCheckoutWorkspace({
           },
           key,
         ),
-      'Booth checkout IS/AR batch prepared against reserved RF intervals.',
+      'Booth checkout batch prepared from reserved stock.',
       (co) => {
         setSelectedCheckoutId(co.id);
       },
@@ -700,25 +700,44 @@ export function BoothSetupCheckoutWorkspace({
   return (
     <main className="p03-workspace-shell" data-testid="booth-setup-checkout-workspace">
       <div className="p03-workspace-inner">
-        <div className="p03-header-nav-row">
-          <NavFlowHeader
-            headingId="booth-setup-checkout-heading"
-            title="Booth Setup, Custody Checkouts & Float"
-            subtitle="S-14 — Configure event booth terms, independent Chapter Head & Finance approvals, signed IS/AR checkouts, and non-revenue float."
-            onBack={onBackToDashboard}
-          />
-          {onNavigateTab &&
+        <WorkspaceHeaderCard
+          headingId="booth-setup-checkout-heading"
+          title="Booth Setup & Stock Checkouts"
+          searchId="booth-setup-top-search"
+          searchValue={searchText}
+          onSearchChange={setSearchText}
+          searchPlaceholder="Filter booths by name or reference..."
+          onRefresh={() => {
+            void loadDirectory();
+            if (selectedBoothId) {
+              void loadSelectedBoothDetail(selectedBoothId);
+            }
+          }}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'setup', label: 'Setup & Approvals' },
+            { id: 'checkout', label: `Checkouts (${checkouts.length})` },
+            { id: 'float', label: `Cash Float (${floatMovements.length})` },
+            { id: 'history', label: 'History & Links' },
+          ]}
+          activeTab={section}
+          onSelectTab={setSection}
+          tabsAriaLabel="Booth workspace views"
+          extraControls={
+            onNavigateTab &&
             selectedBooth &&
-            canEnterWorkflowTab(chapterAccess, 'booth_pos_manual', chapterId) === 'allowed' && (
+            canEnterWorkflowTab(chapterAccess, 'booth_pos_manual', chapterId) === 'allowed' ? (
               <button
                 type="button"
                 className="btn-batcave-primary p02-compact-btn p03-shrink-btn"
                 onClick={() => onNavigateTab('booth_pos_manual', { boothId: selectedBooth.id })}
               >
-                Open POS &amp; Manual OR →
+                Open Booth Counter →
               </button>
-            )}
-        </div>
+            ) : undefined
+          }
+          onBack={onBackToDashboard}
+        />
 
         <OperationBanner
           error={error}
@@ -757,7 +776,7 @@ export function BoothSetupCheckoutWorkspace({
                 <div>
                   <h2 className="p03-section-title">Chapter Booths ({booths.length})</h2>
                   <p className="form-card-subtitle">
-                    Filter by lifecycle state or eligible action (`rf`, `checkout`, `trading`).
+                    Filter booths by status or operational readiness.
                   </p>
                 </div>
                 <button
@@ -771,16 +790,6 @@ export function BoothSetupCheckoutWorkspace({
 
               <div className="p03-two-col">
                 <label className="form-group">
-                  <span className="form-label">Search Name / Ref</span>
-                  <input
-                    type="search"
-                    className="form-control"
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Filter booths..."
-                  />
-                </label>
-                <label className="form-group">
                   <span className="form-label">Status</span>
                   <select
                     className="form-control"
@@ -788,36 +797,35 @@ export function BoothSetupCheckoutWorkspace({
                     onChange={(e) => setStatusFilter((e.target.value || '') as BoothStatus | '')}
                   >
                     <option value="">All statuses</option>
-                    <option value="draft">draft</option>
-                    <option value="pending_approval">pending_approval</option>
-                    <option value="operational_approved">operational_approved</option>
-                    <option value="financial_approved">financial_approved</option>
-                    <option value="approved">approved</option>
-                    <option value="returned_for_revision">returned_for_revision</option>
-                    <option value="checked_out">checked_out</option>
-                    <option value="trading">trading</option>
-                    <option value="closing_in_progress">closing_in_progress</option>
-                    <option value="closed">closed</option>
-                    <option value="canceled">canceled</option>
+                    <option value="draft">Draft</option>
+                    <option value="pending_approval">Pending Approval</option>
+                    <option value="operational_approved">Operational Approved</option>
+                    <option value="financial_approved">Financial Approved</option>
+                    <option value="approved">Approved</option>
+                    <option value="returned_for_revision">Returned for Revision</option>
+                    <option value="checked_out">Stock Checked Out</option>
+                    <option value="trading">Open for Sales</option>
+                    <option value="closing_in_progress">Closing in Progress</option>
+                    <option value="closed">Closed</option>
+                    <option value="canceled">Canceled</option>
+                  </select>
+                </label>
+                <label className="form-group">
+                  <span className="form-label">Readiness Filter</span>
+                  <select
+                    className="form-control"
+                    value={eligibleFilter}
+                    onChange={(e) =>
+                      setEligibleFilter((e.target.value || '') as BoothEligibleFor | '')
+                    }
+                  >
+                    <option value="">Any readiness</option>
+                    <option value="rf">Ready for Stock Request</option>
+                    <option value="checkout">Ready for Stock Checkout</option>
+                    <option value="trading">Open for Sales</option>
                   </select>
                 </label>
               </div>
-
-              <label className="form-group">
-                <span className="form-label">Eligible For Filter</span>
-                <select
-                  className="form-control"
-                  value={eligibleFilter}
-                  onChange={(e) =>
-                    setEligibleFilter((e.target.value || '') as BoothEligibleFor | '')
-                  }
-                >
-                  <option value="">Any readiness</option>
-                  <option value="rf">RF attachment (`rf`)</option>
-                  <option value="checkout">Checkout (`checkout`)</option>
-                  <option value="trading">Trading (`trading`)</option>
-                </select>
-              </label>
 
               <div className="p03-history-list">
                 {booths.length === 0 ? (
@@ -866,29 +874,9 @@ export function BoothSetupCheckoutWorkspace({
             </section>
           </div>
 
-          {/* Right column: Workspace Tabs */}
+          {/* Right column: Selected Booth Workspace */}
           <div className="p02-column-stack">
             <section className="p03-card surface-card form-stack">
-              <div className="p03-filter-pill-bar" role="tablist" aria-label="Booth workspace sections">
-                {[
-                  { id: 'setup', label: 'Setup & Approvals' },
-                  { id: 'checkout', label: `Custody Checkouts (${checkouts.length})` },
-                  { id: 'float', label: `Cash Float (${floatMovements.length})` },
-                  { id: 'history', label: 'History & Links' },
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={section === tab.id}
-                    className={`p03-filter-pill ${section === tab.id ? 'is-active' : ''}`}
-                    onClick={() => setSection(tab.id as typeof section)}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
               {section === 'setup' && (
                 <form className="form-stack" onSubmit={(e) => void handleSaveBoothSetup(e)}>
                   <div className="p03-card-header-row">
@@ -917,7 +905,7 @@ export function BoothSetupCheckoutWorkspace({
                             className="btn-batcave-secondary p02-compact-btn"
                             onClick={() => onNavigateTab('requisitions')}
                           >
-                            New Booth RF →
+                            New Booth Stock Request →
                           </button>
                         )}
                       </div>
@@ -1061,7 +1049,7 @@ export function BoothSetupCheckoutWorkspace({
                                 prev.map((p, i) => (i === idx ? { ...p, variant_id: opt?.id ?? '' } : p)),
                               )
                             }
-                            placeholder="Search SKU / variant"
+                            placeholder="Search item or variant"
                           />
                           <div className="p03-two-col">
                             <label className="form-group">
@@ -1101,8 +1089,8 @@ export function BoothSetupCheckoutWorkspace({
                                   )
                                 }
                               >
-                                <option value="catalogue_price">catalogue_price</option>
-                                <option value="event_override">event_override</option>
+                                <option value="catalogue_price">Standard Catalogue Price</option>
+                                <option value="event_override">Approved Event Override</option>
                               </select>
                             </label>
                           </div>
@@ -1110,7 +1098,7 @@ export function BoothSetupCheckoutWorkspace({
                         {row.source === 'event_override' && (
                           <label className="form-group">
                             <span className="form-label">
-                              Event Override Approval Reference (required for POS eligibility)
+                              Event Override Approval Reference (required for booth counter sales)
                             </span>
                             <input
                               type="text"
@@ -1157,7 +1145,7 @@ export function BoothSetupCheckoutWorkspace({
                       className="btn-batcave-secondary"
                       onClick={saveMemoryDraft}
                     >
-                      Buffer in RAM
+                      Save Temporary Draft
                     </button>
                     {memoryDraftStore.getDraft(userId, chapterId, formKey) && (
                       <button
@@ -1178,13 +1166,13 @@ export function BoothSetupCheckoutWorkspace({
                             if (typeof parsed.remittanceDueLocal === 'string') setRemittanceDueLocal(parsed.remittanceDueLocal);
                             if (typeof parsed.authorizedFloatPhp === 'string') setAuthorizedFloatPhp(parsed.authorizedFloatPhp);
                             if (Array.isArray(parsed.prices)) setPrices(parsed.prices as BoothEventPrice[]);
-                            setStatusMessage('Restored buffered booth draft from session memory.');
+                            setStatusMessage('Restored temporary booth draft.');
                           } catch {
-                            setStatusMessage('Unable to parse buffered booth draft.');
+                            setStatusMessage('Unable to restore saved booth draft.');
                           }
                         }}
                       >
-                        Restore RAM Buffer
+                        Restore Draft
                       </button>
                     )}
                     {selectedBooth && (
@@ -1348,18 +1336,18 @@ export function BoothSetupCheckoutWorkspace({
               {section === 'checkout' && selectedBooth && (
                 <div className="form-stack">
                   <div className="s2-panel">
-                    <h3 className="s2-panel-title">Prepare Custody Checkout from Approved Booth RF</h3>
+                    <h3 className="s2-panel-title">Prepare Stock Checkout from Approved Booth Request</h3>
                     <label className="form-group">
-                      <span className="form-label">Approved `booth_checkout` RF</span>
+                      <span className="form-label">Approved Booth Stock Request</span>
                       <select
                         className="form-control"
                         value={selectedRfId}
                         onChange={(e) => setSelectedRfId(e.target.value)}
                       >
-                        <option value="">Select approved booth RF</option>
+                        <option value="">Select approved booth stock request</option>
                         {boothRfs.map((rf) => (
                           <option key={rf.id} value={rf.id}>
-                            {rf.reference ?? rf.id} · v{rf.version}
+                            {rf.reference ?? rf.id} · Rev. {rf.version}
                             {rf.id === selectedRfId ? ` · ${rfReservations.length} active reservation(s)` : ''}
                           </option>
                         ))}
@@ -1372,7 +1360,7 @@ export function BoothSetupCheckoutWorkspace({
                       title={actionBlockReason(chapterAccess, 'booth_checkouts.prepare') ?? writeHoldReason ?? undefined}
                       onClick={() => void handlePrepareCheckoutFromRf()}
                     >
-                      Prepare Signed Checkout (IS_AR)
+                      Prepare Signed Checkout
                     </button>
                   </div>
 
@@ -1409,7 +1397,7 @@ export function BoothSetupCheckoutWorkspace({
                                 )
                               }
                             >
-                              Print IS/AR Form
+                              Print Handover Form
                             </button>
                           </div>
 
@@ -1543,7 +1531,7 @@ export function BoothSetupCheckoutWorkspace({
                       <div>
                         <h3 className="s2-panel-title">Booth Cash Float Movements (Non-Revenue)</h3>
                         <p className="s2-panel-sub">
-                          Float issued is a custody liability only (`revenue_recognized_php = 0.00`).
+                          Starting cash float is tracked as cash custody only and is not counted as sales revenue.
                         </p>
                       </div>
                       <span className="p03-version-pill">
@@ -1558,8 +1546,8 @@ export function BoothSetupCheckoutWorkspace({
                           value={floatDirection}
                           onChange={(e) => setFloatDirection(e.target.value as BoothFloatDirection)}
                         >
-                          <option value="issue">issue (Finance → Booth Drawer)</option>
-                          <option value="return">return (Booth Drawer → Finance)</option>
+                          <option value="issue">Issue (Finance to Booth Drawer)</option>
+                          <option value="return">Return (Booth Drawer to Finance)</option>
                         </select>
                       </label>
                       <label className="form-group">
@@ -1645,7 +1633,7 @@ export function BoothSetupCheckoutWorkspace({
                     <ul className="s2-compact-list">
                       {boothHistory.map((h) => (
                         <li key={`${h.version}-${h.material_version}-${h.occurred_at}-${h.status}`}>
-                          <strong>{h.status}</strong> (v{h.version} · mat v{h.material_version}) at{' '}
+                          <strong>{h.status}</strong> (Rev. {h.version}) at{' '}
                           {formatManilaTime(h.occurred_at)}
                           {h.reason ? ` — ${h.reason}` : ''}
                         </li>
@@ -1668,7 +1656,7 @@ export function BoothSetupCheckoutWorkspace({
               {printPreviewHtml && (
                 <div className="s2-panel">
                   <div className="p03-card-header-row">
-                    <h4 className="s2-panel-title">Printable HTML Preview</h4>
+                    <h4 className="s2-panel-title">Printable Preview</h4>
                     <button
                       type="button"
                       className="btn-batcave-secondary p02-compact-btn"

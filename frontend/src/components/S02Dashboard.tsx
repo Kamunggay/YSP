@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { formatActionName, formatDutyName, formatSettingKey, isActionPermitted } from '../api/access.ts';
+import {
+  ArrowRight,
+  CheckCircle2,
+  ClipboardCheck,
+  FilePlus2,
+  Lock,
+  Package,
+  RotateCw,
+  Search,
+  ShieldCheck,
+} from 'lucide-react';
+import { formatActionName, formatSettingKey, isActionPermitted } from '../api/access.ts';
 import { apiGet, formatManilaTime } from '../api/client.ts';
 import { listSalesOrders } from '../api/stage3Client.ts';
 import type { SalesOrder } from '../api/stage3Types.ts';
@@ -7,19 +18,17 @@ import type {
   ChapterAccessSnapshot,
   ChapterContext,
   ChapterMembership,
-  ConnectionState,
   SessionProjection,
   SevenStockViews,
   Stage1EventNotice,
   WorkspaceTab,
 } from '../api/types.ts';
-import type { RealtimeStatus } from '../realtime/reverbClient.ts';
 import {
   canEnterWorkflowTab,
   getVisibleNavGroups,
-  getVisibleQuickLaunchRoutes,
 } from '../routing/workflowRegistry.ts';
 import type { MemoryDraftEntry } from '../state/memoryDraftStore.ts';
+import { NavGroupIcon, WorkspaceIcon } from './AppIcons.tsx';
 import { AuthGate } from './AuthGate.tsx';
 import { ChapterAuthorityBar } from './ChapterAuthorityBar.tsx';
 import { OperationBanner } from './OperationBanner.tsx';
@@ -54,70 +63,6 @@ interface OpeningCountSummaryRow {
   status?: string;
 }
 
-function renderQuickTileIcon(tab: WorkspaceTab) {
-  switch (tab) {
-    case 'catalogue':
-      return <path d="M4 7h16M4 12h16M4 17h10" strokeLinecap="round" />;
-    case 'requisitions':
-      return (
-        <>
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M14 2v6h6M8 13h8M8 17h5" strokeLinecap="round" />
-        </>
-      );
-    case 'reservations_holds':
-      return (
-        <>
-          <rect x="3" y="11" width="18" height="11" rx="2" />
-          <path d="M7 11V7a5 5 0 0 1 10 0v4" strokeLinecap="round" />
-        </>
-      );
-    case 'actual_issues':
-      return <path d="m5 12 14-7-7 14-2-5-5-2Z" strokeLinecap="round" strokeLinejoin="round" />;
-    case 'stock':
-      return <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" strokeLinecap="round" strokeLinejoin="round" />;
-    case 'opening':
-      return (
-        <>
-          <path d="M9 11l3 3L22 4" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" strokeLinecap="round" />
-        </>
-      );
-    case 'replenishment_repf':
-      return <path d="M12 5v14M5 12h14" strokeLinecap="round" />;
-    case 'quotations_po':
-      return <path d="M4 7h16M4 12h10M4 17h7" strokeLinecap="round" />;
-    case 'receiving_discrepancies':
-      return <path d="M21 8l-9-5-9 5v8l9 5 9-5V8Z" strokeLinecap="round" strokeLinejoin="round" />;
-    case 'donations_restrictions':
-      return <path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10Z" strokeLinecap="round" strokeLinejoin="round" />;
-    case 'sales_buyers_orders':
-    case 'sales_finance_clocks':
-    case 'sales_customer_releases':
-      return <path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-1.5 6h13" strokeLinecap="round" strokeLinejoin="round" />;
-    case 'booth_setup_checkout':
-    case 'booth_pos_manual':
-    case 'booth_closeout_adj':
-      return <path d="M3 10l2-6h14l2 6M5 10v10h14V10M9 20v-6h6v6" strokeLinecap="round" strokeLinejoin="round" />;
-    default:
-      return <path d="M3 3v18h18M7 15l4-4 3 3 5-6" strokeLinecap="round" strokeLinejoin="round" />;
-  }
-}
-
-function computeInitials(name: string): string {
-  const parts = name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (parts.length === 0) {
-    return 'YS';
-  }
-  if (parts.length === 1) {
-    return parts[0].slice(0, 2).toUpperCase();
-  }
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 function formatEventTitle(eventName: string): string {
   const cleaned = eventName
     .replace(/^(stage1|stage2|stage3|stage4)\./i, '')
@@ -125,8 +70,8 @@ function formatEventTitle(eventName: string): string {
     .replace(/[._-]/g, ' ')
     .replace(/\bipc\b/gi, 'opening count')
     .replace(/\bopening rm\b/gi, 'opening receipt')
-    .replace(/\brepf\b/gi, 'replenishment requisition')
-    .replace(/\brf\b/gi, 'requisition')
+    .replace(/\brepf\b/gi, 'purchase request')
+    .replace(/\brf\b/gi, 'stock request')
     .replace(/\badj\b/gi, 'adjustment');
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
@@ -136,28 +81,28 @@ function formatDraftTab(formKey: string): { tab: WorkspaceTab; workspaceLabel: s
     return { tab: 'booth_setup_checkout', workspaceLabel: 'Booth Setup & Checkouts' };
   }
   if (formKey.startsWith('stage4_booth_pos')) {
-    return { tab: 'booth_pos_manual', workspaceLabel: 'Booth POS & Manual Outage' };
+    return { tab: 'booth_pos_manual', workspaceLabel: 'Booth Counter & Receipts' };
   }
   if (formKey.startsWith('stage4_closeout') || formKey.startsWith('stage4_adj')) {
-    return { tab: 'booth_closeout_adj', workspaceLabel: 'Closeout, ADJ & Finance' };
+    return { tab: 'booth_closeout_adj', workspaceLabel: 'Closeout, Adjustments & Refunds' };
   }
   if (formKey.startsWith('stage3_buyer') || formKey.startsWith('stage3_sales_order')) {
     return { tab: 'sales_buyers_orders', workspaceLabel: 'Buyers & Sales Orders' };
   }
   if (formKey.startsWith('stage3_customer_release')) {
-    return { tab: 'sales_customer_releases', workspaceLabel: 'Customer DR & Finance Report' };
+    return { tab: 'sales_customer_releases', workspaceLabel: 'Customer Releases & Finance' };
   }
   if (formKey.includes('repf')) {
-    return { tab: 'replenishment_repf', workspaceLabel: 'Replenishment & RepF' };
+    return { tab: 'replenishment_repf', workspaceLabel: 'Restock & Purchase Requests' };
   }
   if (formKey.includes('stage2_po')) {
-    return { tab: 'quotations_po', workspaceLabel: 'Quotations & POs' };
+    return { tab: 'quotations_po', workspaceLabel: 'Quotes & Purchase Orders' };
   }
   if (formKey.includes('receiving')) {
-    return { tab: 'receiving_discrepancies', workspaceLabel: 'Receiving & Holds' };
+    return { tab: 'receiving_discrepancies', workspaceLabel: 'Receiving & Discrepancies' };
   }
   if (formKey.includes('stage2_da')) {
-    return { tab: 'donations_restrictions', workspaceLabel: 'Donations & Restrictions' };
+    return { tab: 'donations_restrictions', workspaceLabel: 'In-Kind Donations' };
   }
   if (formKey.includes('catalogue')) {
     return { tab: 'catalogue', workspaceLabel: 'Catalogue' };
@@ -179,9 +124,6 @@ function formatDraftTab(formKey: string): { tab: WorkspaceTab; workspaceLabel: s
 
 export interface S02DashboardProps {
   session: SessionProjection;
-  connection: ConnectionState;
-  realtimeStatus: RealtimeStatus;
-  realtimeDetail: string | null;
   memberships: ChapterMembership[];
   membershipCursor: string | null;
   selectedChapterId: string | null;
@@ -196,18 +138,13 @@ export interface S02DashboardProps {
   onLoadMoreMemberships: () => void;
   onRefreshAccess: () => void;
   onTriggerRefresh: () => void;
-  onRetryHealth: () => void;
   onSessionUpdated: (next: SessionProjection | null) => void;
   onNotify?: (tone: 'success' | 'warning' | 'error' | 'info', text: string) => void;
   soundEnabled?: boolean;
-  onSignOut: () => void;
 }
 
 export function S02Dashboard({
   session,
-  connection,
-  realtimeStatus,
-  realtimeDetail,
   memberships,
   membershipCursor,
   selectedChapterId,
@@ -222,20 +159,10 @@ export function S02Dashboard({
   onLoadMoreMemberships,
   onRefreshAccess,
   onTriggerRefresh,
-  onRetryHealth,
   onSessionUpdated,
   onNotify,
   soundEnabled = true,
-  onSignOut,
 }: S02DashboardProps) {
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
-    catalogue: true,
-    requests: true,
-    custody: true,
-    stage2_procurement: true,
-    stage3_sales: true,
-    stage4_booths: true,
-  });
   const [searchQuery, setSearchQuery] = useState('');
   const [activeQueueTab, setActiveQueueTab] = useState<'priority' | 'updates' | 'drafts'>('priority');
   const [showSecurityDrawer, setShowSecurityDrawer] = useState(false);
@@ -314,29 +241,11 @@ export function S02Dashboard({
     ? `${currentMembership.chapter.reference} · ${currentMembership.chapter.display_name}`
     : 'No chapter selected';
 
-  const allExpanded = Object.values(expandedGroups).every(Boolean);
-
-  function toggleAllGroups() {
-    const nextState = !allExpanded;
-    setExpandedGroups({
-      catalogue: nextState,
-      requests: nextState,
-      custody: nextState,
-      stage2_procurement: nextState,
-      stage3_sales: nextState,
-      stage4_booths: nextState,
-    });
-  }
-
   const navState = useMemo(
     () => getVisibleNavGroups(chapterAccess, selectedChapterId),
     [chapterAccess, selectedChapterId],
   );
   const visibleGroups = navState.groups;
-  const quickLaunchRoutes = useMemo(
-    () => getVisibleQuickLaunchRoutes(chapterAccess, selectedChapterId),
-    [chapterAccess, selectedChapterId],
-  );
 
   const openRfList = useMemo(
     () => (rfs ?? []).filter((r) => !['closed', 'cancelled', 'completed'].includes(r.status.toLowerCase())),
@@ -570,12 +479,12 @@ interface PriorityItem {
       .slice(0, 4)) {
       items.push({
         id: `so-${so.id}`,
-        pill: so.so_reference ?? 'Draft SO',
+        pill: so.so_reference ?? 'Draft Order',
         title: `Sales Order — ${so.buyer_snapshot.display_name}`,
         tagLabel: so.status.replace(/_/g, ' '),
         tagTone: so.blocks_so_closure || so.status === 'pending_review' ? 'is-overdue' : '',
         summary: `${so.order_kind} · ${so.lines.length} line(s)${so.net_total_php ? ` · ₱${so.net_total_php}` : ''}`,
-        meta: 'Track 1 Sales',
+        meta: 'Customer Sales',
         actionLabel: 'Open Sales Order',
         canNavigate: canEnterWorkflowTab(chapterAccess, 'sales_buyers_orders', selectedChapterId) === 'allowed',
         onAction: () => onSelectTab('sales_buyers_orders'),
@@ -594,153 +503,25 @@ interface PriorityItem {
     );
   }, [activeHoldList, chapterAccess, lowStockList, onSelectTab, openIpcList, openRfList, salesOrders, searchQuery, selectedChapterId, setupBlockedActions]);
 
-  const dutySummaryText =
-    assignedDuties.length > 0 ? assignedDuties.map(formatDutyName).join(' · ') : 'Chapter Member';
+  const filteredGuideGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      return visibleGroups;
+    }
+    return visibleGroups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) =>
+          `${group.label} ${item.label} ${item.subtitle} ${item.keywords ?? ''}`
+            .toLowerCase()
+            .includes(q),
+        ),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [searchQuery, visibleGroups]);
 
   return (
-    <main className="s02-shell" data-testid="s02-dashboard-workspace">
-      <aside className="s02-sidebar surface-card" aria-label="Chapter workspace navigation">
-        <div className="s02-sidebar-profile">
-          <div className="s02-avatar" aria-hidden="true">
-            {computeInitials(session.user.display_name)}
-          </div>
-          <div className="s02-profile-copy">
-            <div className="s02-officer-name">{session.user.display_name}</div>
-            <span className="s02-officer-duties" title={dutySummaryText}>
-              {dutySummaryText}
-            </span>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          className="s02-nav-home-active"
-          onClick={() => onSelectTab('my_work')}
-        >
-          <span className="s02-nav-home-left">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-              <rect x="3" y="3" width="7" height="7" rx="1.5" />
-              <rect x="14" y="3" width="7" height="7" rx="1.5" />
-              <rect x="3" y="14" width="7" height="7" rx="1.5" />
-              <rect x="14" y="14" width="7" height="7" rx="1.5" />
-            </svg>
-            <span>My Work</span>
-          </span>
-          <span className="s02-nav-active-dot" aria-hidden="true" />
-        </button>
-
-        <div className="s02-nav-section-header">
-          <span>Workspaces</span>
-          <button type="button" className="s02-expand-all-btn" onClick={toggleAllGroups}>
-            {allExpanded ? 'Collapse all' : 'Expand all'}
-          </button>
-        </div>
-
-        <nav className="s02-sidebar-nav" aria-label="Operational workspaces">
-          {!selectedChapterId ? (
-            <div className="s02-sidebar-empty">
-              Select a chapter to view permitted workspaces.
-            </div>
-          ) : navState.loading ? (
-            <div className="s02-sidebar-empty" role="status">
-              Checking permissions...
-            </div>
-          ) : visibleGroups.length === 0 ? (
-            <div className="s02-sidebar-empty">
-              No workspaces are permitted by your assigned duties in this chapter.
-            </div>
-          ) : (
-            visibleGroups.map((group) => {
-              const isOpen = !!expandedGroups[group.id];
-              return (
-                <div key={group.id} className="s02-nav-group">
-                  <button
-                    type="button"
-                    className="s02-nav-accordion-btn"
-                    aria-expanded={isOpen}
-                    onClick={() =>
-                      setExpandedGroups((prev) => ({
-                        ...prev,
-                        [group.id]: !prev[group.id],
-                      }))
-                    }
-                  >
-                    <span className="s02-nav-accordion-left">
-                      <span className={`s02-domain-badge tone-${group.tone}`} aria-hidden="true">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                          {group.id === 'catalogue' && (
-                            <path d="M4 7h16M4 12h16M4 17h10" strokeLinecap="round" />
-                          )}
-                          {group.id === 'requests' && (
-                            <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2" strokeLinecap="round" />
-                          )}
-                          {group.id === 'custody' && (
-                            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" strokeLinecap="round" strokeLinejoin="round" />
-                          )}
-                          {group.id === 'stage2_procurement' && (
-                            <path d="M3 7h18v12H3zM7 7V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2M8 13h8" strokeLinecap="round" strokeLinejoin="round" />
-                          )}
-                          {group.id === 'stage3_sales' && (
-                            <path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-1.5 6h13" strokeLinecap="round" strokeLinejoin="round" />
-                          )}
-                          {group.id === 'stage4_booths' && (
-                            <path d="M3 10l2-6h14l2 6M5 10v10h14V10M9 20v-6h6v6" strokeLinecap="round" strokeLinejoin="round" />
-                          )}
-                        </svg>
-                      </span>
-                      <span className="s02-nav-group-title">{group.label}</span>
-                    </span>
-                    <span className="s02-nav-accordion-right">
-                      <span className="s02-nav-count">{group.items.length}</span>
-                      <svg
-                        className={`s02-accordion-chevron ${isOpen ? 'is-open' : ''}`}
-                        width="12"
-                        height="12"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <polyline points="9 18 15 12 9 6" />
-                      </svg>
-                    </span>
-                  </button>
-
-                  {isOpen && (
-                    <div className="s02-nav-tree">
-                      {group.items.map((item) => (
-                        <button
-                          key={item.tab}
-                          type="button"
-                          className="s02-nav-item"
-                          onClick={() => onSelectTab(item.tab)}
-                        >
-                          <span className="s02-nav-item-text">{item.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </nav>
-
-        <div className="s02-sidebar-footer">
-          <button type="button" className="s02-signout-btn" onClick={onSignOut}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-              <polyline points="16 17 21 12 16 7" />
-              <line x1="21" y1="12" x2="9" y2="12" />
-            </svg>
-            <span>Sign out &amp; Return to Login</span>
-          </button>
-        </div>
-      </aside>
-
+    <main className="s02-dashboard-content" data-testid="s02-dashboard-workspace">
       <div className="s02-main-canvas">
         <header className="s02-canvas-header">
           <div className="s02-title-stack">
@@ -752,26 +533,14 @@ interface PriorityItem {
 
           <div className="s02-command-bar">
             <div className="s02-command-input-wrap">
-              <svg
-                className="s02-command-icon"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" strokeLinecap="round" />
-              </svg>
+              <Search size={15} strokeWidth={2} className="s02-command-icon" aria-hidden="true" />
               <input
                 type="search"
                 className="form-control s02-command-input"
-                placeholder="Filter queue items, stock alerts, holds..."
+                placeholder="Search tasks, workflows, or queue items..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Filter dashboard queue items"
+                aria-label="Filter dashboard queue items and workflows"
               />
             </div>
 
@@ -784,7 +553,8 @@ interface PriorityItem {
               }}
               disabled={loadingSnapshot}
             >
-              {loadingSnapshot ? 'Refreshing...' : 'Refresh'}
+              <RotateCw size={14} strokeWidth={2.1} aria-hidden="true" />
+              <span>{loadingSnapshot ? 'Refreshing...' : 'Refresh'}</span>
             </button>
             {searchQuery.trim().length > 0 && (
               <button
@@ -800,17 +570,6 @@ interface PriorityItem {
 
         <OperationBanner error={globalError} />
 
-        {(connection === 'unavailable' || realtimeStatus === 'denied') && (
-          <div className="callout-banner is-warning" role="status">
-            <span className="callout-dot dot-warning" aria-hidden="true" />
-            <span>
-              {connection === 'unavailable'
-                ? 'Chapter data is temporarily unavailable. Check your connection or retry.'
-                : `Live updates are restricted${realtimeDetail ? `: ${realtimeDetail}` : '.'}`}
-            </span>
-          </div>
-        )}
-
         {(canReadRf || canReadStock || canReadIpc) && (
           <section className="s02-kpi-grid" aria-label="Chapter key metrics">
             {canReadRf && (
@@ -820,11 +579,9 @@ interface PriorityItem {
                 onClick={() => onSelectTab('requisitions')}
               >
                 <div className="s02-kpi-top">
-                  <span className="s02-kpi-label">Open Requisitions</span>
+                  <span className="s02-kpi-label">Open Requests</span>
                   <span className="s02-kpi-icon tone-indigo" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2" strokeLinecap="round" />
-                    </svg>
+                    <FilePlus2 size={16} strokeWidth={1.9} />
                   </span>
                 </div>
                 <div className="s02-kpi-value">{rfs === null ? '—' : openRfList.length}</div>
@@ -843,9 +600,7 @@ interface PriorityItem {
                 <div className="s02-kpi-top">
                   <span className="s02-kpi-label">Tracked Stock Items</span>
                   <span className="s02-kpi-icon tone-emerald" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    <Package size={16} strokeWidth={1.9} />
                   </span>
                 </div>
                 <div className="s02-kpi-value">{stocks === null ? '—' : stocks.length}</div>
@@ -866,9 +621,7 @@ interface PriorityItem {
                 <div className="s02-kpi-top">
                   <span className="s02-kpi-label">Active Stock Holds</span>
                   <span className="s02-kpi-icon tone-amber" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0ZM12 9v4M12 17h.01" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    <Lock size={16} strokeWidth={1.9} />
                   </span>
                 </div>
                 <div className="s02-kpi-value">{holds === null ? '—' : activeHoldList.length}</div>
@@ -887,9 +640,7 @@ interface PriorityItem {
                 <div className="s02-kpi-top">
                   <span className="s02-kpi-label">Opening Counts</span>
                   <span className="s02-kpi-icon tone-violet" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                      <path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    <ClipboardCheck size={16} strokeWidth={1.9} />
                   </span>
                 </div>
                 <div className="s02-kpi-value">{ipcs === null ? '—' : ipcs.length}</div>
@@ -949,9 +700,7 @@ interface PriorityItem {
               priorityItems.length === 0 ? (
                 <div className="s02-empty-state">
                   <div className="s02-empty-icon" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                      <path d="M20 6 9 17l-5-5" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    <CheckCircle2 size={20} strokeWidth={1.85} />
                   </div>
                   <div className="s02-empty-heading">All caught up</div>
                   <div className="s02-empty-caption">
@@ -1090,127 +839,61 @@ interface PriorityItem {
             )}
           </section>
 
-          <aside className="s02-right-rail" aria-label="Quick launch and chapter health">
+          <aside className="s02-right-rail" aria-label="Quick workflow guide">
             <section className="s02-rail-card surface-card">
               <div className="s02-rail-header">
-                <h2 className="s02-panel-title">Daily Workflows</h2>
-                <span className="s02-panel-caption">Jump directly</span>
+                <div>
+                  <h2 className="s02-panel-title">What would you like to do?</h2>
+                  <p className="s02-panel-subtitle">Follow the numbered steps in each area, or jump straight to any page.</p>
+                </div>
               </div>
               {navState.loading ? (
                 <div className="s02-empty-caption" role="status">
-                  Checking permissions...
+                  Loading available pages...
                 </div>
-              ) : quickLaunchRoutes.length === 0 ? (
+              ) : filteredGuideGroups.length === 0 ? (
                 <div className="s02-empty-caption">
-                  No operational workspaces are permitted in this chapter.
+                  {searchQuery.trim()
+                    ? 'No workflow pages match your search.'
+                    : 'No operational workspaces are assigned to your role in this chapter.'}
                 </div>
               ) : (
-                <div className="s02-quick-grid">
-                  {quickLaunchRoutes.map((route) => (
-                    <button
-                      key={route.tab}
-                      type="button"
-                      className="s02-quick-tile"
-                      onClick={() => onSelectTab(route.tab)}
-                    >
-                      <span className="s02-quick-icon" aria-hidden="true">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-                          {renderQuickTileIcon(route.tab)}
-                        </svg>
-                      </span>
-                      <span className="s02-quick-text">
-                        <span className="s02-quick-title">{route.quickTitle ?? route.label}</span>
-                        <span className="s02-quick-sub">{route.subtitle}</span>
-                      </span>
-                    </button>
+                <div className="s02-workflow-guide-groups">
+                  {filteredGuideGroups.map((group) => (
+                    <div key={group.id} className="s02-guide-group">
+                      <div className="s02-guide-group-head">
+                        <span className={`s02-domain-badge tone-${group.tone}`} aria-hidden="true">
+                          <NavGroupIcon groupId={group.id} size={13} strokeWidth={1.9} />
+                        </span>
+                        <span className="s02-guide-group-title">{group.label}</span>
+                        <span className="s02-guide-group-desc">{group.description}</span>
+                      </div>
+                      <div className="s02-quick-grid">
+                        {group.items.map((route) => (
+                          <button
+                            key={route.tab}
+                            type="button"
+                            className="s02-quick-tile"
+                            onClick={() => onSelectTab(route.tab)}
+                          >
+                            <span className="s02-quick-icon" aria-hidden="true">
+                              <WorkspaceIcon tab={route.tab} size={15} strokeWidth={1.85} />
+                            </span>
+                            <span className="s02-quick-text">
+                              <span className="s02-quick-title-row">
+                                <span className="s02-quick-title">
+                                  {typeof route.step === 'number' ? `${route.step}. ` : ''}
+                                  {route.quickTitle ?? route.label}
+                                </span>
+                                <ArrowRight size={13} strokeWidth={2} className="s02-quick-arrow" aria-hidden="true" />
+                              </span>
+                              <span className="s02-quick-sub">{route.subtitle}</span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   ))}
-                </div>
-              )}
-            </section>
-
-            <section className="s02-rail-card surface-card">
-              <div className="s02-rail-header">
-                <h2 className="s02-panel-title">Chapter Status</h2>
-                <button
-                  type="button"
-                  className="s02-expand-all-btn"
-                  onClick={() => {
-                    onRetryHealth();
-                    onRefreshAccess();
-                  }}
-                >
-                  Check now
-                </button>
-              </div>
-              <dl className="s02-readiness-list">
-                <div className="s02-readiness-row">
-                  <dt className="s02-readiness-key">Active Chapter</dt>
-                  <dd className="s02-readiness-val">{chapterDisplay}</dd>
-                </div>
-
-                <div className="s02-readiness-row">
-                  <dt className="s02-readiness-key">Assigned Roles</dt>
-                  <dd className="s02-readiness-val">
-                    {assignedDuties.length} active role{assignedDuties.length === 1 ? '' : 's'}
-                  </dd>
-                </div>
-
-                <div className="s02-readiness-row">
-                  <dt className="s02-readiness-key">Workflow Readiness</dt>
-                  <dd className="s02-readiness-val">
-                    {!hasSyncedAccess ? (
-                      <span>Verifying permissions...</span>
-                    ) : (
-                      <>
-                        <span
-                          className={`s02-status-dot ${setupBlockedActions.length === 0 ? 'is-green' : 'is-amber'}`}
-                        />
-                        {setupBlockedActions.length === 0
-                          ? 'All actions ready'
-                          : `${setupBlockedActions.length} setup needed`}
-                      </>
-                    )}
-                  </dd>
-                </div>
-
-                <div className="s02-readiness-row">
-                  <dt className="s02-readiness-key">Session Verification</dt>
-                  <dd className="s02-readiness-val">
-                    <span className="s02-status-dot is-green" />
-                    {session.authentication_method === 'authenticator'
-                      ? 'Authenticator verified'
-                      : session.authentication_method === 'recovery_code'
-                        ? 'Backup code verified'
-                        : 'Signed in'}
-                  </dd>
-                </div>
-              </dl>
-
-              {(memberships.length > 1 || membershipCursor) && (
-                <div className="form-group" style={{ marginTop: '0.65rem' }}>
-                  <label htmlFor="s02-chapter-select" className="form-label">
-                    Switch Active Chapter
-                  </label>
-                  <div className="p03-input-action-row">
-                    <select
-                      id="s02-chapter-select"
-                      className="form-control"
-                      value={selectedChapterId ?? ''}
-                      title={chapterDisplay}
-                      onChange={(e) => onSelectChapter(e.target.value)}
-                    >
-                      {memberships.map((m) => (
-                        <option key={m.chapter.id} value={m.chapter.id}>
-                          {m.chapter.reference} · {m.chapter.display_name}
-                        </option>
-                      ))}
-                    </select>
-                    {membershipCursor && (
-                      <button type="button" className="p02-compact-btn" onClick={onLoadMoreMemberships}>
-                        Load More
-                      </button>
-                    )}
-                  </div>
                 </div>
               )}
             </section>
@@ -1224,17 +907,7 @@ interface PriorityItem {
             aria-expanded={showSecurityDrawer}
             onClick={() => setShowSecurityDrawer((prev) => !prev)}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <line x1="4" y1="21" x2="4" y2="14" />
-              <line x1="4" y1="10" x2="4" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12" y2="3" />
-              <line x1="20" y1="21" x2="20" y2="16" />
-              <line x1="20" y1="12" x2="20" y2="3" />
-              <line x1="1" y1="14" x2="7" y2="14" />
-              <line x1="9" y1="8" x2="15" y2="8" />
-              <line x1="17" y1="16" x2="23" y2="16" />
-            </svg>
+            <ShieldCheck size={14} strokeWidth={1.9} aria-hidden="true" />
             <span>
               {showSecurityDrawer
                 ? 'Hide Account Security & Chapter Permissions'
@@ -1270,8 +943,6 @@ interface PriorityItem {
               onRefreshAccess={onRefreshAccess}
             />
             <AuthGate
-              connection={connection}
-              onRetryHealth={onRetryHealth}
               session={session}
               onSessionUpdated={onSessionUpdated}
               soundEnabled={soundEnabled}

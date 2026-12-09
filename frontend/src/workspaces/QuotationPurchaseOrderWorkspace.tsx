@@ -50,12 +50,12 @@ import type {
 } from '../api/stage2Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import type { SearchablePickerOption } from '../components/Stage2RecordPicker.tsx';
 import { Stage2AuditPanels } from '../components/Stage2AuditPanels.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 
 interface QuotationPurchaseOrderWorkspaceProps {
@@ -500,8 +500,8 @@ export function QuotationPurchaseOrderWorkspace({
     () =>
       filteredPos.map((p) => ({
         id: p.id,
-        primaryLabel: `${p.po_reference ?? 'Draft PO'} · ${p.supplier.supplier_name}`,
-        secondaryLabel: `PHP ${p.total_amount_php} · RepF ${p.repf_reference}`,
+        primaryLabel: `${p.po_reference ?? 'Draft Purchase Order'} · ${p.supplier.supplier_name}`,
+        secondaryLabel: `PHP ${p.total_amount_php} · Request ${p.repf_reference}`,
         badge: p.linked_demand_canceled ? 'Demand Changed' : p.status.replaceAll('_', ' '),
         badgeTone: p.linked_demand_canceled
           ? 'danger'
@@ -532,7 +532,7 @@ export function QuotationPurchaseOrderWorkspace({
   function handleSeedPoFromSelection() {
     const selectedQ = quotations.find((q) => q.is_selected) ?? quotations.find((q) => q.id === selectionQuoteId);
     if (!activeRepf || !selectedQ) {
-      setError(new Error('Record a supplier selection on the RepF before creating a PO.'));
+      setError(new Error('Record a supplier selection on the purchase request before creating a purchase order.'));
       return;
     }
     setEditingPoId(null);
@@ -553,7 +553,7 @@ export function QuotationPurchaseOrderWorkspace({
       })),
     );
     setSubTab('purchase_orders');
-    setStatusMessage(`Prepared PO draft lines from ${selectedQ.supplier.supplier_name}.`);
+    setStatusMessage(`Prepared purchase order draft lines from ${selectedQ.supplier.supplier_name}.`);
   }
 
   async function handleSaveQuotation(e: React.FormEvent) {
@@ -562,7 +562,7 @@ export function QuotationPurchaseOrderWorkspace({
     const targetRepfLine =
       activeRepf.lines.find((l) => l.id === quoteRepfLineId) ?? activeRepf.lines[0];
     if (!targetRepfLine) {
-      setError(new Error('Selected RepF has no lines to quote against.'));
+      setError(new Error('Selected purchase request has no lines to quote against.'));
       return;
     }
     setBusy(true);
@@ -692,7 +692,7 @@ export function QuotationPurchaseOrderWorkspace({
     if (!editingPoId && !effectiveSelectionId) {
       setError(
         new Error(
-          'Record Supplier Selection on Tab 1 first (or enter the committed Supplier Selection UUID) before creating a Purchase Order.',
+          'Record a Supplier Selection under Quotes & Selection first before creating a Purchase Order.',
         ),
       );
       return;
@@ -782,75 +782,67 @@ export function QuotationPurchaseOrderWorkspace({
   }
 
   return (
-    <div className="workspace-stack">
-      <NavFlowHeader
-        headingId="po-heading"
-        title="Quotations, Supplier Selection & Purchase Orders"
-        subtitle="Compare supplier quotes against policy tiers, record selections, and manage PO approvals, acknowledgments, and amendments."
-        onBack={onBackToDashboard}
-      />
+    <main className="p03-workspace-shell">
+      <div className="p03-workspace-inner">
+        <WorkspaceHeaderCard
+          headingId="po-heading"
+          title="Supplier Quotes & Purchase Orders"
+          searchId="po-top-search"
+          searchValue={poSearch}
+          onSearchChange={setPoSearch}
+          searchPlaceholder="Filter purchase orders by reference, supplier, or item..."
+          onRefresh={() => void loadBase()}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'quotations', label: `Quotes & Selection (${quotations.length})` },
+            { id: 'purchase_orders', label: `Purchase Orders (${filteredPos.length})` },
+          ]}
+          activeTab={subTab}
+          onSelectTab={setSubTab}
+          tabsAriaLabel="Purchasing workspace sections"
+          onBack={onBackToDashboard}
+        />
 
-      <OperationBanner
-        error={error}
-        statusMessage={statusMessage}
-        pendingActionKey={pendingActionKey}
-      />
+        <OperationBanner
+          error={error}
+          statusMessage={statusMessage}
+          pendingActionKey={pendingActionKey}
+        />
 
-      <div className="s2-tab-strip" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'quotations'}
-          className={`s2-tab-btn${subTab === 'quotations' ? ' is-active' : ''}`}
-          onClick={() => setSubTab('quotations')}
-        >
-          1. Quotations &amp; Supplier Selection
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'purchase_orders'}
-          className={`s2-tab-btn${subTab === 'purchase_orders' ? ' is-active' : ''}`}
-          onClick={() => setSubTab('purchase_orders')}
-        >
-          2. Purchase Orders ({filteredPos.length})
-        </button>
-      </div>
-
-      {subTab === 'quotations' && (
-        <>
-          <section className="surface-card s2-section-card">
-            <div className="s2-panel-header">
-              <div>
-                <h2 className="s2-panel-title">Approved RepF Quotations</h2>
-                <p className="s2-panel-sub">
-                  Pick an approved or partially ordered RepF to manage comparable quotes and record a policy-compliant supplier selection.
-                </p>
+        {subTab === 'quotations' && (
+          <>
+            <section className="p03-card surface-card form-stack">
+              <div className="p03-card-header-row">
+                <div>
+                  <h2 className="p03-section-title">Approved Purchase Request Quotes</h2>
+                  <p className="form-card-subtitle">
+                    Select an approved purchase request to compare supplier quotes and record your winning supplier.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-batcave-primary p02-compact-btn"
+                  disabled={!activeRepf || quotations.length === 0}
+                  onClick={handleSeedPoFromSelection}
+                >
+                  Create Purchase Order →
+                </button>
               </div>
-              <button
-                type="button"
-                className="btn-batcave-primary p02-compact-btn"
-                disabled={!activeRepf || quotations.length === 0}
-                onClick={handleSeedPoFromSelection}
-              >
-                Create PO from Selection →
-              </button>
-            </div>
 
-            <SearchableRecordPicker
-              id="po-repf-picker"
-              label="Originating Approved RepF"
-              valueId={selectedRepfId}
-              options={repfOptions}
-              onSelect={(opt) => handleSelectRepfChange(opt?.id ?? '')}
-              placeholder="Select approved RepF..."
-            />
+              <SearchableRecordPicker
+                id="po-repf-picker"
+                label="Approved Purchase Request"
+                valueId={selectedRepfId}
+                options={repfOptions}
+                onSelect={(opt) => handleSelectRepfChange(opt?.id ?? '')}
+                placeholder="Select an approved purchase request..."
+              />
 
-            {quotations.length === 0 ? (
-              <p className="s2-empty-hint">
-                No supplier quotations recorded yet for this RepF. Add comparable quotes below.
-              </p>
-            ) : (
+              {quotations.length === 0 ? (
+                <p className="p03-muted-copy">
+                  No supplier quotes recorded yet for this purchase request. Add quotes using the form below.
+                </p>
+              ) : (
               <div className="s2-table-wrap">
                 <table className="s2-table">
                   <thead>
@@ -1026,9 +1018,9 @@ export function QuotationPurchaseOrderWorkspace({
           </section>
 
           {/* Quotation Add/Edit Form */}
-          <section className="surface-card s2-section-card">
-            <h3 className="s2-panel-title">
-              {editingQuoteId ? 'Edit Quotation' : 'Add Supplier Quotation'}
+          <section className="p03-card surface-card form-stack">
+            <h3 className="p03-section-title">
+              {editingQuoteId ? 'Edit Supplier Quote' : 'Add Supplier Quote'}
             </h3>
             <form onSubmit={(e) => void handleSaveQuotation(e)} className="s2-form-stack">
               <div className="s2-grid-3">
@@ -1137,11 +1129,11 @@ export function QuotationPurchaseOrderWorkspace({
               <div className="s2-grid-3">
                 <SearchableRecordPicker
                   id="po-quote-repfline-picker"
-                  label="Quoted RepF Line"
+                  label="Quoted Request Line"
                   valueId={quoteRepfLineId || (activeRepf?.lines[0]?.id ?? '')}
                   options={repfLineOptions}
                   onSelect={(opt) => setQuoteRepfLineId(opt?.id ?? '')}
-                  placeholder="Choose RepF line..."
+                  placeholder="Choose purchase request line..."
                 />
                 <div className="form-group">
                   <label className="form-label">Quoted Quantity</label>
@@ -1188,11 +1180,11 @@ export function QuotationPurchaseOrderWorkspace({
                 )}
                 <button
                   type="submit"
-                  className="btn-batcave-primary"
+                  className="btn-batcave-primary p02-compact-btn"
                   disabled={!canQuote || busy || !activeRepf}
                   title={actionBlockReason(chapterAccess, 'quotation.manage') ?? undefined}
                 >
-                  {editingQuoteId ? 'Update Quotation' : 'Save Quotation'}
+                  {editingQuoteId ? 'Update Quote' : 'Save Quote'}
                 </button>
               </div>
             </form>
@@ -1202,12 +1194,12 @@ export function QuotationPurchaseOrderWorkspace({
 
       {subTab === 'purchase_orders' && (
         <>
-          <section className="surface-card s2-section-card">
-            <div className="s2-panel-header">
+          <section className="p03-card surface-card form-stack">
+            <div className="p03-card-header-row">
               <div>
-                <h2 className="s2-panel-title">Purchase Orders &amp; Commitments</h2>
-                <p className="s2-panel-sub">
-                  Search POs by reference or supplier, verify independent approval, record supplier acknowledgment, or propose amendments.
+                <h2 className="p03-section-title">Purchase Orders &amp; Commitments</h2>
+                <p className="form-card-subtitle">
+                  Review purchase orders, approve or return drafts, record supplier confirmations, and propose amendments.
                 </p>
               </div>
               {selectedPo &&
@@ -1219,19 +1211,19 @@ export function QuotationPurchaseOrderWorkspace({
                     className="btn-batcave-primary p02-compact-btn"
                     onClick={() => onNavigateTab('receiving_discrepancies')}
                   >
-                    Receive Delivery in Stage 2 RM →
+                    Receive Delivery →
                   </button>
                 )}
             </div>
 
-            <div className="s2-grid-3">
+            <div className="p03-two-col">
               <SearchableRecordPicker
                 id="po-record-picker"
                 label="Select Purchase Order"
                 valueId={selectedPoId}
                 options={poOptions}
                 onSelect={(opt) => handleSelectPoChange(opt?.id ?? '')}
-                placeholder="Search PO reference or supplier..."
+                placeholder="Search purchase order or supplier..."
               />
               <div className="form-group">
                 <label className="form-label">Status Filter</label>
@@ -1251,28 +1243,19 @@ export function QuotationPurchaseOrderWorkspace({
                   <option value="canceled">Canceled</option>
                 </select>
               </div>
-              <div className="form-group">
-                <label className="form-label">Search PO / Supplier / Catalogue</label>
-                <input
-                  className="form-control"
-                  value={poSearch}
-                  onChange={(e) => setPoSearch(e.target.value)}
-                  placeholder="PO-2026-..., supplier, or SKU..."
-                />
-              </div>
             </div>
 
             {selectedPo && (
               <div className="s2-detail-panel">
                 {selectedPo.linked_demand_canceled && (
                   <div className="s2-inline-alert is-danger" role="alert">
-                    <strong>Linked RF Demand Canceled:</strong> An originating RF linked to this PO was canceled. Amend quantity or cancel / close-short the open balance.
+                    <strong>Linked Request Canceled:</strong> An originating stock request linked to this order was canceled. Amend the quantity or close/cancel the open balance.
                   </div>
                 )}
 
                 <div className="s2-meta-grid">
                   <div>
-                    <span className="s2-muted-sm">PO Reference</span>
+                    <span className="s2-muted-sm">Order Reference</span>
                     <div>
                       <strong>{selectedPo.po_reference ?? 'Draft (Unissued)'}</strong>
                     </div>
@@ -1288,7 +1271,7 @@ export function QuotationPurchaseOrderWorkspace({
                     <div>{selectedPo.supplier.supplier_name}</div>
                   </div>
                   <div>
-                    <span className="s2-muted-sm">PO Total (PHP)</span>
+                    <span className="s2-muted-sm">Order Total (PHP)</span>
                     <div>PHP {selectedPo.total_amount_php}</div>
                   </div>
                   <div>
@@ -1296,11 +1279,11 @@ export function QuotationPurchaseOrderWorkspace({
                     <div>{selectedPo.expected_delivery_date}</div>
                   </div>
                   <div>
-                    <span className="s2-muted-sm">Acknowledgment (Non-Blocking)</span>
+                    <span className="s2-muted-sm">Supplier Confirmation</span>
                     <div>
                       {selectedPo.acknowledgment
                         ? `${selectedPo.acknowledgment.supplier_confirmation_reference ?? 'Recorded'} (${formatManilaTime(selectedPo.acknowledgment.acknowledged_at)})`
-                        : 'Pending / Optional'}
+                        : 'Pending (Optional)'}
                     </div>
                   </div>
                 </div>
@@ -1310,12 +1293,12 @@ export function QuotationPurchaseOrderWorkspace({
                   <table className="s2-table">
                     <thead>
                       <tr>
-                        <th>SKU</th>
+                        <th>Item</th>
                         <th>Ordered</th>
                         <th>Accepted</th>
-                        <th>Rejected/Disp.</th>
+                        <th>Rejected / Disputed</th>
                         <th>Closed Short</th>
-                        <th>Outstanding Open</th>
+                        <th>Remaining Open</th>
                         <th>Line Total</th>
                       </tr>
                     </thead>
@@ -1392,7 +1375,7 @@ export function QuotationPurchaseOrderWorkspace({
                           )
                         }
                       >
-                        Submit PO
+                        Submit Order
                       </button>
                     </>
                   )}
@@ -1417,7 +1400,7 @@ export function QuotationPurchaseOrderWorkspace({
                           )
                         }
                       >
-                        Approve &amp; Issue PO
+                        Approve &amp; Issue
                       </button>
                       <button
                         type="button"
@@ -1503,7 +1486,7 @@ export function QuotationPurchaseOrderWorkspace({
                           )
                         }
                       >
-                        Cancel PO
+                        Cancel Order
                       </button>
                     </>
                   )}
@@ -1630,22 +1613,22 @@ export function QuotationPurchaseOrderWorkspace({
           </section>
 
           {/* PO Draft / Amendment Form */}
-          <section className="surface-card s2-section-card">
-            <h3 className="s2-panel-title">
-              {editingPoId ? 'Edit Draft Purchase Order' : 'Create / Propose PO Changes'}
+          <section className="p03-card surface-card form-stack">
+            <h3 className="p03-section-title">
+              {editingPoId ? 'Edit Draft Purchase Order' : 'Create or Amend Purchase Order'}
             </h3>
             <form onSubmit={(e) => void handleSavePo(e)} className="s2-form-stack">
               {!editingPoId && (
                 <div className="form-group">
                   <label className="form-label" htmlFor="po-supplier-sel-id">
-                    Committed Supplier Selection UUID (from Tab 1 Record Selection)
+                    Selected Supplier Reference (auto-filled from Quotes &amp; Selection)
                   </label>
                   <input
                     id="po-supplier-sel-id"
                     className="form-control"
                     value={poSupplierSelectionId || (activeRepf ? (selectionIdByRepf[activeRepf.id] ?? '') : '')}
                     onChange={(e) => setPoSupplierSelectionId(e.target.value)}
-                    placeholder="Auto-filled when recording supplier selection on Tab 1..."
+                    placeholder="Auto-filled once a supplier selection is recorded..."
                   />
                 </div>
               )}
@@ -1746,11 +1729,11 @@ export function QuotationPurchaseOrderWorkspace({
               <div className="s2-action-bar">
                 <button
                   type="submit"
-                  className="btn-batcave-primary"
+                  className="btn-batcave-primary p02-compact-btn"
                   disabled={!canPreparePo || busy || poLines.length === 0}
                   title={actionBlockReason(chapterAccess, 'po.draft') ?? undefined}
                 >
-                  {editingPoId ? 'Replace Draft PO' : 'Create Draft PO'}
+                  {editingPoId ? 'Update Draft Order' : 'Create Draft Purchase Order'}
                 </button>
                 {selectedPo &&
                   (selectedPo.status === 'issued' ||
@@ -1857,17 +1840,17 @@ export function QuotationPurchaseOrderWorkspace({
                 }
               }}
               recoveryOperations={[
-                { value: 'createPurchaseOrder', label: 'Create PO Draft' },
-                { value: 'replacePurchaseOrder', label: 'Replace PO Draft' },
-                { value: 'submitPurchaseOrder', label: 'Submit PO' },
-                { value: 'approvePurchaseOrder', label: 'Approve & Issue PO' },
-                { value: 'returnPurchaseOrder', label: 'Return PO' },
-                { value: 'rejectPurchaseOrder', label: 'Reject PO' },
-                { value: 'recordPurchaseOrderAcknowledgment', label: 'Supplier Acknowledgment' },
-                { value: 'proposePurchaseOrderAmendment', label: 'Propose PO Amendment' },
-                { value: 'approvePurchaseOrderAmendment', label: 'Approve PO Amendment' },
-                { value: 'closeShortPurchaseOrder', label: 'Close Short PO' },
-                { value: 'cancelPurchaseOrder', label: 'Cancel PO' },
+                { value: 'createPurchaseOrder', label: 'Create Purchase Order Draft' },
+                { value: 'replacePurchaseOrder', label: 'Update Purchase Order Draft' },
+                { value: 'submitPurchaseOrder', label: 'Submit Purchase Order' },
+                { value: 'approvePurchaseOrder', label: 'Approve & Issue Order' },
+                { value: 'returnPurchaseOrder', label: 'Return Purchase Order' },
+                { value: 'rejectPurchaseOrder', label: 'Reject Purchase Order' },
+                { value: 'recordPurchaseOrderAcknowledgment', label: 'Supplier Confirmation' },
+                { value: 'proposePurchaseOrderAmendment', label: 'Propose Order Amendment' },
+                { value: 'approvePurchaseOrderAmendment', label: 'Approve Order Amendment' },
+                { value: 'closeShortPurchaseOrder', label: 'Close Order Short' },
+                { value: 'cancelPurchaseOrder', label: 'Cancel Purchase Order' },
               ]}
               onLookupByActionKey={(op, key) =>
                 findProcurementOperationByKey(chapterId, op as ProcurementOperationName, key)
@@ -1878,6 +1861,7 @@ export function QuotationPurchaseOrderWorkspace({
           )}
         </>
       )}
-    </div>
+      </div>
+    </main>
   );
 }

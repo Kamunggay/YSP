@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { actionBlockReason } from '../api/access.ts';
 import { apiGet, apiGetBlob, apiMutate, formatManilaTime, newActionKey } from '../api/client.ts';
+import { readAuthorizedPages } from '../api/pagination.ts';
 import {
   listAllStage2Pages,
   listDonations,
@@ -10,6 +11,7 @@ import {
   listReceivingReports,
   listRepfs,
 } from '../api/stage2Client.ts';
+import { filterEvidenceTargetOptions } from './paperEvidenceOptions.ts';
 import type { ChapterAccessSnapshot, EvidencePurpose } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
 import { OperationBanner } from '../components/OperationBanner.tsx';
@@ -100,9 +102,9 @@ export function PaperEvidenceWorkspace({
       for (const rf of candidates.rfs) {
         opts.push({
           id: rf.id,
-          primaryLabel: `${rf.reference ?? rf.id.slice(0, 8)} (Internal RF)`,
+          primaryLabel: `${rf.reference ?? rf.id.slice(0, 8)} (Stock Request)`,
           secondaryLabel: rf.status,
-          badge: 'RF',
+          badge: 'Request',
           meta: rf.id,
         });
       }
@@ -115,11 +117,25 @@ export function PaperEvidenceWorkspace({
           meta: lot.id,
         });
       }
+      const canIpc = !actionBlockReason(chapterAccess, 'ipc.read');
+      const canOpeningRm = !actionBlockReason(chapterAccess, 'opening_rm.read');
       const canRepf = !actionBlockReason(chapterAccess, 'repf.read');
       const canPo = !actionBlockReason(chapterAccess, 'po.read');
       const canDa = !actionBlockReason(chapterAccess, 'da.read');
       const canRcv = !actionBlockReason(chapterAccess, 'receiving.read');
-      const [repfs, pos, das, rms, discs, holds] = await Promise.all([
+      const [ipcs, openingRms, repfs, pos, das, rms, discs, holds] = await Promise.all([
+        canIpc
+          ? readAuthorizedPages<{ id: string; reference?: string | null; state?: string }>(
+              `/api/v1/chapters/${chapterId}/ipcs`,
+              guard,
+            ).catch(() => [])
+          : Promise.resolve([]),
+        canOpeningRm
+          ? readAuthorizedPages<{ id: string; reference?: string | null; state?: string }>(
+              `/api/v1/chapters/${chapterId}/opening-rms`,
+              guard,
+            ).catch(() => [])
+          : Promise.resolve([]),
         canRepf
           ? listAllStage2Pages((q) => listRepfs(chapterId, q), { shouldContinue: guard }).catch(() => [])
           : Promise.resolve([]),
@@ -140,30 +156,48 @@ export function PaperEvidenceWorkspace({
           : Promise.resolve([]),
       ]);
       if (!active) return;
+      for (const ipc of ipcs) {
+        opts.push({
+          id: ipc.id,
+          primaryLabel: `${ipc.reference ?? ipc.id.slice(0, 8)} (Opening Count IPC)`,
+          secondaryLabel: ipc.state ?? 'draft',
+          badge: 'Opening Count',
+          meta: ipc.id,
+        });
+      }
+      for (const rm of openingRms) {
+        opts.push({
+          id: rm.id,
+          primaryLabel: `${rm.reference ?? rm.id.slice(0, 8)} (Opening Receipt)`,
+          secondaryLabel: rm.state ?? 'draft',
+          badge: 'Opening RM',
+          meta: rm.id,
+        });
+      }
       for (const r of repfs) {
         opts.push({
           id: r.id,
-          primaryLabel: `${r.repf_reference ?? r.id.slice(0, 8)} (RepF Quotation Target)`,
+          primaryLabel: `${r.repf_reference ?? r.id.slice(0, 8)} (Purchase Request)`,
           secondaryLabel: r.status,
-          badge: 'RepF',
+          badge: 'Purchase Request',
           meta: r.id,
         });
       }
       for (const p of pos) {
         opts.push({
           id: p.id,
-          primaryLabel: `${p.po_reference ?? p.id.slice(0, 8)} (PO)`,
+          primaryLabel: `${p.po_reference ?? p.id.slice(0, 8)} (Purchase Order)`,
           secondaryLabel: p.supplier.supplier_name,
-          badge: 'PO',
+          badge: 'Purchase Order',
           meta: p.id,
         });
       }
       for (const d of das) {
         opts.push({
           id: d.da_id,
-          primaryLabel: `${d.reference ?? d.da_id.slice(0, 8)} (DA — ${d.donor_name})`,
+          primaryLabel: `${d.reference ?? d.da_id.slice(0, 8)} (Donation — ${d.donor_name})`,
           secondaryLabel: d.status,
-          badge: 'DA',
+          badge: 'Donation',
           meta: d.da_id,
         });
       }
@@ -172,7 +206,7 @@ export function PaperEvidenceWorkspace({
           id: rm.id,
           primaryLabel: `${rm.rm_reference ?? rm.id.slice(0, 8)} (Receiving Report)`,
           secondaryLabel: `${rm.source_kind.toUpperCase()} ${rm.source_reference}`,
-          badge: 'RM',
+          badge: 'Receiving',
           meta: rm.id,
         });
       }
@@ -201,23 +235,10 @@ export function PaperEvidenceWorkspace({
     };
   }, [candidates.lots, candidates.rfs, chapterAccess, chapterId, refreshSignal]);
 
-  const filteredRecordOptions = useMemo(() => {
-    const badgeByPurpose: Record<string, string[]> = {
-      opening_receipt: ['Lot'],
-      hold_clearance: ['Lot'],
-      actual_issue: ['RF'],
-      quotation_attachment: ['RepF'],
-      po_supplier_dr: ['PO', 'RM'],
-      da_acknowledgment: ['DA'],
-      da_receipt: ['RM', 'DA'],
-      donor_restriction_resolution: ['DA'],
-      receiving_discrepancy: ['Discrepancy'],
-      missing_source_hold: ['Hold'],
-    };
-    const preferred = badgeByPurpose[purpose] ?? [];
-    if (preferred.length === 0) return stage2RecordOptions;
-    return stage2RecordOptions.filter((o) => o.badge && preferred.includes(o.badge));
-  }, [purpose, stage2RecordOptions]);
+  const filteredRecordOptions = useMemo(
+    () => filterEvidenceTargetOptions(purpose, stage2RecordOptions),
+    [purpose, stage2RecordOptions],
+  );
 
   const [evidenceIdInput, setEvidenceIdInput] = useState(initialDraft.evidenceIdInput ?? '');
   const [expectedVersion, setExpectedVersion] = useState(initialDraft.expectedVersion ?? '1');
@@ -553,7 +574,7 @@ export function PaperEvidenceWorkspace({
                     value={purpose}
                     onChange={(e) => setPurpose(e.target.value as EvidencePurpose)}
                   >
-                    <option value="opening_receipt">Opening Inventory Receipt</option>
+                    <option value="opening_receipt">Opening Count (IPC) / Opening Receipt</option>
                     <option value="hold_clearance">Stock Hold Clearance</option>
                     <option value="actual_issue">Issue Handover Form</option>
                     <option value="quotation_attachment">Supplier Quotation Attachment</option>
@@ -580,7 +601,7 @@ export function PaperEvidenceWorkspace({
                   ) : (
                     <>
                       <label className="form-label" htmlFor="ev-rec">
-                        Linked Record Reference (Manual UUID)
+                        Linked Record Reference (Manual Entry)
                       </label>
                       <input
                         id="ev-rec"

@@ -8,7 +8,6 @@ use App\Http\Requests\PaperEvidenceUpload;
 use App\Models\ActualIssue;
 use App\Models\EvidenceRecord;
 use App\Models\InternalRf;
-use App\Models\OpeningRm;
 use App\Models\StockHold;
 use App\Services\Authority\ChapterAuthority;
 use App\Services\Evidence\PaperEvidenceTarget;
@@ -152,17 +151,16 @@ class EnforceStageOneAction
 
         if ($targetId !== null && $purpose !== null && PaperEvidenceTarget::supports($purpose)) {
             $editable = PaperEvidenceTarget::authorize($authority, $purpose, $targetId, $editing, $evidence);
+        } elseif ($targetId !== null && $purpose === 'opening_receipt') {
+            $editable = PaperEvidenceTarget::authorizeOpeningReceipt($authority, $targetId, $editing);
         } elseif ($targetId !== null) {
             $model = match ($purpose) {
-                'opening_receipt' => OpeningRm::class,
                 'hold_clearance' => StockHold::class,
                 'actual_issue' => ActualIssue::class,
                 default => null,
             };
             $query = $model === null ? null : $model::where('chapter_id', $chapterId)->whereKey($targetId);
             $allowed = match ($purpose) {
-                'opening_receipt' => $authority->allows($editing ? 'opening_rm.prepare' : 'opening_rm.read')
-                    && $query !== null,
                 'hold_clearance' => $authority->allows($editing ? 'hold.clear' : 'stock.read')
                     && $query !== null,
                 default => false,
@@ -179,7 +177,6 @@ class EnforceStageOneAction
                 $target = ($editing ? $query->lockForUpdate() : $query->sharedLock())->first();
                 if ($target) {
                     $editable = match ($purpose) {
-                        'opening_receipt' => in_array(strtolower((string) $target->status), ['draft', 'inspected', 'matched', 'evidence_matched'], true),
                         'hold_clearance' => $target->status === 'active',
                         'actual_issue' => in_array($target->status, ['prepared', 'acknowledged'], true),
                     };

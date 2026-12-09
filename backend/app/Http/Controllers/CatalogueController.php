@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\ContractException;
+use App\Http\Requests\OpeningDraftInput;
+use App\Http\Requests\Stage2ReportInput;
 use App\Models\CatalogueItem;
 use App\Models\CatalogueLocation;
 use App\Models\CatalogueOperation;
@@ -9,6 +12,8 @@ use App\Models\CatalogueUnit;
 use App\Models\CatalogueVariant;
 use App\Models\CatalogueVersionHistory;
 use App\Models\Chapter;
+use App\Services\Shared\SnapshotPage;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -150,17 +155,70 @@ class CatalogueController extends Controller
         return $operationId;
     }
 
+    private function cataloguePage(
+        Request $request,
+        string $chapterId,
+        string $scope,
+        Builder $query,
+        string $displayField,
+        callable $format,
+        array $extraSelectors = [],
+    ): JsonResponse {
+        $selectors = OpeningDraftInput::selectors($request, ['state', 'q', 'limit', 'cursor', ...$extraSelectors]);
+        $state = Stage2ReportInput::oneOf($selectors['state'] ?? 'active', ['active', 'retired', 'all']);
+        $limit = Stage2ReportInput::limit($selectors);
+        $search = isset($selectors['q']) ? strtolower(trim($selectors['q'], ' ')) : null;
+        if ($search !== null && ($search === '' || ! mb_check_encoding($search, 'UTF-8') || mb_strlen($search) > 80)) {
+            throw new ContractException(400, 'invalid_selector', 'Invalid search selector.');
+        }
+
+        $query->where('chapter_id', $chapterId);
+        if ($state !== 'all') {
+            $query->where('state', $state);
+        }
+
+        $filters = ['state' => $state, 'q' => $search];
+        foreach (['item_id' => CatalogueItem::class, 'unit_id' => CatalogueUnit::class] as $key => $model) {
+            if (isset($selectors[$key])) {
+                $id = OpeningDraftInput::requireUuid($selectors[$key], $key);
+                if (! $model::where('chapter_id', $chapterId)->whereKey($id)->exists()) {
+                    throw new ContractException(404, 'resource_not_found', 'Catalogue record not found.');
+                }
+                $query->where($key, $id);
+                $filters[$key] = $id;
+            }
+        }
+
+        if (isset($selectors['kind'])) {
+            $kind = Stage2ReportInput::oneOf($selectors['kind'], ['stockroom', 'quarantine', 'booth']);
+            $query->where('kind', $kind);
+            $filters['kind'] = $kind;
+        }
+
+        $records = $query->orderBy('created_at')->orderBy('id')->get();
+        if ($search !== null) {
+            $records = $records->filter(function ($record) use ($format, $displayField, $search): bool {
+                $row = $format($record);
+
+                return str_starts_with(strtolower($row['code']), $search)
+                    || str_starts_with(strtolower($row[$displayField]), $search);
+            });
+        }
+
+        $page = SnapshotPage::sections(
+            $request, $chapterId, 'catalogue.'.$scope, $filters, $limit, $selectors['cursor'] ?? null,
+            ['data' => $records->values()->all()],
+        );
+        $page['data'] = array_map($format, $page['data']);
+
+        return response()->json($page)->header('Cache-Control', 'no-store');
+    }
+
     // ================= UNITS =================
 
     public function listUnits(Request $request, string $chapter_id): JsonResponse
     {
-        $chapterId = $this->resolveChapterId($chapter_id);
-        $units = CatalogueUnit::where('chapter_id', $chapterId)->get();
-
-        return response()->json([
-            'data' => $units->map(fn ($u) => $this->formatUnit($u))->all(),
-            'page' => ['next_cursor' => null],
-        ]);
+        return $this->cataloguePage($request, $chapter_id, 'units', CatalogueUnit::query(), 'name', $this->formatUnit(...));
     }
 
     public function createUnit(Request $request, string $chapter_id): JsonResponse
@@ -335,13 +393,7 @@ class CatalogueController extends Controller
 
     public function listItems(Request $request, string $chapter_id): JsonResponse
     {
-        $chapterId = $this->resolveChapterId($chapter_id);
-        $items = CatalogueItem::where('chapter_id', $chapterId)->get();
-
-        return response()->json([
-            'data' => $items->map(fn ($i) => $this->formatItem($i))->all(),
-            'page' => ['next_cursor' => null],
-        ]);
+        return $this->cataloguePage($request, $chapter_id, 'items', CatalogueItem::query(), 'description', $this->formatItem(...));
     }
 
     public function createItem(Request $request, string $chapter_id): JsonResponse
@@ -506,13 +558,7 @@ class CatalogueController extends Controller
 
     public function listVariants(Request $request, string $chapter_id): JsonResponse
     {
-        $chapterId = $this->resolveChapterId($chapter_id);
-        $variants = CatalogueVariant::where('chapter_id', $chapterId)->get();
-
-        return response()->json([
-            'data' => $variants->map(fn ($v) => $this->formatVariant($v))->all(),
-            'page' => ['next_cursor' => null],
-        ]);
+        return $this->cataloguePage($request, $chapter_id, 'variants', CatalogueVariant::query(), 'label', $this->formatVariant(...), ['item_id', 'unit_id']);
     }
 
     public function createVariant(Request $request, string $chapter_id): JsonResponse
@@ -674,13 +720,7 @@ class CatalogueController extends Controller
 
     public function listLocations(Request $request, string $chapter_id): JsonResponse
     {
-        $chapterId = $this->resolveChapterId($chapter_id);
-        $locations = CatalogueLocation::where('chapter_id', $chapterId)->get();
-
-        return response()->json([
-            'data' => $locations->map(fn ($l) => $this->formatLocation($l))->all(),
-            'page' => ['next_cursor' => null],
-        ]);
+        return $this->cataloguePage($request, $chapter_id, 'locations', CatalogueLocation::query(), 'name', $this->formatLocation(...), ['kind']);
     }
 
     public function createLocation(Request $request, string $chapter_id): JsonResponse

@@ -32,6 +32,7 @@ import type {
   CustomerReleaseCanvasStrokeMetadata,
   CustomerReleaseEligibleFor,
   CustomerReleaseHistoryEntry,
+  CustomerReleaseLineSelectionInput,
   CustomerReleaseMovement,
   CustomerReleaseOperationName,
   CustomerReleaseOperationReceipt,
@@ -83,6 +84,7 @@ import type {
   SalesOrderStatus,
   SoAcceptanceDecision,
   SoReservationLotInterval,
+  SoStockReservation,
   Stage3ConflictPayload,
   Stage3PagedResult,
   SubmitSalesOrderRequest,
@@ -617,6 +619,89 @@ export function sliceReservationIntervalsForRelease(
     );
   }
   return sliced;
+}
+
+const PROTECTED_RESERVATION_STATUSES = new Set([
+  'reserved_paid_protected',
+  'backorder_replenished_protected',
+]);
+
+export function isProtectedSoReservation(reservation: SoStockReservation): boolean {
+  return PROTECTED_RESERVATION_STATUSES.has(reservation.status);
+}
+
+/**
+ * Computes remaining active quantity on a reservation from its active intervals
+ * (falling back to quantity - consumed - released when intervals are absent).
+ */
+export function remainingReservationQuantity(reservation: SoStockReservation): string {
+  const scale = reservation.quantity_scale;
+  if (reservation.intervals.length > 0) {
+    let total = 0n;
+    for (const iv of reservation.intervals) {
+      const qty = parseDecimalScaled(iv.quantity, scale);
+      if (qty !== null && qty > 0n) {
+        total += qty;
+      }
+    }
+    return formatScaledDecimal(total, scale);
+  }
+  const reserved = parseDecimalScaled(reservation.quantity, scale) ?? 0n;
+  const consumed = parseDecimalScaled(reservation.consumed_quantity, scale) ?? 0n;
+  const released = parseDecimalScaled(reservation.released_quantity, scale) ?? 0n;
+  const remaining = reserved - consumed - released;
+  return formatScaledDecimal(remaining > 0n ? remaining : 0n, scale);
+}
+
+/**
+ * Keeps per-reservation release quantities synchronized when protected
+ * reservations are added/consumed without wiping the officer's current edits.
+ */
+export function syncReservationSelectionQtys(
+  prev: Record<string, string>,
+  reservations: readonly SoStockReservation[],
+  reset: boolean,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const r of reservations) {
+    if (!isProtectedSoReservation(r)) {
+      continue;
+    }
+    const remaining = remainingReservationQuantity(r);
+    next[r.reservation_id] = reset ? remaining : (prev[r.reservation_id] ?? remaining);
+  }
+  return next;
+}
+
+/**
+ * Builds Customer DR line selections across one or more protected reservations,
+ * including multiple verified-payment reservations on the same SO line.
+ */
+export function buildCustomerReleaseLineSelections(
+  reservations: readonly SoStockReservation[],
+  qtyByReservation: Record<string, string>,
+): CustomerReleaseLineSelectionInput[] {
+  const lineInputs: CustomerReleaseLineSelectionInput[] = [];
+  for (const r of reservations) {
+    if (!isProtectedSoReservation(r)) {
+      continue;
+    }
+    const requestedQty = (qtyByReservation[r.reservation_id] ?? remainingReservationQuantity(r)).trim();
+    const scaled = parseDecimalScaled(requestedQty, r.quantity_scale);
+    if (scaled === null) {
+      throw new Error(`Invalid release quantity "${requestedQty}" for reservation ${r.reservation_id}.`);
+    }
+    if (scaled <= 0n) {
+      continue;
+    }
+    lineInputs.push({
+      so_line_id: r.so_line_id,
+      reservation_id: r.reservation_id,
+      release_quantity: requestedQty,
+      intervals: sliceReservationIntervalsForRelease(r.intervals, requestedQty, r.quantity_scale),
+    });
+  }
+  return lineInputs;
 }
 
 /**

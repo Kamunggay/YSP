@@ -181,6 +181,7 @@ class CandidateListsTest extends TestCase
 
         $receivingOfficer = $this->createOfficer($chapter, ['RECEIVING'], 'Riza Receiver', 'riza.recv@ysp.invalid');
         $inventoryOfficer = $this->createOfficer($chapter, ['INVENTORY', 'RECEIVING'], 'Ivan Inventory', 'ivan.inv@ysp.invalid');
+        $dispatchOfficer = $this->createOfficer($chapter, ['DISPATCH'], 'Dan Dispatch', 'dan.disp@ysp.invalid');
         $headOnly = $this->createOfficer($chapter, ['CHAPTER_HEAD'], 'Hannah Head', 'hannah.head@ysp.invalid');
         $foreignOfficer = $this->createOfficer($foreign, ['RECEIVING'], 'Frank Foreign', 'frank.for@ysp.invalid');
 
@@ -243,7 +244,8 @@ class CandidateListsTest extends TestCase
         [$corruptRecord, $corruptBlob] = $this->storeReadyPaperEvidence($chapter->id, $receivingOfficer->id, 'po_supplier_dr', $poRmId, 'Corrupt');
         Storage::disk('evidence')->delete($corruptBlob->payload_path);
 
-        // Ready Stage 1 opening_receipt evidence
+        // Ready Stage 1 opening_receipt evidence (both IPC-targeted and RM-targeted)
+        [$ipcEvidence] = $this->storeReadyPaperEvidence($chapter->id, $inventoryOfficer->id, 'opening_receipt', $openingCount->id, 'IPC Paper');
         [$openingEvidence] = $this->storeReadyPaperEvidence($chapter->id, $receivingOfficer->id, 'opening_receipt', $openingRm->id, 'Opening Paper');
 
         $base = "/api/v1/chapters/{$chapter->id}/candidates/evidence";
@@ -279,9 +281,22 @@ class CandidateListsTest extends TestCase
         $this->assertSame([$e1['evidence_id']], array_column($byDigest, 'evidence_id'));
 
         // Stage 1 target works cleanly for Glenn 2A / Stage 1 handover/opening pickers
+        $ipcList = $this->asBrowserOfficer($inventoryOfficer->id)->get($base."?purpose=opening_receipt&record_id={$openingCount->id}")
+            ->assertOk()->json('data');
+        $this->assertSame([$ipcEvidence->id], array_column($ipcList, 'evidence_id'));
+
+        $receivingIpcList = $this->asBrowserOfficer($receivingOfficer->id)->get($base."?purpose=opening_receipt&record_id={$openingCount->id}")
+            ->assertOk()->json('data');
+        $this->assertSame([$ipcEvidence->id], array_column($receivingIpcList, 'evidence_id'));
+
         $openingList = $this->asBrowserOfficer($receivingOfficer->id)->get($base."?purpose=opening_receipt&record_id={$openingRm->id}")
             ->assertOk()->json('data');
         $this->assertSame([$openingEvidence->id], array_column($openingList, 'evidence_id'));
+
+        // DISPATCH has evidence.read but lacks ipc.read / opening_rm.read so cannot discover opening_receipt candidates
+        $this->asBrowserOfficer($dispatchOfficer->id)->get($base."?purpose=opening_receipt&record_id={$openingCount->id}")
+            ->assertNotFound()
+            ->assertJsonPath('error.code', 'resource_not_found');
 
         // Uniform 404 for unknown target, foreign target, wrong source_kind, or lacking target read authority
         foreach ([

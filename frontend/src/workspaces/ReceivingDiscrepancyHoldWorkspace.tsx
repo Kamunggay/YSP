@@ -55,12 +55,12 @@ import type {
 } from '../api/stage2Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import type { SearchablePickerOption } from '../components/Stage2RecordPicker.tsx';
 import { Stage2AuditPanels } from '../components/Stage2AuditPanels.tsx';
 import { Stage2EvidenceUploader } from '../components/Stage2EvidenceUploader.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 
 interface ReceivingDiscrepancyHoldWorkspaceProps {
@@ -134,6 +134,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
   }, [chapterId, userId]);
 
   const [subTab, setSubTab] = useState<'reports' | 'discrepancies' | 'holds'>(initialSubTab);
+  const [searchQuery, setSearchQuery] = useState('');
 
   // Authorized sources & collections
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
@@ -467,12 +468,22 @@ export function ReceivingDiscrepancyHoldWorkspace({
     });
   }, [chapterId, lines, locationId, sourceId, sourceKind, supplierDrDate, supplierDrRef, userId]);
 
+  const filteredReports = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return reports;
+    return reports.filter((r) =>
+      `${r.rm_reference ?? ''} ${r.source_reference} ${r.supplier_dr_reference ?? ''} ${r.status}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [reports, searchQuery]);
+
   const rmOptions = useMemo<Array<SearchablePickerOption<ReceivingReport>>>(
     () =>
-      reports.map((r) => ({
+      filteredReports.map((r) => ({
         id: r.id,
-        primaryLabel: `${r.rm_reference ?? 'Draft RM'} · ${r.source_kind.toUpperCase()} ${r.source_reference}`,
-        secondaryLabel: `Accepted PHP ${r.accepted_total_value_php} · DR ${r.supplier_dr_reference ?? '—'}`,
+        primaryLabel: `${r.rm_reference ?? 'Draft Receipt'} · ${r.source_kind === 'po' ? 'Order' : 'Donation'} ${r.source_reference}`,
+        secondaryLabel: `Accepted PHP ${r.accepted_total_value_php} · Delivery Ref ${r.supplier_dr_reference ?? '—'}`,
         badge: r.status.replaceAll('_', ' '),
         badgeTone:
           r.status === 'posted'
@@ -482,7 +493,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
               : 'warning',
         meta: r,
       })),
-    [reports],
+    [filteredReports],
   );
 
   const postedPoRmOptions = useMemo(
@@ -495,7 +506,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
       purchaseOrders.map((p) => ({
         id: p.id,
         primaryLabel: `${p.po_reference ?? p.id.slice(0, 8)} — ${p.supplier.supplier_name}`,
-        secondaryLabel: `Mat v${p.material_version} · PHP ${p.total_amount_php}`,
+        secondaryLabel: `Update #${p.material_version} · PHP ${p.total_amount_php}`,
         badge: p.status.replaceAll('_', ' '),
         meta: p,
       })),
@@ -507,24 +518,34 @@ export function ReceivingDiscrepancyHoldWorkspace({
       donations.map((d) => ({
         id: d.da_id,
         primaryLabel: `${d.reference ?? d.da_id.slice(0, 8)} — ${d.donor_name}`,
-        secondaryLabel: `Mat v${d.material_version} · PHP ${d.pledged_total_value_php}`,
+        secondaryLabel: `Update #${d.material_version} · PHP ${d.pledged_total_value_php}`,
         badge: d.status.replaceAll('_', ' '),
         meta: d,
       })),
     [donations],
   );
 
+  const filteredDiscrepancies = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return discrepancies;
+    return discrepancies.filter((d) =>
+      `${d.rm_reference} ${d.source_reference} ${d.discrepancy_notes} ${d.status}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [discrepancies, searchQuery]);
+
   const openDiscrepancyOptions = useMemo<Array<SearchablePickerOption<ReceivingDiscrepancy>>>(
     () =>
-      discrepancies.map((d) => ({
+      filteredDiscrepancies.map((d) => ({
         id: d.id,
-        primaryLabel: `${d.rm_reference} (${d.source_reference}) — ${d.total_discrepant_quantity} discrepant`,
+        primaryLabel: `${d.rm_reference} (${d.source_reference}) — ${d.total_discrepant_quantity} flagged`,
         secondaryLabel: d.discrepancy_notes,
         badge: d.status.replaceAll('_', ' '),
         badgeTone: d.status === 'resolved' ? 'ready' : 'danger',
         meta: d,
       })),
-    [discrepancies],
+    [filteredDiscrepancies],
   );
 
   const linkedHoldOptions = useMemo<Array<SearchablePickerOption<ReceivingHold>>>(
@@ -540,9 +561,19 @@ export function ReceivingDiscrepancyHoldWorkspace({
     [holds],
   );
 
+  const filteredHolds = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return holds;
+    return holds.filter((h) =>
+      `${h.carrier_or_sender_name} ${h.delivery_document_reference ?? ''} ${h.hold_reason} ${h.status}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [holds, searchQuery]);
+
   const allHoldOptions = useMemo<Array<SearchablePickerOption<ReceivingHold>>>(
     () =>
-      holds.map((h) => ({
+      filteredHolds.map((h) => ({
         id: h.id,
         primaryLabel: `${h.carrier_or_sender_name} (${h.delivery_document_reference ?? 'No Doc'})`,
         secondaryLabel: h.hold_reason,
@@ -737,115 +768,106 @@ export function ReceivingDiscrepancyHoldWorkspace({
   }
 
   return (
-    <div className="workspace-stack">
-      <NavFlowHeader
-        headingId="rcv-heading"
-        title="Unified Receiving, Discrepancies & Missing-Source Holds"
-        subtitle="Inspect PO and Donation deliveries, bind signed Delivery Receipts, post partial lots, resolve damaged/rejected goods, and quarantine undocumented arrivals."
-        onBack={onBackToDashboard}
-      />
+    <main className="p03-workspace-shell">
+      <div className="p03-workspace-inner">
+        <WorkspaceHeaderCard
+          headingId="rcv-heading"
+          title="Goods Receiving & Discrepancies"
+          searchId="rcv-top-search"
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Filter receipts, discrepancies, or holds by reference, sender, or status..."
+          onRefresh={() => void loadAll()}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'reports', label: `Receiving Reports (${filteredReports.length})` },
+            { id: 'discrepancies', label: `Discrepancies (${filteredDiscrepancies.length})` },
+            { id: 'holds', label: `Missing-Source Holds (${filteredHolds.length})` },
+          ]}
+          activeTab={subTab}
+          onSelectTab={setSubTab}
+          tabsAriaLabel="Receiving workspace views"
+          onBack={onBackToDashboard}
+        />
 
-      <OperationBanner
-        error={error}
-        statusMessage={statusMessage}
-        pendingActionKey={pendingActionKey}
-      />
+        <OperationBanner
+          error={error}
+          statusMessage={statusMessage}
+          pendingActionKey={pendingActionKey}
+        />
 
-      <div className="s2-tab-strip" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'reports'}
-          className={`s2-tab-btn${subTab === 'reports' ? ' is-active' : ''}`}
-          onClick={() => setSubTab('reports')}
-        >
-          Receiving Reports ({reports.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'discrepancies'}
-          className={`s2-tab-btn${subTab === 'discrepancies' ? ' is-active' : ''}`}
-          onClick={() => setSubTab('discrepancies')}
-        >
-          Discrepancies ({discrepancies.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'holds'}
-          className={`s2-tab-btn${subTab === 'holds' ? ' is-active' : ''}`}
-          onClick={() => setSubTab('holds')}
-        >
-          Missing-Source Holds ({holds.length})
-        </button>
-      </div>
-
-      {subTab === 'reports' && (
-        <>
-          <section className="surface-card s2-section-card">
-            <h2 className="s2-panel-title">Receiving Report Workspace (PO &amp; DA)</h2>
-            <SearchableRecordPicker
-              id="rcv-rm-picker"
-              label="Select Receiving Report"
-              valueId={selectedRmId}
-              options={rmOptions}
-              onSelect={(opt) => handleSelectRmChange(opt?.id ?? '')}
-              placeholder="Search RM reference, PO/DA source, or DR..."
-            />
-
-            {selectedRm && (
-              <div className="s2-detail-panel">
-                <div className="s2-meta-grid">
-                  <div>
-                    <span className="s2-muted-sm">RM Reference</span>
-                    <div>
-                      <strong>{selectedRm.rm_reference ?? 'Draft RM'}</strong>
-                    </div>
-                  </div>
-                  <div>
-                    <span className="s2-muted-sm">Source</span>
-                    <div>
-                      {selectedRm.source_kind.toUpperCase()} {selectedRm.source_reference} (mat m
-                      {selectedRm.source_material_version})
-                    </div>
-                  </div>
-                  <div>
-                    <span className="s2-muted-sm">Status</span>
-                    <div>
-                      <span className="s2-badge">{selectedRm.status.replaceAll('_', ' ')}</span>
-                    </div>
-                  </div>
-                  <div>
-                    <span className="s2-muted-sm">Supplier DR</span>
-                    <div>
-                      {selectedRm.supplier_dr_reference ?? '—'} (
-                      {selectedRm.supplier_dr_date ?? '—'})
-                    </div>
-                  </div>
-                  <div>
-                    <span className="s2-muted-sm">Accepted Value (PHP)</span>
-                    <div>PHP {selectedRm.accepted_total_value_php}</div>
-                  </div>
-                  <div>
-                    <span className="s2-muted-sm">Stockroom Location</span>
-                    <div>{candidates.describeLocation(selectedRm.location_id)}</div>
-                  </div>
+        {subTab === 'reports' && (
+          <>
+            <section className="p03-card surface-card form-stack">
+              <div className="p03-card-header-row">
+                <div>
+                  <h2 className="p03-section-title">Delivery Receiving Reports</h2>
+                  <p className="form-card-subtitle">
+                    Inspect incoming purchase order and donation deliveries, attach signed receipts, and post accepted stock.
+                  </p>
                 </div>
+              </div>
+              <SearchableRecordPicker
+                id="rcv-rm-picker"
+                label="Select Receiving Report"
+                valueId={selectedRmId}
+                options={rmOptions}
+                onSelect={(opt) => handleSelectRmChange(opt?.id ?? '')}
+                placeholder="Search report reference, order/donation source, or delivery receipt..."
+              />
 
-                <div className="s2-table-wrap">
-                  <table className="s2-table">
-                    <thead>
-                      <tr>
-                        <th>SKU</th>
-                        <th>Delivered</th>
-                        <th>Accepted</th>
-                        <th>Damaged</th>
-                        <th>Rejected</th>
-                        <th>Balance</th>
-                        <th>Notes</th>
-                      </tr>
-                    </thead>
+              {selectedRm && (
+                <div className="s2-detail-panel">
+                  <div className="s2-meta-grid">
+                    <div>
+                      <span className="s2-muted-sm">Report Reference</span>
+                      <div>
+                        <strong>{selectedRm.rm_reference ?? 'Draft Receiving Report'}</strong>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Source</span>
+                      <div>
+                        {selectedRm.source_kind === 'po' ? 'Purchase Order' : 'Donation'}{' '}
+                        {selectedRm.source_reference} (Update #{selectedRm.source_material_version})
+                      </div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Status</span>
+                      <div>
+                        <span className="s2-badge">{selectedRm.status.replaceAll('_', ' ')}</span>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Supplier Delivery Receipt</span>
+                      <div>
+                        {selectedRm.supplier_dr_reference ?? '—'} (
+                        {selectedRm.supplier_dr_date ?? '—'})
+                      </div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Accepted Value (PHP)</span>
+                      <div>PHP {selectedRm.accepted_total_value_php}</div>
+                    </div>
+                    <div>
+                      <span className="s2-muted-sm">Stockroom Location</span>
+                      <div>{candidates.describeLocation(selectedRm.location_id)}</div>
+                    </div>
+                  </div>
+
+                  <div className="s2-table-wrap">
+                    <table className="s2-table">
+                      <thead>
+                        <tr>
+                          <th>Item</th>
+                          <th>Delivered</th>
+                          <th>Accepted</th>
+                          <th>Damaged</th>
+                          <th>Rejected</th>
+                          <th>Balance</th>
+                          <th>Notes</th>
+                        </tr>
+                      </thead>
                     <tbody>
                       {selectedRm.lines.map((l) => {
                         const d = Number.parseFloat(l.delivered_quantity) || 0;
@@ -936,7 +958,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                         )
                       }
                     >
-                      Cancel Pre-Post RM
+                      Cancel Draft Report
                     </button>
                   )}
                 </div>
@@ -1003,7 +1025,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
 
                 {selectedRm.status === 'inspected' && (
                   <div className="s2-breakdown-box">
-                    <h4>Step 2: Bind Signed DR / Receipt Paper</h4>
+                    <h4>Step 2: Attach Signed Delivery Receipt</h4>
                     <Stage2EvidenceUploader
                       chapterId={chapterId}
                       purpose={selectedRm.source_kind === 'po' ? 'po_supplier_dr' : 'da_receipt'}
@@ -1029,11 +1051,11 @@ export function ReceivingDiscrepancyHoldWorkspace({
                                 evidence: matchEvidence!,
                                 acknowledged_at: nowUtcInstant(),
                               }),
-                            'Matched paper evidence binding to inspected RM.',
+                            'Attached signed receipt scan to receiving report.',
                           )
                         }
                       >
-                        Match Signed Evidence
+                        Verify Signed Receipt
                       </button>
                     </div>
                   </div>
@@ -1041,13 +1063,13 @@ export function ReceivingDiscrepancyHoldWorkspace({
 
                 {selectedRm.status === 'evidence_matched' && (
                   <div className="s2-breakdown-box">
-                    <h4>Step 3: Atomic Receiving Inventory Post</h4>
+                    <h4>Step 3: Post Accepted Items to Stock</h4>
                     <p className="s2-muted-sm">
-                      Posts accepted stock into usable lots, moves damaged/rejected units to quarantined/rejected lots, updates source open quantities, and opens discrepancies automatically.
+                      Adds accepted items to stockroom inventory, isolates damaged or rejected items for follow-up, and updates remaining order quantities.
                     </p>
                     <button
                       type="button"
-                      className="btn-batcave-primary"
+                      className="btn-batcave-primary p02-compact-btn"
                       disabled={!canPostRm || busy || !selectedRm.evidence_acknowledgment}
                       title={actionBlockReason(chapterAccess, 'receiving.post') ?? undefined}
                       onClick={() =>
@@ -1061,7 +1083,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                               acknowledgment_id:
                                 selectedRm.evidence_acknowledgment!.acknowledgment_id,
                             }),
-                          'Posted Receiving Report atomically to Stock & Discrepancies.',
+                          'Posted receiving report to stock balances.',
                         )
                       }
                     >
@@ -1085,7 +1107,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                   ((lastPostingSummary.funded_so_protections?.length ?? 0) > 0 ||
                     (lastPostingSummary.allocations?.length ?? 0) > 0) && (
                     <div className="s2-inline-alert is-info">
-                      <strong>Funded SO Backorder Protection Applied:</strong>{' '}
+                      <strong>Reserved for Funded Customer Orders:</strong>{' '}
                       {(
                         lastPostingSummary.funded_so_protections ??
                         lastPostingSummary.allocations ??
@@ -1100,10 +1122,10 @@ export function ReceivingDiscrepancyHoldWorkspace({
                         const mode = p.to_demand_state ?? p.reservation?.status ?? p.protection_mode;
                         return (
                           <div key={`${p.so_line_id ?? 'line'}-${idx}`} className="s2-muted-sm">
-                            {p.so_reference ? `SO ${p.so_reference}` : `SO ${p.so_id?.slice(0, 8) ?? ''}`} ·
-                            Line {p.so_line_id?.slice(0, 8) ?? '—'} · Protected Qty {qty}
+                            {p.so_reference ? `Order ${p.so_reference}` : `Order ${p.so_id?.slice(0, 8) ?? ''}`} ·
+                            Line {p.so_line_id?.slice(0, 8) ?? '—'} · Reserved Qty {qty}
                             {p.excess_to_unrestricted_stockroom_quantity
-                              ? ` · Excess to Stockroom ${p.excess_to_unrestricted_stockroom_quantity}`
+                              ? ` · Remaining to Stockroom ${p.excess_to_unrestricted_stockroom_quantity}`
                               : ''}
                             {mode ? ` (${mode})` : ''}
                           </div>
@@ -1154,17 +1176,17 @@ export function ReceivingDiscrepancyHoldWorkspace({
 
                 {rmDiscrepancies.length > 0 && (
                   <div className="s2-inline-alert is-warning">
-                    This RM created {rmDiscrepancies.length} receiving discrepancy record(s). Switch to the <strong>Discrepancies</strong> tab to track supplier notice and resolution.
+                    This report created {rmDiscrepancies.length} receiving discrepancy record(s). Switch to the <strong>Discrepancies</strong> tab to track supplier notice and resolution.
                   </div>
                 )}
               </div>
             )}
           </section>
 
-          {/* Prepare / Replace RM Form */}
-          <section className="surface-card s2-section-card">
-            <h3 className="s2-panel-title">
-              {editingRmId ? 'Replace Draft Receiving Report' : 'Prepare New Receiving Report'}
+          {/* Prepare / Replace Receiving Report Form */}
+          <section className="p03-card surface-card form-stack">
+            <h3 className="p03-section-title">
+              {editingRmId ? 'Update Draft Receiving Report' : 'Prepare New Receiving Report'}
             </h3>
             {editingRmId &&
               selectedRm &&
@@ -1176,7 +1198,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                       checked={replaceInvalidateConfirmed}
                       onChange={(e) => setReplaceInvalidateConfirmed(e.target.checked)}
                     />
-                    Replacing an inspected or evidence-matched RM resets it to draft and invalidates its matched paper binding. Check to proceed.
+                    Updating an inspected or verified report resets it to draft and clears its signed receipt match. Check to confirm.
                   </label>
                 </div>
               )}
@@ -1184,7 +1206,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
             <form onSubmit={(e) => void handleSaveRm(e)} className="s2-form-stack">
               <div className="s2-grid-3">
                 <div className="form-group">
-                  <label className="form-label">Source Document Type</label>
+                  <label className="form-label">Delivery Source Type</label>
                   <select
                     className="form-control"
                     disabled={Boolean(editingRmId)}
@@ -1193,8 +1215,8 @@ export function ReceivingDiscrepancyHoldWorkspace({
                       handleSelectSource(e.target.value as ReceivingSourceKind, '')
                     }
                   >
-                    <option value="po">Purchase Order (PO)</option>
-                    <option value="da">Donation Acknowledgment (DA)</option>
+                    <option value="po">Purchase Order</option>
+                    <option value="da">In-Kind Donation</option>
                   </select>
                 </div>
 
@@ -1207,18 +1229,18 @@ export function ReceivingDiscrepancyHoldWorkspace({
                     onSelect={(opt) => handleSelectSource('po', opt?.id ?? '')}
                     disabled={Boolean(editingRmId)}
                     required
-                    placeholder="Select issued/partially received PO..."
+                    placeholder="Select issued or partially received order..."
                   />
                 ) : (
                   <SearchableRecordPicker
                     id="rcv-da-source-picker"
-                    label="Authorized Donation Acknowledgment"
+                    label="Authorized In-Kind Donation"
                     valueId={sourceId}
                     options={daSourceOptions}
                     onSelect={(opt) => handleSelectSource('da', opt?.id ?? '')}
                     disabled={Boolean(editingRmId)}
                     required
-                    placeholder="Select acknowledged DA..."
+                    placeholder="Select acknowledged donation..."
                   />
                 )}
 
@@ -1236,7 +1258,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
               <div className="s2-grid-3">
                 <div className="form-group">
                   <label className="form-label">
-                    Supplier DR / Waybill Ref {sourceKind === 'po' ? '(Required)' : '(N/A for DA)'}
+                    Delivery Receipt / Waybill Ref {sourceKind === 'po' ? '(Required)' : '(Not needed for donations)'}
                   </label>
                   <input
                     className="form-control"
@@ -1247,7 +1269,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">DR Date {sourceKind === 'da' ? '(N/A for DA)' : ''}</label>
+                  <label className="form-label">Delivery Date {sourceKind === 'da' ? '(Not needed for donations)' : ''}</label>
                   <input
                     type="date"
                     className="form-control"
@@ -1391,14 +1413,16 @@ export function ReceivingDiscrepancyHoldWorkspace({
                 );
               })}
 
-              <button
-                type="submit"
-                className="btn-batcave-primary"
-                disabled={!canPrepareRm || busy || !sourceId || !locationId || lines.length === 0}
-                title={actionBlockReason(chapterAccess, 'receiving.draft') ?? undefined}
-              >
-                {editingRmId ? 'Replace Draft RM' : 'Create Draft Receiving Report'}
-              </button>
+              <div className="s2-action-bar">
+                <button
+                  type="submit"
+                  className="btn-batcave-primary p02-compact-btn"
+                  disabled={!canPrepareRm || busy || !sourceId || !locationId || lines.length === 0}
+                  title={actionBlockReason(chapterAccess, 'receiving.draft') ?? undefined}
+                >
+                  {editingRmId ? 'Update Draft Report' : 'Create Draft Receiving Report'}
+                </button>
+              </div>
             </form>
           </section>
 
@@ -1450,17 +1474,17 @@ export function ReceivingDiscrepancyHoldWorkspace({
                 }
               }}
               recoveryOperations={[
-                { value: 'createReceivingReport', label: 'Create RM Draft' },
-                { value: 'replaceReceivingReport', label: 'Replace RM Draft' },
-                { value: 'inspectReceivingReport', label: 'Inspect RM' },
-                { value: 'matchReceivingReportEvidence', label: 'Match RM Evidence' },
-                { value: 'postReceivingReport', label: 'Post RM to Stock' },
-                { value: 'cancelReceivingReport', label: 'Cancel Pre-Post RM' },
+                { value: 'createReceivingReport', label: 'Create Receiving Report Draft' },
+                { value: 'replaceReceivingReport', label: 'Update Receiving Report Draft' },
+                { value: 'inspectReceivingReport', label: 'Inspect Delivery' },
+                { value: 'matchReceivingReportEvidence', label: 'Verify Signed Receipt' },
+                { value: 'postReceivingReport', label: 'Post Receiving Report to Stock' },
+                { value: 'cancelReceivingReport', label: 'Cancel Draft Report' },
                 { value: 'notifySupplierOfReceivingDiscrepancy', label: 'Notify Supplier (Discrepancy)' },
                 { value: 'resolveReceivingDiscrepancy', label: 'Resolve Discrepancy' },
                 { value: 'createReceivingHold', label: 'Create Missing-Source Hold' },
                 { value: 'linkReceivingHoldSource', label: 'Link Missing-Source Hold' },
-                { value: 'rejectReturnReceivingHold', label: 'Reject & Return Hold' },
+                { value: 'rejectReturnReceivingHold', label: 'Reject & Return Delivery' },
               ]}
               onLookupByActionKey={(op, key) =>
                 findReceivingOperationByKey(chapterId, op as ReceivingOperationName, key)
@@ -1473,12 +1497,12 @@ export function ReceivingDiscrepancyHoldWorkspace({
       )}
 
       {subTab === 'discrepancies' && (
-        <section className="surface-card s2-section-card">
-          <h2 className="s2-panel-title">Receiving Discrepancies &amp; Quarantined/Rejected Lots</h2>
+        <section className="p03-card surface-card form-stack">
+          <h2 className="p03-section-title">Receiving Discrepancies &amp; Quarantined Stock</h2>
           <div className="callout-banner" role="note">
             <span className="callout-dot dot-warning" aria-hidden="true" />
             <div>
-              <strong>Custody Safeguard:</strong> Closing a Purchase Order or Donation short never auto-clears quarantined or rejected lots. Each discrepancy must be explicitly reviewed and resolved.
+              <strong>Custody Safeguard:</strong> Closing a Purchase Order or Donation short never automatically clears quarantined or rejected items. Each discrepancy must be explicitly reviewed and resolved.
             </div>
           </div>
 
@@ -1494,7 +1518,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
             <div className="s2-detail-panel">
               <div className="s2-meta-grid">
                 <div>
-                  <span className="s2-muted-sm">Source / RM</span>
+                  <span className="s2-muted-sm">Receiving Report</span>
                   <div>
                     <strong>{selectedDisc.rm_reference}</strong> ({selectedDisc.source_reference})
                   </div>
@@ -1513,7 +1537,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                   </div>
                 </div>
                 <div>
-                  <span className="s2-muted-sm">Quarantined / Rejected Lots</span>
+                  <span className="s2-muted-sm">Quarantined / Rejected Batches</span>
                   <div className="s2-mono-pill">
                     {selectedDisc.quarantined_lot_id?.slice(0, 8) ?? '—'} /{' '}
                     {selectedDisc.rejected_lot_id?.slice(0, 8) ?? '—'}
@@ -1524,10 +1548,10 @@ export function ReceivingDiscrepancyHoldWorkspace({
               {selectedDisc.status !== 'resolved' && (
                 <>
                   <div className="s2-breakdown-box">
-                    <h4>Notify Supplier (PO Only)</h4>
+                    <h4>Notify Supplier (Purchase Orders Only)</h4>
                     {selectedDisc.source_kind === 'da' ? (
                       <p className="s2-muted-sm">
-                        Disabled for Donations — supplier notification applies only to PO receipts.
+                        Disabled for donations — supplier notices apply only to purchase order deliveries.
                       </p>
                     ) : (
                       <div className="s2-grid-3">
@@ -1663,7 +1687,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                       {resolutionKind === 'supplier_replacement_received' && (
                         <SearchableRecordPicker
                           id="rcv-disc-repl-picker"
-                          label="Replacement Receiving Report (Posted PO-RM)"
+                          label="Replacement Receiving Report (Posted Order Receipt)"
                           valueId={replacementRmId}
                           options={postedPoRmOptions}
                           onSelect={(opt) => setReplacementRmId(opt?.id ?? '')}
@@ -1690,41 +1714,43 @@ export function ReceivingDiscrepancyHoldWorkspace({
                       onSelectBinding={setDiscEvidence}
                     />
 
-                    <button
-                      type="button"
-                      className="btn-batcave-primary"
-                      disabled={
-                        !canResolveDisc ||
-                        busy ||
-                        !resolutionReason.trim() ||
-                        !discEvidence ||
-                        (resolutionKind === 'supplier_replacement_received' && !replacementRmId)
-                      }
-                      title={actionBlockReason(chapterAccess, 'discrepancy.resolve') ?? undefined}
-                      onClick={() =>
-                        void runReceivingAction(
-                          'resolveReceivingDiscrepancy',
-                          () =>
-                            resolveReceivingDiscrepancy(chapterId, selectedDisc.id, {
-                              action: 'resolve',
-                              expected_version: selectedDisc.version,
-                              expected_material_version: selectedDisc.material_version,
-                              resolution_kind: resolutionKind,
-                              reason: resolutionReason.trim(),
-                              replacement_rm_id:
-                                resolutionKind === 'supplier_replacement_received'
-                                  ? replacementRmId
-                                  : null,
-                              quarantined_lot_disposition: lotDisposition,
-                              evidence: discEvidence!,
-                              signed_at: nowUtcInstant(),
-                            }),
-                          'Resolved receiving discrepancy and updated quarantined lot disposition.',
-                        )
-                      }
-                    >
-                      Resolve Discrepancy
-                    </button>
+                    <div className="s2-action-bar">
+                      <button
+                        type="button"
+                        className="btn-batcave-primary p02-compact-btn"
+                        disabled={
+                          !canResolveDisc ||
+                          busy ||
+                          !resolutionReason.trim() ||
+                          !discEvidence ||
+                          (resolutionKind === 'supplier_replacement_received' && !replacementRmId)
+                        }
+                        title={actionBlockReason(chapterAccess, 'discrepancy.resolve') ?? undefined}
+                        onClick={() =>
+                          void runReceivingAction(
+                            'resolveReceivingDiscrepancy',
+                            () =>
+                              resolveReceivingDiscrepancy(chapterId, selectedDisc.id, {
+                                action: 'resolve',
+                                expected_version: selectedDisc.version,
+                                expected_material_version: selectedDisc.material_version,
+                                resolution_kind: resolutionKind,
+                                reason: resolutionReason.trim(),
+                                replacement_rm_id:
+                                  resolutionKind === 'supplier_replacement_received'
+                                    ? replacementRmId
+                                    : null,
+                                quarantined_lot_disposition: lotDisposition,
+                                evidence: discEvidence!,
+                                signed_at: nowUtcInstant(),
+                              }),
+                            'Resolved receiving discrepancy and updated quarantined stock status.',
+                          )
+                        }
+                      >
+                        Resolve Discrepancy
+                      </button>
+                    </div>
                   </div>
                 </>
               )}
@@ -1735,12 +1761,12 @@ export function ReceivingDiscrepancyHoldWorkspace({
 
       {subTab === 'holds' && (
         <>
-          <section className="surface-card s2-section-card">
-            <h2 className="s2-panel-title">Missing-Source Receiving Holds</h2>
+          <section className="p03-card surface-card form-stack">
+            <h2 className="p03-section-title">Missing-Source Receiving Holds</h2>
             <div className="callout-banner" role="note">
               <span className="callout-dot dot-warning" aria-hidden="true" />
               <div>
-                <strong>Quarantine Rule:</strong> Missing-source holds never post usable stockroom inventory (<code>usable_stock_posted = false</code>) and cannot create Inventory Posting Confirmations (IPC creation prohibited). Link to an authorized PO/DA or reject and return.
+                <strong>Quarantine Safeguard:</strong> Deliveries without a matching order or donation are held outside usable inventory until linked to an authorized Purchase Order or Donation, or rejected and returned.
               </div>
             </div>
 
@@ -1768,8 +1794,8 @@ export function ReceivingDiscrepancyHoldWorkspace({
                     </div>
                   </div>
                   <div>
-                    <span className="s2-muted-sm">Usable Stock / IPC</span>
-                    <div>Not Posted · IPC Prohibited</div>
+                    <span className="s2-muted-sm">Inventory Status</span>
+                    <div>Held Outside Usable Stock</div>
                   </div>
                   <div>
                     <span className="s2-muted-sm">Holding Location</span>
@@ -1815,7 +1841,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                       {linkSourceKind === 'po' && (
                         <div className="s2-grid-2">
                           <div className="form-group">
-                            <label className="form-label">Supplier DR Reference</label>
+                            <label className="form-label">Supplier Delivery Receipt Ref</label>
                             <input
                               className="form-control"
                               value={linkDrRef}
@@ -1823,7 +1849,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                             />
                           </div>
                           <div className="form-group">
-                            <label className="form-label">Supplier DR Date</label>
+                            <label className="form-label">Delivery Receipt Date</label>
                             <input
                               type="date"
                               className="form-control"
@@ -1860,7 +1886,7 @@ export function ReceivingDiscrepancyHoldWorkspace({
                                 supplier_dr_date: linkSourceKind === 'po' ? linkDrDate || null : null,
                                 link_notes: linkNotes.trim(),
                               }),
-                            'Linked missing-source hold to authorized PO/DA.',
+                            'Linked hold to authorized order or donation.',
                           )
                         }
                       >
@@ -1957,8 +1983,8 @@ export function ReceivingDiscrepancyHoldWorkspace({
             )}
           </section>
 
-          <section className="surface-card s2-section-card">
-            <h3 className="s2-panel-title">Log Undocumented Delivery into Missing-Source Hold</h3>
+          <section className="p03-card surface-card form-stack">
+            <h3 className="p03-section-title">Log Undocumented Delivery into Hold</h3>
             <div className="s2-form-stack">
               <div className="s2-grid-3">
                 <SearchableRecordPicker
@@ -2050,51 +2076,54 @@ export function ReceivingDiscrepancyHoldWorkspace({
                 selectedBinding={holdIntakeEvidence}
                 onSelectBinding={setHoldIntakeEvidence}
               />
-              <button
-                type="button"
-                className="btn-batcave-primary"
-                disabled={
-                  !canManageHold ||
-                  busy ||
-                  !holdLocationId ||
-                  !carrierName.trim() ||
-                  !holdReason.trim() ||
-                  !holdItemDesc.trim()
-                }
-                title={actionBlockReason(chapterAccess, 'receiving.hold_manage') ?? undefined}
-                onClick={() => {
-                  const items: ReceivingHoldItemInput[] = [
-                    {
-                      variant_id: holdItemVariantId || null,
-                      unit_id: holdItemUnitId || null,
-                      item_description: holdItemDesc.trim(),
-                      arrived_quantity: holdItemQty.trim(),
-                      condition_notes: 'Held outside usable stock pending verification.',
-                    },
-                  ];
-                  void runReceivingAction(
-                    'createReceivingHold',
-                    () =>
-                      createReceivingHold(chapterId, {
-                        arrived_at: nowUtcInstant(),
-                        holding_location_id: holdLocationId,
-                        carrier_or_sender_name: carrierName.trim(),
-                        sender_kind: senderKind,
-                        delivery_document_reference: holdDocRef.trim() || null,
-                        hold_reason: holdReason.trim(),
-                        items,
-                        intake_evidence: holdIntakeEvidence,
-                      }),
-                    'Placed undocumented delivery onto Missing-Source Hold.',
-                  );
-                }}
-              >
-                Create Missing-Source Hold
-              </button>
+              <div className="s2-action-bar">
+                <button
+                  type="button"
+                  className="btn-batcave-primary p02-compact-btn"
+                  disabled={
+                    !canManageHold ||
+                    busy ||
+                    !holdLocationId ||
+                    !carrierName.trim() ||
+                    !holdReason.trim() ||
+                    !holdItemDesc.trim()
+                  }
+                  title={actionBlockReason(chapterAccess, 'receiving.hold_manage') ?? undefined}
+                  onClick={() => {
+                    const items: ReceivingHoldItemInput[] = [
+                      {
+                        variant_id: holdItemVariantId || null,
+                        unit_id: holdItemUnitId || null,
+                        item_description: holdItemDesc.trim(),
+                        arrived_quantity: holdItemQty.trim(),
+                        condition_notes: 'Held outside usable stock pending verification.',
+                      },
+                    ];
+                    void runReceivingAction(
+                      'createReceivingHold',
+                      () =>
+                        createReceivingHold(chapterId, {
+                          arrived_at: nowUtcInstant(),
+                          holding_location_id: holdLocationId,
+                          carrier_or_sender_name: carrierName.trim(),
+                          sender_kind: senderKind,
+                          delivery_document_reference: holdDocRef.trim() || null,
+                          hold_reason: holdReason.trim(),
+                          items,
+                          intake_evidence: holdIntakeEvidence,
+                        }),
+                      'Placed undocumented delivery on hold.',
+                    );
+                  }}
+                >
+                  Create Missing-Source Hold
+                </button>
+              </div>
             </div>
           </section>
         </>
       )}
-    </div>
+      </div>
+    </main>
   );
 }

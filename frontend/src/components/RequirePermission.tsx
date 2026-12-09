@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ArrowLeft, Building2, FileQuestion, Loader2, ShieldAlert } from 'lucide-react';
 import type { ChapterAccessSnapshot, SessionProjection } from '../api/types.ts';
 import { resolveGuardDecision, type ResolvedRouteTarget } from '../routing/workflowRegistry.ts';
 
@@ -40,18 +41,24 @@ export function RequirePermission({
         <div className="p03-workspace-inner">
           <section className="p03-card surface-card" role="status">
             <div className="p03-card-header-row">
-              <div>
-                <h1 className="p03-main-title">Checking chapter permissions...</h1>
-                <p className="form-card-subtitle">
-                  Verifying your current chapter duties before loading this workspace.
-                </p>
+              <div className="batcave-alert-row">
+                <span className="batcave-alert-icon is-info" aria-hidden="true">
+                  <Loader2 size={17} strokeWidth={2} className="app-spin" />
+                </span>
+                <div>
+                  <h1 className="p03-main-title">Checking chapter access...</h1>
+                  <p className="form-card-subtitle">
+                    Verifying your chapter roles before opening this page.
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                className="btn-batcave-secondary p03-shrink-btn"
+                className="btn-batcave-secondary p03-shrink-btn p04-back-btn"
                 onClick={onReturnToMyWork}
               >
-                Return to My Work
+                <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
+                <span>My Work</span>
               </button>
             </div>
           </section>
@@ -66,15 +73,20 @@ export function RequirePermission({
         <div className="p03-workspace-inner">
           <section className="p03-card surface-card">
             <div className="p03-card-header-row">
-              <div>
-                <h1 className="p03-main-title">Select a Chapter</h1>
-                <p className="form-card-subtitle">
-                  Choose an authorized chapter in My Work before opening chapter operations.
-                </p>
+              <div className="batcave-alert-row">
+                <span className="batcave-alert-icon is-info" aria-hidden="true">
+                  <Building2 size={17} strokeWidth={2} />
+                </span>
+                <div>
+                  <h1 className="p03-main-title">Select a Chapter</h1>
+                  <p className="form-card-subtitle">
+                    Choose an active chapter in the sidebar or My Work before opening chapter pages.
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                className="btn-batcave-primary p03-shrink-btn"
+                className="btn-batcave-primary p02-compact-btn p03-shrink-btn"
                 onClick={onReturnToMyWork}
               >
                 Return to My Work
@@ -92,15 +104,20 @@ export function RequirePermission({
         <div className="p03-workspace-inner">
           <section className="p03-card surface-card">
             <div className="p03-card-header-row">
-              <div>
-                <h1 className="p03-main-title">Workflow route not found</h1>
-                <p className="form-card-subtitle">
-                  The requested path does not match an active workspace in YSP Chapter Operations.
-                </p>
+              <div className="batcave-alert-row">
+                <span className="batcave-alert-icon is-warning" aria-hidden="true">
+                  <FileQuestion size={17} strokeWidth={2} />
+                </span>
+                <div>
+                  <h1 className="p03-main-title">Page not found</h1>
+                  <p className="form-card-subtitle">
+                    That address does not match an available page. Use the navigation menu on the left to pick a workspace.
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                className="btn-batcave-primary p03-shrink-btn"
+                className="btn-batcave-primary p02-compact-btn p03-shrink-btn"
                 onClick={onReturnToMyWork}
               >
                 Return to My Work
@@ -117,20 +134,25 @@ export function RequirePermission({
       <div className="p03-workspace-inner">
         <section className="p03-card surface-card" role="alert">
           <div className="p03-card-header-row">
-            <div>
-              <h1 className="p03-main-title">Not authorized for this workflow in your current chapter</h1>
-              <p className="form-card-subtitle">
-                {chapterDisplay
-                  ? `Your assigned roles in ${chapterDisplay} do not grant entry to this workflow.`
-                  : 'Your assigned roles in the current chapter do not grant entry to this workflow.'}
-                {membershipCount > 1
-                  ? ' If you hold duties for this workflow in another chapter, return to My Work to switch chapters.'
-                  : ''}
-              </p>
+            <div className="batcave-alert-row">
+              <span className="batcave-alert-icon is-error" aria-hidden="true">
+                <ShieldAlert size={17} strokeWidth={2} />
+              </span>
+              <div>
+                <h1 className="p03-main-title">Not available for your current role</h1>
+                <p className="form-card-subtitle">
+                  {chapterDisplay
+                    ? `Your assigned roles in ${chapterDisplay} do not include access to this page.`
+                    : 'Your assigned roles in the current chapter do not include access to this page.'}
+                  {membershipCount > 1
+                    ? ' If you handle this task in another chapter, switch chapters from the left menu.'
+                    : ''}
+                </p>
+              </div>
             </div>
             <button
               type="button"
-              className="btn-batcave-primary p03-shrink-btn"
+              className="btn-batcave-primary p02-compact-btn p03-shrink-btn"
               onClick={onReturnToMyWork}
             >
               Return to My Work

@@ -177,9 +177,9 @@ export function Stage2AuditPanels({
     setError(null);
     try {
       const res = await onLookupByActionKey(recoveryOpName, recoveryActionKey.trim());
-      setRecoveryResult(res ?? { outcome: 'not_found', message: 'No committed operation found for that action key.' });
+      setRecoveryResult(res ?? { outcome: 'not_found', message: 'No completed submission found for that reference.' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Operation lookup failed.');
+      setError(err instanceof Error ? err.message : 'Submission lookup failed.');
     } finally {
       setBusy(false);
     }
@@ -212,9 +212,9 @@ export function Stage2AuditPanels({
     <section className="surface-card s2-audit-card" aria-label={`${title} audit and trace`}>
       <div className="s2-panel-header">
         <div>
-          <h3 className="s2-panel-title">{title} — Audit, Links &amp; Print</h3>
+          <h3 className="s2-panel-title">{title} — History, Links &amp; Print</h3>
           <p className="s2-panel-sub">
-            Sandboxed printable view, immutable version history, linked records, and safe GET operation recovery.
+            Printable view, full revision history, linked records, and submission status lookup.
           </p>
         </div>
         {onRefreshAudit && (
@@ -224,7 +224,7 @@ export function Stage2AuditPanels({
             disabled={busy}
             onClick={() => void onRefreshAudit()}
           >
-            Refresh Trace
+            Refresh
           </button>
         )}
       </div>
@@ -247,7 +247,7 @@ export function Stage2AuditPanels({
             className={`s2-tab-btn${tab === 'versions' ? ' is-active' : ''}`}
             onClick={() => setTab('versions')}
           >
-            Revisions (v{recordVersion})
+            Revisions ({recordVersion})
           </button>
         )}
         <button
@@ -283,7 +283,7 @@ export function Stage2AuditPanels({
             className={`s2-tab-btn${tab === 'recovery' ? ' is-active' : ''}`}
             onClick={() => setTab('recovery')}
           >
-            Operation Recovery
+            Submission Lookup
           </button>
         )}
       </div>
@@ -303,10 +303,10 @@ export function Stage2AuditPanels({
               <table className="s2-table">
                 <thead>
                   <tr>
-                    <th>Ver / Mat</th>
+                    <th>Revision</th>
                     <th>Action</th>
-                    <th>Transition</th>
-                    <th>Actor</th>
+                    <th>Status Change</th>
+                    <th>By</th>
                     <th>Manila Time</th>
                     <th>Reason / Note</th>
                   </tr>
@@ -315,9 +315,7 @@ export function Stage2AuditPanels({
                   {history.map((entry) => (
                     <tr key={entry.id}>
                       <td>
-                        <span className="s2-mono-pill">
-                          v{entry.version} / m{entry.materialVersion}
-                        </span>
+                        <span className="s2-mono-pill">Rev. {entry.version}</span>
                       </td>
                       <td>{entry.action}</td>
                       <td>
@@ -383,8 +381,7 @@ export function Stage2AuditPanels({
                       {item.warning && <span className="s2-badge is-danger">{item.warning}</span>}
                     </div>
                     <div className="s2-muted-sm">
-                      ID: {item.id}
-                      {item.materialVersion ? ` · Material rev ${item.materialVersion}` : ''}
+                      {item.materialVersion ? `Revision ${item.materialVersion}` : 'Linked record'}
                       {item.lineRef ? ` · Line ${item.lineRef}` : ''}
                     </div>
                   </div>
@@ -433,7 +430,7 @@ export function Stage2AuditPanels({
               className="s2-print-frame"
             />
           ) : (
-            <p className="s2-empty-hint">Click Reload Printable Document to preview escaped HTML.</p>
+            <p className="s2-empty-hint">Click Reload Printable Document to load the preview.</p>
           )}
         </div>
       )}
@@ -441,28 +438,28 @@ export function Stage2AuditPanels({
       {tab === 'recovery' && (
         <div className="s2-audit-body">
           <p className="s2-muted-sm">
-            When a submission times out or disconnects, verify its outcome safely by reading the committed operation record before retrying any mutation.
+            If a submission timed out or lost connection, check here to confirm whether it went through before trying again.
           </p>
           {onLookupByActionKey && recoveryOpOptions.length > 0 && (
             <div className="s2-grid-3">
               <SearchableRecordPicker<string>
                 id="s2-audit-op-picker"
-                label="Operation Type"
+                label="Action Type"
                 valueId={recoveryOpName}
                 options={recoveryOpOptions}
                 onSelect={(opt) => setRecoveryOpName(opt?.id ?? '')}
-                placeholder="Select operation..."
+                placeholder="Select action..."
               />
               <div className="form-group">
                 <label className="form-label" htmlFor="s2-rec-key">
-                  Idempotency Action Key
+                  Submission Reference
                 </label>
                 <input
                   id="s2-rec-key"
                   className="form-control"
                   value={recoveryActionKey}
                   onChange={(e) => setRecoveryActionKey(e.target.value)}
-                  placeholder="UUID returned / sent in X-Action-Key"
+                  placeholder="Reference from your submission"
                 />
               </div>
               <div className="s2-align-end">
@@ -472,7 +469,7 @@ export function Stage2AuditPanels({
                   disabled={busy || !recoveryOpName || !recoveryActionKey.trim()}
                   onClick={() => void handleLookupByKey()}
                 >
-                  Check Action Key
+                  Check Status
                 </button>
               </div>
             </div>
@@ -482,14 +479,14 @@ export function Stage2AuditPanels({
             <div className="s2-grid-2">
               <div className="form-group">
                 <label className="form-label" htmlFor="s2-rec-opid">
-                  Or Lookup by Operation ID
+                  Or Look Up by Receipt Reference
                 </label>
                 <input
                   id="s2-rec-opid"
                   className="form-control"
                   value={recoveryOpId}
                   onChange={(e) => setRecoveryOpId(e.target.value)}
-                  placeholder="Operation UUID"
+                  placeholder="Saved receipt reference"
                 />
               </div>
               <div className="s2-align-end">
@@ -499,7 +496,7 @@ export function Stage2AuditPanels({
                   disabled={busy || !recoveryOpId.trim()}
                   onClick={() => void handleLookupById()}
                 >
-                  Read Receipt
+                  View Receipt
                 </button>
               </div>
             </div>

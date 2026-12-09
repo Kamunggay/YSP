@@ -152,12 +152,12 @@ export function useStage2Candidates(
     const guard = () =>
       activeChapterRef.current === targetChapter && generationRef.current === generation;
 
-    async function fetchAuthorized<T>(path: string, permitted: boolean): Promise<T[]> {
+    async function fetchAuthorized<T>(path: string, permitted: boolean, selectors?: Record<string, string>): Promise<T[]> {
       if (!permitted) {
         return [];
       }
       try {
-        return await readAuthorizedPages<T>(path, guard);
+        return await readAuthorizedPages<T>(path, guard, selectors);
       } catch (err) {
         // Optional enrichment resources for a partial-duty officer (e.g. rf.read vs po.read)
         if (err instanceof ContractApiError && err.status === 403) {
@@ -170,20 +170,24 @@ export function useStage2Candidates(
     try {
       const [itemRows, variantRows, unitRows, locRows, rfRows, lotRows] = await Promise.all([
         fetchAuthorized<CandidateCatalogueItem>(
-          `/api/v1/chapters/${targetChapter}/catalogue/items?state=all`,
+          `/api/v1/chapters/${targetChapter}/catalogue/items`,
           canReadCatalogue,
+          { state: 'all' },
         ),
         fetchAuthorized<CandidateCatalogueVariant>(
-          `/api/v1/chapters/${targetChapter}/catalogue/variants?state=all`,
+          `/api/v1/chapters/${targetChapter}/catalogue/variants`,
           canReadCatalogue,
+          { state: 'all' },
         ),
         fetchAuthorized<CandidateCatalogueUnit>(
-          `/api/v1/chapters/${targetChapter}/catalogue/units?state=all`,
+          `/api/v1/chapters/${targetChapter}/catalogue/units`,
           canReadCatalogue,
+          { state: 'all' },
         ),
         fetchAuthorized<CandidateLocation>(
-          `/api/v1/chapters/${targetChapter}/catalogue/locations?state=all`,
+          `/api/v1/chapters/${targetChapter}/catalogue/locations`,
           canReadCatalogue,
+          { state: 'all' },
         ),
         fetchAuthorized<CandidateInternalRf>(
           `/api/v1/chapters/${targetChapter}/internal-rfs`,

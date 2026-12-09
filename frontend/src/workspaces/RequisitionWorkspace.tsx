@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiMutate, buildQuery, formatManilaTime, newActionKey } from '../api/client.ts';
+import { readAuthorizedPages } from '../api/pagination.ts';
 import {
   listAllBoothCandidates,
   listAllStage4Events,
@@ -179,12 +180,12 @@ export function RequisitionWorkspace({
     if (isActionPermitted(chapterAccess, 'catalogue.read')) {
       try {
         const [varRes, unitRes] = await Promise.all([
-          apiGet<CatalogueVariantOption[]>(`/api/v1/chapters/${chapterId}/catalogue/variants?state=all&limit=100`),
-          apiGet<CatalogueUnitOption[]>(`/api/v1/chapters/${chapterId}/catalogue/units?state=all&limit=100`),
+          readAuthorizedPages<CatalogueVariantOption>(`/api/v1/chapters/${chapterId}/catalogue/variants`, () => active, { state: 'all' }),
+          readAuthorizedPages<CatalogueUnitOption>(`/api/v1/chapters/${chapterId}/catalogue/units`, () => active, { state: 'all' }),
         ]);
         if (active) {
-          setVariants(varRes.data);
-          setUnits(unitRes.data);
+          setVariants(varRes);
+          setUnits(unitRes);
         }
       } catch {
         // user may have rf.draft without catalogue.read; manual UUID entry remains available
@@ -247,7 +248,7 @@ export function RequisitionWorkspace({
       userId,
       chapterId,
       formKey,
-      label: selectedRf ? `RF ${selectedRf.reference ?? selectedRf.id}` : 'New Internal RF Draft',
+      label: selectedRf ? `Request ${selectedRf.reference ?? selectedRf.id}` : 'New Stock Request Draft',
       baseVersion: selectedRf?.version ?? null,
       pendingActionKey: null,
       payloadJson: JSON.stringify({ rfPurpose, boothId, requestingUnitId, eventId, neededAt, justification, lines, reason }),
@@ -763,8 +764,8 @@ export function RequisitionWorkspace({
                           }
                         }}
                       >
-                        <option value="internal_use">Internal Chapter Use (IS/AR)</option>
-                        <option value="booth_checkout">Event Booth Custody Checkout</option>
+                        <option value="internal_use">Internal Chapter Use</option>
+                        <option value="booth_checkout">Event Booth Stock Checkout</option>
                       </select>
                     </div>
                     {rfPurpose === 'booth_checkout' && (
@@ -787,7 +788,7 @@ export function RequisitionWorkspace({
                             setEventId(matched.event_id);
                           }
                         }}
-                        placeholder="Search approved RF-eligible booth"
+                        placeholder="Search approved booth"
                       />
                     )}
                   </div>
@@ -797,7 +798,7 @@ export function RequisitionWorkspace({
                       id="rf-unit"
                       label="Requesting Unit (optional for draft)"
                       options={requestingUnits.map((u) => ({
-                        id: u.id,
+                        id: u.unit_id,
                         primaryLabel: `${u.code} — ${u.name}`,
                         secondaryLabel: u.name,
                         searchText: `${u.code} ${u.name}`,
@@ -847,7 +848,7 @@ export function RequisitionWorkspace({
                       <div className="form-group">
                         <label className="form-label" htmlFor="rf-event">
                           {rfPurpose === 'booth_checkout'
-                            ? 'Chapter Event UUID (required for booth checkout)'
+                            ? 'Chapter Event Reference (required for booth checkout)'
                             : 'Event Reference (optional)'}
                         </label>
                         <input

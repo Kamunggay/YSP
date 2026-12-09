@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { actionBlockReason, isActionPermitted } from '../api/access.ts';
+import { actionBlockReason, formatDutyName, isActionPermitted } from '../api/access.ts';
 import { canEnterWorkflowTab } from '../routing/workflowRegistry.ts';
 import { formatManilaTime } from '../api/client.ts';
 import { currentManilaIsoDate, openSandboxedPrintableHtml } from '../api/stage2Client.ts';
@@ -35,8 +35,8 @@ import type {
 } from '../api/stage4Types.ts';
 import type { ChapterAccessSnapshot, WorkspaceTab } from '../api/types.ts';
 import { useStage2Candidates } from '../api/useStage2Candidates.ts';
-import { NavFlowHeader } from '../components/NavFlowHeader.tsx';
 import { OperationBanner } from '../components/OperationBanner.tsx';
+import { WorkspaceHeaderCard } from '../components/WorkspaceHeaderCard.tsx';
 import { SearchableRecordPicker } from '../components/Stage2RecordPicker.tsx';
 import { Stage4RealtimeStatusBanner } from '../components/Stage4SharedComponents.tsx';
 import type { RealtimeStatus } from '../realtime/reverbClient.ts';
@@ -83,6 +83,7 @@ export function Stage4AlertsReportsWorkspace({
   const canReadPaymentAccounts = isActionPermitted(chapterAccess, 'payment_accounts.read');
 
   const [subTab, setSubTab] = useState<'alerts' | 'booths' | 'finance' | 'control'>('alerts');
+  const [searchQuery, setSearchQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -479,13 +480,42 @@ export function Stage4AlertsReportsWorkspace({
     }
   }
 
+  const filteredAlerts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      return alerts;
+    }
+    return alerts.filter((al) =>
+      `${al.alert_type} ${al.summary} ${al.responsible_duty} ${al.record_reference ?? ''}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [alerts, searchQuery]);
+
   return (
     <main className="p03-workspace-shell" data-testid="stage4-alerts-reports-workspace">
       <div className="p03-workspace-inner">
-        <NavFlowHeader
+        <WorkspaceHeaderCard
           headingId="stage4-alerts-reports-heading"
-          title="Stage 4 Officer Alerts & Reports (Booths · Finance · Control)"
-          subtitle="S-20 — Server-derived actionable alerts and 366-day Manila-scoped JSON + printable HTML reports. Binary PDF/CSV exports remain deferred (RPT-07)."
+          title="Operational Alerts & Reports"
+          searchId="stage4-alerts-top-search"
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Filter alerts by summary, type, role, or reference..."
+          onRefresh={() => {
+            void loadAlerts();
+            void refreshMountedReports();
+          }}
+          refreshDisabled={busy}
+          tabs={[
+            { id: 'alerts', label: `Alerts (${filteredAlerts.length})` },
+            { id: 'booths', label: 'Booths Report' },
+            { id: 'finance', label: 'Finance Report' },
+            { id: 'control', label: 'Control Report' },
+          ]}
+          activeTab={subTab}
+          onSelectTab={setSubTab}
+          tabsAriaLabel="Alerts and reports views"
           onBack={onBackToDashboard}
         />
 
@@ -494,63 +524,37 @@ export function Stage4AlertsReportsWorkspace({
         <Stage4RealtimeStatusBanner realtimeStatus={realtimeStatus} onResync={onResyncRealtime} />
 
         <section className="p03-card surface-card form-stack">
-          <div className="p03-filter-pill-bar" role="tablist" aria-label="Stage 4 Alerts and Reports tabs">
-            {[
-              { id: 'alerts', label: `Officer Alerts (${alerts.length})` },
-              { id: 'booths', label: 'Booths Reconciliation Report' },
-              { id: 'finance', label: 'Finance Report (Track 1 + Booths)' },
-              { id: 'control', label: 'Control Report (ADJ + Counts + Supplier)' },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={subTab === t.id}
-                className={`p03-filter-pill ${subTab === t.id ? 'is-active' : ''}`}
-                onClick={() => setSubTab(t.id as typeof subTab)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
           {subTab === 'alerts' && (
             <div className="form-stack">
               <div className="p03-card-header-row">
                 <div>
-                  <h3 className="s2-panel-title">Live Server-Authorized Officer Alerts</h3>
-                  <p className="s2-panel-sub">
-                    Derived dynamically (no dismissal API). Matched duties: {(matchedDuties ?? []).join(', ') || 'None'} ·
-                    Observed: {observedAt ? formatManilaTime(observedAt) : '—'}
+                  <h2 className="p03-section-title">Actionable Officer Alerts</h2>
+                  <p className="form-card-subtitle">
+                    Updated automatically as records progress. Your roles:{' '}
+                    {(matchedDuties ?? []).map(formatDutyName).join(', ') || 'None'} ·
+                    Last checked: {observedAt ? formatManilaTime(observedAt) : '—'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="btn-batcave-secondary p02-compact-btn"
-                  onClick={() => void loadAlerts()}
-                >
-                  Refresh Alerts
-                </button>
               </div>
 
               <div className="p03-two-col">
                 <label className="form-group">
-                  <span className="form-label">Alert Type Filter</span>
+                  <span className="form-label">Alert Type</span>
                   <select
                     className="form-control"
                     value={alertTypeFilter}
                     onChange={(e) => setAlertTypeFilter((e.target.value || '') as OfficerAlertType | '')}
                   >
-                    <option value="">All authorized alerts</option>
-                    <option value="booth_pending_approval">booth_pending_approval</option>
-                    <option value="booth_manual_or_reconciliation_pending">booth_manual_or_reconciliation_pending</option>
-                    <option value="booth_open_variance_or_damage">booth_open_variance_or_damage</option>
-                    <option value="booth_remittance_discrepancy">booth_remittance_discrepancy</option>
-                    <option value="adj_pending_inspection_or_recount">adj_pending_inspection_or_recount</option>
-                    <option value="adj_pending_approval">adj_pending_approval</option>
-                    <option value="adj_variance_pending_second_approval">adj_variance_pending_second_approval</option>
-                    <option value="refund_approved_pending_execution">refund_approved_pending_execution</option>
-                    <option value="supplier_followup_pending">supplier_followup_pending</option>
+                    <option value="">All alert types</option>
+                    <option value="booth_pending_approval">Booth Pending Approval</option>
+                    <option value="booth_manual_or_reconciliation_pending">Paper Receipt Reconciliation Pending</option>
+                    <option value="booth_open_variance_or_damage">Booth Stock Variance or Damage</option>
+                    <option value="booth_remittance_discrepancy">Booth Remittance Discrepancy</option>
+                    <option value="adj_pending_inspection_or_recount">Adjustment Pending Inspection or Recount</option>
+                    <option value="adj_pending_approval">Adjustment Pending Approval</option>
+                    <option value="adj_variance_pending_second_approval">Variance Pending Second Approval</option>
+                    <option value="refund_approved_pending_execution">Approved Refund Pending Payout</option>
+                    <option value="supplier_followup_pending">Supplier Follow-up Pending</option>
                   </select>
                 </label>
                 <div className="p03-two-col">
@@ -562,40 +566,40 @@ export function Stage4AlertsReportsWorkspace({
                       onChange={(e) => setSeverityFilter((e.target.value || '') as OfficerAlertSeverity | '')}
                     >
                       <option value="">All severities</option>
-                      <option value="critical">critical</option>
-                      <option value="warning">warning</option>
-                      <option value="info">info</option>
+                      <option value="critical">Critical</option>
+                      <option value="warning">Warning</option>
+                      <option value="info">Info</option>
                     </select>
                   </label>
                   <label className="form-group">
-                    <span className="form-label">Responsible Duty</span>
+                    <span className="form-label">Responsible Role</span>
                     <select
                       className="form-control"
                       value={dutyFilter}
                       onChange={(e) => setDutyFilter((e.target.value || '') as Stage4Duty | '')}
                     >
-                      <option value="">All duties</option>
-                      <option value="FINANCE">FINANCE</option>
-                      <option value="CHAPTER_HEAD">CHAPTER_HEAD</option>
-                      <option value="INDEPENDENT_REVIEWER">INDEPENDENT_REVIEWER</option>
-                      <option value="INVENTORY">INVENTORY</option>
-                      <option value="PURCHASING">PURCHASING</option>
-                      <option value="DISPATCH">DISPATCH</option>
-                      <option value="BOOTH_CUSTODIAN">BOOTH_CUSTODIAN</option>
-                      <option value="BOOTH_CASHIER">BOOTH_CASHIER</option>
-                      <option value="SALES_INTAKE">SALES_INTAKE</option>
-                      <option value="FINANCE_RECEIPT">FINANCE_RECEIPT</option>
-                      <option value="RELEASE">RELEASE</option>
+                      <option value="">All roles</option>
+                      <option value="FINANCE">Finance</option>
+                      <option value="CHAPTER_HEAD">Chapter Head</option>
+                      <option value="INDEPENDENT_REVIEWER">Independent Reviewer</option>
+                      <option value="INVENTORY">Inventory</option>
+                      <option value="PURCHASING">Purchasing</option>
+                      <option value="DISPATCH">Dispatch</option>
+                      <option value="BOOTH_CUSTODIAN">Booth Custodian</option>
+                      <option value="BOOTH_CASHIER">Booth Cashier</option>
+                      <option value="SALES_INTAKE">Sales Intake</option>
+                      <option value="FINANCE_RECEIPT">Finance Receipts</option>
+                      <option value="RELEASE">Release</option>
                     </select>
                   </label>
                 </div>
               </div>
 
-              {alerts.length === 0 ? (
-                <p className="p03-muted-copy">No open authorized officer alerts match these filters.</p>
+              {filteredAlerts.length === 0 ? (
+                <p className="p03-muted-copy">No open officer alerts match your current filters.</p>
               ) : (
                 <div className="p03-history-list">
-                  {alerts.map((al) => (
+                  {filteredAlerts.map((al) => (
                     <article key={al.alert_key} className="p03-history-card">
                       <div className="p03-history-head">
                         <div className="p03-history-title-group">
@@ -603,7 +607,7 @@ export function Stage4AlertsReportsWorkspace({
                             {al.severity}
                           </span>
                           <strong>{al.alert_type}</strong>
-                          <span className="p03-version-pill">{al.responsible_duty}</span>
+                          <span className="p03-version-pill">{formatDutyName(al.responsible_duty)}</span>
                           <span className="s2-muted-sm">{al.record_reference ?? al.record_id}</span>
                         </div>
                         {canEnterWorkflowTab(chapterAccess, alertTargetTab(al), chapterId) === 'allowed' && (
@@ -665,7 +669,7 @@ export function Stage4AlertsReportsWorkspace({
                   title={actionBlockReason(chapterAccess, 'reports.booths.read') ?? undefined}
                   onClick={() => void handleRunBoothsReport()}
                 >
-                  Run Booths Report (JSON)
+                  Load Booths Report
                 </button>
                 <button
                   type="button"
@@ -682,7 +686,7 @@ export function Stage4AlertsReportsWorkspace({
                     )
                   }
                 >
-                  Print Booths HTML
+                  Print Booths Report
                 </button>
               </div>
 
@@ -704,6 +708,23 @@ export function Stage4AlertsReportsWorkspace({
                       <div className="s2-muted-sm">
                         Live: ₱{row.sales_totals.live_sales_php} · Manual: ₱{row.sales_totals.manual_sales_php} · Float movements: {row.float_movements.length} · Remittances: {row.verified_remittances.length}
                       </div>
+                      {row.checkouts.length > 0 && (
+                        <div className="s2-table-wrap">
+                          <table className="s2-table">
+                            <caption>Posted Stock Checkouts</caption>
+                            <thead><tr><th>Posted At</th><th>Variant</th><th>Quantity</th></tr></thead>
+                            <tbody>
+                              {row.checkouts.flatMap((checkout) => checkout.lines.map((line, index) => (
+                                <tr key={`${checkout.id}-${index}`}>
+                                  <td>{formatManilaTime(checkout.posted_at)}</td>
+                                  <td>{candidates.describeVariant(line.variant_id)}</td>
+                                  <td>{line.actual_quantity} {boothsReport.stock_units.find((stock) => stock.variant_id === line.variant_id)?.unit}</td>
+                                </tr>
+                              )))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                       {row.sales.length > 0 && (
                         <div className="s2-table-wrap">
                           <table className="s2-table">
@@ -741,18 +762,18 @@ export function Stage4AlertsReportsWorkspace({
             <div className="form-stack">
               <div className="p03-two-col">
                 <label className="form-group">
-                  <span className="form-label">SO Status Filter (optional)</span>
+                  <span className="form-label">Sales Order Status (optional)</span>
                   <select
                     className="form-control"
                     value={soStatusFilter}
                     onChange={(e) => setSoStatusFilter((e.target.value || '') as SalesOrderStatus | '')}
                   >
-                    <option value="">All SO statuses</option>
-                    <option value="approved">approved</option>
-                    <option value="partially_fulfilled">partially_fulfilled</option>
-                    <option value="fulfilled">fulfilled</option>
-                    <option value="canceled">canceled</option>
-                    <option value="closed">closed</option>
+                    <option value="">All order statuses</option>
+                    <option value="approved">Approved</option>
+                    <option value="partially_fulfilled">Partially Fulfilled</option>
+                    <option value="fulfilled">Fulfilled</option>
+                    <option value="canceled">Canceled</option>
+                    <option value="closed">Closed</option>
                   </select>
                 </label>
                 <label className="form-group">
@@ -787,7 +808,7 @@ export function Stage4AlertsReportsWorkspace({
                   title={actionBlockReason(chapterAccess, 'reports.finance.read') ?? undefined}
                   onClick={() => void handleRunFinanceReport()}
                 >
-                  Run Stage 4 Finance Report
+                  Load Finance Report
                 </button>
                 <button
                   type="button"
@@ -806,7 +827,7 @@ export function Stage4AlertsReportsWorkspace({
                     )
                   }
                 >
-                  Print Finance HTML
+                  Print Finance Report
                 </button>
               </div>
               {financeReport && (
@@ -819,7 +840,7 @@ export function Stage4AlertsReportsWorkspace({
                       </strong>
                     </div>
                     <div className="s2-panel">
-                      <span className="form-label">Approved Pending Refund Exec</span>
+                      <span className="form-label">Approved Refunds Pending Payout</span>
                       <strong className="s2-mono-pill">
                         ₱
                         {sumPhpAmounts(
@@ -905,10 +926,10 @@ export function Stage4AlertsReportsWorkspace({
                                           : ''
                                       }`
                                     : res.payment
-                                      ? `Unequal Exchange OR ${res.payment.official_receipt_reference}`
+                                      ? `Unequal Exchange Receipt ${res.payment.official_receipt_reference}`
                                       : res.credit
-                                        ? `Credit reapplied to SO`
-                                        : 'Pending execution'}
+                                        ? 'Credit reapplied to sales order'
+                                        : 'Pending payout'}
                                 </td>
                               </tr>
                             ))}
@@ -923,7 +944,7 @@ export function Stage4AlertsReportsWorkspace({
                       Financial Resolution Obligations ({(financeReport.financial_obligations ?? []).length})
                     </h4>
                     {(financeReport.financial_obligations ?? []).length === 0 ? (
-                      <p className="p03-muted-copy">No retained Stage 3 obligations in selected range.</p>
+                      <p className="p03-muted-copy">No open customer order obligations in selected range.</p>
                     ) : (
                       <div className="s2-table-wrap">
                         <table className="s2-table">
@@ -931,7 +952,7 @@ export function Stage4AlertsReportsWorkspace({
                             <tr>
                               <th>Obligation</th>
                               <th>Status</th>
-                              <th>Blocks SO Closure</th>
+                              <th>Blocks Order Closure</th>
                               <th>Financial Resolution</th>
                               <th>Supplier Follow-ups</th>
                             </tr>
@@ -939,7 +960,7 @@ export function Stage4AlertsReportsWorkspace({
                           <tbody>
                             {(financeReport.financial_obligations ?? []).map((ob) => (
                               <tr key={ob.obligation_id}>
-                                <td>Stage 3 SO Obligation</td>
+                                <td>Customer Order Obligation</td>
                                 <td>
                                   <span
                                     className={`s2-badge ${ob.status === 'resolved' ? 'is-ready' : 'is-warning'}`}
@@ -972,13 +993,13 @@ export function Stage4AlertsReportsWorkspace({
                     value={ctrlStatus}
                     onChange={(e) => setCtrlStatus(e.target.value as ControlReportStatus)}
                   >
-                    <option value="all">all</option>
-                    <option value="uninterpreted_restriction">uninterpreted_restriction</option>
-                    <option value="bounded_restriction">bounded_restriction</option>
-                    <option value="overdue_exception">overdue_exception</option>
-                    <option value="discrepancy_open">discrepancy_open</option>
-                    <option value="hold_open">hold_open</option>
-                    <option value="resolved">resolved</option>
+                    <option value="all">All records</option>
+                    <option value="uninterpreted_restriction">Uninterpreted Restriction</option>
+                    <option value="bounded_restriction">Bounded Restriction</option>
+                    <option value="overdue_exception">Overdue Exception</option>
+                    <option value="discrepancy_open">Open Discrepancy</option>
+                    <option value="hold_open">Open Hold</option>
+                    <option value="resolved">Resolved</option>
                   </select>
                 </label>
                 <SearchableRecordPicker
@@ -997,7 +1018,7 @@ export function Stage4AlertsReportsWorkspace({
                   title={actionBlockReason(chapterAccess, 'reports.control.read') ?? undefined}
                   onClick={() => void handleRunControlReport()}
                 >
-                  Run Stage 4 Control Report
+                  Load Control Report
                 </button>
                 <button
                   type="button"
@@ -1015,7 +1036,7 @@ export function Stage4AlertsReportsWorkspace({
                     )
                   }
                 >
-                  Print Control HTML
+                  Print Control Report
                 </button>
                 {controlCursor && (
                   <button
@@ -1033,18 +1054,18 @@ export function Stage4AlertsReportsWorkspace({
                 <div className="form-stack">
                   <div className="s2-panel form-stack">
                     <div className="s2-muted-sm">
-                      ADJs: {(controlReport.adjs ?? []).length} · GOV-06 Approvals:{' '}
+                      Adjustments: {(controlReport.adjs ?? []).length} · Independent Approvals:{' '}
                       {(controlReport.gov06_approvals ?? []).length} · Physical Booth Counts:{' '}
-                      {(controlReport.physical_counts ?? []).length} · IPC Counts:{' '}
+                      {(controlReport.physical_counts ?? []).length} · Opening Stock Counts:{' '}
                       {(controlReport.ipc_count_history ?? []).length} · Supplier Follow-ups:{' '}
                       {(controlReport.supplier_followups ?? []).length}
                     </div>
                   </div>
 
                   <div className="s2-panel form-stack">
-                    <h4 className="s2-panel-title">ADJ Register ({(controlReport.adjs ?? []).length})</h4>
+                    <h4 className="s2-panel-title">Adjustments Register ({(controlReport.adjs ?? []).length})</h4>
                     {(controlReport.adjs ?? []).length === 0 ? (
-                      <p className="p03-muted-copy">No ADJ records in selected range.</p>
+                      <p className="p03-muted-copy">No adjustment records in selected range.</p>
                     ) : (
                       <div className="s2-table-wrap">
                         <table className="s2-table">
@@ -1053,8 +1074,8 @@ export function Stage4AlertsReportsWorkspace({
                               <th>Ref / Kind</th>
                               <th>Status</th>
                               <th>Preparer</th>
-                              <th>GOV-06 Remaining</th>
-                              <th>Quarantine Disp</th>
+                              <th>Remaining Approvals</th>
+                              <th>Quarantine Updates</th>
                               <th>Updated (Manila)</th>
                               <th>Reason</th>
                             </tr>
@@ -1084,16 +1105,16 @@ export function Stage4AlertsReportsWorkspace({
                   {(controlReport.gov06_approvals ?? []).length > 0 && (
                     <div className="s2-panel form-stack">
                       <h4 className="s2-panel-title">
-                        GOV-06 Approvals ({(controlReport.gov06_approvals ?? []).length})
+                        Independent Approvals ({(controlReport.gov06_approvals ?? []).length})
                       </h4>
                       <div className="s2-table-wrap">
                         <table className="s2-table">
                           <thead>
                             <tr>
-                              <th>ADJ</th>
-                              <th>GOV-06 Slot</th>
-                              <th>Actor</th>
-                              <th>Material Ver</th>
+                              <th>Adjustment</th>
+                              <th>Approval Role</th>
+                              <th>Reviewer</th>
+                              <th>Revision</th>
                               <th>Approved At (Manila)</th>
                             </tr>
                           </thead>
@@ -1105,7 +1126,7 @@ export function Stage4AlertsReportsWorkspace({
                                   <td>{matchedAdj?.reference_number ?? `${g.adj_id.slice(0, 8)}…`}</td>
                                   <td>{g.slot}</td>
                                   <td>{describeActor(g.actor_id)}</td>
-                                  <td>v{g.material_version}</td>
+                                  <td>Rev. {g.material_version}</td>
                                   <td>{formatManilaTime(g.approved_at)}</td>
                                 </tr>
                               );
@@ -1160,18 +1181,18 @@ export function Stage4AlertsReportsWorkspace({
 
                   <div className="s2-panel form-stack">
                     <h4 className="s2-panel-title">
-                      Opening IPC Count History ({(controlReport.ipc_count_history ?? []).length})
+                      Opening Inventory Count History ({(controlReport.ipc_count_history ?? []).length})
                     </h4>
                     {(controlReport.ipc_count_history ?? []).length === 0 ? (
-                      <p className="p03-muted-copy">No IPC count history records in selected range.</p>
+                      <p className="p03-muted-copy">No opening inventory count records in selected range.</p>
                     ) : (
                       <div className="s2-table-wrap">
                         <table className="s2-table">
                           <thead>
                             <tr>
-                              <th>IPC Ref</th>
-                              <th>State</th>
-                              <th>Revision / Mat</th>
+                              <th>Count Reference</th>
+                              <th>Status</th>
+                              <th>Revision</th>
                               <th>Count Submissions</th>
                               <th>Counted Lines</th>
                             </tr>
@@ -1180,14 +1201,12 @@ export function Stage4AlertsReportsWorkspace({
                             {(controlReport.ipc_count_history ?? []).map((ipc) => (
                               <tr key={ipc.id}>
                                 <td>
-                                  <strong>{ipc.reference ?? 'Draft IPC'}</strong>
+                                  <strong>{ipc.reference ?? 'Draft Count'}</strong>
                                 </td>
                                 <td>
                                   <span className="s2-badge is-neutral">{ipc.state}</span>
                                 </td>
-                                <td>
-                                  rev {ipc.revision} / m{ipc.material_version}
-                                </td>
+                                <td>Rev. {ipc.revision}</td>
                                 <td>
                                   {(ipc.counts ?? []).filter((c) => c.completed).length} of {(ipc.counts ?? []).length} signed
                                 </td>

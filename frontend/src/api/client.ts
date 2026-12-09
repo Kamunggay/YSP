@@ -30,6 +30,10 @@ export class ContractApiError extends Error {
   }
 }
 
+export function isAuthInvalidationError(err: unknown): boolean {
+  return err instanceof ContractApiError && (err.status === 401 || err.code === 'mfa_incomplete');
+}
+
 export function readXsrfCookie(): string | null {
   if (typeof document === 'undefined') {
     return null;

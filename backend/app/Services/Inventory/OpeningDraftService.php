@@ -997,7 +997,7 @@ final class OpeningDraftService
                     }
                 }
 
-                $this->verifyOpeningEvidenceBytes($chapterId, $payload['bytes'], $ipc->id, $rm->id);
+                $this->verifyOpeningEvidenceBytes($chapterId, $payload['bytes'], $ipc->id, $rm->id, allowIpcTarget: false);
 
                 $binding = $this->checkEvidenceBinding->recordMatch(
                     $chapterId,
@@ -1757,18 +1757,28 @@ final class OpeningDraftService
         $canReadStock = $authority->allows('stock.read');
         $rmIds = $canReadRm ? $rms->pluck('id')->all() : [];
         $evidence = [];
-        if ($authority->allows('evidence.read') && $canReadRm) {
+        if ($authority->allows('evidence.read')) {
             $seen = [];
             if (is_array($ipc->signed_ipc_json)) {
-                $k = ($ipc->signed_ipc_json['evidence_id'] ?? '').':'.($ipc->signed_ipc_json['version_id'] ?? '');
-                $seen[$k] = true;
-                $evidence[] = $ipc->signed_ipc_json;
+                $signedOnIpc = EvidenceRecord::where('chapter_id', $chapterId)
+                    ->whereKey($ipc->signed_ipc_json['evidence_id'] ?? '')
+                    ->where('purpose', 'opening_receipt')
+                    ->where('record_id', $ipc->id)
+                    ->sharedLock()
+                    ->exists();
+                if ($canReadRm || $signedOnIpc) {
+                    $k = ($ipc->signed_ipc_json['evidence_id'] ?? '').':'.($ipc->signed_ipc_json['version_id'] ?? '');
+                    $seen[$k] = true;
+                    $evidence[] = $ipc->signed_ipc_json;
+                }
             }
-            $targetRmIds = $rm ? [$rm->id] : $rms->pluck('id')->all();
-            if ($targetRmIds !== []) {
+            $targetRecordIds = $rm !== null
+                ? ($canReadRm ? [$rm->id] : [])
+                : array_merge([$ipc->id], $canReadRm ? $rms->pluck('id')->all() : []);
+            if ($targetRecordIds !== []) {
                 $records = EvidenceRecord::where('chapter_id', $chapterId)
                     ->where('purpose', 'opening_receipt')
-                    ->whereIn('record_id', $targetRmIds)
+                    ->whereIn('record_id', $targetRecordIds)
                     ->orderBy('id')
                     ->sharedLock()
                     ->get();
@@ -2441,13 +2451,17 @@ final class OpeningDraftService
     }
 
     /** @return array<string, mixed> */
-    private function verifyOpeningEvidenceBytes(string $chapterId, array $binding, string $expectedIpcId, ?string $expectedRmId = null): array
+    private function verifyOpeningEvidenceBytes(string $chapterId, array $binding, string $expectedIpcId, ?string $expectedRmId = null, bool $allowIpcTarget = true): array
     {
         return $this->checkEvidenceBinding->verifyCurrentBytes(
             $chapterId,
             $binding,
             'opening_receipt',
-            function (EvidenceRecord $record) use ($chapterId, $expectedIpcId, $expectedRmId): bool {
+            function (EvidenceRecord $record) use ($chapterId, $expectedIpcId, $expectedRmId, $allowIpcTarget): bool {
+                if ($allowIpcTarget && $record->record_id === $expectedIpcId) {
+                    return true;
+                }
+
                 $targetRm = OpeningRm::where('chapter_id', $chapterId)
                     ->whereKey($record->record_id)
                     ->sharedLock()

@@ -10,7 +10,6 @@ use App\Models\ChapterMembership;
 use App\Models\EvidenceBlob;
 use App\Models\EvidenceRecord;
 use App\Models\InternalRf;
-use App\Models\OpeningRm;
 use App\Models\StockHold;
 use App\Models\User;
 use App\Services\Authority\ChapterAuthority;
@@ -372,8 +371,7 @@ class CandidateListController extends Controller
         $chapterId = $authority->chapter->id;
         if ($purpose === 'opening_receipt') {
             return $authority->allows('evidence.read')
-                && $authority->allows('opening_rm.read')
-                && OpeningRm::where('chapter_id', $chapterId)->whereKey($recordId)->sharedLock()->exists();
+                && PaperEvidenceTarget::authorizeOpeningReceipt($authority, $recordId, false) !== null;
         }
         if ($purpose === 'hold_clearance') {
             return $authority->allows('evidence.read')

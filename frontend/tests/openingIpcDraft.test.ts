@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { savedIpcInput, toIpcMaterial, type IpcDraftRecord } from '../src/workspaces/openingIpcDraft.ts';
+import {
+  savedIpcInput,
+  toIpcMaterial,
+  type IpcDraftRecord,
+} from '../src/workspaces/openingIpcDraft.ts';
+import { filterEvidenceTargetOptions } from '../src/workspaces/paperEvidenceOptions.ts';
+import { toWireEvidenceBinding } from '../src/components/structuredInputHelpers.ts';
 
 test('saving a corrected IPC selection preserves the rest of the saved draft', () => {
   const material: IpcDraftRecord['material'] = {
@@ -68,4 +74,35 @@ test('a saved draft with no team or lines retains empty selections on save', () 
   };
 
   assert.deepEqual(toIpcMaterial(savedIpcInput(material)), material);
+});
+
+test('opening_receipt target picker includes Opening Count before an Opening RM exists and Opening RM once created', () => {
+  const onlyIpc = [
+    { id: 'ipc-1', badge: 'Opening Count', primaryLabel: 'IPC-1' },
+    { id: 'lot-1', badge: 'Lot', primaryLabel: 'LOT-1' },
+  ];
+  assert.deepEqual(
+    filterEvidenceTargetOptions('opening_receipt', onlyIpc).map((o) => o.id),
+    ['ipc-1'],
+  );
+
+  const withRm = [
+    ...onlyIpc,
+    { id: 'rm-1', badge: 'Opening RM', primaryLabel: 'RM-1' },
+  ];
+  assert.deepEqual(
+    filterEvidenceTargetOptions('opening_receipt', withRm).map((o) => o.id),
+    ['ipc-1', 'rm-1'],
+  );
+
+  const wireBinding = toWireEvidenceBinding({
+    evidence_id: ' ev-ipc-1 ',
+    version_id: ' ver-ipc-1 ',
+    attachments: [{ attachment_id: ' att-1 ', sha256: ` ${'a'.repeat(64)} ` }],
+  });
+  assert.deepEqual(wireBinding, {
+    evidence_id: 'ev-ipc-1',
+    version_id: 'ver-ipc-1',
+    attachments: [{ attachment_id: 'att-1', sha256: 'a'.repeat(64) }],
+  });
 });

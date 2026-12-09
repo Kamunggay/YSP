@@ -1,4 +1,4 @@
-import { parseScaledUnits } from '../api/stage4Client.ts';
+import { formatScaledUnits, parseScaledUnits } from '../api/stage4Client.ts';
 import type {
   Adj,
   AdjApprovalRoute,
@@ -13,6 +13,7 @@ import type {
   BoothCheckout,
   BoothClosureBlocker,
   BoothCount,
+  BoothReturn,
   PrepareBoothReturnInput,
   Stage4IpcSummary,
   Stage4StockLotEligibility,
@@ -32,12 +33,12 @@ export function stage4WriteHoldReason(realtimeStatus: RealtimeStatus = 'connecte
     return null;
   }
   if (realtimeStatus === 'denied') {
-    return 'Live channel subscription denied: consequential writes are held until chapter access and Reverb subscription succeed.';
+    return 'Live updates are restricted for this chapter. Refresh access before submitting changes.';
   }
   if (realtimeStatus === 'stale_reconnect') {
-    return 'Live connection dropped (stale_reconnect): consequential writes are held until WebSocket reconnects and HTTP projections resync.';
+    return 'Live updates briefly disconnected. Submissions are paused until the connection refreshes.';
   }
-  return `Live updates ${realtimeStatus}: consequential submissions are held until Reverb WebSocket connects and resyncs.`;
+  return 'Live updates are reconnecting. Submissions are paused until the latest chapter data syncs.';
 }
 
 export function createSelectionGuardController() {
@@ -115,6 +116,8 @@ export function resolveClosureBlockerTarget(
 }
 
 export interface ReturnLineAllocationDraft {
+  id: string;
+  availableQuantity: string;
   variantId: string;
   lotId: string;
   basisSegmentId: string;
@@ -371,48 +374,58 @@ export function buildSegmentPickerOptions(params: {
   }));
 }
 
-export function deriveReturnAllocationsFromCount(params: {
-  count: BoothCount | null;
-  checkouts: BoothCheckout[];
-  stockLots: Stage4StockLotSummary[];
-  lotDetailsById: Record<string, Stage4StockLotSummary>;
-  lotEligibilityById: Record<string, Stage4StockLotEligibility>;
-}): ReturnLineAllocationDraft[] {
-  if (!params.count) {
-    return [];
-  }
-  const drafts: ReturnLineAllocationDraft[] = [];
-  for (const line of params.count.lines) {
-    if (Number(line.usable_quantity) <= 0 || !line.variant_id) {
+function remainingUsableByVariant(count: BoothCount, returns: BoothReturn[]): Map<string, bigint> {
+  const remaining = new Map(count.lines.map((line) => [
+    line.variant_id, parseScaledUnits(line.usable_quantity, 6) ?? 0n,
+  ]));
+  for (const ret of returns) {
+    if (ret.material.count_id !== count.id || ret.status === 'canceled') {
       continue;
     }
-    const boothLot =
-      params.stockLots.find(
-        (l) => l.variant_id === line.variant_id && (l.custody ?? '').toLowerCase() === 'booth',
-      ) ??
-      null;
-    const checkoutLine = params.checkouts
-      .filter((co) => co.status === 'posted')
-      .flatMap((co) => co.material.lines)
-      .find((cl) => cl.variant_id === line.variant_id);
+    for (const line of ret.material.lines) {
+      const units = parseScaledUnits(line.quantity, 6) ?? 0n;
+      remaining.set(line.variant_id, (remaining.get(line.variant_id) ?? 0n) - units);
+    }
+  }
+  return remaining;
+}
 
-    const lotId = boothLot?.id ?? checkoutLine?.lot_id ?? '';
-    const segOpts = lotId
-      ? buildSegmentPickerOptions({
-          lotId,
-          checkouts: params.checkouts,
-          lotDetailsById: params.lotDetailsById,
-          lotEligibilityById: params.lotEligibilityById,
-        })
-      : [];
-    const firstSeg = segOpts[0]?.meta;
-    drafts.push({
-      variantId: line.variant_id,
-      lotId,
-      basisSegmentId: firstSeg?.basis_segment_id ?? '',
-      offsetQuantity: firstSeg?.offset_quantity ?? '0',
-      quantity: line.usable_quantity,
-    });
+export function deriveReturnAllocationsFromCount(params: {
+  count: BoothCount | null;
+  returns: BoothReturn[];
+  stockLots: Stage4StockLotSummary[];
+  lotEligibilityById: Record<string, Stage4StockLotEligibility>;
+}): ReturnLineAllocationDraft[] {
+  const { count } = params;
+  if (!count) {
+    return [];
+  }
+  const remainingByVariant = remainingUsableByVariant(count, params.returns);
+  const drafts: ReturnLineAllocationDraft[] = [];
+  for (const [variantId, usable] of remainingByVariant) {
+    let remaining = usable;
+    if (remaining <= 0n || !variantId) {
+      continue;
+    }
+    for (const lot of params.stockLots.filter((lot) => lot.variant_id === variantId)) {
+      for (const range of params.lotEligibilityById[lot.id]?.free_intervals ?? []) {
+        const available = parseScaledUnits(range.quantity, 6) ?? 0n;
+        if (available <= 0n) {
+          continue;
+        }
+        const quantity = remaining < available ? remaining : available;
+        remaining -= quantity;
+        drafts.push({
+          id: `${count.id}:${lot.id}:${range.basis_segment_id}:${range.offset_quantity}`,
+          variantId,
+          lotId: lot.id,
+          basisSegmentId: range.basis_segment_id,
+          offsetQuantity: range.offset_quantity,
+          availableQuantity: range.quantity,
+          quantity: formatScaledUnits(quantity, 6).replace(/\.?0+$/, ''),
+        });
+      }
+    }
   }
   return drafts;
 }
@@ -421,6 +434,7 @@ export function buildPrepareBoothReturnPayload(params: {
   booth: Booth | null;
   selectedCount: BoothCount | null;
   stockroomReceiverId: string;
+  returns: BoothReturn[];
   allocations: ReturnLineAllocationDraft[];
 }):
   | { ok: true; payload: PrepareBoothReturnInput }
@@ -438,29 +452,37 @@ export function buildPrepareBoothReturnPayload(params: {
   if (params.allocations.length === 0) {
     return { ok: false, reason: 'Selected closing count has no positive usable return quantities.' };
   }
-  const lines = [];
+  const lines = new Map<string, PrepareBoothReturnInput['lines'][number]>();
+  const remainingByVariant = remainingUsableByVariant(params.selectedCount, params.returns);
   for (const alloc of params.allocations) {
-    const qtyNum = Number(alloc.quantity.trim());
-    if (!alloc.variantId.trim() || !alloc.lotId.trim() || !alloc.basisSegmentId.trim() || !(qtyNum > 0)) {
-      return {
-        ok: false,
-        reason: 'Every usable return line requires a derived variant, verified booth lot, basis segment, and positive quantity.',
-      };
+    const qty = alloc.quantity.trim() || '0';
+    const units = parseScaledUnits(qty, 6);
+    const available = parseScaledUnits(alloc.availableQuantity, 6) ?? 0n;
+    if (units === 0n) {
+      continue;
     }
-    const qty = alloc.quantity.trim();
-    lines.push({
-      variant_id: alloc.variantId.trim(),
-      lot_id: alloc.lotId.trim(),
+    if (units === null || units > available || !alloc.variantId || !alloc.lotId || !alloc.basisSegmentId) {
+      return { ok: false, reason: 'Enter a quantity within the available stock range.' };
+    }
+    const remaining = (remainingByVariant.get(alloc.variantId) ?? 0n) - units;
+    if (remaining < 0n) {
+      return { ok: false, reason: 'Return quantities cannot exceed the remaining usable closing count.' };
+    }
+    remainingByVariant.set(alloc.variantId, remaining);
+    const line = lines.get(alloc.lotId) ?? {
+      variant_id: alloc.variantId, lot_id: alloc.lotId, quantity: '0', ranges: [],
+    };
+    line.quantity = addDecimalStrings(line.quantity, qty);
+    line.ranges.push({
+      stock_lot_id: alloc.lotId,
+      basis_segment_id: alloc.basisSegmentId,
+      offset_quantity: alloc.offsetQuantity,
       quantity: qty,
-      ranges: [
-        {
-          stock_lot_id: alloc.lotId.trim(),
-          basis_segment_id: alloc.basisSegmentId.trim(),
-          offset_quantity: alloc.offsetQuantity.trim() || '0',
-          quantity: qty,
-        },
-      ],
     });
+    lines.set(alloc.lotId, line);
+  }
+  if (lines.size === 0) {
+    return { ok: false, reason: 'Enter at least one positive return quantity.' };
   }
   return {
     ok: true,
@@ -468,7 +490,7 @@ export function buildPrepareBoothReturnPayload(params: {
       expected_booth_version: params.booth.version,
       count_id: params.selectedCount.id,
       stockroom_receiver_id: receiverId,
-      lines,
+      lines: [...lines.values()],
     },
   };
 }

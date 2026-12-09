@@ -160,6 +160,7 @@ final class BoothReportService
         $report = $this->build($request, $chapterId);
         $title = "Booths Reconciliation Report ({$report['date_from']} to {$report['date_to']})";
 
+        $stockUnits = array_column($report['stock_units'], 'unit', 'variant_id');
         $sections = [];
         $sections[] = '<h1>'.e($title).'</h1>';
         $sections[] = '<p>Chapter: '.e($report['chapter_id']).' | Timezone: '.e($report['business_timezone']).' | Currency: '.e($report['currency']).' | Generated: '.e((string) $report['generated_at']).'</p>';
@@ -179,6 +180,18 @@ final class BoothReportService
             $sections[] = '<tr><th>GCash Expected / Verified (PHP)</th><td>'.e((string) ($recon['gcash_expected_total_php'] ?? '0.00')).' / '.e((string) ($recon['gcash_verified_total_php'] ?? '0.00')).'</td></tr>';
             $sections[] = '<tr><th>Closure Ready</th><td>'.($row['closure_ready'] ? 'yes' : 'no').'</td></tr>';
             $sections[] = '</tbody></table>';
+
+            if ($row['checkouts'] !== []) {
+                $sections[] = '<h3>Posted Stock Checkouts</h3><table><thead><tr><th>Posted At</th><th>Variant</th><th>Quantity</th></tr></thead><tbody>';
+                foreach ($row['checkouts'] as $checkout) {
+                    foreach ($checkout['lines'] as $line) {
+                        $unit = $stockUnits[$line['variant_id']] ?? '';
+                        $quantity = trim($line['actual_quantity'].' '.$unit);
+                        $sections[] = '<tr><td>'.e($checkout['posted_at']).'</td><td>'.e($line['variant_id']).'</td><td>'.e($quantity).'</td></tr>';
+                    }
+                }
+                $sections[] = '</tbody></table>';
+            }
 
             if (! empty($row['sales'])) {
                 $sections[] = '<table><thead><tr><th>Receipt</th><th>Mode</th><th>Original Sold At</th><th>Entered At</th><th>Total (PHP)</th></tr></thead><tbody>';

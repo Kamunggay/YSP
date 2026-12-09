@@ -14,6 +14,7 @@ use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\InventoryLot;
+use App\Models\SalesInvoice;
 use App\Models\SoStockReservation;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
@@ -756,5 +757,162 @@ class Stage3BCustomerReleasePostingTest extends TestCase
             ->postJson($uri, $this->preparePayload($line->id, $res->id, '0', '1'))
             ->assertConflict()->assertJsonPath('error.code', 'reservation_conflict');
         $this->assertDatabaseCount('customer_releases', 0);
+    }
+
+    public function test_single_dr_combines_multiple_verified_payment_reservations_on_same_so_line_and_blocks_uncovered_or_over_release(): void
+    {
+        ['so' => $so, 'line' => $line, 'reservation' => $res1] = $this->seedProtectedSo('CEBSO-2026-000299', '1', '25.00');
+        $line->update([
+            'ordered_quantity' => '4',
+            'canonical_ordered_quantity' => '4',
+            'reserved_quantity' => '2',
+            'canonical_reserved_quantity' => '2',
+            'line_net_php' => '100.00',
+        ]);
+        $res2 = $this->seedSecondLineReservation($so->id, $line->id, '1', '1');
+
+        // Invoice alone gives zero release coverage; combined 2-kit DR is blocked.
+        SalesInvoice::create([
+            'id' => (string) Str::uuid(),
+            'chapter_id' => $this->chapterId,
+            'so_id' => $so->id,
+            'so_reference' => $so->so_reference,
+            'si_reference' => 'CEBSI-2026-000299',
+            'status' => 'issued',
+            'version' => 1,
+            'material_version' => 1,
+            'currency' => 'PHP',
+            'buyer_snapshot' => $so->buyer_snapshot,
+            'original_invoice_total_php' => '100.00',
+            'adjustments_total_php' => '0.00',
+            'net_invoice_due_php' => '100.00',
+            'is_proof_of_payment' => false,
+            'authorizes_release' => false,
+            'issued_by' => $this->dispatchId,
+            'issued_by_json' => ['user_id' => $this->dispatchId, 'display_name' => 'Dispatch'],
+            'issued_at' => now('UTC'),
+        ]);
+
+        $uri = "{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}/sales-orders/{$so->id}/customer-releases";
+        $combinedPayload = [
+            'expected_so_version' => 1,
+            'expected_so_material_version' => 1,
+            'recipient_name' => 'Buyer Post',
+            'recipient_relationship' => 'buyer_self',
+            'recipient_id_presented' => null,
+            'handed_over_at' => '2026-12-04T02:00:00.000000Z',
+            'acknowledged_at' => null,
+            'recipient_accepts_partial' => true,
+            'lines' => [
+                [
+                    'so_line_id' => $line->id,
+                    'reservation_id' => $res1->id,
+                    'release_quantity' => '1',
+                    'intervals' => [['lot_id' => $this->lotId, 'basis_segment_id' => $this->basisSegmentId, 'offset_quantity' => '0', 'quantity' => '1']],
+                ],
+                [
+                    'so_line_id' => $line->id,
+                    'reservation_id' => $res2->id,
+                    'release_quantity' => '1',
+                    'intervals' => [['lot_id' => $this->lotId, 'basis_segment_id' => $this->basisSegmentId, 'offset_quantity' => '1', 'quantity' => '1']],
+                ],
+            ],
+            'notes' => 'Combined two-OR release',
+        ];
+
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson($uri, $combinedPayload)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'insufficient_release_coverage');
+
+        // First PHP 25 OR covers only 1 kit; 2-kit combined DR still blocked until second PHP 25 OR allocates.
+        $alloc1 = $this->seedVerifiedAllocation($so->id, $line->id, '25.00');
+        $alloc1->update(['allocated_at' => now('UTC')->subMinutes(5)]);
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson($uri, $combinedPayload)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'insufficient_release_coverage');
+
+        $alloc2 = $this->seedVerifiedAllocation($so->id, $line->id, '25.00');
+        $alloc2->update(['allocated_at' => now('UTC')->subMinute()]);
+
+        // Duplicate reservation_id and over-releasing a single reservation remain rejected.
+        $dupRes = $combinedPayload;
+        $dupRes['lines'][1]['reservation_id'] = $res1->id;
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson($uri, $dupRes)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'reservation_conflict');
+
+        $overRes = $this->preparePayload($line->id, $res1->id, '0', '2');
+        $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson($uri, $overRes)
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'reservation_conflict');
+
+        // Prepare, acknowledge, and post the single combined 2-kit DR.
+        $prepared = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson($uri, $combinedPayload)
+            ->assertCreated();
+        $releaseId = $prepared->json('data.id');
+        $prepared->assertJsonPath('data.total_merchandise_value_php', '50.00')
+            ->assertJsonCount(2, 'data.material.lines')
+            ->assertJsonCount(1, 'data.line_coverages')
+            ->assertJsonPath('data.line_coverages.0.batch_line_merchandise_value_php', '50.00')
+            ->assertJsonPath('data.line_coverages.0.unconsumed_allocated_credit_php', '50.00');
+
+        $evidence = $this->uploadEvidence($releaseId, 'sig.png', 'image/png', $this->validPngBytes());
+        $ack = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}/customer-releases/{$releaseId}/acknowledgments", [
+                'expected_version' => 1,
+                'expected_material_version' => 1,
+                'expected_snapshot' => $prepared->json('data.snapshot'),
+                'evidence' => $evidence,
+                'capture_mode' => 'canvas_signature',
+                'attachment_media_type' => 'image/png',
+                'canvas_stroke_metadata' => null,
+                'handed_over_at' => '2026-12-04T02:00:00.000000Z',
+                'acknowledged_at' => '2026-12-04T02:01:00.000000Z',
+                'matches_recipient_proof' => true,
+            ])->assertOk();
+
+        $posted = $this->asBrowserOfficer($this->dispatchId, (string) Str::uuid())
+            ->postJson("{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}/customer-releases/{$releaseId}/post", [
+                'expected_version' => 2,
+                'expected_material_version' => 1,
+                'expected_so_version' => 1,
+                'expected_so_material_version' => 1,
+                'acknowledgment_id' => $ack->json('data.acknowledgment.acknowledgment_id'),
+            ])->assertOk();
+
+        $posted->assertJsonPath('data.status', 'posted')
+            ->assertJsonPath('data.total_consumed_coverage_php', '50.00')
+            ->assertJsonPath('data.posting.so_status_after', 'partially_fulfilled')
+            ->assertJsonCount(2, 'data.posting.movements')
+            ->assertJsonCount(2, 'data.posting.line_outcomes')
+            ->assertJsonPath('data.posting.line_outcomes.0.consumed_coverage_php', '25.00')
+            ->assertJsonPath('data.posting.line_outcomes.1.consumed_coverage_php', '25.00')
+            ->assertJsonPath('data.posting.line_outcomes.1.so_line_fulfilled_quantity_after', '2')
+            ->assertJsonPath('data.posting.line_outcomes.1.so_line_remaining_quantity_after', '2');
+
+        $this->assertSame('25.00', $alloc1->fresh()->consumed_release_coverage_php);
+        $this->assertSame('0.00', $alloc1->fresh()->unconsumed_release_coverage_php);
+        $this->assertSame('25.00', $alloc2->fresh()->consumed_release_coverage_php);
+        $this->assertSame('0.00', $alloc2->fresh()->unconsumed_release_coverage_php);
+        $this->assertSame('consumed', $res1->fresh()->status);
+        $this->assertSame('consumed', $res2->fresh()->status);
+        $this->assertSame('2.000000', $line->fresh()->fulfilled_quantity);
+        $this->assertSame('0.000000', $line->fresh()->reserved_quantity);
+        $this->assertSame('3.000000', InventoryLot::findOrFail($this->lotId)->quantity_on_hand);
+        $this->assertDatabaseCount('customer_release_movements', 2);
+
+        $related = $this->asBrowserOfficer($this->dispatchId)
+            ->get("{$this->browserOrigin}/api/v1/chapters/{$this->chapterId}/customer-releases/{$releaseId}/related")
+            ->assertOk()->json('data');
+        $paymentIds = array_values(array_map(
+            static fn (array $r): string => $r['id'],
+            array_filter($related, static fn (array $r): bool => $r['kind'] === 'payment'),
+        ));
+        $this->assertCount(2, $paymentIds);
     }
 }

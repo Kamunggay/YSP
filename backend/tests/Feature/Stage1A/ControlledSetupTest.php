@@ -317,7 +317,7 @@ class ControlledSetupTest extends TestCase
             $series->resolveSeriesPolicy($chapter->id, 'IPC'));
     }
 
-    public function test_stage2_policy_families_use_controlled_approval_and_manila_yearly_sequences(): void
+    public function test_procurement_and_sales_policy_families_use_controlled_approval_and_manila_yearly_sequences(): void
     {
         $chapter = Chapter::create(['code' => 'SYN-STG2', 'name' => 'Synthetic chapter']);
         $operator = $this->officer();
@@ -399,7 +399,7 @@ class ControlledSetupTest extends TestCase
         $this->approve($opening, $head, 'CHAPTER_HEAD');
         $this->assertSame('committed', $this->execute('record-policy', $opening, $token)['outcome']);
         $this->assertSame(1, $series->nextReference($chapter->id, 'RM')['sequence']);
-        foreach (['REPF' => 'Repf', 'PO' => 'Po', 'DA' => 'Da'] as $kind => $name) {
+        foreach (['REPF' => 'Repf', 'PO' => 'Po', 'DA' => 'Da', 'SO' => 'So'] as $kind => $name) {
             $record = $makePolicy('reference_series', $name.'ReferenceSeriesPolicyValue', [
                 'document_kind' => $kind, 'prefix' => 'SY'.$kind, 'sequence_width' => 8, 'year_basis' => 'Asia/Manila',
             ]);

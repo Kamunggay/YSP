@@ -3,6 +3,8 @@
 namespace App\Services\Inventory;
 
 use App\Models\ActualIssueLine;
+use App\Models\Booth;
+use App\Models\BoothCheckout;
 use App\Models\CatalogueVariant;
 use App\Models\CustomerReleaseMovement;
 use App\Models\InternalRf;
@@ -25,6 +27,43 @@ class StockViewQueryService
         private StockEligibilityEvaluator $eligibility,
         private OpenProcurementSupplyProvider $supply,
     ) {}
+
+    /** @return list<array{basis_segment_id: string, offset: string, quantity: string}> */
+    public function readBoothReturnIntervals(InventoryLot $lot, CarbonInterface $at): array
+    {
+        $boothId = strtoupper($lot->source_type ?? '') === 'BOOTH_CHECKOUT' && $lot->source_id !== null
+            ? BoothCheckout::where('chapter_id', $lot->chapter_id)->whereKey($lot->source_id)->value('booth_id')
+            : null;
+        $eventId = Booth::where('chapter_id', $lot->chapter_id)
+            ->where('location_id', $lot->location_id)
+            ->when($boothId !== null, fn ($query) => $query->whereKey($boothId))
+            ->orderByDesc('created_at')->orderByDesc('id')->value('event_id');
+        $ranges = $this->loadBoothLotRanges(
+            collect([$lot]), at: $at, eventIdsByLot: $eventId === null ? [] : [$lot->id => $eventId],
+        )[$lot->id];
+
+        return $this->freeBoothReturnIntervals($lot, [...$ranges['consumed'], ...$ranges['holds'], ...$ranges['pending_returns']]);
+    }
+
+    /**
+     * @param  list<array{offset: string, quantity: string}>  $blocked
+     * @return list<array{basis_segment_id: string, offset: string, quantity: string}>
+     */
+    public function freeBoothReturnIntervals(InventoryLot $lot, array $blocked): array
+    {
+        $free = [];
+        foreach ($this->eligibility->segments($lot) as $segment) {
+            foreach (BcMath::subtractIntervals([$segment], $blocked) as $interval) {
+                $free[] = [
+                    'basis_segment_id' => $segment['basis_segment_id'],
+                    'offset' => $interval['offset'],
+                    'quantity' => $interval['quantity'],
+                ];
+            }
+        }
+
+        return $free;
+    }
 
     public function getLotAvailability(
         InventoryLot $lot,
