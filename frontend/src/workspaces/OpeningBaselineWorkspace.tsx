@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { actionBlockReason, isActionPermitted, unwrapMutationData } from '../api/access.ts';
 import { apiGet, apiGetText, apiMutate, buildQuery, newActionKey } from '../api/client.ts';
 import { readAuthorizedPages } from '../api/pagination.ts';
@@ -13,6 +13,7 @@ import {
   toWireEvidenceBinding,
 } from '../components/structuredInputHelpers.ts';
 import { EvidenceBindingFields } from '../components/StructuredInputRows.tsx';
+import type { RealtimeStatus } from '../realtime/reverbClient.ts';
 import { memoryDraftStore } from '../state/memoryDraftStore.ts';
 import {
   EMPTY_COUNTER,
@@ -81,7 +82,7 @@ interface OpeningBaselineWorkspaceProps {
   chapterId: string;
   refreshSignal: number;
   notices: Readonly<Record<string, number>>;
-  recovering: boolean;
+  realtimeStatus: RealtimeStatus;
   chapterAccess: ChapterAccessSnapshot | null;
   onBackToDashboard?: () => void;
 }
@@ -142,7 +143,7 @@ export function OpeningBaselineWorkspace({
   chapterId,
   refreshSignal,
   notices,
-  recovering,
+  realtimeStatus,
   chapterAccess,
   onBackToDashboard,
 }: OpeningBaselineWorkspaceProps) {
@@ -239,14 +240,16 @@ export function OpeningBaselineWorkspace({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [replayed, setReplayed] = useState(false);
 
+  const [readsStarted, setReadsStarted] = useState(false);
+  const connected = realtimeStatus === 'connected';
+  if (connected && !readsStarted) setReadsStarted(true);
+  const readableAccess = readsStarted || connected ? chapterAccess : null;
   const base = `/api/v1/chapters/${chapterId}`;
   const version = (resource: string) => refreshSignal + manualRefresh + (notices[`stage1.${resource}.changed.v1`] ?? 0);
-  const detailVersion = (resource: string, id: string) =>
-    refreshSignal + manualRefresh + (notices[`stage1.${resource}.changed.v1:${id}`] ?? 0);
-  const canReadIpc = isActionPermitted(chapterAccess, 'ipc.read');
-  const canReadRm = isActionPermitted(chapterAccess, 'opening_rm.read');
-  const canReadCatalogue = isActionPermitted(chapterAccess, 'catalogue.read');
-  const baselineRead = useOpeningRead(read, isActionPermitted(chapterAccess, 'stock.read') && `${base}/opening-baseline`, version('opening-baseline'), readData<unknown>);
+  const canReadIpc = isActionPermitted(readableAccess, 'ipc.read');
+  const canReadRm = isActionPermitted(readableAccess, 'opening_rm.read');
+  const canReadCatalogue = isActionPermitted(readableAccess, 'catalogue.read');
+  const baselineRead = useOpeningRead(read, isActionPermitted(readableAccess, 'stock.read') && `${base}/opening-baseline`, version('opening-baseline'), readData<unknown>);
   const ipcList = useOpeningRead(read, canReadIpc && `${base}/ipcs?limit=25`, version('ipc'), readData<OpeningRecord[]>);
   const rmList = useOpeningRead(read, canReadRm && `${base}/opening-rms?limit=25`, version('opening-rm'), readData<OpeningRecord[]>);
   const baseline = baselineRead.data;
@@ -254,8 +257,10 @@ export function OpeningBaselineWorkspace({
   const rms = rmList.data ?? [];
   const selectedIpcId = ipcSelection ?? ipcs[0]?.id ?? '';
   const selectedRmId = rmSelection ?? rms[0]?.id ?? '';
+  if (ipcSelection === undefined && selectedIpcId) setSelectedIpcId(selectedIpcId);
+  if (rmSelection === undefined && selectedRmId) setSelectedRmId(selectedRmId);
 
-  const officers = useOpeningRead(read, isActionPermitted(chapterAccess, 'ipc.draft', 'candidates.read') && `${base}/candidates/officers`, version('chapter-setup'), readOfficers);
+  const officers = useOpeningRead(read, isActionPermitted(readableAccess, 'ipc.draft', 'candidates.read') && `${base}/candidates/officers`, version('chapter-setup'), readOfficers);
   const items = useOpeningRead(read, canReadCatalogue && `${base}/catalogue/items`, version('catalogue-item'), readCatalogue);
   const variants = useOpeningRead(read, canReadCatalogue && `${base}/catalogue/variants`, version('catalogue-variant'), readCatalogue);
   const units = useOpeningRead(read, canReadCatalogue && `${base}/catalogue/units`, version('catalogue-unit'), readCatalogue);
@@ -266,8 +271,10 @@ export function OpeningBaselineWorkspace({
   const catLocations = locations.data ?? [];
   const ipcDetailPath = canReadIpc && selectedIpcId ? `${base}/ipcs/${selectedIpcId}` : false;
   const rmDetailPath = canReadRm && selectedRmId ? `${base}/opening-rms/${selectedRmId}` : false;
-  const ipcDetail = useOpeningRead(read, ipcDetailPath, detailVersion('ipc', selectedIpcId) + ipcLoadAttempt, readData<IpcDraftRecord>);
-  const rmDetail = useOpeningRead(read, rmDetailPath, detailVersion('opening-rm', selectedRmId), readData<OpeningRecord>);
+  const ipcDetailVersion = version('ipc') + ipcLoadAttempt;
+  const rmDetailVersion = version('opening-rm');
+  const ipcDetail = useOpeningRead(read, ipcDetailPath, ipcDetailVersion, readData<IpcDraftRecord>);
+  const rmDetail = useOpeningRead(read, rmDetailPath, rmDetailVersion, readData<OpeningRecord>);
   const reads = [baselineRead, ipcList, rmList, officers, items, variants, units, locations, ipcDetail, rmDetail];
 
   const editingIpc = actionEndpoint === 'replaceIpc';
@@ -276,9 +283,24 @@ export function OpeningBaselineWorkspace({
   const ipcDraft = loadedIpc?.draft ?? newIpc;
   const { cutoffAt, suspended, team, policies, ipcLines } = ipcDraft;
   const ipcLoadFailure = ipcDetail.error ? { id: selectedIpcId, error: ipcDetail.error } : null;
+  const usesRm = actionEndpoint === 'replaceRm' || actionEndpoint === 'inspectRm' ||
+    actionEndpoint === 'matchRm' || actionEndpoint === 'postRm';
+  const usesIpc = actionEndpoint !== 'createIpc' && !usesRm;
+  const evidenceRecordId = actionEndpoint === 'submitIpc' ? selectedIpcId :
+    actionEndpoint === 'matchRm' ? selectedRmId : '';
+  const evidenceVersion = version('paper-evidence');
+  const evidenceReadKey = `${evidenceRecordId}:${evidenceVersion}`;
+  const [reconciledEvidence, setReconciledEvidence] = useState('');
+  const markEvidenceReady = useCallback(() => setReconciledEvidence(evidenceReadKey), [evidenceReadKey]);
+  const pendingRead = reads.some((result) => !result.ready && !result.error);
+  const requiredReadFailed =
+    (usesIpc && (ipcList.error || ipcDetail.error)) ||
+    (usesRm && (rmList.error || rmDetail.error)) ||
+    (actionEndpoint === 'postRm' && baselineRead.error);
   const opBlockReason = actionBlockReason(chapterAccess, ...OPENING_REQUIRED_ACTIONS[actionEndpoint]) ??
-    (recovering ? 'Waiting for the connection and chapter permissions to recover.' : null) ??
-    (reads.some((result) => !result.ready) ? 'Waiting for current opening inventory data. Use Refresh to retry a failed read.' : null) ??
+    (!connected ? 'Waiting for the connection and chapter permissions to recover.' : null) ??
+    (pendingRead || requiredReadFailed ? 'Waiting for current opening inventory data. Use Refresh to retry a failed read.' : null) ??
+    (evidenceRecordId && reconciledEvidence !== evidenceReadKey ? 'Waiting for current evidence choices. Use Refresh to retry a failed read.' : null) ??
     (loadedIpc && ipcDetail.data?.revision !== loadedIpc.revision ? 'The selected count changed. Review the current record before replacing your draft.' : null);
   const officerOptions = officers.data?.map((officer) => ({
     id: officer.user_id,
@@ -301,13 +323,12 @@ export function OpeningBaselineWorkspace({
   })();
   const submitBlockReason = opBlockReason ?? ipcBlockReason;
 
-  useEffect(() => {
-    const data = ipcDetail.data;
-    if (!editingIpc || !data || ipcEdit?.id === data.id) return;
-    setIpcEdit({ id: data.id, revision: data.revision, draft: savedIpcInput(data.material) });
-    setExpectedRevision(String(data.revision));
-    setMaterialVersion(String(data.material_version));
-  }, [editingIpc, ipcDetail.data, ipcEdit?.id]);
+  const currentIpc = ipcDetail.data;
+  if (editingIpc && ipcDetail.ready && currentIpc && ipcEdit?.id !== currentIpc.id) {
+    setIpcEdit({ id: currentIpc.id, revision: currentIpc.revision, draft: savedIpcInput(currentIpc.material) });
+    setExpectedRevision(String(currentIpc.revision));
+    setMaterialVersion(String(currentIpc.material_version));
+  }
 
   function updateIpcDraft(update: (draft: IpcDraftInput) => Partial<IpcDraftInput>) {
     if (editingIpc) {
@@ -580,11 +601,13 @@ export function OpeningBaselineWorkspace({
                 ? '/related'
                 : `/${mode}?limit=25`;
         if (mode === 'detail') {
-          const data = kind === 'ipc' ? ipcDetail.data : rmDetail.data;
-          if (data !== undefined) {
-            setDetailJson(data);
-            return;
-          }
+          const detail = kind === 'ipc' ? ipcDetail : rmDetail;
+          const currentVersion = kind === 'ipc' ? ipcDetailVersion : rmDetailVersion;
+          const data = detail.ready && detail.data !== undefined
+            ? detail.data
+            : await read(prefix, currentVersion, () => readData<unknown>(prefix));
+          setDetailJson(data);
+          return;
         }
         const res = await apiGet<unknown>(`${prefix}${suffix}`);
         setDetailJson(res.data);
@@ -685,6 +708,7 @@ export function OpeningBaselineWorkspace({
                 onClick={() => {
                   setManualRefresh((attempt) => attempt + 1);
                 }}
+                disabled={pendingRead}
               >
                 Refresh
               </button>
@@ -1434,8 +1458,9 @@ export function OpeningBaselineWorkspace({
                           : null
                       }
                       onSelectBinding={(binding) => setEvidenceBinding(binding ?? emptyEvidenceBinding())}
-                      disabled={busy}
-                      reloadToken={version('paper-evidence')}
+                      disabled={busy || !connected}
+                      reloadToken={evidenceVersion}
+                      onCandidatesReady={markEvidenceReady}
                       fetchCandidates={Boolean((actionEndpoint === 'submitIpc' ? selectedIpcId : selectedRmId).trim())}
                     />
                     <EvidenceBindingFields

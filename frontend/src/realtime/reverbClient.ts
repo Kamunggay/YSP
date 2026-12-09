@@ -1,4 +1,4 @@
-import { apiAuthorizeChannel } from '../api/client.ts';
+import { apiAuthorizeChannel, ContractApiError } from '../api/client.ts';
 import type { Stage1EventNotice } from '../api/types.ts';
 import {
   isSupportedStageEventName,
@@ -39,13 +39,13 @@ export class Stage1ReverbClient {
 
   private readonly onStatus: (status: RealtimeStatus, detail?: string) => void;
   private readonly onNotice: (notice: Stage1EventNotice) => void;
-  private readonly onResyncNeeded: () => Promise<void> | void;
+  private readonly onResyncNeeded: (isCurrent: () => boolean) => Promise<void> | void;
   private readonly onStage4Domains?: (domains: Stage4RefreshDomain[], notice?: Stage1EventNotice) => void;
 
   constructor(options: {
     onStatus: (status: RealtimeStatus, detail?: string) => void;
     onNotice: (notice: Stage1EventNotice) => void;
-    onResyncNeeded: () => Promise<void> | void;
+    onResyncNeeded: (isCurrent: () => boolean) => Promise<void> | void;
     onStage4Domains?: (domains: Stage4RefreshDomain[], notice?: Stage1EventNotice) => void;
   }) {
     this.onStatus = options.onStatus;
@@ -64,13 +64,14 @@ export class Stage1ReverbClient {
     }
     if (this.recovery) return this.recovery;
 
-    this.recovery = this.onRecovery(expectedGen);
+    this.recovery = Promise.resolve().then(() => this.onRecovery(expectedGen));
     return this.recovery;
   }
 
   private async onRecovery(expectedGen: number): Promise<void> {
     try {
-      await this.onResyncNeeded();
+      if (expectedGen !== this.generation) return;
+      await this.onResyncNeeded(() => expectedGen === this.generation);
       if (expectedGen !== this.generation) return;
       const drained = this.stage4Tracker.drainReconnectHints();
       if (drained.length > 0) this.onStage4Domains?.(drained);
@@ -91,6 +92,15 @@ export class Stage1ReverbClient {
       (!this.chapterId || this.acknowledgedChannels.has(`private-stage1.chapter.${this.chapterId}.user.${this.userId}`));
   }
 
+  private finishSubscriptions(): void {
+    if (!this.subscriptionsReady()) return;
+    if (this.reconnecting) {
+      void this.runResyncCatchUp();
+    } else {
+      this.onStatus('connected');
+    }
+  }
+
   connect(userId: string, chapterId: string | null): void {
     const contextChanged = this.userId !== userId || this.chapterId !== chapterId;
     this.stage4Tracker.setContext(userId, chapterId);
@@ -107,6 +117,7 @@ export class Stage1ReverbClient {
     this.chapterId = chapterId;
 
     if (this.socket && this.socket.readyState <= WebSocket.OPEN && this.socketId && !this.intentionalClose) {
+      if (contextChanged && !this.reconnecting) this.onStatus('connecting');
       void this.syncSubscriptions(this.generation);
       return;
     }
@@ -151,13 +162,7 @@ export class Stage1ReverbClient {
         if (frame.event === 'pusher_internal:subscription_succeeded') {
           if (frame.channel && this.subscribedChannels.has(frame.channel)) {
             this.acknowledgedChannels.add(frame.channel);
-            if (this.subscriptionsReady()) {
-              if (this.reconnecting) {
-                void this.runResyncCatchUp();
-              } else {
-                this.onStatus('connected');
-              }
-            }
+            this.finishSubscriptions();
           }
           return;
         }
@@ -237,8 +242,8 @@ export class Stage1ReverbClient {
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (expectedGen === this.generation && this.userId && !this.intentionalClose) {
-        if (this.subscriptionsReady()) {
-          void this.runResyncCatchUp(expectedGen);
+        if (this.socket?.readyState === WebSocket.OPEN && this.socketId) {
+          void this.syncSubscriptions(expectedGen);
         } else {
           this.connect(this.userId, this.chapterId);
         }
@@ -334,11 +339,19 @@ export class Stage1ReverbClient {
           }),
         );
         this.subscribedChannels.add(target.channel);
-      } catch {
-        if (gen === this.generation) {
+      } catch (error) {
+        if (gen !== this.generation) return;
+        if (error instanceof ContractApiError && (error.status === 401 || error.status === 403)) {
           this.onStatus('denied', `Channel denied: ${target.channel}`);
+        } else {
+          this.reconnecting = true;
+          this.onStatus('stale_reconnect', 'Channel authorization unavailable. Retrying.');
+          this.scheduleReconnect(gen);
         }
       }
     }));
+    if (gen === this.generation && desired.every(({ channel }) => this.acknowledgedChannels.has(channel))) {
+      this.finishSubscriptions();
+    }
   }
 }

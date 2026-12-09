@@ -95,6 +95,7 @@ function setupBrowserGlobals() {
   let nextTimerId = 1;
   const timers = new Map<number, { delay: number; fn: () => void }>();
 
+  let nextAuthorizationStatus = 200;
   let sessionResponse: { status: number; body: unknown } | Error = {
     status: 200,
     body: {
@@ -127,8 +128,10 @@ function setupBrowserGlobals() {
       async (input: string | URL) => {
         const url = typeof input === 'string' ? input : input.toString();
         if (url.includes('/notification-subscriptions/authorize')) {
+          const status = nextAuthorizationStatus;
+          nextAuthorizationStatus = 200;
           return new Response(JSON.stringify({ auth: 'ysp-stage1:signed-auth' }), {
-            status: 200,
+            status,
             headers: { 'Content-Type': 'application/json' },
           });
         }
@@ -155,6 +158,9 @@ function setupBrowserGlobals() {
 
   return {
     timers,
+    failNextAuthorization(): void {
+      nextAuthorizationStatus = 503;
+    },
     setSessionResponse(next: { status: number; body: unknown } | Error): void {
       sessionResponse = next;
     },
@@ -334,8 +340,14 @@ test('transient close and session outage on reused socket preserve unsaved draft
     const socket2 = FakeWebSocket.instances[1];
     const sessionChannel = `private-stage1.user.${USER_GLENN}`;
     const chapterChannel = `private-stage1.chapter.${CHAPTER_A}.user.${USER_GLENN}`;
+    env.failNextAuthorization();
     socket2.receive('pusher:connection_established', JSON.stringify({ socket_id: '201.2' }));
     await flushMicrotasks();
+    assert.equal(statuses.at(-1), 'stale_reconnect');
+    assert.equal(env.timers.size, 1);
+    env.runTimers();
+    await flushMicrotasks();
+    assert.equal(FakeWebSocket.instances.length, 2);
     socket2.receive('pusher_internal:subscription_succeeded', {}, chapterChannel);
     assert.equal(resyncCount, 0);
     socket2.receive('pusher_internal:subscription_succeeded', {}, sessionChannel);
@@ -397,12 +409,14 @@ test('disconnect and chapter switch during pending resync prevent stale blocking
   try {
     const notices: Stage1EventNotice[] = [];
     let resolvePendingResync: (() => void) | null = null;
+    let recoveryIsCurrent: (() => boolean) | undefined;
 
     const client = new Stage1ReverbClient({
       onStatus: () => {},
       onNotice: (notice) => notices.push(notice),
-      onResyncNeeded: () =>
+      onResyncNeeded: (isCurrent) =>
         new Promise<void>((resolve) => {
+          recoveryIsCurrent = isCurrent;
           resolvePendingResync = resolve;
         }),
     });
@@ -415,11 +429,14 @@ test('disconnect and chapter switch during pending resync prevent stale blocking
     await flushMicrotasks();
     socket.receive('pusher_internal:subscription_succeeded', {}, `private-stage1.user.${USER_GLENN}`);
     socket.receive('pusher_internal:subscription_succeeded', {}, `private-stage1.chapter.${CHAPTER_A}.user.${USER_GLENN}`);
+    await flushMicrotasks();
     assert.ok(resolvePendingResync);
+    assert.equal(recoveryIsCurrent?.(), true);
 
     // While Chapter A's resync is still pending, switch to Chapter B.
     client.connect(USER_GLENN, CHAPTER_B);
     await flushMicrotasks();
+    assert.equal(recoveryIsCurrent?.(), false);
     resolvePendingResync?.();
     await flushMicrotasks();
 

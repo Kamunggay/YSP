@@ -73,6 +73,11 @@ export function App() {
   const [memberships, setMemberships] = useState<ChapterMembership[]>([]);
   const [membershipCursor, setMembershipCursor] = useState<string | null>(null);
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
+  const selectedChapterIdRef = useRef<string | null>(null);
+  const setChapterSelection = useCallback((chapterId: string | null) => {
+    selectedChapterIdRef.current = chapterId;
+    setSelectedChapterId(chapterId);
+  }, []);
   const [chapterContext, setChapterContext] = useState<ChapterContext | null>(null);
   const [chapterAccess, setChapterAccess] = useState<ChapterAccessSnapshot | null>(null);
   const [stage2DeepLink, setStage2DeepLink] = useState<{
@@ -112,6 +117,7 @@ export function App() {
   const [openingNotices, setOpeningNotices] = useState<Record<string, number>>({});
   const [read] = useState(() => createReadQueue());
   const authorityVersion = useRef(0);
+  const setupVersion = useRef(0);
   const sessionGeneration = useRef(0);
   const [stage2DomainSignals, setStage2DomainSignals] = useState<
     Partial<Record<Stage2RefreshDomain, number>>
@@ -149,16 +155,17 @@ export function App() {
     setRfHandoff(null);
     setMemberships([]);
     setMembershipCursor(null);
-    setSelectedChapterId(null);
+    setChapterSelection(null);
     setChapterContext(null);
     setChapterAccess(null);
     setRecentNotices([]);
-  }, []);
+  }, [setChapterSelection]);
 
-  const loadMemberships = useCallback(async (cursor?: string | null, all = false) => {
+  const loadMemberships = useCallback(async (cursor?: string | null, recoveryCurrent?: () => boolean) => {
     const generation = sessionGeneration.current;
     const version = authorityVersion.current;
-    const current = () => generation === sessionGeneration.current && version === authorityVersion.current;
+    const current = () => generation === sessionGeneration.current && version === authorityVersion.current &&
+      (!recoveryCurrent || recoveryCurrent());
     const rows: ChapterMembership[] = [];
     let next = cursor ?? null;
     do {
@@ -168,7 +175,7 @@ export function App() {
       if (!current()) return;
       rows.push(...res.data);
       next = res.page?.next_cursor ?? null;
-    } while (all && next);
+    } while (recoveryCurrent && next);
     setMemberships((prev) => (cursor ? [...prev, ...rows] : rows));
     setMembershipCursor(next);
     if (!cursor) {
@@ -180,9 +187,8 @@ export function App() {
       ) {
         contextGenRef.current += 1;
         const nextChapter = rows.length === 1 && loadedAll ? rows[0].chapter.id : null;
-        selectedChapterIdRef.current = nextChapter;
         setOpeningNotices({});
-        setSelectedChapterId(nextChapter);
+        setChapterSelection(nextChapter);
         setChapterContext(null);
         setChapterAccess(null);
         setStage2DeepLink({});
@@ -192,27 +198,29 @@ export function App() {
         return;
       }
       if (!currentChapterId && rows.length === 1) {
-        setSelectedChapterId(rows[0].chapter.id);
+        setChapterSelection(rows[0].chapter.id);
       }
     }
-  }, [read]);
+  }, [read, setChapterSelection]);
 
   const loadChapterState = useCallback(
-    async (cid: string, gen: number, required = false) => {
-      const version = authorityVersion.current;
+    async (cid: string, gen: number, recoveryCurrent?: () => boolean) => {
+      const version = authorityVersion.current + setupVersion.current;
+      const current = () => gen === contextGenRef.current && version === authorityVersion.current + setupVersion.current &&
+        (!recoveryCurrent || recoveryCurrent());
       try {
         const [ctxRes, accRes] = await read(`chapter:${gen}:${cid}`, version, () => Promise.all([
           apiGet<ChapterContext>(`/api/v1/chapters/${cid}/context`),
           apiGet<ChapterAccessSnapshot>(`/api/v1/chapters/${cid}/access`),
         ]));
-        if (gen !== contextGenRef.current || version !== authorityVersion.current) {
+        if (!current()) {
           return;
         }
         setChapterContext(ctxRes.data);
         setChapterAccess(accRes.data);
         setRefreshSignal((s) => s + 1);
       } catch (err) {
-        if (gen !== contextGenRef.current || version !== authorityVersion.current) return;
+        if (!current()) return;
         if (isAuthInvalidationError(err)) {
           setSession(null);
           clearProtectedState();
@@ -223,7 +231,7 @@ export function App() {
           }
           setGlobalError(err);
         }
-        if (required) throw err;
+        if (recoveryCurrent) throw err;
       }
     },
     [clearProtectedState, read],
@@ -256,19 +264,17 @@ export function App() {
 
   const sessionState = session?.state ?? null;
   const sessionUserId = session?.state === 'authenticated' ? session.user.id : null;
-  const selectedChapterIdRef = useRef<string | null>(selectedChapterId);
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   const loadMembershipsRef = useRef(loadMemberships);
   const loadChapterStateRef = useRef(loadChapterState);
   const clearProtectedStateRef = useRef(clearProtectedState);
 
   useEffect(() => {
-    selectedChapterIdRef.current = selectedChapterId;
     soundEnabledRef.current = soundEnabled;
     loadMembershipsRef.current = loadMemberships;
     loadChapterStateRef.current = loadChapterState;
     clearProtectedStateRef.current = clearProtectedState;
-  }, [clearProtectedState, loadChapterState, loadMemberships, selectedChapterId, soundEnabled]);
+  }, [clearProtectedState, loadChapterState, loadMemberships, soundEnabled]);
 
   useEffect(() => {
     if (sessionState !== 'authenticated' || !sessionUserId) {
@@ -331,8 +337,9 @@ export function App() {
         const currentChapterId = selectedChapterIdRef.current;
         const authorityChanged = notice.event_name === 'stage1.authority.changed.v1';
         const setupChanged = notice.event_name === 'stage1.chapter-setup.changed.v1' && notice.chapter_id === currentChapterId;
+        if (authorityChanged) authorityVersion.current += 1;
+        if (setupChanged) setupVersion.current += 1;
         if (authorityChanged || setupChanged) {
-          authorityVersion.current += 1;
           setOpeningRefresh((value) => value + 1);
         }
         if (authorityChanged) {
@@ -354,10 +361,7 @@ export function App() {
             event === 'stage1.opening-rm.changed.v1' || event === 'stage1.opening-baseline.changed.v1' ||
             event === 'stage1.paper-evidence.changed.v1'
           ) {
-            const subject = `${event}:${notice.resource_id}`;
-            setOpeningNotices((prev) => ({
-              ...prev, [event]: (prev[event] ?? 0) + 1, [subject]: (prev[subject] ?? 0) + 1,
-            }));
+            setOpeningNotices((prev) => ({ ...prev, [event]: (prev[event] ?? 0) + 1 }));
           }
           setRefreshSignal((s) => s + 1);
           const domains = getRefreshDomainsForNotice(notice);
@@ -395,15 +399,17 @@ export function App() {
           return next;
         });
       },
-      onResyncNeeded: async () => {
+      onResyncNeeded: async (socketIsCurrent) => {
         const generation = sessionGeneration.current;
         const chapterId = selectedChapterIdRef.current;
-        const isCurrent = () => reverbRef.current === client &&
-          generation === sessionGeneration.current && chapterId === selectedChapterIdRef.current;
+        const chapterGeneration = contextGenRef.current;
+        const isCurrent = () => socketIsCurrent() && reverbRef.current === client &&
+          generation === sessionGeneration.current && chapterGeneration === contextGenRef.current &&
+          chapterId === selectedChapterIdRef.current;
         try {
           let version: number;
           do {
-            version = authorityVersion.current;
+            version = authorityVersion.current + setupVersion.current;
             const s = await apiGet<SessionProjection>('/api/v1/auth/session');
             if (!isCurrent()) return;
             setSession(s.data);
@@ -411,10 +417,10 @@ export function App() {
               clearProtectedStateRef.current();
               return;
             }
-            await loadMembershipsRef.current(null, true);
+            await loadMembershipsRef.current(null, isCurrent);
             if (!isCurrent()) return;
-            if (chapterId) await loadChapterStateRef.current(chapterId, contextGenRef.current, true);
-          } while (isCurrent() && version !== authorityVersion.current);
+            if (chapterId) await loadChapterStateRef.current(chapterId, chapterGeneration, isCurrent);
+          } while (isCurrent() && version !== authorityVersion.current + setupVersion.current);
           if (!isCurrent()) return;
           setOpeningRefresh((value) => value + 1);
           setRefreshSignal((sig) => sig + 1);
@@ -492,7 +498,6 @@ export function App() {
       void loadMembershipsRef.current().catch((memberErr: unknown) => setGlobalError(memberErr));
       const currentChapterId = selectedChapterIdRef.current;
       if (currentChapterId) {
-        contextGenRef.current += 1;
         void loadChapterStateRef.current(currentChapterId, contextGenRef.current);
       }
     });
@@ -629,9 +634,8 @@ export function App() {
     setStage2DomainSignals({});
     setStage3DomainSignals({});
     setStage4DomainSignals({});
-    selectedChapterIdRef.current = cid;
     setOpeningNotices({});
-    setSelectedChapterId(cid);
+    setChapterSelection(cid);
   }
 
   return (
@@ -829,7 +833,7 @@ export function App() {
                   chapterId={selectedChapterId}
                   refreshSignal={openingRefresh}
                   notices={openingNotices}
-                  recovering={realtimeStatus === 'stale_reconnect' || realtimeStatus === 'denied'}
+                  realtimeStatus={realtimeStatus}
                   chapterAccess={chapterAccess}
                   onBackToDashboard={handleBackToDashboard}
                 />
