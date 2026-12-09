@@ -242,8 +242,8 @@ export function OpeningBaselineWorkspace({
 
   const [readsStarted, setReadsStarted] = useState(false);
   const connected = realtimeStatus === 'connected';
-  if (connected && !readsStarted) setReadsStarted(true);
-  const readableAccess = readsStarted || connected ? chapterAccess : null;
+  const readableAccess = realtimeStatus === 'connecting' && !readsStarted ? null : chapterAccess;
+  if (readableAccess && !readsStarted) setReadsStarted(true);
   const base = `/api/v1/chapters/${chapterId}`;
   const version = (resource: string) => refreshSignal + manualRefresh + (notices[`stage1.${resource}.changed.v1`] ?? 0);
   const canReadIpc = isActionPermitted(readableAccess, 'ipc.read');
@@ -1460,7 +1460,7 @@ export function OpeningBaselineWorkspace({
                       onSelectBinding={(binding) => setEvidenceBinding(binding ?? emptyEvidenceBinding())}
                       disabled={busy || !connected}
                       reloadToken={evidenceVersion}
-                      onCandidatesReady={markEvidenceReady}
+                      onCandidatesReconciled={markEvidenceReady}
                       fetchCandidates={Boolean((actionEndpoint === 'submitIpc' ? selectedIpcId : selectedRmId).trim())}
                     />
                     <EvidenceBindingFields
