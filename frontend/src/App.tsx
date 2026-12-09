@@ -399,7 +399,7 @@ export function App() {
           return next;
         });
       },
-      onResyncNeeded: async (socketIsCurrent) => {
+      onResyncNeeded: async (socketIsCurrent, authorized) => {
         const generation = sessionGeneration.current;
         const chapterId = selectedChapterIdRef.current;
         const chapterGeneration = contextGenRef.current;
@@ -419,9 +419,9 @@ export function App() {
             }
             await loadMembershipsRef.current(null, isCurrent);
             if (!isCurrent()) return;
-            if (chapterId) await loadChapterStateRef.current(chapterId, chapterGeneration, isCurrent);
+            if (chapterId && authorized) await loadChapterStateRef.current(chapterId, chapterGeneration, isCurrent);
           } while (isCurrent() && version !== authorityVersion.current + setupVersion.current);
-          if (!isCurrent()) return;
+          if (!authorized || !isCurrent()) return;
           setOpeningRefresh((value) => value + 1);
           setRefreshSignal((sig) => sig + 1);
         } catch (err: unknown) {

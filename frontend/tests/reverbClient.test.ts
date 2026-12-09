@@ -158,8 +158,8 @@ function setupBrowserGlobals() {
 
   return {
     timers,
-    failNextAuthorization(): void {
-      nextAuthorizationStatus = 503;
+    failNextAuthorization(status = 503): void {
+      nextAuthorizationStatus = status;
     },
     setSessionResponse(next: { status: number; body: unknown } | Error): void {
       sessionResponse = next;
@@ -390,11 +390,11 @@ test('transient close and session outage on reused socket preserve unsaved draft
     socket2.dropFromServer();
     env.runTimers();
     const socket3 = FakeWebSocket.instances[2];
+    env.failNextAuthorization(401);
     socket3.receive('pusher:connection_established', JSON.stringify({ socket_id: '201.3' }));
     await flushMicrotasks();
-    socket3.receive('pusher_internal:subscription_succeeded', {}, sessionChannel);
-    socket3.receive('pusher_internal:subscription_succeeded', {}, chapterChannel);
-    await client.runResyncCatchUp();
+    assert.equal(statuses.at(-1), 'denied');
+    assert.equal(resyncCount, 3);
     assert.equal(sessionState, null);
     assert.equal(memoryDraftStore.getDraft(USER_GLENN, CHAPTER_A, 'internal_rf'), null);
 

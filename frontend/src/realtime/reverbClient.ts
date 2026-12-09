@@ -39,13 +39,13 @@ export class Stage1ReverbClient {
 
   private readonly onStatus: (status: RealtimeStatus, detail?: string) => void;
   private readonly onNotice: (notice: Stage1EventNotice) => void;
-  private readonly onResyncNeeded: (isCurrent: () => boolean) => Promise<void> | void;
+  private readonly onResyncNeeded: (isCurrent: () => boolean, authorized: boolean) => Promise<void> | void;
   private readonly onStage4Domains?: (domains: Stage4RefreshDomain[], notice?: Stage1EventNotice) => void;
 
   constructor(options: {
     onStatus: (status: RealtimeStatus, detail?: string) => void;
     onNotice: (notice: Stage1EventNotice) => void;
-    onResyncNeeded: (isCurrent: () => boolean) => Promise<void> | void;
+    onResyncNeeded: (isCurrent: () => boolean, authorized: boolean) => Promise<void> | void;
     onStage4Domains?: (domains: Stage4RefreshDomain[], notice?: Stage1EventNotice) => void;
   }) {
     this.onStatus = options.onStatus;
@@ -64,15 +64,15 @@ export class Stage1ReverbClient {
     }
     if (this.recovery) return this.recovery;
 
-    this.recovery = Promise.resolve().then(() => this.onRecovery(expectedGen));
+    this.recovery = Promise.resolve().then(() => this.onRecovery(expectedGen, true));
     return this.recovery;
   }
 
-  private async onRecovery(expectedGen: number): Promise<void> {
+  private async onRecovery(expectedGen: number, authorized: boolean): Promise<void> {
     try {
       if (expectedGen !== this.generation) return;
-      await this.onResyncNeeded(() => expectedGen === this.generation);
-      if (expectedGen !== this.generation) return;
+      await this.onResyncNeeded(() => expectedGen === this.generation, authorized);
+      if (!authorized || expectedGen !== this.generation) return;
       const drained = this.stage4Tracker.drainReconnectHints();
       if (drained.length > 0) this.onStage4Domains?.(drained);
       this.reconnecting = false;
@@ -343,6 +343,7 @@ export class Stage1ReverbClient {
         if (gen !== this.generation) return;
         if (error instanceof ContractApiError && (error.status === 401 || error.status === 403)) {
           this.onStatus('denied', `Channel denied: ${target.channel}`);
+          this.recovery ??= Promise.resolve().then(() => this.onRecovery(gen, false));
         } else {
           this.reconnecting = true;
           this.onStatus('stale_reconnect', 'Channel authorization unavailable. Retrying.');
