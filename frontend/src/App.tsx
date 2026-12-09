@@ -7,6 +7,7 @@ import {
   isAuthInvalidationError,
   setOnAccessDeniedHandler,
 } from './api/client.ts';
+import { createReadQueue } from './api/readQueue.ts';
 import type {
   ChapterAccessSnapshot,
   ChapterContext,
@@ -107,6 +108,11 @@ export function App() {
   const [realtimeStatus, setRealtimeStatus] = useState<RealtimeStatus>('disconnected');
   const [recentNotices, setRecentNotices] = useState<Stage1EventNotice[]>([]);
   const [refreshSignal, setRefreshSignal] = useState(0);
+  const [openingRefresh, setOpeningRefresh] = useState(0);
+  const [openingNotices, setOpeningNotices] = useState<Record<string, number>>({});
+  const [read] = useState(() => createReadQueue());
+  const authorityVersion = useRef(0);
+  const sessionGeneration = useRef(0);
   const [stage2DomainSignals, setStage2DomainSignals] = useState<
     Partial<Record<Stage2RefreshDomain, number>>
   >({});
@@ -124,6 +130,8 @@ export function App() {
 
   const clearProtectedState = useCallback((purgeUserId?: string) => {
     contextGenRef.current += 1;
+    sessionGeneration.current += 1;
+    setOpeningNotices({});
     reverbRef.current?.disconnect();
     reverbRef.current = null;
     if (purgeUserId) {
@@ -147,20 +155,34 @@ export function App() {
     setRecentNotices([]);
   }, []);
 
-  const loadMemberships = useCallback(async (cursor?: string | null) => {
-    const qs = cursor ? `?limit=25&cursor=${encodeURIComponent(cursor)}` : '?limit=25';
-    const res = await apiGet<ChapterMembership[]>(`/api/v1/auth/memberships${qs}`);
-    setMemberships((prev) => (cursor ? [...prev, ...res.data] : res.data));
-    setMembershipCursor(res.page?.next_cursor ?? null);
+  const loadMemberships = useCallback(async (cursor?: string | null, all = false) => {
+    const generation = sessionGeneration.current;
+    const version = authorityVersion.current;
+    const current = () => generation === sessionGeneration.current && version === authorityVersion.current;
+    const rows: ChapterMembership[] = [];
+    let next = cursor ?? null;
+    do {
+      const qs = next ? `?limit=25&cursor=${encodeURIComponent(next)}` : '?limit=25';
+      const path = `/api/v1/auth/memberships${qs}`;
+      const res = await read(`${generation}:${path}`, version, () => apiGet<ChapterMembership[]>(path));
+      if (!current()) return;
+      rows.push(...res.data);
+      next = res.page?.next_cursor ?? null;
+    } while (all && next);
+    setMemberships((prev) => (cursor ? [...prev, ...rows] : rows));
+    setMembershipCursor(next);
     if (!cursor) {
       const currentChapterId = selectedChapterIdRef.current;
-      const loadedAll = !res.page?.next_cursor;
+      const loadedAll = !next;
       if (
         currentChapterId &&
-        (res.data.length === 0 || (loadedAll && !res.data.some((m) => m.chapter.id === currentChapterId)))
+        (rows.length === 0 || (loadedAll && !rows.some((m) => m.chapter.id === currentChapterId)))
       ) {
         contextGenRef.current += 1;
-        setSelectedChapterId(res.data.length === 1 && loadedAll ? res.data[0].chapter.id : null);
+        const nextChapter = rows.length === 1 && loadedAll ? rows[0].chapter.id : null;
+        selectedChapterIdRef.current = nextChapter;
+        setOpeningNotices({});
+        setSelectedChapterId(nextChapter);
         setChapterContext(null);
         setChapterAccess(null);
         setStage2DeepLink({});
@@ -169,29 +191,28 @@ export function App() {
         setRfHandoff(null);
         return;
       }
-      if (!currentChapterId && res.data.length === 1) {
-        setSelectedChapterId(res.data[0].chapter.id);
+      if (!currentChapterId && rows.length === 1) {
+        setSelectedChapterId(rows[0].chapter.id);
       }
     }
-  }, []);
+  }, [read]);
 
   const loadChapterState = useCallback(
-    async (cid: string, gen: number) => {
+    async (cid: string, gen: number, required = false) => {
+      const version = authorityVersion.current;
       try {
-        const [ctxRes, accRes] = await Promise.all([
+        const [ctxRes, accRes] = await read(`chapter:${gen}:${cid}`, version, () => Promise.all([
           apiGet<ChapterContext>(`/api/v1/chapters/${cid}/context`),
           apiGet<ChapterAccessSnapshot>(`/api/v1/chapters/${cid}/access`),
-        ]);
-        if (gen !== contextGenRef.current) {
+        ]));
+        if (gen !== contextGenRef.current || version !== authorityVersion.current) {
           return;
         }
         setChapterContext(ctxRes.data);
         setChapterAccess(accRes.data);
         setRefreshSignal((s) => s + 1);
       } catch (err) {
-        if (gen !== contextGenRef.current) {
-          return;
-        }
+        if (gen !== contextGenRef.current || version !== authorityVersion.current) return;
         if (isAuthInvalidationError(err)) {
           setSession(null);
           clearProtectedState();
@@ -202,16 +223,17 @@ export function App() {
           }
           setGlobalError(err);
         }
+        if (required) throw err;
       }
     },
-    [clearProtectedState],
+    [clearProtectedState, read],
   );
 
   useEffect(() => {
     let cancelled = false;
     async function bootstrapSession() {
       try {
-        const res = await apiGet<SessionProjection>('/api/v1/auth/session');
+        const res = await read('bootstrap-session', 0, () => apiGet<SessionProjection>('/api/v1/auth/session'));
         if (!cancelled) {
           setSession(res.data);
           setDrafts(res.data.state === 'authenticated' ? memoryDraftStore.listAllForUser(res.data.user.id) : []);
@@ -230,7 +252,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [read]);
 
   const sessionState = session?.state ?? null;
   const sessionUserId = session?.state === 'authenticated' ? session.user.id : null;
@@ -307,7 +329,13 @@ export function App() {
         playOutageSwitch(soundEnabledRef.current);
         setRecentNotices((prev) => [notice, ...prev].slice(0, 25));
         const currentChapterId = selectedChapterIdRef.current;
-        if (notice.event_name === 'stage1.authority.changed.v1') {
+        const authorityChanged = notice.event_name === 'stage1.authority.changed.v1';
+        const setupChanged = notice.event_name === 'stage1.chapter-setup.changed.v1' && notice.chapter_id === currentChapterId;
+        if (authorityChanged || setupChanged) {
+          authorityVersion.current += 1;
+          setOpeningRefresh((value) => value + 1);
+        }
+        if (authorityChanged) {
           void loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
           if (currentChapterId) {
             void loadChapterStateRef.current(currentChapterId, contextGenRef.current);
@@ -320,6 +348,17 @@ export function App() {
           void loadChapterStateRef.current(currentChapterId, contextGenRef.current);
         }
         if (notice.chapter_id && notice.chapter_id === currentChapterId) {
+          const event = notice.event_name;
+          if (
+            event.startsWith('stage1.catalogue-') || event === 'stage1.ipc.changed.v1' ||
+            event === 'stage1.opening-rm.changed.v1' || event === 'stage1.opening-baseline.changed.v1' ||
+            event === 'stage1.paper-evidence.changed.v1'
+          ) {
+            const subject = `${event}:${notice.resource_id}`;
+            setOpeningNotices((prev) => ({
+              ...prev, [event]: (prev[event] ?? 0) + 1, [subject]: (prev[subject] ?? 0) + 1,
+            }));
+          }
           setRefreshSignal((s) => s + 1);
           const domains = getRefreshDomainsForNotice(notice);
           if (domains.length > 0) {
@@ -357,24 +396,34 @@ export function App() {
         });
       },
       onResyncNeeded: async () => {
+        const generation = sessionGeneration.current;
+        const chapterId = selectedChapterIdRef.current;
+        const isCurrent = () => reverbRef.current === client &&
+          generation === sessionGeneration.current && chapterId === selectedChapterIdRef.current;
         try {
-          const s = await apiGet<SessionProjection>('/api/v1/auth/session');
-          setSession(s.data);
-          if (s.data.state !== 'authenticated') {
-            clearProtectedStateRef.current();
-            return;
-          }
-          await loadMembershipsRef.current().catch((err: unknown) => setGlobalError(err));
-          const currentChapterId = selectedChapterIdRef.current;
-          if (currentChapterId) {
-            await loadChapterStateRef.current(currentChapterId, contextGenRef.current);
-          }
+          let version: number;
+          do {
+            version = authorityVersion.current;
+            const s = await apiGet<SessionProjection>('/api/v1/auth/session');
+            if (!isCurrent()) return;
+            setSession(s.data);
+            if (s.data.state !== 'authenticated' || s.data.user.id !== sessionUserId) {
+              clearProtectedStateRef.current();
+              return;
+            }
+            await loadMembershipsRef.current(null, true);
+            if (!isCurrent()) return;
+            if (chapterId) await loadChapterStateRef.current(chapterId, contextGenRef.current, true);
+          } while (isCurrent() && version !== authorityVersion.current);
+          if (!isCurrent()) return;
+          setOpeningRefresh((value) => value + 1);
           setRefreshSignal((sig) => sig + 1);
         } catch (err: unknown) {
-          if (isAuthInvalidationError(err)) {
+          if (isCurrent() && isAuthInvalidationError(err)) {
             setSession(null);
             clearProtectedStateRef.current();
           }
+          throw err;
         }
       },
     });
@@ -580,6 +629,8 @@ export function App() {
     setStage2DomainSignals({});
     setStage3DomainSignals({});
     setStage4DomainSignals({});
+    selectedChapterIdRef.current = cid;
+    setOpeningNotices({});
     setSelectedChapterId(cid);
   }
 
@@ -776,7 +827,9 @@ export function App() {
                   key={`${session.user.id}::${selectedChapterId}`}
                   userId={session.user.id}
                   chapterId={selectedChapterId}
-                  refreshSignal={refreshSignal}
+                  refreshSignal={openingRefresh}
+                  notices={openingNotices}
+                  recovering={realtimeStatus === 'stale_reconnect' || realtimeStatus === 'denied'}
                   chapterAccess={chapterAccess}
                   onBackToDashboard={handleBackToDashboard}
                 />

@@ -33,8 +33,9 @@ export class Stage1ReverbClient {
   private intentionalClose = false;
   private subscribedChannels = new Set<string>();
   private reconnecting = false;
-  private hasCompletedInitialSync = false;
-  private resyncInProgress = false;
+  private acknowledgedChannels = new Set<string>();
+  private pendingAuthorizations = new Map<string, Promise<string>>();
+  private recovery: Promise<void> | null = null;
 
   private readonly onStatus: (status: RealtimeStatus, detail?: string) => void;
   private readonly onNotice: (notice: Stage1EventNotice) => void;
@@ -57,22 +58,37 @@ export class Stage1ReverbClient {
     return this.stage4Tracker;
   }
 
-  async runResyncCatchUp(expectedGen = this.generation): Promise<void> {
-    if (expectedGen !== this.generation || this.intentionalClose) {
-      return;
+  runResyncCatchUp(expectedGen = this.generation): Promise<void> {
+    if (expectedGen !== this.generation || !this.reconnecting || !this.subscriptionsReady()) {
+      return Promise.resolve();
     }
-    this.resyncInProgress = true;
+    if (this.recovery) return this.recovery;
+
+    this.recovery = this.onRecovery(expectedGen);
+    return this.recovery;
+  }
+
+  private async onRecovery(expectedGen: number): Promise<void> {
     try {
       await this.onResyncNeeded();
-    } finally {
-      if (expectedGen === this.generation && !this.intentionalClose) {
-        this.resyncInProgress = false;
-        const drained = this.stage4Tracker.drainReconnectHints();
-        if (drained.length > 0) {
-          this.onStage4Domains?.(drained);
-        }
+      if (expectedGen !== this.generation) return;
+      const drained = this.stage4Tracker.drainReconnectHints();
+      if (drained.length > 0) this.onStage4Domains?.(drained);
+      this.reconnecting = false;
+      this.onStatus('connected');
+    } catch {
+      if (expectedGen === this.generation) {
+        this.onStatus('stale_reconnect', 'Recovery reads failed. Retrying.');
+        this.scheduleReconnect(expectedGen);
       }
+    } finally {
+      if (expectedGen === this.generation) this.recovery = null;
     }
+  }
+
+  private subscriptionsReady(): boolean {
+    return this.acknowledgedChannels.has(`private-stage1.user.${this.userId}`) &&
+      (!this.chapterId || this.acknowledgedChannels.has(`private-stage1.chapter.${this.chapterId}.user.${this.userId}`));
   }
 
   connect(userId: string, chapterId: string | null): void {
@@ -80,8 +96,7 @@ export class Stage1ReverbClient {
     this.stage4Tracker.setContext(userId, chapterId);
     if (contextChanged) {
       this.noticeTracker.clear();
-      this.hasCompletedInitialSync = false;
-      this.resyncInProgress = false;
+      this.recovery = null;
     }
     if (!contextChanged && this.socket && this.socket.readyState <= WebSocket.OPEN) {
       return;
@@ -98,7 +113,7 @@ export class Stage1ReverbClient {
 
     this.teardownSocketOnly();
     this.intentionalClose = false;
-    this.onStatus('connecting');
+    this.onStatus(this.reconnecting ? 'stale_reconnect' : 'connecting');
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const appKey = import.meta.env?.VITE_REVERB_APP_KEY || DEFAULT_REVERB_KEY;
@@ -134,14 +149,15 @@ export class Stage1ReverbClient {
         }
 
         if (frame.event === 'pusher_internal:subscription_succeeded') {
-          if (frame.channel && !this.subscribedChannels.has(frame.channel)) {
-            return;
-          }
-          this.onStatus('connected', frame.channel);
-          if (this.reconnecting || !this.hasCompletedInitialSync) {
-            this.reconnecting = false;
-            this.hasCompletedInitialSync = true;
-            void this.runResyncCatchUp(this.generation);
+          if (frame.channel && this.subscribedChannels.has(frame.channel)) {
+            this.acknowledgedChannels.add(frame.channel);
+            if (this.subscriptionsReady()) {
+              if (this.reconnecting) {
+                void this.runResyncCatchUp();
+              } else {
+                this.onStatus('connected');
+              }
+            }
           }
           return;
         }
@@ -158,7 +174,7 @@ export class Stage1ReverbClient {
           if (isStage4EventName(frame.event)) {
             const evaluated4 = this.stage4Tracker.evaluate(payload, this.chapterId, this.userId);
             if (evaluated4.accepted) {
-              if (this.resyncInProgress) {
+              if (this.reconnecting) {
                 this.stage4Tracker.bufferReconnectHint(evaluated4.notice);
               } else {
                 this.onNotice(evaluated4.notice);
@@ -173,14 +189,10 @@ export class Stage1ReverbClient {
               this.noticeTracker.clear();
               this.stage4Tracker.clear();
             }
-            if (this.resyncInProgress) {
-              this.stage4Tracker.bufferReconnectHint(evaluated.notice);
-            } else {
-              this.onNotice(evaluated.notice);
-              const s4Domains = getStage4RefreshDomainsForNotice(evaluated.notice);
-              if (s4Domains.length > 0) {
-                this.onStage4Domains?.(s4Domains, evaluated.notice);
-              }
+            this.onNotice(evaluated.notice);
+            const s4Domains = getStage4RefreshDomainsForNotice(evaluated.notice);
+            if (s4Domains.length > 0) {
+              this.onStage4Domains?.(s4Domains, evaluated.notice);
             }
           }
         }
@@ -190,13 +202,15 @@ export class Stage1ReverbClient {
         if (!this.isActiveSocket(ws)) {
           return;
         }
-        const closeGen = this.generation;
+        const closeGen = ++this.generation;
+        this.recovery = null;
         this.socket = null;
         this.socketId = null;
         this.subscribedChannels.clear();
+        this.acknowledgedChannels.clear();
+        this.pendingAuthorizations.clear();
         this.reconnecting = true;
-        this.onStatus('stale_reconnect', 'WebSocket closed; refreshing HTTP state before retry.');
-        void this.runResyncCatchUp(closeGen);
+        this.onStatus('stale_reconnect', 'WebSocket closed; waiting to restore private subscriptions.');
         this.scheduleReconnect(closeGen);
       };
 
@@ -223,7 +237,11 @@ export class Stage1ReverbClient {
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (expectedGen === this.generation && this.userId && !this.intentionalClose) {
-        this.connect(this.userId, this.chapterId);
+        if (this.subscriptionsReady()) {
+          void this.runResyncCatchUp(expectedGen);
+        } else {
+          this.connect(this.userId, this.chapterId);
+        }
       }
     }, 4000);
   }
@@ -236,8 +254,7 @@ export class Stage1ReverbClient {
     this.chapterId = null;
     this.noticeTracker.clear();
     this.stage4Tracker.clear();
-    this.hasCompletedInitialSync = false;
-    this.resyncInProgress = false;
+    this.recovery = null;
     this.teardownSocketOnly();
     this.onStatus('disconnected');
   }
@@ -248,6 +265,8 @@ export class Stage1ReverbClient {
       this.reconnectTimer = null;
     }
     this.subscribedChannels.clear();
+    this.acknowledgedChannels.clear();
+    this.pendingAuthorizations.clear();
     this.socketId = null;
     if (this.socket) {
       try {
@@ -264,6 +283,7 @@ export class Stage1ReverbClient {
       return;
     }
 
+    const socketId = this.socketId;
     const desired: Array<{ channel: string; authUrl: string }> = [
       {
         channel: `private-stage1.user.${this.userId}`,
@@ -282,18 +302,28 @@ export class Stage1ReverbClient {
       if (!desiredNames.has(existing) && this.socket.readyState === WebSocket.OPEN) {
         this.socket.send(JSON.stringify({ event: 'pusher:unsubscribe', data: { channel: existing } }));
         this.subscribedChannels.delete(existing);
+        this.acknowledgedChannels.delete(existing);
       }
     }
 
-    for (const target of desired) {
+    await Promise.all(desired.map(async (target) => {
       if (this.subscribedChannels.has(target.channel) || gen !== this.generation) {
-        continue;
+        return;
       }
       try {
-        const auth = await apiAuthorizeChannel(target.authUrl, {
-          socket_id: this.socketId,
-          channel_name: target.channel,
-        });
+        let authorization = this.pendingAuthorizations.get(target.channel);
+        if (!authorization) {
+          authorization = apiAuthorizeChannel(target.authUrl, {
+            socket_id: socketId,
+            channel_name: target.channel,
+          }).finally(() => {
+            if (this.pendingAuthorizations.get(target.channel) === authorization) {
+              this.pendingAuthorizations.delete(target.channel);
+            }
+          });
+          this.pendingAuthorizations.set(target.channel, authorization);
+        }
+        const auth = await authorization;
         if (gen !== this.generation || !this.socket || this.socket.readyState !== WebSocket.OPEN) {
           return;
         }
@@ -309,6 +339,6 @@ export class Stage1ReverbClient {
           this.onStatus('denied', `Channel denied: ${target.channel}`);
         }
       }
-    }
+    }));
   }
 }

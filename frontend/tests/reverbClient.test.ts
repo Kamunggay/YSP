@@ -205,7 +205,7 @@ test('reused socket processes pings, subscription confirmations, and Stage 2/4 n
     socket.receive('pusher_internal:subscription_succeeded', {}, userChannel);
     socket.receive('pusher_internal:subscription_succeeded', {}, chapterAChannel);
     await flushMicrotasks();
-    assert.equal(resyncCount, 1);
+    assert.equal(resyncCount, 0);
 
     // Switch A -> B -> A on the same socket.
     client.connect(USER_GLENN, CHAPTER_B);
@@ -226,7 +226,7 @@ test('reused socket processes pings, subscription confirmations, and Stage 2/4 n
     socket.receive('pusher_internal:subscription_succeeded', {}, chapterAChannel);
     await flushMicrotasks();
     assert.equal(statuses.at(-1)?.status, 'connected');
-    assert.equal(resyncCount, 2);
+    assert.equal(resyncCount, 0);
 
     // Ping/pong continues working on reused socket.
     socket.receive('pusher:ping', {});
@@ -286,6 +286,8 @@ test('transient close and session outage on reused socket preserve unsaved draft
           if (isAuthInvalidationError(err)) {
             sessionState = null;
             memoryDraftStore.purgeAll();
+          } else {
+            throw err;
           }
         }
       },
@@ -310,7 +312,7 @@ test('transient close and session outage on reused socket preserve unsaved draft
     await flushMicrotasks();
 
     assert.equal(statuses.at(-1), 'stale_reconnect');
-    assert.equal(resyncCount, 2);
+    assert.equal(resyncCount, 0);
     assert.equal(sessionState, 'authenticated');
     assert.equal(env.timers.size, 1);
     const scheduled = Array.from(env.timers.values())[0];
@@ -326,8 +328,23 @@ test('transient close and session outage on reused socket preserve unsaved draft
     assert.equal(FakeWebSocket.instances.length, 1);
     assert.equal(env.timers.size, 1);
 
-    // Backend recovers and second retry connects cleanly.
     FakeWebSocket.throwOnConstruct = false;
+    env.runTimers();
+    assert.equal(FakeWebSocket.instances.length, 2);
+    const socket2 = FakeWebSocket.instances[1];
+    const sessionChannel = `private-stage1.user.${USER_GLENN}`;
+    const chapterChannel = `private-stage1.chapter.${CHAPTER_A}.user.${USER_GLENN}`;
+    socket2.receive('pusher:connection_established', JSON.stringify({ socket_id: '201.2' }));
+    await flushMicrotasks();
+    socket2.receive('pusher_internal:subscription_succeeded', {}, chapterChannel);
+    assert.equal(resyncCount, 0);
+    socket2.receive('pusher_internal:subscription_succeeded', {}, sessionChannel);
+    const pending = client.runResyncCatchUp();
+    assert.equal(client.runResyncCatchUp(), pending);
+    await pending;
+    assert.equal(resyncCount, 1);
+    assert.equal(statuses.at(-1), 'stale_reconnect');
+
     env.setSessionResponse({
       status: 200,
       body: {
@@ -339,15 +356,9 @@ test('transient close and session outage on reused socket preserve unsaved draft
       },
     });
     env.runTimers();
-    assert.equal(FakeWebSocket.instances.length, 2);
-    const socket2 = FakeWebSocket.instances[1];
-    socket2.receive('pusher:connection_established', JSON.stringify({ socket_id: '201.2' }));
     await flushMicrotasks();
-    socket2.receive('pusher_internal:subscription_succeeded', {}, `private-stage1.chapter.${CHAPTER_A}.user.${USER_GLENN}`);
-    await flushMicrotasks();
-
     assert.equal(statuses.at(-1), 'connected');
-    assert.equal(resyncCount, 3);
+    assert.equal(resyncCount, 2);
 
     // Late message on old closed socket1 is ignored; notice on socket2 is delivered.
     const staleNotice = makeNotice('stage2.purchase-order.changed.v1', CHAPTER_A, '44444444-4444-4444-8444-444444444444', 4);
@@ -364,6 +375,13 @@ test('transient close and session outage on reused socket preserve unsaved draft
 
     // Real 401 auth invalidation still clears session and drafts.
     env.setSessionResponse({ status: 401, body: { error: { code: 'unauthenticated', message: 'Expired' } } });
+    socket2.dropFromServer();
+    env.runTimers();
+    const socket3 = FakeWebSocket.instances[2];
+    socket3.receive('pusher:connection_established', JSON.stringify({ socket_id: '201.3' }));
+    await flushMicrotasks();
+    socket3.receive('pusher_internal:subscription_succeeded', {}, sessionChannel);
+    socket3.receive('pusher_internal:subscription_succeeded', {}, chapterChannel);
     await client.runResyncCatchUp();
     assert.equal(sessionState, null);
     assert.equal(memoryDraftStore.getDraft(USER_GLENN, CHAPTER_A, 'internal_rf'), null);
@@ -390,10 +408,14 @@ test('disconnect and chapter switch during pending resync prevent stale blocking
     });
 
     client.connect(USER_GLENN, CHAPTER_A);
-    const socket = FakeWebSocket.instances[0];
-    socket.receive('pusher:connection_established', JSON.stringify({ socket_id: '301.1' }));
+    FakeWebSocket.instances[0].dropFromServer();
+    env.runTimers();
+    const socket = FakeWebSocket.instances[1];
+    socket.receive('pusher:connection_established', JSON.stringify({ socket_id: '301.2' }));
     await flushMicrotasks();
+    socket.receive('pusher_internal:subscription_succeeded', {}, `private-stage1.user.${USER_GLENN}`);
     socket.receive('pusher_internal:subscription_succeeded', {}, `private-stage1.chapter.${CHAPTER_A}.user.${USER_GLENN}`);
+    assert.ok(resolvePendingResync);
 
     // While Chapter A's resync is still pending, switch to Chapter B.
     client.connect(USER_GLENN, CHAPTER_B);
