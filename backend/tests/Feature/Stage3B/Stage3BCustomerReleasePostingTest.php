@@ -14,6 +14,7 @@ use App\Models\DomainNotificationOutbox;
 use App\Models\DutyGrant;
 use App\Models\EvidenceBlob;
 use App\Models\InventoryLot;
+use App\Models\SalesInvoice;
 use App\Models\SoStockReservation;
 use App\Models\StockHold;
 use App\Models\StockHoldRange;
@@ -771,7 +772,7 @@ class Stage3BCustomerReleasePostingTest extends TestCase
         $res2 = $this->seedSecondLineReservation($so->id, $line->id, '1', '1');
 
         // Invoice alone gives zero release coverage; combined 2-kit DR is blocked.
-        \App\Models\SalesInvoice::create([
+        SalesInvoice::create([
             'id' => (string) Str::uuid(),
             'chapter_id' => $this->chapterId,
             'so_id' => $so->id,
